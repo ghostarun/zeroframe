@@ -223,7 +223,7 @@ export function createCaptureRouter(ctx: ControllerContext): Router {
     }
   });
 
-  router.post('/hype-event', (req, res) => {
+  router.post('/hype-event', async (req, res) => {
     const body = (req.body ?? {}) as {
       kind?: 'hype' | 'laugh' | 'rage';
       peakDb?: number;
@@ -249,6 +249,38 @@ export function createCaptureRouter(ctx: ControllerContext): Router {
     }
 
     const kind = body.kind === 'laugh' || body.kind === 'rage' ? body.kind : 'hype';
+
+    // Never auto-clip off-game desktop yapping!
+    // 1) In full_match mode, vocal hype ONLY drops markers during an active recording (never starts OBS Replay Buffer).
+    // 2) On live OBS, vocal hype is suppressed whenever no protected game is active and no recording is running.
+    const curStatus = await ctx.backend.getStatus();
+    if (curStatus.mode === 'full_match' && !curStatus.recordingActive) {
+      res.status(200).json({
+        accepted: false,
+        action: 'ignored_not_recording',
+        kind,
+        aftermathSec: 0,
+        cooldownRemainingSec: 0,
+        mergedCount: 0,
+      });
+      return;
+    }
+    if (
+      curStatus.backendType === 'obs' &&
+      !ctx.gameWatcher.isGameActive() &&
+      !curStatus.recordingActive
+    ) {
+      res.status(200).json({
+        accepted: false,
+        action: 'ignored_no_game_active',
+        kind,
+        aftermathSec: 0,
+        cooldownRemainingSec: 0,
+        mergedCount: 0,
+      });
+      return;
+    }
+
     const result = ctx.hype.handleEvent({
       kind,
       peakDb,

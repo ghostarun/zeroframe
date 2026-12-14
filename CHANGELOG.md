@@ -14,6 +14,24 @@ This project follows [Semantic Versioning](https://semver.org/) (`MAJOR.MINOR.PA
 
 ---
 
+## [6.5.3] — 2026-12-14
+
+**Patch log:** [`docs/patches/v6.5.3-block-offgame-hype-clips.md`](./docs/patches/v6.5.3-block-offgame-hype-clips.md) · **Git tags:** `zeroframe` `v6.5.3` / `desktop-apps` `zeroframe-v6.5.3`
+
+### Fixed
+- **Blocked Off-Game Mic-Hype Clipping (`controller/src/routes/capture.ts`, `controller/src/context.ts`, `desktop-apps/ZeroFrameDesktop/Program.cs`):**
+  - Fixed a fallthrough bug in `context.ts` where `POST /api/capture/hype-event` during `full_match` idle standby (`recordingActive === false`) fell through to `saveAndPersistReplay()`, turning OBS Replay Buffer ON and saving black-screen audio-only clips whenever the user talked/laughed off-game.
+  - Added triple-layer gating:
+    1. `routes/capture.ts` rejects vocal hype events with `ignored_not_recording` in `full_match` idle standby and `ignored_no_game_active` on live OBS when no game is running.
+    2. `context.ts` enforces the same guard inside the delayed aftermath callback so a match ending mid-aftermath never starts OBS Replay Buffer.
+    3. `ZeroFrameDesktop/Program.cs` (`SendMicHypeEventAsync`) skips posting vocal events whenever `ActiveProcess` is empty or `full_match` is not actively recording.
+
+### Verification
+- `controller`: `tsc` clean + **`51/51` unit tests PASS** (`0` failures, including explicit off-game `full_match` hype-rejection assertion).
+- `ZeroFrameDesktop`: `dotnet publish` clean → `release/ZeroFrame/ZeroFrame.exe` (`6.5.3.0`).
+
+---
+
 ## [6.5.2] — 2026-12-14
 
 **Patch log:** [`docs/patches/v6.5.2-oled-themes-volume-boost-and-decluttered-sidebar.md`](./docs/patches/v6.5.2-oled-themes-volume-boost-and-decluttered-sidebar.md) · **Git tag:** `zeroframe` `v6.5.2`

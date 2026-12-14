@@ -3381,5 +3381,21 @@ describe('ZeroFrame Controller Daemon', () => {
       { title: '   ' },
     );
     assert.equal(emptyRename.status, 400);
+
+    // Verify off-game vocal hype in full_match idle standby is ignored (never starts Replay Buffer!)
+    await backend.setMode('full_match');
+    await backend.enterIdleStandby();
+    const beforeClips = db.listClips({ limit: 500 }).length;
+    const offGameHype = await api<{ accepted: boolean; action: string }>(
+      baseUrl,
+      'POST',
+      '/api/capture/hype-event',
+      { kind: 'laugh', peakDb: -4, baselineDb: -45, deltaDb: 41, durationMs: 650, burstCount: 4 },
+    );
+    assert.equal(offGameHype.status, 200);
+    assert.equal(offGameHype.body.accepted, false);
+    assert.equal(offGameHype.body.action, 'ignored_not_recording');
+    assert.equal(db.listClips({ limit: 500 }).length, beforeClips);
+    await backend.setMode('competitive_replay');
   });
 });

@@ -360,9 +360,12 @@ export class ControllerContext {
               : '';
         const markerLabel = `Mic ${kindTag} (+${deltaDb.toFixed(1)} dB${detailSuffix}${mergedCount > 1 ? ` x${mergedCount}` : ''}, peak ${peakDb.toFixed(1)} dBFS)`;
 
-        // In full_match mode with active recording, drop a LAUGH / RAGE / HYPE marker on the active session
-        // instead of starting a second OBS Replay Buffer output mid-match!
-        if (curStatus.mode === 'full_match' && curStatus.recordingActive && !curStatus.replayBufferActive) {
+        // In full_match mode, NEVER start/save an OBS Replay Buffer!
+        // Only drop a LAUGH / RAGE / HYPE marker if a match is actively recording.
+        if (curStatus.mode === 'full_match') {
+          if (!curStatus.recordingActive) {
+            return null;
+          }
           const session = await this.ensureActiveSession({ mode: 'full_match' });
           const nowIso = new Date().toISOString();
           const marker = this.db.createMarker({
@@ -377,6 +380,15 @@ export class ControllerContext {
             source: 'hype_audio',
           });
           this.sse.broadcast('bookmark.created', { marker, clip: null });
+          return null;
+        }
+
+        // On live OBS, never auto-clip vocal bursts when no game is running and no recording is active
+        if (
+          curStatus.backendType === 'obs' &&
+          !this.gameWatcher.isGameActive() &&
+          !curStatus.recordingActive
+        ) {
           return null;
         }
 

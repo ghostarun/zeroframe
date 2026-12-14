@@ -274,6 +274,14 @@ export class MockCaptureBackend implements CaptureBackend {
     return this.setMode('competitive_replay');
   }
 
+  async enterIdleStandby(): Promise<CaptureStatus> {
+    this.recordingActive = false;
+    this.replayBufferActive = false;
+    const status = this.snapshotStatus();
+    this.emit({ type: 'mode_changed', mode: this.mode, status });
+    return status;
+  }
+
   async switchGameProfile(
     game: GameId,
     captureMethodOverride?: CaptureMethod,
