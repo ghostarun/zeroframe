@@ -9,6 +9,7 @@ import type {
   CaptureStatus,
   ClipRecord,
   ClipSourceType,
+  DiagnosticsExportResult,
   ExportPreset,
   ExportRecord,
   FilmstripArtifactMeta,
@@ -34,6 +35,7 @@ import type {
   ObsTelemetryStats,
   Ow2MapEntry,
   PerfLogSummary,
+  PreflightReport,
   PresentMonHealthStatus,
   ProxyArtifactMeta,
   ReelMomentCandidate,
@@ -633,6 +635,15 @@ export const api = {
     }>('/api/exports/montage', {
       method: 'POST',
       body: JSON.stringify(body),
+    }),
+  getPreflight: (refresh = false) =>
+    request<{ preflight: PreflightReport }>(
+      `/api/system/preflight${refresh ? '?refresh=1' : ''}`,
+    ),
+  exportDiagnostics: () =>
+    request<DiagnosticsExportResult>('/api/system/diagnostics/export', {
+      method: 'POST',
+      body: JSON.stringify({}),
     }),
 };
 

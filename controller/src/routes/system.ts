@@ -1,10 +1,15 @@
-import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { Router, type Request, type Response } from 'express';
 import type { ControllerContext } from '../context.js';
 import { loadBenchmarkVerdicts } from '../services/benchmarks.js';
+import { detectPythonRuntime, resolveFfmpegTool } from '../services/binaryResolver.js';
+import {
+  exportRedactedDiagnosticsZip,
+  findObsExecutablePath,
+  runPreflightChecks,
+} from '../services/diagnostics.js';
 import {
   OBS_PASSWORD_MASK,
   sanitizeSettingsForApi,
@@ -23,7 +28,7 @@ export function createSystemRouter(ctx: ControllerContext): Router {
     res.json({
       ok: true,
       service: 'zeroframe-controller',
-      version: '6.5.6',
+      version: '6.6.0',
       uptimeSec: Number(process.uptime().toFixed(2)),
       memoryRssMb: rssMb,
       timestamp: new Date().toISOString(),
@@ -366,42 +371,30 @@ export function createSystemRouter(ctx: ControllerContext): Router {
   });
 
   // Cached binary paths so /api/system/setup-check never blocks the Node event loop
-  let cachedBinaries: { ffmpegPath: string | null; ffprobePath: string | null; obsPath: string | null; checkedAt: number } | null = null;
+  let cachedBinaries: {
+    ffmpegPath: string | null;
+    ffprobePath: string | null;
+    ffmpegBundled: boolean;
+    obsPath: string | null;
+    checkedAt: number;
+  } | null = null;
 
   // Real local machine setup diagnostics (zero mock data)
   router.get('/system/setup-check', async (_req, res) => {
     const now = Date.now();
     if (!cachedBinaries || now - cachedBinaries.checkedAt > 30_000) {
-      const findBinary = (name: string): string | null => {
-        try {
-          const out = execFileSync('where', [name], { encoding: 'utf8', timeout: 2500 });
-          const first = out
-            .split(/\r?\n/)
-            .map((s) => s.trim())
-            .find((s) => s && fs.existsSync(s));
-          return first ?? null;
-        } catch {
-          return null;
-        }
-      };
-
-      const obsCandidates = [
-        'C:\\Program Files\\obs-studio\\bin\\64bit\\obs64.exe',
-        'C:\\Program Files (x86)\\obs-studio\\bin\\64bit\\obs64.exe',
-        'C:\\Program Files (x86)\\Steam\\steamapps\\common\\OBS Studio\\bin\\64bit\\obs64.exe',
-        path.join(os.homedir(), 'scoop', 'apps', 'obs-studio', 'current', 'bin', '64bit', 'obs64.exe'),
-        'G:\\dev\\scoop\\apps\\obs-studio\\current\\bin\\64bit\\obs64.exe',
-        path.join(process.env.LOCALAPPDATA || '', 'Programs', 'obs-studio', 'bin', '64bit', 'obs64.exe'),
-      ];
+      const ff = resolveFfmpegTool('ffmpeg');
+      const fp = resolveFfmpegTool('ffprobe');
       cachedBinaries = {
-        ffmpegPath: findBinary('ffmpeg'),
-        ffprobePath: findBinary('ffprobe'),
-        obsPath: obsCandidates.find((p) => p && fs.existsSync(p)) ?? null,
+        ffmpegPath: ff.resolvedPath,
+        ffprobePath: fp.resolvedPath,
+        ffmpegBundled: ff.bundled,
+        obsPath: findObsExecutablePath(),
         checkedAt: now,
       };
     }
 
-    const { ffmpegPath, ffprobePath, obsPath } = cachedBinaries;
+    const { ffmpegPath, ffprobePath, ffmpegBundled, obsPath } = cachedBinaries;
     const appDataObs = path.join(process.env.APPDATA || '', 'obs-studio', 'basic', 'profiles', 'ZeroFrame-Competitive', 'basic.ini');
     const obsProfileInstalled = fs.existsSync(appDataObs);
     const obsScenesDir = path.join(process.env.APPDATA || '', 'obs-studio', 'basic', 'scenes');
@@ -447,9 +440,12 @@ export function createSystemRouter(ctx: ControllerContext): Router {
       // ignore
     }
 
+    const py = detectPythonRuntime();
     res.json({
       ffmpegPath,
       ffprobePath,
+      ffmpegBundled,
+      pythonAvailable: py.available,
       obsPath,
       obsRunning,
       obsWebsocketEnabled,
@@ -728,7 +724,6 @@ export function createSystemRouter(ctx: ControllerContext): Router {
     const findings: ConfigFinding[] = [];
     const ow2Candidates = [
       process.env.OneDrive ? path.join(process.env.OneDrive, 'Documents', 'Overwatch', 'Settings', 'Settings_v0.ini') : '',
-      'E:\\OneDrive\\Documents\\Overwatch\\Settings\\Settings_v0.ini',
       path.join(os.homedir(), 'OneDrive', 'Documents', 'Overwatch', 'Settings', 'Settings_v0.ini'),
       path.join(os.homedir(), 'Documents', 'Overwatch', 'Settings', 'Settings_v0.ini'),
     ].filter(Boolean);
@@ -1000,6 +995,32 @@ export function createSystemRouter(ctx: ControllerContext): Router {
       res.json({ prefs: next });
     } catch (err) {
       res.status(500).json({ error: err instanceof Error ? err.message : String(err) });
+    }
+  });
+
+  // ---- First-Run / Setup Preflight Checklist (Friends Beta) ----
+  router.get('/system/preflight', async (req, res) => {
+    try {
+      const refresh = String(req.query.refresh ?? '') === '1';
+      const skipHostProbe = String(req.query.fast ?? '') === '1';
+      const preflight = await runPreflightChecks(ctx, { forceRefresh: refresh, skipHostProbe });
+      res.json({ preflight });
+    } catch (err) {
+      res.status(500).json({ error: err instanceof Error ? err.message : String(err) });
+    }
+  });
+
+  // ---- 1-Click Redacted Diagnostics ZIP Export (Friends Beta Support) ----
+  router.post('/system/diagnostics/export', async (req, res) => {
+    try {
+      const body = (req.body ?? {}) as { outputDir?: string; fast?: boolean };
+      const result = await exportRedactedDiagnosticsZip(ctx, {
+        outputDir: typeof body.outputDir === 'string' && body.outputDir.trim() ? body.outputDir.trim() : undefined,
+        skipHostProbe: Boolean(body.fast),
+      });
+      res.json(result);
+    } catch (err) {
+      res.status(500).json({ ok: false, error: err instanceof Error ? err.message : String(err) });
     }
   });
 

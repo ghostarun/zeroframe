@@ -8,9 +8,34 @@ This project follows [Semantic Versioning](https://semver.org/) (`MAJOR.MINOR.PA
 
 ## [Unreleased]
 
-- **v6.6 (Planned — Match Intelligence & VOD Review):** Evidence-based recorded scoreboard OCR (`match_stats`), fight/round navigator, frame stepping & A–B looping, vector telestrator, and optional Riot Production API provider interface.
-- **v6.7 (Planned — Sharing & Team Review):** Pluggable `StorageProvider` (Local/NAS, S3/R2, Google Drive), explicit Discord webhook sharing with audio-track privacy selection, and portable team review bundles.
+- **v6.7 (Planned — Match Intelligence & VOD Review):** Evidence-based recorded scoreboard OCR (`match_stats`), fight/round navigator, frame stepping & A–B looping, vector telestrator, and optional Riot Production API provider interface.
+- **v6.8 (Planned — Sharing, Team Review & `ZeroFrame Stream` Phase 2):** Opt-in lazy-loaded Stream Kit module, pluggable `StorageProvider` (Local/NAS, S3/R2, Google Drive), explicit Discord webhook sharing, and portable team review bundles.
 - Controlled 60s PresentMon `REC OFF` vs `REC ON` A/B FPS benchmark on Overwatch 2 and Valorant.
+
+---
+
+## [6.6.0] — 2026-12-14
+
+**Patch log:** [`docs/patches/v6.6.0-friends-beta-packaging-preflight-diagnostics.md`](./docs/patches/v6.6.0-friends-beta-packaging-preflight-diagnostics.md) · **Git tags:** `zeroframe` `v6.6.0` / `desktop-apps` `zeroframe-v6.6.0`
+
+### Added
+- **Zero-Dependency Friends Beta Packaging (`scripts/build-friends-beta.ps1`, `desktop-apps/ZeroFrameDesktop/ZeroFrame-Setup.iss`):**
+  - Self-contained `.NET 11` `win-x64` `ZeroFrame.exe` + bundled portable `node.exe`, production `controller` (`dist` + prod `node_modules`), `studio/dist`, bundled `ffmpeg.exe` & `ffprobe.exe`, `ow2-ocr-worker.ps1`, and OBS profiles (`ZeroFrame-OW2`, `ZeroFrame-Valorant`, `ZeroFrame-Master`).
+  - Produces per-user Inno Setup installer (`ZeroFrame-Setup-v6.6.0.exe` with WebView2 check & clip-preserving uninstaller), Portable ZIP (`ZeroFrame-Portable-v6.6.0-win-x64.zip`), and `SHA256SUMS.txt`.
+- **First-Run Setup Preflight & 1-Click Redacted Diagnostics ZIP (`controller/src/services/diagnostics.ts`, `routes/system.ts`, `studio/src/components/CaptureGuardView.tsx`):**
+  - Added `GET /api/system/preflight` (OBS WebSocket v5, 1-click OBS scenes, bundled FFmpeg, Windows WinRT OCR + display DPI/HDR check with graceful fallback, optional Python status, and **Vanguard-Safe · WGC Only** badge).
+  - Added `POST /api/system/diagnostics/export` (plus Studio button & System Tray menu action) creating a redacted ZIP (strips Windows usernames, passwords, tokens, and webhooks) ready to drop in Discord.
+- **Gamer-Friendly Setup Guide (`FRIENDS-BETA-SETUP.md`, refreshed `README.md`):** No-terminal walkthrough for Overwatch 2 & Valorant players (SmartScreen note, 3-step OBS WebSocket setup, hotkeys, Diagnostics ZIP, clean uninstall).
+
+### Changed
+- **Portable-First Runtime & Safe Defaults (`controller/src/services/binaryResolver.ts`, `scannerBridge.ts`, `desktop-apps/ZeroFrameDesktop/Program.cs`):**
+  - Removed hardcoded dev/Scoop/OneDrive paths; resolve bundled `runtime\node` & `runtime\ffmpeg` first across every service.
+  - Optional Python scanners degrade cleanly (`SKIPPED_NO_PYTHON`) when Python is absent; `Auto Game Boost` defaults to **OFF** on fresh installs (opt-in via tray).
+
+### Verification
+- `controller`: `tsc` clean + **`54/54` unit tests PASS**.
+- `studio`: `tsc --noEmit && vite build` clean.
+- Isolated stripped-PATH staging verification PASS (zero Scoop/dev Node/FFmpeg/.NET dependency).
 
 ---
 

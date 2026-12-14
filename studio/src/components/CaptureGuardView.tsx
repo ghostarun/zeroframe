@@ -1,5 +1,14 @@
 import { useMemo, useState } from 'react';
-import { Activity, FolderOpen, Monitor, RefreshCw, ShieldCheck, Wrench } from 'lucide-react';
+import {
+  Activity,
+  CheckCircle2,
+  Download,
+  FolderOpen,
+  Monitor,
+  RefreshCw,
+  ShieldCheck,
+  Wrench,
+} from 'lucide-react';
 import type {
   CaptureMode,
   FpsGuardReport,
@@ -8,6 +17,7 @@ import type {
   GameId,
   MatchDetectorStatus,
   PerfLogSummary,
+  PreflightReport,
   SetupCheckResponse,
   SystemStatusResponse,
   TelemetryImpactMode,
@@ -45,6 +55,10 @@ interface CaptureGuardViewProps {
   onUpdateThresholdDb: (db: number) => void;
   widgetPrefs?: WidgetPrefs | null;
   onUpdateWidgetPrefs?: (patch: Partial<WidgetPrefs>) => void;
+  preflight?: PreflightReport | null;
+  onRefreshPreflight?: () => void;
+  onExportDiagnostics?: () => Promise<void> | void;
+  exportingDiagnostics?: boolean;
 }
 
 const LED_COUNT = 48;
@@ -158,6 +172,188 @@ export function CaptureGuardView(props: CaptureGuardViewProps) {
           </button>
         </div>
       </div>
+
+      {/* First-Run Setup Preflight & Support Card (Friends Beta — Zero Terminal Needed) */}
+      {props.preflight && (
+        <div
+          className="zf-bench-card"
+          style={{
+            marginBottom: 14,
+            borderColor: props.preflight.overallReady
+              ? 'rgba(56, 211, 159, 0.25)'
+              : 'rgba(255, 146, 97, 0.4)',
+          }}
+        >
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, flexWrap: 'wrap' }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+              <CheckCircle2
+                size={15}
+                style={{ color: props.preflight.overallReady ? 'var(--mint)' : 'var(--accent)' }}
+              />
+              <h2 style={{ margin: 0, fontSize: 14 }}>
+                {props.preflight.overallReady
+                  ? 'Setup Preflight · Ready to Play'
+                  : 'First-Run Setup Preflight'}
+              </h2>
+              <span
+                className="mono"
+                style={{
+                  fontSize: 10.5,
+                  padding: '2px 7px',
+                  borderRadius: 999,
+                  background: 'rgba(56, 211, 159, 0.12)',
+                  border: '1px solid rgba(56, 211, 159, 0.35)',
+                  color: 'var(--mint)',
+                }}
+                title="Uses Windows Graphics Capture (WGC) only — zero DLL injection, zero game memory hooks"
+              >
+                <ShieldCheck size={10} style={{ display: 'inline', marginRight: 4, verticalAlign: '-1px' }} />
+                {props.preflight.vanguardSafe.badge}
+              </span>
+            </div>
+
+            <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+              {!props.preflight.obsScenes.allInstalled && (
+                <button
+                  type="button"
+                  className="zf-cta"
+                  style={{ padding: '4px 10px', fontSize: 11.5 }}
+                  onClick={props.onInstallObsProfile}
+                >
+                  Install ZeroFrame OBS Scenes
+                </button>
+              )}
+              {!props.preflight.obsWebsocket.connected && (
+                <button
+                  type="button"
+                  className="zf-btn"
+                  style={{ padding: '4px 10px', fontSize: 11.5 }}
+                  disabled={busyAction}
+                  onClick={async () => {
+                    setBusyAction(true);
+                    try {
+                      await props.onReconnectObs();
+                    } finally {
+                      setBusyAction(false);
+                    }
+                  }}
+                >
+                  Reconnect OBS
+                </button>
+              )}
+              <button
+                type="button"
+                className="zf-btn"
+                style={{ padding: '4px 9px', fontSize: 11.5 }}
+                title="Re-run preflight checks"
+                onClick={() => props.onRefreshPreflight?.()}
+              >
+                <RefreshCw size={11} />
+                Re-check
+              </button>
+              <button
+                type="button"
+                className="zf-btn"
+                style={{ padding: '4px 10px', fontSize: 11.5 }}
+                disabled={props.exportingDiagnostics}
+                title="Export a redacted ZIP with logs & system specs to share in Discord"
+                onClick={() => props.onExportDiagnostics?.()}
+              >
+                <Download size={11} />
+                {props.exportingDiagnostics ? 'Packing ZIP…' : 'Export Diagnostics ZIP'}
+              </button>
+            </div>
+          </div>
+
+          <div
+            style={{
+              display: 'grid',
+              gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))',
+              gap: 8,
+              marginTop: 10,
+              fontSize: 12,
+            }}
+          >
+            <div style={{ padding: '7px 9px', borderRadius: 6, background: 'rgba(255,255,255,0.03)', border: '1px solid var(--border)' }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                <span style={{ color: 'var(--ink-muted)' }}>OBS WebSocket v5</span>
+                <span className="mono" style={{ fontSize: 11, color: props.preflight.obsWebsocket.connected ? 'var(--mint)' : 'var(--accent)' }}>
+                  {props.preflight.obsWebsocket.connected ? '● Connected' : '▲ Offline'}
+                </span>
+              </div>
+              <div style={{ fontSize: 11, color: 'var(--ink-muted)', marginTop: 3 }}>
+                {props.preflight.obsWebsocket.connected
+                  ? `Connected on ${props.preflight.obsWebsocket.url}`
+                  : 'Open OBS → Tools → WebSocket Server Settings → Enable'}
+              </div>
+            </div>
+
+            <div style={{ padding: '7px 9px', borderRadius: 6, background: 'rgba(255,255,255,0.03)', border: '1px solid var(--border)' }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                <span style={{ color: 'var(--ink-muted)' }}>OBS Scenes &amp; Profile</span>
+                <span className="mono" style={{ fontSize: 11, color: props.preflight.obsScenes.allInstalled ? 'var(--mint)' : 'var(--accent)' }}>
+                  {props.preflight.obsScenes.allInstalled ? '● Installed' : '▲ Click Install'}
+                </span>
+              </div>
+              <div style={{ fontSize: 11, color: 'var(--ink-muted)', marginTop: 3 }}>
+                {props.preflight.obsScenes.allInstalled
+                  ? 'ZeroFrame-Competitive · OW2 · Valorant WGC · Master'
+                  : '1-click installs OW2, Valorant WGC & Master scenes'}
+              </div>
+            </div>
+
+            <div style={{ padding: '7px 9px', borderRadius: 6, background: 'rgba(255,255,255,0.03)', border: '1px solid var(--border)' }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                <span style={{ color: 'var(--ink-muted)' }}>FFmpeg / FFprobe</span>
+                <span className="mono" style={{ fontSize: 11, color: props.preflight.ffmpeg.installed ? 'var(--mint)' : 'var(--accent)' }}>
+                  {props.preflight.ffmpeg.bundled
+                    ? '● Bundled'
+                    : props.preflight.ffmpeg.installed
+                      ? '● Ready'
+                      : '▲ Missing'}
+                </span>
+              </div>
+              <div style={{ fontSize: 11, color: 'var(--ink-muted)', marginTop: 3 }}>
+                {props.preflight.ffmpeg.bundled
+                  ? 'Self-contained bundled FFmpeg & FFprobe active'
+                  : props.preflight.ffmpeg.installed
+                    ? 'Detected on system PATH'
+                    : 'Re-extract ZeroFrame package to restore FFmpeg'}
+              </div>
+            </div>
+
+            <div style={{ padding: '7px 9px', borderRadius: 6, background: 'rgba(255,255,255,0.03)', border: '1px solid var(--border)' }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                <span style={{ color: 'var(--ink-muted)' }}>Windows OCR &amp; Display</span>
+                <span
+                  className="mono"
+                  style={{
+                    fontSize: 11,
+                    color:
+                      props.preflight.windowsOcr.hasEnglish && !props.preflight.displayCheck.hdrWarning
+                        ? 'var(--mint)'
+                        : 'var(--accent)',
+                  }}
+                >
+                  {props.preflight.windowsOcr.hasEnglish ? '● OCR Ready' : '● Fallback OK'}
+                </span>
+              </div>
+              <div style={{ fontSize: 11, color: 'var(--ink-muted)', marginTop: 3 }}>
+                {props.preflight.displayCheck.hdrWarning
+                  ? props.preflight.displayCheck.fallbackNote
+                  : `${props.preflight.displayCheck.primaryResolution || 'Display OK'} · ${props.preflight.windowsOcr.hasEnglish ? 'Auto-match OCR ready' : 'Manual F8/F9 active'}`}
+              </div>
+            </div>
+          </div>
+
+          <div style={{ marginTop: 8, fontSize: 11, color: 'var(--ink-muted)', display: 'flex', justifyContent: 'space-between', gap: 10, flexWrap: 'wrap' }}>
+            <span>{props.preflight.optionalScanners.note}</span>
+            <span>
+              GameBoost: {props.preflight.vanguardSafe.gameBoostDefaultOff ? 'OFF (safe opt-in via tray)' : 'Opted ON via tray'}
+            </span>
+          </div>
+        </div>
+      )}
 
       {/* Astra 2-Column Split Panel */}
       <div className="zf-panel-grid">

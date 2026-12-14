@@ -4,6 +4,7 @@ import path from 'node:path';
 import { promisify } from 'node:util';
 import { DEFAULT_FOUR_TRACK_AUDIO } from '../capture/backend.js';
 import type { AudioTrackMeta, ProbedMediaInfo } from '../types.js';
+import { resolveFfmpegBinary, resolveFfprobeBinary } from './binaryResolver.js';
 
 const execFileAsync = promisify(execFile);
 
@@ -14,7 +15,13 @@ export type MediaExecRunner = (
 ) => Promise<{ stdout: string; stderr: string }>;
 
 const defaultExecRunner: MediaExecRunner = async (command, args, opts) => {
-  const { stdout, stderr } = await execFileAsync(command, args, {
+  const resolved =
+    command === 'ffmpeg'
+      ? resolveFfmpegBinary()
+      : command === 'ffprobe'
+        ? resolveFfprobeBinary()
+        : command;
+  const { stdout, stderr } = await execFileAsync(resolved, args, {
     timeout: opts?.timeoutMs ?? 12_000,
     windowsHide: true,
     maxBuffer: 4 * 1024 * 1024,

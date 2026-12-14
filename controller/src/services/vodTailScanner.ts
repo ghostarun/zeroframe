@@ -4,6 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import type { ZeroFrameDB } from '../db.js';
 import type { ClipRecord, GameId, MarkerKind } from '../types.js';
+import { resolveFfmpegBinary } from './binaryResolver.js';
 import type { OcrHudLine } from './matchDetector.js';
 
 export interface TailOcrFrame {
@@ -219,7 +220,7 @@ export async function scanClipTailForEvents(opts: {
         '5',
         path.join(tempDir, 'frame_%03d.jpg'),
       ];
-      const ff = spawn('ffmpeg', ffArgs, { windowsHide: true, stdio: ['ignore', 'ignore', 'pipe'] });
+      const ff = spawn(resolveFfmpegBinary(), ffArgs, { windowsHide: true, stdio: ['ignore', 'ignore', 'pipe'] });
       const onAbort = () => {
         try {
           ff.kill('SIGKILL');

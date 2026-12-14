@@ -1,0 +1,579 @@
+import { execFile } from 'node:child_process';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { promisify } from 'node:util';
+import type { ControllerContext } from '../context.js';
+import { detectPythonRuntime, resolveFfmpegTool } from './binaryResolver.js';
+import { sanitizeSettingsForApi } from './security.js';
+
+const execFileAsync = promisify(execFile);
+
+export interface MonitorCheckInfo {
+  name: string;
+  width: number;
+  height: number;
+  dpiScalePct: number;
+  primary: boolean;
+}
+
+export interface PreflightReport {
+  version: string;
+  checkedAt: string;
+  overallReady: boolean;
+  obsInstalled: boolean;
+  obsPath: string | null;
+  obsWebsocket: {
+    connected: boolean;
+    enabled: boolean | null;
+    port: number | null;
+    url: string;
+    lastError: string | null;
+  };
+  obsScenes: {
+    profileInstalled: boolean;
+    ow2SceneInstalled: boolean;
+    valorantSceneInstalled: boolean;
+    masterSceneInstalled: boolean;
+    allInstalled: boolean;
+  };
+  ffmpeg: {
+    installed: boolean;
+    bundled: boolean;
+    ffmpegPath: string | null;
+    ffprobePath: string | null;
+  };
+  windowsOcr: {
+    available: boolean;
+    checked: boolean;
+    languages: string[];
+    hasEnglish: boolean;
+    fallbackNote: string;
+  };
+  displayCheck: {
+    checked: boolean;
+    monitors: MonitorCheckInfo[];
+    primaryResolution: string | null;
+    maxDpiScalePct: number;
+    highDpiWarning: boolean;
+    hdrWarning: boolean;
+    fallbackNote: string;
+  };
+  vanguardSafe: {
+    policy: 'wgc_only';
+    dllInjection: false;
+    memoryHooks: false;
+    gameBoostDefaultOff: boolean;
+    badge: string;
+  };
+  optionalScanners: {
+    pythonAvailable: boolean;
+    pythonVersion: string | null;
+    note: string;
+  };
+}
+
+export interface DiagnosticsExportResult {
+  ok: true;
+  zipPath: string;
+  fileName: string;
+  sizeBytes: number;
+  includedFiles: string[];
+  redacted: true;
+  generatedAt: string;
+}
+
+function escapeRegExp(s: string): string {
+  return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+/**
+ * Redacts personal usernames, home directory paths, OBS WebSocket passwords,
+ * bearer tokens, webhooks, and secret-like key/value fields before writing support archives.
+ */
+export function redactSensitiveText(input: string, extraTokens: string[] = []): string {
+  if (!input) return input;
+  let out = input;
+
+  // 1. Replace Windows (raw & JSON-escaped \\) & POSIX home paths with redacted placeholder
+  const userName = os.userInfo().username;
+  if (userName && userName.length >= 2) {
+    const escapedUser = escapeRegExp(userName);
+    out = out.replace(new RegExp(`([A-Za-z]:\\\\+Users\\\\+)${escapedUser}`, 'gi'), '$1<REDACTED>');
+    out = out.replace(new RegExp(`([A-Za-z]:/+Users/+)${escapedUser}`, 'gi'), '$1<REDACTED>');
+    out = out.replace(new RegExp(`(/Users/|/home/)${escapedUser}`, 'gi'), '$1<REDACTED>');
+  }
+  // Catch any other C:\Users\<name>\ or C:\\Users\\<name>\\ patterns as defense-in-depth
+  out = out.replace(/([A-Za-z]:\\+Users\\+)[^\\/\s"'<>|]+/gi, '$1<REDACTED>');
+  out = out.replace(/([A-Za-z]:\/+Users\/+)[^\\/\s"'<>|]+/gi, '$1<REDACTED>');
+
+  // 2. Redact secret JSON fields
+  out = out.replace(
+    /("(?:obsWsPassword|password|secret|token|apiKey|api_key|webhookUrl|authorization)"\s*:\s*)"[^"]*"/gi,
+    '$1"<REDACTED>"',
+  );
+  // Redact Discord webhook URLs if ever present in logs
+  out = out.replace(
+    /https:\/\/(?:ptb\.|canary\.)?discord(?:app)?\.com\/api\/webhooks\/[^\s"'<>]+/gi,
+    'https://discord.com/api/webhooks/<REDACTED>',
+  );
+
+  // 3. Redact any explicit caller-provided secret strings (e.g. live obsWsPassword)
+  for (const secret of extraTokens) {
+    if (secret && secret.length >= 3) {
+      out = out.replace(new RegExp(escapeRegExp(secret), 'g'), '<REDACTED>');
+    }
+  }
+
+  return out;
+}
+
+export function findObsExecutablePath(): string | null {
+  const candidates = [
+    'C:\\Program Files\\obs-studio\\bin\\64bit\\obs64.exe',
+    'C:\\Program Files (x86)\\obs-studio\\bin\\64bit\\obs64.exe',
+    'C:\\Program Files (x86)\\Steam\\steamapps\\common\\OBS Studio\\bin\\64bit\\obs64.exe',
+    path.join(process.env.LOCALAPPDATA || '', 'Programs', 'obs-studio', 'bin', '64bit', 'obs64.exe'),
+    path.join(os.homedir(), 'scoop', 'apps', 'obs-studio', 'current', 'bin', '64bit', 'obs64.exe'),
+  ].filter(Boolean);
+  return candidates.find((p) => fs.existsSync(p)) ?? null;
+}
+
+function detectOw2HdrEnabled(): boolean {
+  const candidates = [
+    process.env.OneDrive ? path.join(process.env.OneDrive, 'Documents', 'Overwatch', 'Settings', 'Settings_v0.ini') : '',
+    path.join(os.homedir(), 'OneDrive', 'Documents', 'Overwatch', 'Settings', 'Settings_v0.ini'),
+    path.join(os.homedir(), 'Documents', 'Overwatch', 'Settings', 'Settings_v0.ini'),
+  ].filter(Boolean);
+  const found = candidates.find((p) => fs.existsSync(p));
+  if (!found) return false;
+  try {
+    const txt = fs.readFileSync(found, 'utf8');
+    return /^\s*HDR\s*=\s*"?1"?/im.test(txt);
+  } catch {
+    return false;
+  }
+}
+
+interface HostProbeCache {
+  checkedAt: number;
+  ocrLanguages: string[];
+  ocrAvailable: boolean;
+  monitors: MonitorCheckInfo[];
+  gpuSummary: Array<{ name: string; driverVersion: string; vramGb: number | null }>;
+}
+
+let cachedHostProbe: HostProbeCache | null = null;
+
+async function probeWindowsHostIdle(forceRefresh = false): Promise<HostProbeCache | null> {
+  if (process.platform !== 'win32') return null;
+  const now = Date.now();
+  if (!forceRefresh && cachedHostProbe && now - cachedHostProbe.checkedAt < 60_000) {
+    return cachedHostProbe;
+  }
+
+  const psScript = `
+$ErrorActionPreference = 'SilentlyContinue'
+$ocrLangs = @()
+$ocrOk = $false
+try {
+  Add-Type -AssemblyName System.Runtime.WindowsRuntime | Out-Null
+  $null = [Windows.Media.Ocr.OcrEngine, Windows.Foundation, ContentType=WindowsRuntime]
+  $langs = [Windows.Media.Ocr.OcrEngine]::AvailableRecognizerLanguages
+  if ($langs) {
+    foreach ($l in $langs) { $ocrLangs += [string]$l.LanguageTag }
+    $ocrOk = ($ocrLangs.Count -gt 0)
+  }
+} catch {}
+
+$monitors = @()
+try {
+  Add-Type -AssemblyName System.Windows.Forms | Out-Null
+  Add-Type -AssemblyName System.Drawing | Out-Null
+  $dpiPct = 100
+  try {
+    $reg = Get-ItemProperty -Path 'HKCU:\\Control Panel\\Desktop\\WindowMetrics' -Name AppliedDPI -ErrorAction SilentlyContinue
+    if ($reg -and $reg.AppliedDPI) { $dpiPct = [Math]::Round(($reg.AppliedDPI / 96.0) * 100) }
+  } catch {}
+  foreach ($s in [System.Windows.Forms.Screen]::AllScreens) {
+    $monitors += [PSCustomObject]@{
+      name = $s.DeviceName
+      width = [int]$s.Bounds.Width
+      height = [int]$s.Bounds.Height
+      dpiScalePct = [int]$dpiPct
+      primary = [bool]$s.Primary
+    }
+  }
+} catch {}
+
+$gpus = @()
+try {
+  $vcs = Get-CimInstance Win32_VideoController -ErrorAction SilentlyContinue
+  foreach ($vc in $vcs) {
+    $vram = $null
+    if ($vc.AdapterRAM -and $vc.AdapterRAM -gt 0) { $vram = [Math]::Round($vc.AdapterRAM / 1GB, 1) }
+    $gpus += [PSCustomObject]@{
+      name = [string]$vc.Name
+      driverVersion = [string]$vc.DriverVersion
+      vramGb = $vram
+    }
+  }
+} catch {}
+
+[PSCustomObject]@{
+  ocrAvailable = $ocrOk
+  ocrLanguages = $ocrLangs
+  monitors = $monitors
+  gpus = $gpus
+} | ConvertTo-Json -Depth 4 -Compress
+`;
+
+  try {
+    const { stdout } = await execFileAsync(
+      'powershell.exe',
+      ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', psScript],
+      { timeout: 6000, windowsHide: true, maxBuffer: 512 * 1024 },
+    );
+    const trimmed = String(stdout ?? '').trim();
+    if (!trimmed) return cachedHostProbe;
+    const parsed = JSON.parse(trimmed) as {
+      ocrAvailable?: boolean;
+      ocrLanguages?: string[] | string;
+      monitors?: MonitorCheckInfo[] | MonitorCheckInfo;
+      gpus?: Array<{ name: string; driverVersion: string; vramGb: number | null }>;
+    };
+    const ocrLanguages = Array.isArray(parsed.ocrLanguages)
+      ? parsed.ocrLanguages.map(String)
+      : parsed.ocrLanguages
+        ? [String(parsed.ocrLanguages)]
+        : [];
+    const monitors = Array.isArray(parsed.monitors)
+      ? parsed.monitors
+      : parsed.monitors
+        ? [parsed.monitors]
+        : [];
+    const gpuSummary = Array.isArray(parsed.gpus) ? parsed.gpus : parsed.gpus ? [parsed.gpus] : [];
+
+    cachedHostProbe = {
+      checkedAt: now,
+      ocrAvailable: Boolean(parsed.ocrAvailable || ocrLanguages.length > 0),
+      ocrLanguages,
+      monitors,
+      gpuSummary,
+    };
+    return cachedHostProbe;
+  } catch {
+    return cachedHostProbe;
+  }
+}
+
+export async function runPreflightChecks(
+  ctx: ControllerContext,
+  opts?: { forceRefresh?: boolean; skipHostProbe?: boolean },
+): Promise<PreflightReport> {
+  const version = process.env.ZEROFRAME_APP_VERSION || '6.6.0';
+  const settings = ctx.db.getSettings();
+  const backendStatus = await ctx.backend.getStatus();
+  const gameActive = ctx.gameWatcher.isGameActive();
+
+  const ffmpeg = resolveFfmpegTool('ffmpeg');
+  const ffprobe = resolveFfmpegTool('ffprobe');
+  const obsPath = findObsExecutablePath();
+
+  const appData = process.env.APPDATA || '';
+  const profileIni = path.join(appData, 'obs-studio', 'basic', 'profiles', 'ZeroFrame-Competitive', 'basic.ini');
+  const scenesDir = path.join(appData, 'obs-studio', 'basic', 'scenes');
+  const profileInstalled = Boolean(appData && fs.existsSync(profileIni));
+  const ow2SceneInstalled = Boolean(appData && fs.existsSync(path.join(scenesDir, 'ZeroFrame-OW2.json')));
+  const valorantSceneInstalled = Boolean(appData && fs.existsSync(path.join(scenesDir, 'ZeroFrame-Valorant.json')));
+  const masterSceneInstalled = Boolean(appData && fs.existsSync(path.join(scenesDir, 'ZeroFrame-Master.json')));
+  const allInstalled = profileInstalled && ow2SceneInstalled && valorantSceneInstalled && masterSceneInstalled;
+
+  let obsWsEnabled: boolean | null = null;
+  let obsWsPort: number | null = null;
+  try {
+    const wsCfgPath = path.join(appData, 'obs-studio', 'plugin_config', 'obs-websocket', 'config.json');
+    if (appData && fs.existsSync(wsCfgPath)) {
+      const wsCfg = JSON.parse(fs.readFileSync(wsCfgPath, 'utf8')) as {
+        server_enabled?: boolean;
+        server_port?: number;
+      };
+      obsWsEnabled = Boolean(wsCfg.server_enabled);
+      obsWsPort = typeof wsCfg.server_port === 'number' ? wsCfg.server_port : 4455;
+    }
+  } catch {
+    // ignore
+  }
+
+  // Strictly skip PowerShell host probes if a competitive game is running (zero live gameplay impact)
+  const shouldProbeHost = !opts?.skipHostProbe && !gameActive;
+  const hostProbe = shouldProbeHost ? await probeWindowsHostIdle(Boolean(opts?.forceRefresh)) : cachedHostProbe;
+
+  const ocrLanguages = hostProbe?.ocrLanguages ?? [];
+  const hasEnglish = ocrLanguages.some((l) => /^en(-|$)/i.test(l));
+  const ocrAvailable = Boolean(hostProbe?.ocrAvailable);
+  const ocrFallbackNote = !hostProbe
+    ? gameActive
+      ? 'Paused check while a game is running (manual F8/F9/F10 capture always works).'
+      : 'Windows OCR probe pending — manual F8/F9/F10 clipping still works.'
+    : hasEnglish
+      ? `Windows OCR ready (${ocrLanguages.slice(0, 3).join(', ')}) for automatic match & map detection.`
+      : 'English Windows OCR pack not found — match auto-detect falls back gracefully to manual F9 record & F8 instant clips.';
+
+  const monitors = hostProbe?.monitors ?? [];
+  const primary = monitors.find((m) => m.primary) ?? monitors[0] ?? null;
+  const maxDpiScalePct = monitors.reduce((acc, m) => Math.max(acc, m.dpiScalePct || 100), 100);
+  const highDpiWarning = maxDpiScalePct > 125;
+  const hdrWarning = detectOw2HdrEnabled();
+  const displayFallbackNote = hdrWarning
+    ? 'Overwatch 2 HDR is ON — disable HDR in OW2 Video settings for sharpest SDR clips & lowest capture overhead.'
+    : highDpiWarning
+      ? `Windows display scaling is ${maxDpiScalePct}% — ZeroFrame handles PerMonitorV2 DPI automatically.`
+      : primary
+        ? `${primary.width}×${primary.height} @ ${primary.dpiScalePct}% DPI (${monitors.length} display${monitors.length === 1 ? '' : 's'}).`
+        : 'Display check paused while gaming; WGC capture adapts automatically.';
+
+  const py = detectPythonRuntime(Boolean(opts?.forceRefresh));
+
+  // Read desktop-prefs.json to confirm GameBoost opt-in status
+  let gameBoostEnabled = false;
+  try {
+    const dpPath = path.join(process.env.LOCALAPPDATA || os.tmpdir(), 'ZeroFrame', 'desktop-prefs.json');
+    if (fs.existsSync(dpPath)) {
+      const dp = JSON.parse(fs.readFileSync(dpPath, 'utf8')) as { GameBoostEnabled?: boolean };
+      gameBoostEnabled = Boolean(dp.GameBoostEnabled);
+    }
+  } catch {
+    gameBoostEnabled = false;
+  }
+
+  return {
+    version,
+    checkedAt: new Date().toISOString(),
+    overallReady: Boolean(backendStatus.connected && allInstalled && ffmpeg.available),
+    obsInstalled: Boolean(obsPath || backendStatus.connected),
+    obsPath,
+    obsWebsocket: {
+      connected: backendStatus.connected,
+      enabled: obsWsEnabled,
+      port: obsWsPort,
+      url: settings.obsWsUrl,
+      lastError: backendStatus.lastError ?? null,
+    },
+    obsScenes: {
+      profileInstalled,
+      ow2SceneInstalled,
+      valorantSceneInstalled,
+      masterSceneInstalled,
+      allInstalled,
+    },
+    ffmpeg: {
+      installed: ffmpeg.available,
+      bundled: ffmpeg.bundled,
+      ffmpegPath: ffmpeg.resolvedPath,
+      ffprobePath: ffprobe.resolvedPath,
+    },
+    windowsOcr: {
+      available: ocrAvailable,
+      checked: Boolean(hostProbe),
+      languages: ocrLanguages,
+      hasEnglish,
+      fallbackNote: ocrFallbackNote,
+    },
+    displayCheck: {
+      checked: Boolean(hostProbe),
+      monitors,
+      primaryResolution: primary ? `${primary.width}x${primary.height}` : null,
+      maxDpiScalePct,
+      highDpiWarning,
+      hdrWarning,
+      fallbackNote: displayFallbackNote,
+    },
+    vanguardSafe: {
+      policy: 'wgc_only',
+      dllInjection: false,
+      memoryHooks: false,
+      gameBoostDefaultOff: !gameBoostEnabled,
+      badge: 'Vanguard-Safe · WGC Only',
+    },
+    optionalScanners: {
+      pythonAvailable: py.available,
+      pythonVersion: py.version,
+      note: py.available
+        ? `Python scanner ready (${py.version}) for offline killfeed auto-tagging.`
+        : 'Optional — F8/F9/F10 clipping, Vocal Hype, Audio DSP & Windows OCR work with zero Python installed.',
+    },
+  };
+}
+
+export async function exportRedactedDiagnosticsZip(
+  ctx: ControllerContext,
+  opts?: { outputDir?: string; skipHostProbe?: boolean },
+): Promise<DiagnosticsExportResult> {
+  const appDataRoot = path.join(process.env.LOCALAPPDATA || os.tmpdir(), 'ZeroFrame');
+  const outputDir = opts?.outputDir || path.join(appDataRoot, 'diagnostics');
+  fs.mkdirSync(outputDir, { recursive: true });
+
+  const now = new Date();
+  const stamp = now
+    .toISOString()
+    .replace(/[-:]/g, '')
+    .replace('T', '-')
+    .slice(0, 15);
+  const fileName = `ZeroFrame-Diagnostics-${stamp}.zip`;
+  const zipPath = path.join(outputDir, fileName);
+
+  const stagingDir = fs.mkdtempSync(path.join(os.tmpdir(), 'zf_diag_'));
+  const includedFiles: string[] = [];
+
+  const rawSettings = ctx.db.getSettings();
+  const secretsToRedact = [rawSettings.obsWsPassword].filter(
+    (s): s is string => typeof s === 'string' && s.trim().length >= 3,
+  );
+  const redact = (txt: string) => redactSensitiveText(txt, secretsToRedact);
+
+  try {
+    const preflight = await runPreflightChecks(ctx, { skipHostProbe: opts?.skipHostProbe });
+    const backendStatus = await ctx.backend.getStatus();
+    const obsStats =
+      backendStatus.obsStats ?? (ctx.backend.getObsStats ? await ctx.backend.getObsStats() : null);
+    const storage = ctx.quota.getStatus();
+    const clips = ctx.db.listClips({ limit: 200 });
+    const matches = ctx.db.listMatches({ limit: 100 });
+
+    const summary = {
+      generatedAt: now.toISOString(),
+      appVersion: process.env.ZEROFRAME_APP_VERSION || '6.6.0',
+      nodeVersion: process.version,
+      system: {
+        platform: process.platform,
+        release: os.release(),
+        arch: os.arch(),
+        cpuModel: os.cpus()[0]?.model ?? 'unknown',
+        cpuCores: os.cpus().length,
+        totalRamGb: Number((os.totalmem() / (1024 ** 3)).toFixed(1)),
+        freeRamGb: Number((os.freemem() / (1024 ** 3)).toFixed(1)),
+        gpus: cachedHostProbe?.gpuSummary ?? [],
+      },
+      preflight,
+      backend: {
+        connected: backendStatus.connected,
+        mode: backendStatus.mode,
+        game: backendStatus.game,
+        recordingActive: backendStatus.recordingActive,
+        replayBufferActive: backendStatus.replayBufferActive,
+        lastError: backendStatus.lastError ?? null,
+      },
+      obsStats,
+      settings: sanitizeSettingsForApi(rawSettings),
+      library: {
+        clipCount: clips.length,
+        matchCount: matches.length,
+        storageUsedGb: storage.usedGb,
+        maxStorageGb: storage.maxStorageGb,
+      },
+      fpsGuard: ctx.fpsGuard.getReport(),
+    };
+
+    fs.writeFileSync(
+      path.join(stagingDir, 'summary.json'),
+      redact(JSON.stringify(summary, null, 2)),
+      'utf8',
+    );
+    includedFiles.push('summary.json');
+
+    const readmeTxt = [
+      'ZeroFrame Support Diagnostics Bundle',
+      '====================================',
+      `Generated: ${now.toISOString()}`,
+      `Version:   ${summary.appVersion}`,
+      '',
+      'Privacy notice:',
+      '- Windows usernames and profile folder paths have been redacted (<REDACTED>).',
+      '- OBS WebSocket passwords, tokens, and webhook URLs have been stripped.',
+      '- No video clips or audio recordings are included in this ZIP.',
+      '',
+      'Drop this ZIP directly into Discord when reporting FPS or capture issues.',
+    ].join('\r\n');
+    fs.writeFileSync(path.join(stagingDir, 'README-DIAGNOSTICS.txt'), readmeTxt, 'utf8');
+    includedFiles.push('README-DIAGNOSTICS.txt');
+
+    // Include rotating controller log (tail 200 KB, redacted)
+    const controllerLog = path.join(appDataRoot, 'logs', 'controller.log');
+    if (fs.existsSync(controllerLog)) {
+      const buf = fs.readFileSync(controllerLog, 'utf8');
+      const tail = buf.length > 200_000 ? buf.slice(-200_000) : buf;
+      fs.writeFileSync(path.join(stagingDir, 'controller.log'), redact(tail), 'utf8');
+      includedFiles.push('controller.log');
+    }
+
+    // Include desktop & widget prefs (redacted)
+    for (const prefFile of ['widget-prefs.json', 'desktop-prefs.json']) {
+      const full = path.join(appDataRoot, prefFile);
+      if (fs.existsSync(full)) {
+        fs.writeFileSync(path.join(stagingDir, prefFile), redact(fs.readFileSync(full, 'utf8')), 'utf8');
+        includedFiles.push(prefFile);
+      }
+    }
+
+    // Include PerfLogger summary + latest 2 CSVs (redacted)
+    const perfDir = path.join(appDataRoot, 'logs', 'perf');
+    if (fs.existsSync(perfDir)) {
+      const perfSummary = path.join(perfDir, 'latest-summary.json');
+      if (fs.existsSync(perfSummary)) {
+        fs.writeFileSync(
+          path.join(stagingDir, 'perf-latest-summary.json'),
+          redact(fs.readFileSync(perfSummary, 'utf8')),
+          'utf8',
+        );
+        includedFiles.push('perf-latest-summary.json');
+      }
+      const csvs = fs
+        .readdirSync(perfDir)
+        .filter((f) => f.toLowerCase().endsWith('.csv'))
+        .map((name) => ({ name, mtime: fs.statSync(path.join(perfDir, name)).mtimeMs }))
+        .sort((a, b) => b.mtime - a.mtime)
+        .slice(0, 2);
+      for (const csv of csvs) {
+        const raw = fs.readFileSync(path.join(perfDir, csv.name), 'utf8');
+        const trimmed = raw.length > 500_000 ? raw.slice(-500_000) : raw;
+        fs.writeFileSync(path.join(stagingDir, csv.name), redact(trimmed), 'utf8');
+        includedFiles.push(csv.name);
+      }
+    }
+
+    // Compress using built-in Windows PowerShell Compress-Archive (zero external deps!)
+    if (fs.existsSync(zipPath)) fs.unlinkSync(zipPath);
+    const srcGlob = path.join(stagingDir, '*').replace(/'/g, "''");
+    const dstEsc = zipPath.replace(/'/g, "''");
+    await execFileAsync(
+      'powershell.exe',
+      [
+        '-NoProfile',
+        '-NonInteractive',
+        '-ExecutionPolicy',
+        'Bypass',
+        '-Command',
+        `Compress-Archive -Path '${srcGlob}' -DestinationPath '${dstEsc}' -CompressionLevel Optimal -Force`,
+      ],
+      { timeout: 15_000, windowsHide: true },
+    );
+
+    const sizeBytes = fs.existsSync(zipPath) ? fs.statSync(zipPath).size : 0;
+    return {
+      ok: true,
+      zipPath,
+      fileName,
+      sizeBytes,
+      includedFiles,
+      redacted: true,
+      generatedAt: now.toISOString(),
+    };
+  } finally {
+    try {
+      fs.rmSync(stagingDir, { recursive: true, force: true });
+    } catch {
+      // ignore cleanup error
+    }
+  }
+}

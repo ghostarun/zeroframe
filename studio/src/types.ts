@@ -441,6 +441,8 @@ export interface PerfLogSummary {
 export interface SetupCheckResponse {
   ffmpegPath: string | null;
   ffprobePath: string | null;
+  ffmpegBundled?: boolean;
+  pythonAvailable?: boolean;
   obsPath: string | null;
   obsRunning?: boolean;
   obsWebsocketEnabled?: boolean | null;
@@ -455,6 +457,80 @@ export interface SetupCheckResponse {
   valorantRunning?: boolean;
   activeGame: string | null;
   activeProcess: string | null;
+}
+
+export interface MonitorCheckInfo {
+  name: string;
+  width: number;
+  height: number;
+  dpiScalePct: number;
+  primary: boolean;
+}
+
+export interface PreflightReport {
+  version: string;
+  checkedAt: string;
+  overallReady: boolean;
+  obsInstalled: boolean;
+  obsPath: string | null;
+  obsWebsocket: {
+    connected: boolean;
+    enabled: boolean | null;
+    port: number | null;
+    url: string;
+    lastError: string | null;
+  };
+  obsScenes: {
+    profileInstalled: boolean;
+    ow2SceneInstalled: boolean;
+    valorantSceneInstalled: boolean;
+    masterSceneInstalled: boolean;
+    allInstalled: boolean;
+  };
+  ffmpeg: {
+    installed: boolean;
+    bundled: boolean;
+    ffmpegPath: string | null;
+    ffprobePath: string | null;
+  };
+  windowsOcr: {
+    available: boolean;
+    checked: boolean;
+    languages: string[];
+    hasEnglish: boolean;
+    fallbackNote: string;
+  };
+  displayCheck: {
+    checked: boolean;
+    monitors: MonitorCheckInfo[];
+    primaryResolution: string | null;
+    maxDpiScalePct: number;
+    highDpiWarning: boolean;
+    hdrWarning: boolean;
+    fallbackNote: string;
+  };
+  vanguardSafe: {
+    policy: 'wgc_only';
+    dllInjection: false;
+    memoryHooks: false;
+    gameBoostDefaultOff: boolean;
+    badge: string;
+  };
+  optionalScanners: {
+    pythonAvailable: boolean;
+    pythonVersion: string | null;
+    note: string;
+  };
+}
+
+export interface DiagnosticsExportResult {
+  ok: true;
+  zipPath: string;
+  fileName: string;
+  sizeBytes: number;
+  includedFiles: string[];
+  redacted: true;
+  generatedAt: string;
 }
 
 export interface GameConfigAuditFinding {

@@ -12,6 +12,7 @@ import { ControllerContext } from '../src/context.js';
 import { ZeroFrameDB } from '../src/db.js';
 import { AnalysisSchedulerService } from '../src/services/analysisScheduler.js';
 import { analyzePcmForVocalEmotions } from '../src/services/audioEmotionScanner.js';
+import { redactSensitiveText } from '../src/services/diagnostics.js';
 import { extractTailEventsFromFrames } from '../src/services/vodTailScanner.js';
 import {
   classifyHudLinesForGame,
@@ -3528,6 +3529,62 @@ describe('ZeroFrame Controller Daemon', () => {
     } finally {
       if (prevWidgetEnv === undefined) delete process.env.ZEROFRAME_WIDGET_PREFS_PATH;
       else process.env.ZEROFRAME_WIDGET_PREFS_PATH = prevWidgetEnv;
+    }
+  });
+
+  it('v6.6.0: redactSensitiveText strips Windows usernames, passwords, and Discord webhooks', () => {
+    const raw = JSON.stringify({
+      clipsDir: 'C:\\Users\\GamerFriend\\Videos\\ZeroFrame',
+      obsWsPassword: 'SuperSecretObsPassword123',
+      webhookUrl: 'https://discord.com/api/webhooks/123456/abcdefSecretToken',
+      logLine: 'Error reading D:/Users/TestUser/AppData/ZeroFrame/config.json with SuperSecretObsPassword123',
+    });
+    const clean = redactSensitiveText(raw, ['SuperSecretObsPassword123']);
+    assert.ok(!clean.includes('GamerFriend'), 'Windows path username should be redacted');
+    assert.ok(!clean.includes('TestUser'), 'Forward-slash path username should be redacted');
+    assert.ok(!clean.includes('SuperSecretObsPassword123'), 'Explicit secret should be redacted');
+    assert.ok(!clean.includes('abcdefSecretToken'), 'Discord webhook token should be redacted');
+    assert.ok(clean.includes('<REDACTED>'), 'Redaction marker should be present');
+  });
+
+  it('v6.6.0: GET /api/system/preflight & POST /api/system/diagnostics/export return Vanguard-safe preflight and redacted ZIP', async () => {
+    const preRes = await api<{
+      preflight: {
+        version: string;
+        vanguardSafe: { policy: string; dllInjection: boolean; memoryHooks: boolean; badge: string };
+        ffmpeg: { installed: boolean; bundled: boolean };
+        obsWebsocket: { connected: boolean; url: string };
+        obsScenes: { allInstalled: boolean };
+        optionalScanners: { pythonAvailable: boolean; note: string };
+      };
+    }>(baseUrl, 'GET', '/api/system/preflight?fast=1');
+    assert.equal(preRes.status, 200);
+    assert.equal(preRes.body.preflight.vanguardSafe.policy, 'wgc_only');
+    assert.equal(preRes.body.preflight.vanguardSafe.dllInjection, false);
+    assert.equal(preRes.body.preflight.vanguardSafe.memoryHooks, false);
+    assert.equal(typeof preRes.body.preflight.optionalScanners.note, 'string');
+
+    const tmpDiagDir = fs.mkdtempSync(path.join(os.tmpdir(), 'zf_test_diag_'));
+    try {
+      const expRes = await api<{
+        ok: boolean;
+        zipPath: string;
+        fileName: string;
+        sizeBytes: number;
+        includedFiles: string[];
+        redacted: boolean;
+      }>(baseUrl, 'POST', '/api/system/diagnostics/export', { outputDir: tmpDiagDir, fast: true });
+      assert.equal(expRes.status, 200);
+      assert.equal(expRes.body.ok, true);
+      assert.equal(expRes.body.redacted, true);
+      assert.ok(expRes.body.fileName.startsWith('ZeroFrame-Diagnostics-'));
+      assert.ok(expRes.body.fileName.endsWith('.zip'));
+      assert.ok(fs.existsSync(expRes.body.zipPath), 'Diagnostics ZIP must exist on disk');
+      assert.ok(expRes.body.sizeBytes > 100, 'Diagnostics ZIP must be non-empty');
+      assert.ok(expRes.body.includedFiles.includes('summary.json'));
+      assert.ok(expRes.body.includedFiles.includes('README-DIAGNOSTICS.txt'));
+    } finally {
+      fs.rmSync(tmpDiagDir, { recursive: true, force: true });
     }
   });
 });

@@ -1,90 +1,63 @@
-# ZeroFrame — 320 Hz Competitive Capture & On-Demand Clip Studio
+# ZeroFrame — Zero-FPS-Tax Gaming Clipper & Studio (OW2 & Valorant)
 
-**ZeroFrame** is a local-first, zero-in-game-overhead Windows capture controller and Outplayed-style post-match Clip Studio engineered for **320 Hz competitive play** (Overwatch 2, Valorant, Marvel Rivals) on RTX 40/50-series GPUs.
+**ZeroFrame** is a local-first Windows 11 capture companion and clip studio built for **Overwatch 2** and **Valorant** — engineered for **zero in-game FPS tax**, **Riot Vanguard safety (WGC-only)**, **4-track isolated audio**, and **instant Discord clip exports**.
 
-### Architecture (Hybrid Option B)
-- **Zero-Fork Stock Portable OBS (`obs-websocket` v5):** Pure NVENC hardware capture with preview disabled and zero overlays.
+> **Friends Beta Players:** Read the quick, no-jargon [**FRIENDS-BETA-SETUP.md**](./FRIENDS-BETA-SETUP.md) guide — zero terminal commands, zero Node/Python/`.NET` installs needed!
+
+---
+
+## Why ZeroFrame?
+
+- **Zero-Dependency Windows Installer & Portable ZIP:** Self-contained `.NET 11` desktop app + bundled portable `node.exe` + bundled `ffmpeg.exe` / `ffprobe.exe` + OBS scene profiles. Just run `ZeroFrame-Setup-v6.6.0.exe`.
+- **0 MB UI Footprint While Gaming:** Closing or minimizing the Studio window completely disposes WebView2 so **0 MB of Chromium/GPU RAM** runs during matches.
+- **Riot Vanguard-Safe (WGC Only):** Uses stock **OBS Studio** (`obs-websocket` v5) with **Windows Graphics Capture** — zero DLL injection, zero game memory hooks, zero Riot lockfile sniffing.
 - **4-Track Isolated Audio (48 kHz):**
-  - `Track 1`: Playable Mix (Game + Discord + Mic)
-  - `Track 2`: Game Only (WASAPI Process Loopback)
-  - `Track 3`: Discord Comms (1-Click Privacy Mute in Clip Studio)
+  - `Track 1`: Full Playable Mix
+  - `Track 2`: Game Audio Only
+  - `Track 3`: Discord Comms *(1-click mute before posting clips!)*
   - `Track 4`: Microphone Only
-- **Two Explicit Modes (`F10` toggle):**
-  1. **Competitive Replay (`competitive_replay`):** 120s RAM Replay Buffer only — **zero continuous SSD writes**.
-  2. **Full-Match Intelligence (`full_match`):** Shared-encoder 5-minute crash-safe MKV segments + 120s Replay Buffer + automatic storage quota purge (pinned clips always protected).
-- **On-Demand Clip Studio (`0 MB` UI RAM while gaming):** Served by the lightweight controller daemon (`http://127.0.0.1:4410`) **only** when you open the browser tab after matches.
-- **Idle-Only Post-Match OW2 Auto-Scanner:** Refuses to run whenever `Overwatch.exe`, `VALORANT-Win64-Shipping.exe`, or `Marvel-Win64-Shipping.exe` is active (`DEFERRED_GAME_ACTIVE`).
+- **Smart Auto-Match Library & Global Hotkeys:**
+  - **`F8`** Save Instant Replay · **`F9`** Toggle Record · **`F10`** Drop Bookmark
+  - Automatic match grouping by game & map (`Overwatch 2` & `Valorant`), optional vocal excitement markers (Laugh / Rage / Hype), bulk rename/delete, 300% Web Audio preview boost, and 1-click **Copy File** (`Ctrl+V` straight into Discord).
+- **2nd-Monitor In-Game Widget:** Automatically appears only while a game is running, with 3 impact modes (**Zero Impact** recording & clips HUD, **Live Metrics**, or **Monitor & Store**).
+- **1-Click Preflight & Redacted Diagnostics ZIP:** Built-in first-run setup checklist (OBS WebSocket v5, 1-click OBS scene installer, bundled FFmpeg, Windows OCR & display check) plus 1-click **Export Diagnostics ZIP** (auto-strips usernames & passwords) for easy Discord troubleshooting.
 
 ---
 
-## 1. Phase 0 — 320 Hz PresentMon Benchmark Gate (`T0–T12`)
+## Quick Start for Players (3 Minutes)
 
-Before trusting any capture configuration on a 320 Hz monitor (`3.125 ms` frame budget; `6.25 ms` half-refresh lock trap), verify your capture path with headless Intel PresentMon:
+1. Download and run **`ZeroFrame-Setup-v6.6.0.exe`** (click *More info → Run anyway* if Windows SmartScreen prompts on this unsigned Friends Beta build).
+2. In **OBS Studio**, open **Tools → WebSocket Server Settings** and check **Enable WebSocket server** (port `4455`).
+3. Open **ZeroFrame → Capture** and click **`Install ZeroFrame OBS Scenes`** (1 click).
+4. Minimize ZeroFrame to the tray, launch Overwatch 2 or Valorant, and hit **`F8`** anytime something crazy happens!
 
+Full walkthrough, troubleshooting, and uninstall steps: [**FRIENDS-BETA-SETUP.md**](./FRIENDS-BETA-SETUP.md).
+
+---
+
+## For Developers & Contributors
+
+### Architecture
+- **Native Windows Tray, Hotkeys, Widget & PerfLogger:** `../desktop-apps/ZeroFrameDesktop/` (C# `.NET 11` WinForms + WebView2)
+- **Local Capture Controller Daemon (`127.0.0.1:4410`):** `controller/` (TypeScript / Express 5 / built-in `node:sqlite`)
+- **On-Demand Clip Studio UI:** `studio/` (React + Vite + OLED Pitch Black console)
+- **Built-in Windows OCR Worker:** `scripts/ow2-ocr-worker.ps1` (WinRT `OcrEngine`, idle/cropped)
+- **Optional Offline Event Scanners:** `scanner/` (`ow2_killfeed_scanner.py`, `valorant_event_scanner.py` — gracefully skipped when Python 3 is not installed)
+- **OBS Profiles & Scenes:** `profiles/` (`ZeroFrame-Competitive`, `ZeroFrame-OW2.json`, `ZeroFrame-Valorant.json`, `ZeroFrame-Master.json`)
+
+### Local Build & Test (Windows PowerShell 5.1)
 ```powershell
-# 1) Check/install Portable OBS, FFmpeg, and Intel PresentMon (non-invasive, portable under zeroframe\vendor\)
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\zeroframe\scripts\setup-zeroframe-deps.ps1 -DryRun
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\zeroframe\scripts\setup-zeroframe-deps.ps1
+# Build & test controller (54 unit tests)
+Set-Location .\controller; npm test
 
-# 2) Run the Phase 0 alternating PresentMon benchmark matrix (T1 baseline vs T2 Discord Clips vs T6 OBS Game Capture vs T7 WGC vs T9 4-Track)
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\zeroframe\scripts\run-benchmark.ps1 -Game Overwatch2 -Runs 5
+# Build Studio UI
+Set-Location ..\studio; npm run build
+
+# Build full Zero-Dependency Friends Beta Installer + Portable ZIP + SHA256SUMS.txt
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\build-friends-beta.ps1
 ```
 
-- Every verdict report (`benchmark-verdict.json`) is automatically loaded inside the **320 Hz Lab** tab of Clip Studio.
-- Competitive pass gates: **Avg FPS loss ≤ 2%**, **1% Low loss ≤ 3%**, **0.1% Low loss ≤ 5%**, **0 repeatable new >20 ms stalls**, and **zero 6.25 ms half-refresh locks**.
-
----
-
-## 2. Stock Portable OBS Setup
-
-`setup-zeroframe-deps.ps1` unpacks official Portable OBS into `zeroframe\vendor\obs-portable\` and seeds:
-- **Profiles:** `ZeroFrame-Competitive`, `ZeroFrame-Stream`, `ZeroFrame-LAN-SRT`
-- **Scene Collections:** `ZeroFrame-OW2` (Game Capture / WGC selectable) and `ZeroFrame-Valorant` (**WGC-only Vanguard-safe**, zero DLL hook)
-- **Localhost-only `obs-websocket` v5** on `ws://127.0.0.1:4455` with a random password saved in `zeroframe\config\obs-ws.json` (paste into **Settings** tab if rotating)
-
-If Portable OBS is offline, the controller cleanly falls back to `MockCaptureBackend` so you can still browse, trim, export, and evaluate Clip Studio anytime.
-
----
-
-## 3. 1-Click ZeroFrame Launcher & Hotkeys
-
-```powershell
-# Standard launch: builds controller + studio if needed, starts daemon on :4410, opens Clip Studio
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\zeroframe\start-zeroframe.ps1
-
-# Full competitive gaming session: Portable OBS + Controller + Global Hotkeys & Adaptive Mic-Hype (headless, zero browser RAM)
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\zeroframe\start-zeroframe.ps1 -LaunchObs -WithHotkeys -Headless
-
-# Immediate UI evaluation with pre-tagged Overwatch 2 & Valorant demo clips
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\zeroframe\start-zeroframe.ps1 -SeedDemo -Backend mock
-```
-
-### Global Hotkeys (Zero Focus Stealing via `hotkey-hype-bridge.ps1`)
-| Hotkey | Action | Endpoint |
-|---|---|---|
-| **`F8`** | Save 120s Replay Buffer (waits for actual `ReplayBufferSaved`) | `POST /api/capture/save-replay` |
-| **`F9`** | Add Durable Timestamped Bookmark & Pin Active Clip | `POST /api/capture/bookmark` |
-| **`F10`** | Toggle Competitive Replay ↔ Full-Match MKV Mode | `POST /api/capture/mode` |
-| **Mic Hype** | Adaptive rolling 20s baseline, `+12 dB`, `120 ms` min, `8 s` cooldown, `+8 s` aftermath save | `POST /api/capture/hype-event` |
-
-### Clip Studio In-Browser Shortcuts
-- `Space` — Play / Pause
-- `J` / `L` — Seek `-5s` / `+5s`
-- `I` / `O` — Set Trim In / Out handle at playhead
-- Click any **Event Pin** (`Kill`, `Multikill`, `Death`, `Hype`, `Bookmark`) — Jump **3 seconds before** the play
-- **Copy File** on any export — Copies the exported `.mp4` directly to the Windows Clipboard for instant `Ctrl+V` into Discord!
-
----
-
-## Directory Layout
-```text
-zeroframe/
-├── API_SPEC.md                 # Exact v1 HTTP + SSE API contract
-├── start-zeroframe.ps1         # 1-click PowerShell 5.1 launcher
-├── bench/                      # Phase 0 PresentMon 320 Hz analyzer + demo verdict report
-├── controller/                 # Lightweight Node/Express/SQLite daemon (:4410)
-├── profiles/                   # Seeded Portable OBS profiles & OW2/Valorant scenes
-├── scanner/                    # Idle-only post-match OW2 killfeed auto-tagger (Python)
-├── scripts/                    # setup-zeroframe-deps.ps1, run-benchmark.ps1, hotkey-hype-bridge.ps1
-└── studio/                     # On-demand React + Vite Outplayed-style Clip Studio
-```
+### Changelog & Release Governance
+- Release notes: [**CHANGELOG.md**](./CHANGELOG.md)
+- Detailed engineering patch logs: [**docs/patches/README.md**](./docs/patches/README.md)
+- HTTP + SSE contract: [**API_SPEC.md**](./API_SPEC.md)

@@ -4,6 +4,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { ZeroFrameDB } from '../db.js';
 import type { ClipRecord, ScannerHighlightMode, ScannerState } from '../types.js';
+import { detectPythonRuntime, type PythonRuntimeInfo } from './binaryResolver.js';
 import type { SseHub } from './sse.js';
 import type { StreamKitBridgeService } from './streamKitBridge.js';
 
@@ -28,6 +29,7 @@ function killProcessTree(pid: number | undefined): void {
 }
 
 function runPythonWithTreeTimeout(
+  pythonCmd: string,
   args: string[],
   timeoutMs: number,
   signal?: AbortSignal,
@@ -38,7 +40,8 @@ function runPythonWithTreeTimeout(
       return;
     }
 
-    const child = spawn('python', args, {
+    const spawnArgs = pythonCmd === 'py' ? ['-3', ...args] : args;
+    const child = spawn(pythonCmd, spawnArgs, {
       windowsHide: true,
       stdio: ['ignore', 'pipe', 'pipe'],
     });
@@ -109,7 +112,7 @@ function runPythonWithTreeTimeout(
 }
 
 export interface ScanClipResult {
-  status: 'COMPLETED' | 'DEFERRED_GAME_ACTIVE' | 'FAILED';
+  status: 'COMPLETED' | 'DEFERRED_GAME_ACTIVE' | 'SKIPPED_NO_PYTHON' | 'FAILED';
   clipId: string;
   markersAdded: number;
   activeGames: string[];
@@ -166,6 +169,10 @@ export class ScannerBridgeService {
     return { ...this.state };
   }
 
+  getPythonStatus(forceRefresh = false): PythonRuntimeInfo {
+    return detectPythonRuntime(forceRefresh);
+  }
+
   /**
    * Invokes the idle-only post-match OW2 Killfeed Auto-Tagger.
    * Always passes --idle-only so the scanner refuses to steal frames if any
@@ -220,6 +227,26 @@ export class ScannerBridgeService {
       };
     }
 
+    const py = detectPythonRuntime();
+    if (!py.available || !py.command) {
+      const detail =
+        'Optional Python 3 killfeed scanner is not installed on this PC — core capture, F8/F9/F10 clips, Vocal Hype, and Windows OCR still work.';
+      this.state = {
+        running: false,
+        idleOnlyEnforced: true,
+        activeClipId: null,
+        lastStatus: 'idle',
+        lastSummary: { status: 'SKIPPED_NO_PYTHON', detail },
+      };
+      return {
+        status: 'SKIPPED_NO_PYTHON',
+        clipId: clip.id,
+        markersAdded: 0,
+        activeGames: [],
+        detail,
+      };
+    }
+
     this.state = {
       running: true,
       idleOnlyEnforced: true,
@@ -253,7 +280,7 @@ export class ScannerBridgeService {
     }
 
     try {
-      const { stdout } = await runPythonWithTreeTimeout(args, 120_000, opts?.signal);
+      const { stdout } = await runPythonWithTreeTimeout(py.command, args, 120_000, opts?.signal);
 
       const parsed = this.parseJsonLine(stdout);
       const status = String(parsed.status ?? 'COMPLETED');
@@ -386,6 +413,26 @@ export class ScannerBridgeService {
       };
     }
 
+    const py = detectPythonRuntime();
+    if (!py.available || !py.command) {
+      const detail =
+        'Optional Python 3 Valorant event scanner is not installed on this PC — core WGC capture, F8/F9/F10 clips, Vocal Hype, and Windows OCR still work.';
+      this.state = {
+        running: false,
+        idleOnlyEnforced: true,
+        activeClipId: null,
+        lastStatus: 'idle',
+        lastSummary: { status: 'SKIPPED_NO_PYTHON', detail },
+      };
+      return {
+        status: 'SKIPPED_NO_PYTHON',
+        clipId: clip.id,
+        markersAdded: 0,
+        activeGames: [],
+        detail,
+      };
+    }
+
     this.state = {
       running: true,
       idleOnlyEnforced: true,
@@ -406,7 +453,7 @@ export class ScannerBridgeService {
     if (this.db.dbPath !== ':memory:') args.push(`--db=${this.db.dbPath}`);
 
     try {
-      const { stdout } = await runPythonWithTreeTimeout(args, 120_000, opts?.signal);
+      const { stdout } = await runPythonWithTreeTimeout(py.command, args, 120_000, opts?.signal);
       const parsed = this.parseJsonLine(stdout);
       const status = String(parsed.status ?? 'COMPLETED');
 

@@ -2,6 +2,7 @@ import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import type { ZeroFrameDB } from '../db.js';
 import type { ClipRecord, MarkerRecord, VocalEmotionKind } from '../types.js';
+import { resolveFfmpegBinary } from './binaryResolver.js';
 import type { SseHub } from './sse.js';
 
 export interface VocalEmotionDetection {
@@ -351,7 +352,7 @@ export class AudioEmotionScannerService {
         's16le',
         'pipe:1',
       ];
-      const child = spawn('ffmpeg', args, { windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
+      const child = spawn(resolveFfmpegBinary(), args, { windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
       const chunks: Buffer[] = [];
       let errBuf = '';
 

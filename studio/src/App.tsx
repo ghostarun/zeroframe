@@ -40,6 +40,7 @@ import type {
   MatchSummary,
   Ow2MapEntry,
   PerfLogSummary,
+  PreflightReport,
   SetupCheckResponse,
   SmartDiscordPlan,
   StudioTab,
@@ -159,6 +160,8 @@ export function App() {
   const [status, setStatus] = useState<SystemStatusResponse | null>(null);
   const [settings, setSettings] = useState<ZeroFrameSettings | null>(null);
   const [setup, setSetup] = useState<SetupCheckResponse | null>(null);
+  const [preflight, setPreflight] = useState<PreflightReport | null>(null);
+  const [exportingDiagnostics, setExportingDiagnostics] = useState(false);
   const [configAudit, setConfigAudit] = useState<GameConfigAuditResponse | null>(null);
   const [matchDetector, setMatchDetector] = useState<MatchDetectorStatus | null>(null);
   const [fpsGuard, setFpsGuard] = useState<FpsGuardReport | null>(null);
@@ -259,12 +262,13 @@ export function App() {
 
   const refreshSystem = useCallback(async () => {
     try {
-      const [st, cfg, chk, fpsSess, perf] = await Promise.all([
+      const [st, cfg, chk, fpsSess, perf, pf] = await Promise.all([
         api.getStatus(),
         api.getSettings(),
         api.getSetupCheck(),
         api.getFpsSessions(20),
         api.getPerfLogs().catch(() => null),
+        api.getPreflight().catch(() => null),
       ]);
       setStatus(st);
       setSettings(cfg.settings);
@@ -273,6 +277,7 @@ export function App() {
       if (st.fpsGuard) setFpsGuard(st.fpsGuard);
       setFpsSessions(fpsSess.sessions);
       if (perf?.summary) setPerfLogs(perf.summary);
+      if (pf?.preflight) setPreflight(pf.preflight);
     } catch {
       // ignore
     }
@@ -1007,16 +1012,20 @@ export function App() {
             ))}
           </div>
 
-          <div
+          <button
+            type="button"
             className={`zf-status-pill ${isRecording ? 'recording' : obsConnected ? '' : 'offline'}`}
+            style={{ cursor: 'pointer', background: undefined }}
+            title={obsConnected ? 'Open Capture & Setup' : 'OBS offline — click for 1-click Setup Preflight'}
+            onClick={() => setTab('capture')}
           >
             <span className="zf-status-dot" />
             {isRecording
               ? 'Recording'
               : obsConnected
                 ? 'Ready'
-                : 'OBS Offline'}
-          </div>
+                : 'OBS Offline · Setup'}
+          </button>
         </div>
       </header>
 
@@ -1589,6 +1598,33 @@ export function App() {
           }}
           widgetPrefs={widgetPrefs}
           onUpdateWidgetPrefs={(patch) => void handleUpdateWidgetPrefs(patch)}
+          preflight={preflight}
+          exportingDiagnostics={exportingDiagnostics}
+          onRefreshPreflight={async () => {
+            try {
+              const pf = await api.getPreflight(true);
+              setPreflight(pf.preflight);
+              await refreshSystem();
+              notify(pf.preflight.overallReady ? 'Preflight: All systems ready' : 'Preflight refreshed', 'mint');
+            } catch (err) {
+              notify(err instanceof Error ? err.message : 'Preflight check failed');
+            }
+          }}
+          onExportDiagnostics={async () => {
+            setExportingDiagnostics(true);
+            try {
+              const res = await api.exportDiagnostics();
+              handleRevealFile(res.zipPath);
+              notify(
+                `Redacted Diagnostics ZIP saved (${res.fileName}, ${(res.sizeBytes / 1024).toFixed(0)} KB) — ready to drop in Discord!`,
+                'mint',
+              );
+            } catch (err) {
+              notify(err instanceof Error ? err.message : 'Diagnostics export failed');
+            } finally {
+              setExportingDiagnostics(false);
+            }
+          }}
         />
       )}
 

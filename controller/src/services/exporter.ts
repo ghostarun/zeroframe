@@ -11,6 +11,7 @@ import type {
   SmartDiscordPlan,
   SmartDiscordPlanInput,
 } from '../types.js';
+import { resolveFfmpegBinary } from './binaryResolver.js';
 import type { SseHub } from './sse.js';
 
 const execFileAsync = promisify(execFile);
@@ -432,7 +433,8 @@ export class ExportService {
     }
     this.ffmpegChecked = true;
     try {
-      const { stdout } = await execFileAsync('ffmpeg', ['-hide_banner', '-encoders'], {
+      const ffmpegBin = resolveFfmpegBinary();
+      const { stdout } = await execFileAsync(ffmpegBin, ['-hide_banner', '-encoders'], {
         timeout: 4000,
         windowsHide: true,
       });
@@ -440,7 +442,7 @@ export class ExportService {
       if (stdout.includes('h264_nvenc')) {
         try {
           await execFileAsync(
-            'ffmpeg',
+            ffmpegBin,
             [
               '-hide_banner',
               '-loglevel',
@@ -650,7 +652,7 @@ export class ExportService {
     args: string[],
     fallbackCpuArgs?: string[],
   ): void {
-    const child = spawn('ffmpeg', args, { windowsHide: true });
+    const child = spawn(resolveFfmpegBinary(), args, { windowsHide: true });
     let stderr = '';
     child.stderr.on('data', (chunk) => {
       stderr += String(chunk);

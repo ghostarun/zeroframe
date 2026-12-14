@@ -4,6 +4,7 @@ import path from 'node:path';
 import { promisify } from 'node:util';
 import type { ZeroFrameDB } from '../db.js';
 import type { ClipRecord } from '../types.js';
+import { resolveFfmpegBinary, resolveFfprobeBinary } from './binaryResolver.js';
 import { formatFfmpegCommand } from './exporter.js';
 import type { MediaExecRunner } from './mediaProbe.js';
 import type { SseHub } from './sse.js';
@@ -11,7 +12,13 @@ import type { SseHub } from './sse.js';
 const execFileAsync = promisify(execFile);
 
 const defaultFfmpegRunner: MediaExecRunner = async (command, args, opts) => {
-  const { stdout, stderr } = await execFileAsync(command, args, {
+  const resolved =
+    command === 'ffmpeg'
+      ? resolveFfmpegBinary()
+      : command === 'ffprobe'
+        ? resolveFfprobeBinary()
+        : command;
+  const { stdout, stderr } = await execFileAsync(resolved, args, {
     timeout: opts?.timeoutMs ?? 45_000,
     windowsHide: true,
     maxBuffer: 4 * 1024 * 1024,
