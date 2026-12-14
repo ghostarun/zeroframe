@@ -98,13 +98,15 @@ async function main(): Promise<void> {
     },
   });
 
+  await ctx.streamExtension.initIfEnabled();
+
   const app = createApp(ctx);
   const host = process.env.ZEROFRAME_HOST || '127.0.0.1';
   const port = Number(process.env.ZEROFRAME_PORT || 4410);
 
   const server = app.listen(port, host, () => {
     const rssMb = (process.memoryUsage().rss / (1024 * 1024)).toFixed(1);
-    console.log(`[ZeroFrame] v6.10.0 Controller daemon listening at http://${host}:${port} (RSS ${rssMb} MB)`);
+    console.log(`[ZeroFrame] v7.1.0 Controller daemon listening at http://${host}:${port} (RSS ${rssMb} MB)`);
     console.log(
       `[ZeroFrame] Studio UI hosting: ${fs.existsSync(studioDistDir) ? studioDistDir : 'not built yet (API-only mode)'}`,
     );

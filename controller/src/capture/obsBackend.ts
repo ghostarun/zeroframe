@@ -1735,6 +1735,120 @@ export class ObsWebsocketBackend implements CaptureBackend {
     this.emit({ type: 'stream_changed', streamingActive: false, status });
     return status;
   }
+
+  /**
+   * 1-Click Transparent 1920x1080 OBS Browser Source provisioning for ZeroFrame Stream Extension.
+   * Reuses ZeroFrame's existing OBS WebSocket v5 connection (zero extra sockets).
+   */
+  async ensureBrowserSourceOverlay(opts: {
+    url: string;
+    sourceName?: string;
+    sceneName?: string;
+    width?: number;
+    height?: number;
+    fps?: number;
+  }): Promise<{
+    ok: boolean;
+    action: 'created' | 'updated';
+    sceneName: string;
+    sourceName: string;
+    url: string;
+    width: number;
+    height: number;
+  }> {
+    if (!this.connected) {
+      throw new Error('OBS WebSocket is not connected.');
+    }
+    const sourceName = opts.sourceName?.trim() || 'ZeroFrame Stream Overlay';
+    const width = Math.max(320, Math.round(opts.width ?? 1920));
+    const height = Math.max(180, Math.round(opts.height ?? 1080));
+    const fps = Math.max(30, Math.min(60, Math.round(opts.fps ?? 60)));
+
+    let targetScene = opts.sceneName?.trim() || '';
+    if (!targetScene) {
+      const cur = (await this.obs.call('GetCurrentProgramScene')) as { currentProgramSceneName?: string };
+      targetScene = cur?.currentProgramSceneName || this.policy.obsScene;
+    }
+
+    const inputSettings = {
+      url: opts.url,
+      width,
+      height,
+      fps,
+      fps_custom: true,
+      shutdown: false,
+      restart_when_active: false,
+      reroute_audio: false,
+      css: 'html, body { background-color: rgba(0, 0, 0, 0) !important; margin: 0px auto; overflow: hidden; }',
+    };
+
+    const listRes = (await this.obs.call('GetInputList', { inputKind: 'browser_source' })) as {
+      inputs?: Array<{ inputName?: string }>;
+    };
+    const exists = (listRes?.inputs ?? []).some((i) => i.inputName === sourceName);
+
+    let sceneItemId: number | null = null;
+    let action: 'created' | 'updated' = 'created';
+
+    if (exists) {
+      action = 'updated';
+      await this.obs.call('SetInputSettings', {
+        inputName: sourceName,
+        inputSettings,
+        overlay: true,
+      });
+      const itemsRes = (await this.obs.call('GetSceneItemList', { sceneName: targetScene })) as {
+        sceneItems?: Array<{ sourceName?: string; sceneItemId?: number }>;
+      };
+      const existingItem = (itemsRes?.sceneItems ?? []).find((it) => it.sourceName === sourceName);
+      if (existingItem && typeof existingItem.sceneItemId === 'number') {
+        sceneItemId = existingItem.sceneItemId;
+        await this.obs
+          .call('SetSceneItemEnabled', {
+            sceneName: targetScene,
+            sceneItemId,
+            sceneItemEnabled: true,
+          })
+          .catch(() => {});
+      } else {
+        const added = (await this.obs.call('CreateSceneItem', {
+          sceneName: targetScene,
+          sourceName,
+          sceneItemEnabled: true,
+        })) as { sceneItemId?: number };
+        sceneItemId = typeof added?.sceneItemId === 'number' ? added.sceneItemId : null;
+      }
+    } else {
+      const created = (await this.obs.call('CreateInput', {
+        sceneName: targetScene,
+        inputName: sourceName,
+        inputKind: 'browser_source',
+        inputSettings,
+        sceneItemEnabled: true,
+      })) as { sceneItemId?: number };
+      sceneItemId = typeof created?.sceneItemId === 'number' ? created.sceneItemId : null;
+    }
+
+    if (sceneItemId !== null) {
+      await this.obs
+        .call('SetSceneItemTransform', {
+          sceneName: targetScene,
+          sceneItemId,
+          sceneItemTransform: {
+            alignment: 5,
+            positionX: 0,
+            positionY: 0,
+            boundsType: 'OBS_BOUNDS_SCALE_INNER',
+            boundsAlignment: 0,
+            boundsWidth: width,
+            boundsHeight: height,
+          },
+        })
+        .catch(() => {});
+    }
+
+    return { ok: true, action, sceneName: targetScene, sourceName, url: opts.url, width, height };
+  }
 }
 
 export function isValidMediaExtension(filePath: string): boolean {

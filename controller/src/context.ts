@@ -19,6 +19,7 @@ import { QueueAlertService, type AlertFetchFn } from './services/queueAlerts.js'
 import { StorageQuotaService } from './services/quota.js';
 import { ScannerBridgeService } from './services/scannerBridge.js';
 import { SseHub } from './services/sse.js';
+import { StreamExtensionManager } from './services/streamExtensionManager.js';
 import { StreamKitBridgeService } from './services/streamKitBridge.js';
 import { ThumbnailerService, type ThumbnailerOptions } from './services/thumbnailer.js';
 import type { CaptureMode, ClipRecord, GameId, SessionRecord } from './types.js';
@@ -58,6 +59,7 @@ export class ControllerContext {
   public readonly analysisScheduler: AnalysisSchedulerService;
   public readonly streamKit: StreamKitBridgeService;
   public readonly queueAlerts: QueueAlertService;
+  public readonly streamExtension: StreamExtensionManager;
   public readonly matchDetector: MatchDetectorService;
   public readonly fpsGuard: FpsGuardService;
   public readonly benchDir?: string;
@@ -88,6 +90,7 @@ export class ControllerContext {
     this.sse = new SseHub();
     this.mediaProbe = opts.mediaProbe ?? new MediaProbeService();
     this.streamKit = new StreamKitBridgeService(this.db, this.sse);
+    this.streamExtension = new StreamExtensionManager(this);
     this.queueAlerts = new QueueAlertService({
       db: this.db,
       sse: this.sse,
@@ -863,6 +866,7 @@ export class ControllerContext {
     this.gameWatcher.dispose();
     this.presentMon.dispose();
     this.hype.dispose();
+    void this.streamExtension.dispose();
     this.sse.closeAll();
   }
 }

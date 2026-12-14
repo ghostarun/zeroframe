@@ -78,6 +78,7 @@ export function createApp(ctx: ControllerContext): Express {
 
   app.use('/api/capture', createCaptureRouter(ctx));
   app.use('/api/exports', createExportsRouter(ctx));
+  app.use('/api/stream', ctx.streamExtension.router);
   app.use('/api', createMediaRouter(ctx));
   app.use('/api', createSystemRouter(ctx));
 

@@ -458,6 +458,9 @@ export interface ZeroFrameSettings {
   queueAlertDiscordMatchSummary?: boolean;
   autoAudioHighlightsEnabled?: boolean;
   autoQuotaDeleteEnabled?: boolean;
+  streamExtensionEnabled?: boolean;
+  streamLanDeckEnabled?: boolean;
+  streamLanDeckPort?: number;
 }
 
 export type GameWatcherLifecycleState = 'IDLE' | 'GAME_ACTIVE' | 'POST_MATCH_COOLDOWN';

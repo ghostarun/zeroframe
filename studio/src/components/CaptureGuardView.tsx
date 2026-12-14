@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { lazy, Suspense, useEffect, useMemo, useState } from 'react';
 import {
   Activity,
   Bell,
@@ -34,6 +34,9 @@ import type {
   ZeroFrameSettings,
 } from '../types';
 import { GuidedSetupAndOptimizer } from './GuidedSetupAndOptimizer';
+
+// True Vite code-split lazy import: 0 KB downloaded/parsed while ZeroFrame Stream Extension is OFF!
+const LazyStreamExtensionPanel = lazy(() => import('../stream/StreamExtensionPanel'));
 
 interface CaptureGuardViewProps {
   status: SystemStatusResponse | null;
@@ -136,10 +139,19 @@ export function CaptureGuardView(props: CaptureGuardViewProps) {
   const [autoQuotaOn, setAutoQuotaOn] = useState<boolean>(
     Boolean(props.settings?.autoQuotaDeleteEnabled),
   );
+  const [streamExtEnabled, setStreamExtEnabled] = useState<boolean>(
+    Boolean(props.settings?.streamExtensionEnabled),
+  );
+  const [streamExtBusy, setStreamExtBusy] = useState(false);
   useEffect(() => {
     setAutoAudioOn(Boolean(props.settings?.autoAudioHighlightsEnabled));
     setAutoQuotaOn(Boolean(props.settings?.autoQuotaDeleteEnabled));
-  }, [props.settings?.autoAudioHighlightsEnabled, props.settings?.autoQuotaDeleteEnabled]);
+    setStreamExtEnabled(Boolean(props.settings?.streamExtensionEnabled));
+  }, [
+    props.settings?.autoAudioHighlightsEnabled,
+    props.settings?.autoQuotaDeleteEnabled,
+    props.settings?.streamExtensionEnabled,
+  ]);
 
   useEffect(() => {
     if (props.initialSubTab) {
@@ -1976,6 +1988,65 @@ export function CaptureGuardView(props: CaptureGuardViewProps) {
                 </span>
               )}
             </div>
+          </div>
+
+          {/* v7.1 Opt-In First-Party Extension: ZeroFrame Stream (0% overhead when OFF) */}
+          <div
+            style={{
+              marginTop: 14,
+              padding: 12,
+              borderRadius: 10,
+              border: '1px solid var(--border)',
+              background: 'var(--surface-2)',
+              display: 'flex',
+              flexDirection: 'column',
+              gap: 8,
+            }}
+          >
+            <div className="zf-setting-row">
+              <div>
+                <b style={{ fontSize: 13 }}>ZeroFrame Stream Extension</b>
+                <div style={{ fontSize: 11, color: 'var(--ink-muted)', marginTop: 2 }}>
+                  {streamExtEnabled
+                    ? 'Active · 1920×1080 transparent OBS overlay, macros & optional QR Phone Deck'
+                    : 'Disabled · 0% overhead (unloaded — zero timers, zero ports, zero extra JS)'}
+                </div>
+              </div>
+              <button
+                type="button"
+                className={`zf-switch ${streamExtEnabled ? '' : 'off'}`}
+                aria-pressed={streamExtEnabled}
+                disabled={streamExtBusy}
+                onClick={async () => {
+                  const next = !streamExtEnabled;
+                  setStreamExtBusy(true);
+                  try {
+                    const res = await fetch('/api/stream/extension/toggle', {
+                      method: 'POST',
+                      headers: { 'Content-Type': 'application/json' },
+                      body: JSON.stringify({ enabled: next }),
+                    });
+                    if (res.ok) {
+                      setStreamExtEnabled(next);
+                    }
+                  } finally {
+                    setStreamExtBusy(false);
+                  }
+                }}
+              />
+            </div>
+
+            {streamExtEnabled && (
+              <Suspense
+                fallback={
+                  <div style={{ fontSize: 11.5, color: 'var(--ink-muted)' }}>
+                    Loading ZeroFrame Stream module…
+                  </div>
+                }
+              >
+                <LazyStreamExtensionPanel />
+              </Suspense>
+            )}
           </div>
         </article>
         )}

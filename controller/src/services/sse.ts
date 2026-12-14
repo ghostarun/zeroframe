@@ -14,7 +14,19 @@ const MAX_SSE_CLIENTS = 64;
  */
 export class SseHub {
   private readonly clients = new Map<number, Response>();
+  private readonly internalListeners = new Set<(event: string, data: unknown) => void>();
   private nextId = 1;
+
+  subscribeInternal(listener: (event: string, data: unknown) => void): () => void {
+    this.internalListeners.add(listener);
+    return () => {
+      this.internalListeners.delete(listener);
+    };
+  }
+
+  getInternalListenerCount(): number {
+    return this.internalListeners.size;
+  }
 
   subscribe(res: Response): number {
     // Evict oldest client if cap is reached to prevent unbounded FD/memory growth
@@ -69,6 +81,15 @@ export class SseHub {
   }
 
   broadcast(event: string, data: unknown): void {
+    if (this.internalListeners.size > 0) {
+      for (const listener of this.internalListeners) {
+        try {
+          listener(event, data);
+        } catch {
+          // Isolate extension listeners from core ZeroFrame broadcasts
+        }
+      }
+    }
     for (const [id, res] of this.clients.entries()) {
       if (res.writableEnded || res.destroyed) {
         this.clients.delete(id);

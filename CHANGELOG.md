@@ -8,8 +8,21 @@ This project follows [Semantic Versioning](https://semver.org/) (`MAJOR.MINOR.PA
 
 ## [Unreleased]
 
-- **v7.1 (Next — `ZeroFrame Stream` First-Party Extension):** Opt-in lazy-loaded Stream Kit module (default OFF, 0% overhead when disabled) with transparent `1920×1080` OBS Browser Source overlay, atomic macro engine, and QR-paired LAN mobile deck.
 - **v7.0b–d (Planned):** Structured `Library/<Game>/<YYYY>/<MM>/<DD>/` organizer, 7-day `.trash` retention, and opt-in Offline AI Model Pack (RapidOCR ONNX, YOLOX-Nano HUD detectors, Silero VAD + YAMNet calibrated audio classifier).
+
+---
+
+## [7.1.0] — 2026-12-15
+
+**Patch log:** [`docs/patches/v7.1.0-zeroframe-stream-first-party-extension.md`](./docs/patches/v7.1.0-zeroframe-stream-first-party-extension.md) · **Git tags:** `zeroframe` `v7.1.0` / `desktop-apps` `zeroframe-v7.1.0`
+
+### Added
+- **Opt-In `ZeroFrame Stream` First-Party Extension (`streamExtensionManager.ts`, `stream/*`, `studio/src/stream/*`):**
+  - Default **OFF** with literal **0% overhead** (dynamic lazy ESM import on backend + separate Vite `React.lazy()` code-split chunks on frontend; 0 timers, 0 sockets, 0 bus hooks, 0 KB frontend JS when disabled).
+  - Direct typed ZeroFrame internal event bus integration (`replay.saved`, `hype.detected`, `match.created`/`updated`, `alert.matchFound`), replacing the legacy standalone `:4246` webhook bridge.
+  - Ported atomic declarative macro engine (`MacroAction`), bounded SSE hub (`64` client cap + `256 KB` backpressure eviction), and **140ms Web Audio cue deduplication**, completely de-One-Pieced into ZeroFrame's Astra matte charcoal + crimson/mint aesthetic.
+  - **1-Click Transparent `1920×1080` OBS Browser Source** provisioning (`POST /api/stream/obs/browser-source` via ZeroFrame's existing OBS WebSocket connection) serving pure `rgba(0,0,0,0)` `/?view=stream-overlay`.
+  - **Opt-In Security-Hardened LAN Phone Deck (`390×844`):** Dedicated opt-in LAN port (`:4412`, keeping core `:4410` strictly loopback) with QR-paired revocable macro-only tokens (`timingSafeEqual`), token rotation/revocation, and strict LAN/Tailscale Origin/Host enforcement (`403` on untrusted origins).
 
 ---
 

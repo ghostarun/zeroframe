@@ -4411,4 +4411,168 @@ describe('ZeroFrame Controller Daemon', () => {
     // Cleanup test match B
     await api(baseUrl, 'DELETE', `/api/matches/${encodeURIComponent(splitRes.body.secondMatch.id)}?deleteFiles=true`);
   });
+
+  it('v7.1.0: opt-in lazy-loaded ZeroFrame Stream extension (0% overhead when OFF, direct event bus, atomic macros, OBS Browser Source, QR-paired LAN Phone Deck auth & 403 untrusted origins)', async () => {
+    // 1. Verify DEFAULT OFF = literal 0% overhead (module unloaded, 0 bus listeners, 409 on /api/stream/state)
+    const offStatus = await api<{ enabled: boolean; loaded: boolean; diagnostics: unknown }>(
+      baseUrl,
+      'GET',
+      '/api/stream/extension/status',
+    );
+    assert.equal(offStatus.status, 200);
+    assert.equal(offStatus.body.enabled, false);
+    assert.equal(offStatus.body.loaded, false);
+    assert.equal(offStatus.body.diagnostics, null);
+    assert.equal(ctx.streamExtension.isLoaded(), false);
+    assert.equal(ctx.sse.getInternalListenerCount(), 0, 'Must register 0 internal bus listeners while OFF');
+
+    const offStateRes = await api<{ enabled: boolean }>(baseUrl, 'GET', '/api/stream/state');
+    assert.equal(offStateRes.status, 409, 'Stream routes must refuse cleanly with 409 while OFF');
+
+    // 2. Enable opt-in extension -> lazy-imports runtime, hooks typed event bus, clean de-One-Pieced state
+    const onRes = await api<{ enabled: boolean; loaded: boolean; diagnostics: { macroCount: number } }>(
+      baseUrl,
+      'POST',
+      '/api/stream/extension/toggle',
+      { enabled: true },
+    );
+    assert.equal(onRes.status, 200);
+    assert.equal(onRes.body.enabled, true);
+    assert.equal(onRes.body.loaded, true);
+    assert.ok(onRes.body.diagnostics.macroCount >= 5);
+    assert.equal(ctx.sse.getInternalListenerCount(), 1, 'Enabled extension subscribes directly to ZeroFrame bus');
+
+    const stateRes = await api<{ state: { theme: string; wins: number; clipsSaved: number; macros: Array<{ id: string }> } }>(
+      baseUrl,
+      'GET',
+      '/api/stream/state',
+    );
+    assert.equal(stateRes.status, 200);
+    assert.equal(stateRes.body.state.theme, 'astra_crimson');
+    assert.ok(!JSON.stringify(stateRes.body.state).toLowerCase().includes('grand line'), 'Zero One Piece branding');
+
+    // 3. Direct typed ZeroFrame bus integration (replay.saved updates clipsSaved & enqueues CLIP SAVED alert)
+    ctx.sse.broadcast('replay.saved', { clip: { title: 'Fortune Stadium Clutch' } });
+    const afterClip = await api<{ state: { clipsSaved: number; alertQueue: Array<{ title: string }> } }>(
+      baseUrl,
+      'GET',
+      '/api/stream/state',
+    );
+    assert.equal(afterClip.body.state.clipsSaved, 1);
+    assert.ok(afterClip.body.state.alertQueue.some((a) => a.title === 'CLIP SAVED'));
+
+    // 4. Atomic declarative macro execution + custom macro CRUD
+    const macroRun = await api<{ run: { actionsExecuted: number }; state: { wins: number } }>(
+      baseUrl,
+      'POST',
+      '/api/stream/macros/clutch_popoff/run',
+    );
+    assert.equal(macroRun.status, 200);
+    assert.equal(macroRun.body.run.actionsExecuted, 4);
+    assert.equal(macroRun.body.state.wins, 1);
+
+    const customMacro = await api<{ macro: { id: string } }>(baseUrl, 'POST', '/api/stream/macros', {
+      name: 'Quick Hype',
+      actions: [{ kind: 'counter', target: 'hype', delta: 2 }, { kind: 'fx', effect: 'edge_pulse' }],
+    });
+    assert.equal(customMacro.status, 201);
+    const delMacro = await api<{ deleted: boolean }>(
+      baseUrl,
+      'DELETE',
+      `/api/stream/macros/${encodeURIComponent(customMacro.body.macro.id)}`,
+    );
+    assert.equal(delMacro.status, 200);
+    assert.equal(delMacro.body.deleted, true);
+
+    // 5. 1-Click 1920x1080 Transparent OBS Browser Source provisioning via ZeroFrame's existing backend
+    const obsProv1 = await api<{ ok: boolean; action: string; width: number; height: number; url: string }>(
+      baseUrl,
+      'POST',
+      '/api/stream/obs/browser-source',
+      { width: 1920, height: 1080, fps: 60 },
+    );
+    assert.equal(obsProv1.status, 200);
+    assert.equal(obsProv1.body.ok, true);
+    assert.equal(obsProv1.body.action, 'created');
+    assert.equal(obsProv1.body.width, 1920);
+    assert.equal(obsProv1.body.height, 1080);
+    assert.ok(obsProv1.body.url.includes('stream-overlay'));
+
+    const obsProv2 = await api<{ action: string }>(baseUrl, 'POST', '/api/stream/obs/browser-source', {});
+    assert.equal(obsProv2.body.action, 'updated');
+
+    // 6. Opt-In LAN Phone Deck: QR pairing, revocable macro-only token, strict Origin 403, core API isolation
+    const deckOn = await api<{
+      lanDeck: { running: boolean; port: number; recommendedUrl: string; qrDataUrl: string };
+    }>(baseUrl, 'POST', '/api/stream/lan-deck/toggle', { enabled: true, port: 0 });
+    assert.equal(deckOn.status, 200);
+    assert.equal(deckOn.body.lanDeck.running, true);
+    assert.ok(deckOn.body.lanDeck.port > 0);
+    assert.ok(deckOn.body.lanDeck.qrDataUrl.startsWith('data:image/png;base64,'));
+    const deckBase = `http://127.0.0.1:${deckOn.body.lanDeck.port}`;
+    const parsedDeckUrl = new URL(deckOn.body.lanDeck.recommendedUrl);
+    const tok1 = parsedDeckUrl.searchParams.get('token')!;
+    assert.ok(tok1.length >= 20);
+
+    // Untrusted web origin must get 403
+    const evilRes = await fetch(`${deckBase}/api/deck/state`, {
+      headers: { Origin: 'https://evil.attacker.com', Authorization: `Bearer ${tok1}` },
+    });
+    assert.equal(evilRes.status, 403, 'Untrusted origin on LAN deck must return 403');
+
+    // Missing token must get 401
+    const noTokRes = await fetch(`${deckBase}/api/deck/state`);
+    assert.equal(noTokRes.status, 401, 'Missing pairing token must return 401');
+
+    // Core ZeroFrame routes must NEVER be exposed on LAN deck port (403)
+    const coreLeakRes = await fetch(`${deckBase}/api/settings`, {
+      headers: { Authorization: `Bearer ${tok1}` },
+    });
+    assert.equal(coreLeakRes.status, 403, 'LAN deck must stay strictly macro-only');
+
+    // Valid token renders mobile deck HTML and executes macro
+    const deckHtmlRes = await fetch(`${deckBase}/deck?token=${encodeURIComponent(tok1)}`);
+    assert.equal(deckHtmlRes.status, 200);
+    const deckHtml = await deckHtmlRes.text();
+    assert.ok(deckHtml.includes('ZeroFrame Deck'));
+
+    const deckMacroRes = await fetch(`${deckBase}/api/deck/macros/clutch_popoff/run`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${tok1}`, 'Content-Type': 'application/json' },
+    });
+    assert.equal(deckMacroRes.status, 200);
+
+    // Rotating token immediately invalidates old token!
+    const rotRes = await api<{ lanDeck: { recommendedUrl: string } }>(
+      baseUrl,
+      'POST',
+      '/api/stream/lan-deck/rotate-token',
+    );
+    assert.equal(rotRes.status, 200);
+    const staleRes = await fetch(`${deckBase}/api/deck/state`, {
+      headers: { Authorization: `Bearer ${tok1}` },
+    });
+    assert.equal(staleRes.status, 401, 'Old token must fail immediately after rotation');
+
+    // Revoking token blocks all requests
+    await api(baseUrl, 'DELETE', '/api/stream/lan-deck/token');
+    const tok2 = new URL(rotRes.body.lanDeck.recommendedUrl).searchParams.get('token')!;
+    const revokedRes = await fetch(`${deckBase}/api/deck/state`, {
+      headers: { Authorization: `Bearer ${tok2}` },
+    });
+    assert.equal(revokedRes.status, 401, 'Revoked token must be rejected');
+
+    // 7. Disabling extension tears down LAN socket, bus hooks, and runtime cleanly back to 0% overhead!
+    const disableRes = await api<{ enabled: boolean; loaded: boolean }>(
+      baseUrl,
+      'POST',
+      '/api/stream/extension/toggle',
+      { enabled: false },
+    );
+    assert.equal(disableRes.status, 200);
+    assert.equal(disableRes.body.enabled, false);
+    assert.equal(disableRes.body.loaded, false);
+    assert.equal(ctx.sse.getInternalListenerCount(), 0, 'Disabling extension must restore 0 bus listeners');
+    assert.equal(ctx.streamExtension.isLoaded(), false);
+  });
 });

@@ -1062,6 +1062,9 @@ export interface ZeroFrameSettings {
   queueAlertDiscordMatchSummary?: boolean;
   autoAudioHighlightsEnabled?: boolean;
   autoQuotaDeleteEnabled?: boolean;
+  streamExtensionEnabled?: boolean;
+  streamLanDeckEnabled?: boolean;
+  streamLanDeckPort?: number;
 }
 
 export interface ScanClipResult {

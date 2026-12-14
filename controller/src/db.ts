@@ -118,6 +118,9 @@ export function getDefaultSettings(): ZeroFrameSettings {
     queueAlertDiscordMatchSummary: false,
     autoAudioHighlightsEnabled: false,
     autoQuotaDeleteEnabled: false,
+    streamExtensionEnabled: false,
+    streamLanDeckEnabled: false,
+    streamLanDeckPort: 4412,
   };
 }
 
@@ -498,6 +501,18 @@ export class ZeroFrameDB {
       autoQuotaDeleteEnabled: bool(
         'autoQuotaDeleteEnabled',
         defaults.autoQuotaDeleteEnabled ?? false,
+      ),
+      streamExtensionEnabled: bool(
+        'streamExtensionEnabled',
+        defaults.streamExtensionEnabled ?? false,
+      ),
+      streamLanDeckEnabled: bool(
+        'streamLanDeckEnabled',
+        defaults.streamLanDeckEnabled ?? false,
+      ),
+      streamLanDeckPort: num(
+        'streamLanDeckPort',
+        defaults.streamLanDeckPort ?? 4412,
       ),
     };
   }

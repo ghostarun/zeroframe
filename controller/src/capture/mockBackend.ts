@@ -322,4 +322,39 @@ export class MockCaptureBackend implements CaptureBackend {
     this.emit({ type: 'stream_changed', streamingActive: false, status });
     return status;
   }
+
+  public lastBrowserSourceOverlay: {
+    sceneName: string;
+    sourceName: string;
+    url: string;
+    width: number;
+    height: number;
+  } | null = null;
+
+  async ensureBrowserSourceOverlay(opts: {
+    url: string;
+    sourceName?: string;
+    sceneName?: string;
+    width?: number;
+    height?: number;
+    fps?: number;
+  }): Promise<{
+    ok: boolean;
+    action: 'created' | 'updated';
+    sceneName: string;
+    sourceName: string;
+    url: string;
+    width: number;
+    height: number;
+  }> {
+    const action = this.lastBrowserSourceOverlay ? 'updated' : 'created';
+    this.lastBrowserSourceOverlay = {
+      sceneName: opts.sceneName || this.policy.obsScene,
+      sourceName: opts.sourceName || 'ZeroFrame Stream Overlay',
+      url: opts.url,
+      width: opts.width ?? 1920,
+      height: opts.height ?? 1080,
+    };
+    return { ok: true, action, ...this.lastBrowserSourceOverlay };
+  }
 }
