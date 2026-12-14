@@ -3658,13 +3658,14 @@ describe('ZeroFrame Controller Daemon', () => {
       'https://discord.com/api/webhooks/987654321/SecretHookTokenXYZ',
     );
 
-    // 1. Trigger Match Found
+    // 1. Trigger Match Found (verify Title header is strict ASCII even with em-dash & middle dot!)
     qa.notifyMatchFound({ game: 'overwatch2', mapName: "King's Row", gameMode: 'Hybrid' });
     await new Promise((r) => setTimeout(r, 25));
     assert.equal(calls.length, 2);
     assert.equal(calls[0]?.url, 'https://ntfy.sh/zeroframe-test-topic-xyz');
     assert.equal(calls[0]?.headers.Priority, 'high');
     assert.equal(calls[0]?.headers.Authorization, 'Bearer tk_secret_bearer_999');
+    assert.ok(/^[\x20-\x7E]+$/.test(calls[0]?.headers.Title ?? ''), 'ntfy Title header must be strict ASCII ByteString');
     assert.ok(calls[1]?.url.includes('discord.com/api/webhooks/987654321'));
 
     // 2. Trigger OW2 Inactivity Warning with 10s countdown -> both ntfy (urgent) & Discord (<t:epoch:R> + <t:epoch:T>)

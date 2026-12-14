@@ -52,6 +52,17 @@ export type AlertFetchFn = typeof fetch;
 
 export const QUEUE_ALERT_HTTP_TIMEOUT_MS = 3000;
 
+function toAsciiHeaderValue(value: string): string {
+  return String(value ?? '')
+    .replace(/[\u2013\u2014]/g, '-')
+    .replace(/\u00b7/g, '-')
+    .replace(/[\u2018\u2019]/g, "'")
+    .replace(/[\u201c\u201d]/g, '"')
+    .replace(/[^\x20-\x7E]/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
 function gameDisplayName(game: GameId | null): string {
   if (game === 'valorant') return 'Valorant';
   if (game === 'overwatch2') return 'Overwatch 2';
@@ -414,9 +425,9 @@ export class QueueAlertService {
     const t0 = Date.now();
     try {
       const headers: Record<string, string> = {
-        Title: params.title,
+        Title: toAsciiHeaderValue(params.title) || 'ZeroFrame Alert',
         Priority: params.priority,
-        Tags: params.tags,
+        Tags: toAsciiHeaderValue(params.tags),
         'Content-Type': 'text/plain; charset=utf-8',
       };
       if (params.token && params.token.trim()) {
