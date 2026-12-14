@@ -8,8 +8,40 @@ This project follows [Semantic Versioning](https://semver.org/) (`MAJOR.MINOR.PA
 
 ## [Unreleased]
 
+- **v6.6 (Planned — Match Intelligence & VOD Review):** Evidence-based recorded scoreboard OCR (`match_stats`), fight/round navigator, frame stepping & A–B looping, vector telestrator, and optional Riot Production API provider interface.
+- **v6.7 (Planned — Sharing & Team Review):** Pluggable `StorageProvider` (Local/NAS, S3/R2, Google Drive), explicit Discord webhook sharing with audio-track privacy selection, and portable team review bundles.
 - Controlled 60s PresentMon `REC OFF` vs `REC ON` A/B FPS benchmark on Overwatch 2 and Valorant.
-- Optional medium-term migration of `ow2-ocr-worker.ps1` to an in-memory .NET WinRT helper.
+
+---
+
+## [6.5.0] — 2026-12-14
+
+**Patch log:** [`docs/patches/v6.5.0-smart-event-clips-and-idle-scheduler.md`](./docs/patches/v6.5.0-smart-event-clips-and-idle-scheduler.md) · **Git tags:** `zeroframe` `v6.5.0` / `desktop-apps` `zeroframe-v6.5.0`
+
+### Added
+- **Zero-Live-Tax Centralized Idle Analysis Scheduler (`controller/src/services/analysisScheduler.ts`):**
+  - Single-slot execution gate (`canRunAnalysis = !isGameActive && !isRecordingActive && !isFinalizing`, fail-closed) guaranteeing zero new live gameplay workloads on the 320 Hz (`3.125 ms`) budget.
+  - Wired to `GameWatcher.onIdleStateChanged` in `controller/src/context.ts`: immediately aborts active Python/FFmpeg/OCR worker trees via `AbortSignal` on competitive game launch, checkpoints jobs as `deferred_game_active` in SQLite (`analysis_jobs`), and auto-resumes when idle returns.
+- **Overwatch 2 Event Clips — Kills, Multikills, Deaths, POTG, Victory/Defeat:**
+  - New offline VOD tail OCR scanner (`controller/src/services/vodTailScanner.ts`) sampling the final ~75s of a match's last clip strictly when idle (recovering `potg` with featured-player hint & segment `end_sec`, `victory`, `defeat`, `draw` even when `maxFpsSuspendOcrInMatch` is enabled) and backfilling `matches.result`.
+  - Upgraded `scanner/ow2_killfeed_scanner.py` to persist idempotent `dedupe_key` (`ow2_kf:{kind}:{bucket}`), `detector_version` (`ow2_kf_v6.5`), `metadata_json`, and `match_id` via `INSERT OR IGNORE` without overwriting user edits/review state.
+- **Valorant Offline Event Scanner (`scanner/valorant_event_scanner.py` — 100% Riot Vanguard-Safe):**
+  - Pure Python 3.12 stdlib + single-pass stacked-ROI FFmpeg RGB24 pipe (NVDEC with CPU fallback), strictly `--idle-only`, detecting Valorant `kill`, `multikill`, `ace` (5K), `death`, `spike_plant`, `round_start`, and `clutch` from already-recorded WGC VODs (zero DLL injection, zero memory reading).
+  - Integrated into `controller/src/services/scannerBridge.ts` with `AbortSignal` process-tree termination.
+- **Idempotent Marker Schema & Smart Moment APIs (`controller/src/db.ts`, `services/matchLibrary.ts`, `routes/media.ts`):**
+  - Expanded `MarkerKind` (`potg`, `victory`, `defeat`, `round_start`, `spike_plant`, `clutch`, `ace`), `MarkerSource`, `MarkerReviewState`, `end_sec`, `dedupe_key` (unique partial index `idx_markers_dedupe`), `detector_version`, `metadata_json`, and `analysis_jobs` table.
+  - Calibrated Astra Light clip windows in `buildReelCandidates()` (`kill -7/+3s`, `multikill -8/+5s`, `death -12/+4s`, `potg -3/+14s` honoring `end_sec`, `ace -10/+5s`, `clutch -12/+4s`, `victory/defeat -12/+5s`, `spike_plant -6/+4s`, `bookmark -12/+2s`) with virtual-first candidate storage.
+  - New controller endpoints: `POST /api/matches/:id/analyze`, `GET /api/matches/:id/moments`, `POST /api/matches/:id/moments/accept`, `GET /api/analysis/jobs`, `POST /api/analysis/:id/cancel`, and `PATCH /api/markers/:id`.
+- **Studio UI v6.5.0 Event Review & Reel Controls (`zeroframe/studio`):**
+  - `PrecisionTimeline`: complete 14-kind Astra pin palette, **◆ Next Kill** and **× Next Death** quick-jump buttons, game-aware `Scan Events` / `Scan Kills`, and 1-click **Analyze Match** button wired to SSE `analysis.*` events.
+  - `ReelBuilderView`: expanded event-type filter chips (`POTG`, `Ace`, `Clutch`, `Win`, `Loss`, `3K`, `Kill`, `Laugh`, `Rage`, `Hype`, `F10`), **× Deaths** toggle for Death Review reels, confidence % readout, and inline **Accept** (`✓`) / **Dismiss** (`×`) actions.
+  - `MatchSidebar`: compact `WIN` / `LOSS` / `DRAW` result tags, `POTG` / `ACE` / `CLUTCH` highlight badges, and quick `Analyze` action in expanded matches.
+
+### Verification
+- `controller`: `tsc` clean + **`51/51` unit tests PASS** (`0` failures).
+- `scanner`: `py_compile` clean on `ow2_killfeed_scanner.py` & `valorant_event_scanner.py` + synthetic RGB24 frame smoke test PASS (`round_start`, `ace`, `spike_plant`, `death`, and `--idle-only` game refusal).
+- `studio`: `tsc --noEmit && vite build` clean (`0` errors).
+- `ZeroFrameDesktop`: `dotnet publish` clean → `release/ZeroFrame/ZeroFrame.exe` (`6.5.0.0`).
 
 ---
 

@@ -20,9 +20,61 @@ export type ClipSourceType = 'replay' | 'segment' | 'export';
 
 export type VocalEmotionKind = 'hype' | 'laugh' | 'rage';
 
-export type MarkerKind = 'kill' | 'multikill' | 'death' | 'hype' | 'laugh' | 'rage' | 'bookmark';
+export type MarkerKind =
+  | 'kill'
+  | 'multikill'
+  | 'death'
+  | 'potg'
+  | 'victory'
+  | 'defeat'
+  | 'round_start'
+  | 'spike_plant'
+  | 'clutch'
+  | 'ace'
+  | 'hype'
+  | 'laugh'
+  | 'rage'
+  | 'bookmark';
 
-export type MarkerSource = 'manual' | 'hype_audio' | 'ow2_scanner';
+export type MarkerSource =
+  | 'manual'
+  | 'hype_audio'
+  | 'ow2_scanner'
+  | 'ow2_event_ocr'
+  | 'valorant_scanner'
+  | 'match_detector';
+
+export type MarkerReviewState = 'suggested' | 'accepted' | 'rejected';
+
+export type AnalysisJobKind =
+  | 'full_match_events'
+  | 'ow2_killfeed'
+  | 'ow2_tail_ocr'
+  | 'valorant_events'
+  | 'audio_emotion';
+
+export type AnalysisJobStatus =
+  | 'queued'
+  | 'running'
+  | 'completed'
+  | 'deferred_game_active'
+  | 'cancelled'
+  | 'failed';
+
+export interface AnalysisJobRecord {
+  id: string;
+  match_id: string | null;
+  clip_id: string | null;
+  game: GameId;
+  kind: AnalysisJobKind;
+  status: AnalysisJobStatus;
+  checkpoint_sec: number;
+  markers_added: number;
+  detector_version: string | null;
+  error: string | null;
+  created_at: string;
+  updated_at: string;
+}
 
 export type ExportPreset =
   | 'fast_trim'
@@ -176,6 +228,13 @@ export interface MatchMarkerCounts {
   kill: number;
   multikill: number;
   death: number;
+  potg: number;
+  victory: number;
+  defeat: number;
+  round_start: number;
+  spike_plant: number;
+  clutch: number;
+  ace: number;
   laugh: number;
   rage: number;
   hype: number;
@@ -227,10 +286,15 @@ export interface MarkerRecord {
   occurred_at?: string | null;
   dismissed?: boolean;
   timestamp_sec: number;
+  end_sec?: number | null;
   kind: MarkerKind;
   label: string;
   confidence: number;
   source: MarkerSource;
+  dedupe_key?: string | null;
+  detector_version?: string | null;
+  review_state?: MarkerReviewState;
+  metadata?: Record<string, unknown> | null;
   created_at: string;
 }
 

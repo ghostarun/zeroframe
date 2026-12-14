@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import type { CaptureBackend } from './capture/backend.js';
 import type { ZeroFrameDB } from './db.js';
+import { AnalysisSchedulerService } from './services/analysisScheduler.js';
 import { AudioEmotionScannerService } from './services/audioEmotionScanner.js';
 import { ExportService } from './services/exporter.js';
 import { FpsGuardService } from './services/fpsGuard.js';
@@ -52,6 +53,7 @@ export class ControllerContext {
   public readonly presentMon: PresentMonSidecarService;
   public readonly scanner: ScannerBridgeService;
   public readonly audioScanner: AudioEmotionScannerService;
+  public readonly analysisScheduler: AnalysisSchedulerService;
   public readonly streamKit: StreamKitBridgeService;
   public readonly matchDetector: MatchDetectorService;
   public readonly fpsGuard: FpsGuardService;
@@ -96,6 +98,9 @@ export class ControllerContext {
       cooldownMs: opts.gameWatcherOptions?.cooldownMs,
       autoStartPolling: opts.gameWatcherOptions?.autoStartPolling ?? false,
       processFetcher: opts.gameWatcherOptions?.processFetcher,
+      onIdleStateChanged: (idleSafe) => {
+        this.analysisScheduler?.onGameActiveChanged(!idleSafe);
+      },
       onGameStarted: async ({ game, forcedCaptureMethod }) => {
         await this.backend.switchGameProfile(game, forcedCaptureMethod);
         const settings = this.db.getSettings();
@@ -228,6 +233,17 @@ export class ControllerContext {
     const zeroframeRoot = opts.benchDir ? path.resolve(opts.benchDir, '..') : process.cwd();
     const ocrWorkerScriptPath =
       opts.ocrWorkerScriptPath ?? path.join(zeroframeRoot, 'scripts', 'ow2-ocr-worker.ps1');
+
+    this.analysisScheduler = new AnalysisSchedulerService({
+      db: this.db,
+      sse: this.sse,
+      scanner: this.scanner,
+      audioScanner: this.audioScanner,
+      ocrWorkerScriptPath,
+      isGameActive: () => this.gameWatcher.isGameActive(),
+      isRecordingActive: () => this.matchDetector?.getStatus().recordingTriggered ?? false,
+      isFinalizing: () => Boolean(this.finalizingMatchId),
+    });
 
     this.matchDetector = new MatchDetectorService({
       sse: this.sse,
@@ -769,6 +785,7 @@ export class ControllerContext {
       this.finalizingTimer = null;
     }
     this.unsubscribeBackend();
+    this.analysisScheduler.dispose();
     this.fpsGuard.dispose();
     this.matchDetector.dispose();
     this.gameWatcher.dispose();

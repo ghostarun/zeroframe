@@ -487,18 +487,27 @@ export interface ReelMomentCandidate {
   primaryKind: MarkerKind;
   label: string;
   score: number;
+  confidence: number;
+  reviewState: 'suggested' | 'accepted' | 'rejected';
   markerIds: string[];
   audioTrackCount: number;
 }
 
 const MARKER_WINDOW_SPEC: Record<MarkerKind, { pre: number; post: number; weight: number }> = {
-  multikill: { pre: 6, post: 3, weight: 3.0 },
+  ace: { pre: 10, post: 5, weight: 3.8 },
+  potg: { pre: 3, post: 14, weight: 3.5 },
+  clutch: { pre: 12, post: 4, weight: 3.4 },
+  multikill: { pre: 8, post: 5, weight: 3.1 },
   bookmark: { pre: 12, post: 2, weight: 2.6 }, // F10 pressed AFTER the play
+  victory: { pre: 12, post: 5, weight: 2.4 },
+  defeat: { pre: 12, post: 5, weight: 2.0 },
   laugh: { pre: 6, post: 4, weight: 2.0 },
   rage: { pre: 5, post: 3, weight: 2.0 },
   hype: { pre: 6, post: 3, weight: 1.7 },
-  kill: { pre: 4, post: 2, weight: 1.3 },
-  death: { pre: 3, post: 2, weight: 0.4 },
+  spike_plant: { pre: 6, post: 4, weight: 1.6 },
+  kill: { pre: 7, post: 3, weight: 1.5 },
+  death: { pre: 12, post: 4, weight: 0.6 },
+  round_start: { pre: 2, post: 6, weight: 0.5 },
 };
 
 /**
@@ -525,8 +534,9 @@ export function buildReelCandidates(
 
     const validMarkers = entry.markers
       .filter((m) => {
-        if (m.dismissed) return false;
+        if (m.dismissed || m.review_state === 'rejected') return false;
         if (!opts?.includeDeaths && m.kind === 'death') return false;
+        if (!allowedKinds && m.kind === 'round_start') return false;
         if (allowedKinds && !allowedKinds.has(m.kind)) return false;
         return Number.isFinite(m.timestamp_sec) && m.timestamp_sec >= 0 && m.timestamp_sec <= clipDur + 2;
       })
@@ -538,17 +548,24 @@ export function buildReelCandidates(
       const spec = MARKER_WINDOW_SPEC[m.kind] ?? { pre: 5, post: 3, weight: 1 };
       const ts = Math.min(clipDur, Math.max(0, m.timestamp_sec));
       const startSec = Number(Math.max(0, ts - spec.pre).toFixed(2));
-      const endSec = Number(Math.min(clipDur, Math.max(startSec + 1.5, ts + spec.post)).toFixed(2));
+      const explicitEnd =
+        typeof m.end_sec === 'number' && Number.isFinite(m.end_sec) && m.end_sec > ts
+          ? m.end_sec
+          : ts + spec.post;
+      const endSec = Number(Math.min(clipDur, Math.max(startSec + 1.5, explicitEnd)).toFixed(2));
       if (endSec - startSec < 1.0) continue;
 
-      const score = Number((spec.weight * Math.max(0.5, m.confidence || 0.8)).toFixed(2));
+      const conf = Number(Math.max(0.5, Math.min(1, m.confidence || 0.8)).toFixed(2));
+      const score = Number((spec.weight * conf).toFixed(2));
       const prev = merged[merged.length - 1];
 
-      if (prev && startSec <= prev.endSec + 1.5 && endSec - prev.startSec <= 20) {
-        prev.endSec = Number(Math.min(clipDur, Math.max(prev.endSec, endSec), prev.startSec + 20).toFixed(2));
+      if (prev && startSec <= prev.endSec + 1.5 && endSec - prev.startSec <= 24) {
+        prev.endSec = Number(Math.min(clipDur, Math.max(prev.endSec, endSec), prev.startSec + 24).toFixed(2));
         prev.durationSec = Number((prev.endSec - prev.startSec).toFixed(2));
         if (!prev.kinds.includes(m.kind)) prev.kinds.push(m.kind);
         prev.markerIds.push(m.id);
+        prev.confidence = Math.max(prev.confidence, conf);
+        if (m.review_state === 'accepted') prev.reviewState = 'accepted';
         if (score > prev.score) {
           prev.primaryKind = m.kind;
           prev.label = m.label;
@@ -573,6 +590,8 @@ export function buildReelCandidates(
           primaryKind: m.kind,
           label: m.label,
           score,
+          confidence: conf,
+          reviewState: m.review_state ?? 'suggested',
           markerIds: [m.id],
           audioTrackCount: entry.clip.audio_tracks?.length || 1,
         });

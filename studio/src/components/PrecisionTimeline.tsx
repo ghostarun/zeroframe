@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { ChevronLeft, ChevronRight, Minus, Plus, Sparkles, Volume2 } from 'lucide-react';
+import { ChevronLeft, ChevronRight, Minus, Plus, Sparkles, Volume2, Wand2 } from 'lucide-react';
 import type { ClipRecord, MarkerKind, MarkerRecord, MatchSummary } from '../types';
 
 interface PrecisionTimelineProps {
@@ -14,18 +14,27 @@ interface PrecisionTimelineProps {
   filmstripUrl: string | null;
   scanningAudio: boolean;
   scanningKills: boolean;
+  analyzingMatch?: boolean;
   onSeek: (sec: number) => void;
   onTrimChange: (startSec: number, endSec: number) => void;
   onSelectMarker: (marker: MarkerRecord) => void;
   onDismissMarker: (markerId: string) => void;
   onScanAudio: () => void;
   onScanKills: () => void;
+  onAnalyzeMatch?: () => void;
 }
 
 const PIN_META: Record<MarkerKind, { glyph: string; short: string; color: string }> = {
-  death: { glyph: '×', short: 'Death', color: 'var(--pin-death)' },
-  kill: { glyph: '◆', short: 'Kill', color: 'var(--pin-kill)' },
+  potg: { glyph: '★', short: 'POTG', color: 'var(--pin-potg)' },
+  ace: { glyph: '♛', short: 'ACE', color: 'var(--pin-ace)' },
+  clutch: { glyph: '❖', short: 'Clutch', color: 'var(--pin-clutch)' },
+  victory: { glyph: '▲', short: 'Win', color: 'var(--pin-victory)' },
+  defeat: { glyph: '▼', short: 'Loss', color: 'var(--pin-defeat)' },
   multikill: { glyph: '✦', short: '3K', color: 'var(--pin-multikill)' },
+  kill: { glyph: '◆', short: 'Kill', color: 'var(--pin-kill)' },
+  death: { glyph: '×', short: 'Death', color: 'var(--pin-death)' },
+  spike_plant: { glyph: '◎', short: 'Spike', color: 'var(--pin-spike)' },
+  round_start: { glyph: '▸', short: 'Round', color: 'var(--pin-round)' },
   hype: { glyph: '∿', short: 'Hype', color: 'var(--pin-hype)' },
   laugh: { glyph: '☺', short: 'Laugh', color: 'var(--pin-laugh)' },
   rage: { glyph: 'ϟ', short: 'Rage', color: 'var(--pin-rage)' },
@@ -52,12 +61,14 @@ export function PrecisionTimeline({
   filmstripUrl,
   scanningAudio,
   scanningKills,
+  analyzingMatch = false,
   onSeek,
   onTrimChange,
   onSelectMarker,
   onDismissMarker,
   onScanAudio,
   onScanKills,
+  onAnalyzeMatch,
 }: PrecisionTimelineProps) {
   const trackRef = useRef<HTMLDivElement | null>(null);
   const [dragging, setDragging] = useState<'start' | 'end' | 'scrub' | null>(null);
@@ -141,12 +152,46 @@ export function PrecisionTimeline({
 
   const activeMarker = visibleMarkers[activeMarkerIdx] ?? null;
 
+  const deathMarkers = useMemo(
+    () => visibleMarkers.filter((m) => m.kind === 'death'),
+    [visibleMarkers],
+  );
+
+  const combatMarkers = useMemo(
+    () =>
+      visibleMarkers.filter(
+        (m) =>
+          m.kind === 'kill' ||
+          m.kind === 'multikill' ||
+          m.kind === 'ace' ||
+          m.kind === 'clutch' ||
+          m.kind === 'potg',
+      ),
+    [visibleMarkers],
+  );
+
   const jumpMarker = (delta: number) => {
     if (visibleMarkers.length === 0) return;
     const nextIdx = (activeMarkerIdx + delta + visibleMarkers.length) % visibleMarkers.length;
     setActiveMarkerIdx(nextIdx);
     const m = visibleMarkers[nextIdx];
     if (m) onSelectMarker(m);
+  };
+
+  const jumpInSubset = (subset: MarkerRecord[], delta: number) => {
+    if (subset.length === 0) return;
+    const curPos = activeMarker ? subset.findIndex((m) => m.id === activeMarker.id) : -1;
+    let target: MarkerRecord;
+    if (curPos >= 0) {
+      target = subset[(curPos + delta + subset.length) % subset.length]!;
+    } else if (delta >= 0) {
+      target = subset.find((m) => m.timestamp_sec > playheadSec + 0.5) ?? subset[0]!;
+    } else {
+      target = [...subset].reverse().find((m) => m.timestamp_sec < playheadSec - 0.5) ?? subset[subset.length - 1]!;
+    }
+    const globalIdx = visibleMarkers.findIndex((m) => m.id === target.id);
+    if (globalIdx >= 0) setActiveMarkerIdx(globalIdx);
+    onSelectMarker(target);
   };
 
   // Slice waveform peaks strictly to the visible zoom window [viewStart, viewEnd]
@@ -271,6 +316,30 @@ export function PrecisionTimeline({
           >
             <ChevronRight size={14} />
           </button>
+
+          {combatMarkers.length > 0 && (
+            <button
+              type="button"
+              className="zf-btn zf-btn-ghost"
+              onClick={() => jumpInSubset(combatMarkers, 1)}
+              title={`Jump to next Kill / Play (${combatMarkers.length})`}
+              style={{ color: 'var(--pin-kill)', fontSize: 11, padding: '2px 6px' }}
+            >
+              ◆ Next Kill
+            </button>
+          )}
+
+          {deathMarkers.length > 0 && (
+            <button
+              type="button"
+              className="zf-btn zf-btn-ghost"
+              onClick={() => jumpInSubset(deathMarkers, 1)}
+              title={`Jump to next Death (${deathMarkers.length})`}
+              style={{ color: 'var(--pin-death)', fontSize: 11, padding: '2px 6px' }}
+            >
+              × Next Death
+            </button>
+          )}
         </div>
 
         <button
@@ -289,11 +358,32 @@ export function PrecisionTimeline({
           className="zf-btn"
           disabled={!clip || scanningKills}
           onClick={onScanKills}
-          title="Scan OW2 killfeed for Eliminations & Multikills"
+          title={
+            clip?.game === 'valorant'
+              ? 'Scan Valorant HUD offline for Kills, Aces, Spike & Rounds (Vanguard-safe)'
+              : 'Scan OW2 killfeed offline for Kills, Multikills & Deaths'
+          }
         >
           <Sparkles size={12} />
-          {scanningKills ? 'Scanning kills…' : 'Scan Kills'}
+          {scanningKills
+            ? 'Scanning…'
+            : clip?.game === 'valorant'
+              ? 'Scan Events'
+              : 'Scan Kills'}
         </button>
+
+        {match && onAnalyzeMatch && (
+          <button
+            type="button"
+            className="zf-btn"
+            disabled={analyzingMatch}
+            onClick={onAnalyzeMatch}
+            title="Idle-gated full match analysis: Kills, Deaths, POTG, Win/Loss & Vocal highlights"
+          >
+            <Wand2 size={12} />
+            {analyzingMatch ? 'Analyzing…' : 'Analyze Match'}
+          </button>
+        )}
 
         <div className="zf-tl-io">
           <span>

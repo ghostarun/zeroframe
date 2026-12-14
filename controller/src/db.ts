@@ -6,10 +6,14 @@ import { DatabaseSync } from 'node:sqlite';
 import { DEFAULT_FOUR_TRACK_AUDIO } from './capture/backend.js';
 import {
   clusterOrphanClips,
+  lookupCanonicalMapForGame,
   lookupCanonicalOw2Map,
   resolveClipStartMs,
 } from './services/matchLibrary.js';
 import type {
+  AnalysisJobKind,
+  AnalysisJobRecord,
+  AnalysisJobStatus,
   AudioMixConfig,
   AudioTrackMeta,
   CaptureMode,
@@ -21,6 +25,7 @@ import type {
   GameId,
   MarkerKind,
   MarkerRecord,
+  MarkerReviewState,
   MarkerSource,
   MatchFilterKey,
   MatchLabelSource,
@@ -222,11 +227,29 @@ export class ZeroFrameDB {
         FOREIGN KEY (session_id) REFERENCES sessions(id) ON DELETE SET NULL
       );
 
+      CREATE TABLE IF NOT EXISTS analysis_jobs (
+        id TEXT PRIMARY KEY,
+        match_id TEXT,
+        clip_id TEXT,
+        game TEXT NOT NULL,
+        kind TEXT NOT NULL,
+        status TEXT NOT NULL DEFAULT 'queued',
+        checkpoint_sec REAL NOT NULL DEFAULT 0,
+        markers_added INTEGER NOT NULL DEFAULT 0,
+        detector_version TEXT,
+        error TEXT,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        FOREIGN KEY (match_id) REFERENCES matches(id) ON DELETE CASCADE,
+        FOREIGN KEY (clip_id) REFERENCES clips(id) ON DELETE CASCADE
+      );
+
       CREATE INDEX IF NOT EXISTS idx_clips_session ON clips(session_id);
       CREATE INDEX IF NOT EXISTS idx_clips_created ON clips(created_at);
       CREATE INDEX IF NOT EXISTS idx_markers_clip ON markers(clip_id, timestamp_sec);
       CREATE INDEX IF NOT EXISTS idx_exports_clip ON exports(clip_id);
       CREATE INDEX IF NOT EXISTS idx_matches_started ON matches(started_at DESC);
+      CREATE INDEX IF NOT EXISTS idx_analysis_jobs_status ON analysis_jobs(status, created_at DESC);
     `);
 
     // Backwards-compatible idempotent column migrations for existing SQLite databases
@@ -254,10 +277,26 @@ export class ZeroFrameDB {
     if (!markerCols.some((c) => c.name === 'dismissed')) {
       this.db.exec(`ALTER TABLE markers ADD COLUMN dismissed INTEGER NOT NULL DEFAULT 0;`);
     }
+    if (!markerCols.some((c) => c.name === 'end_sec')) {
+      this.db.exec(`ALTER TABLE markers ADD COLUMN end_sec REAL;`);
+    }
+    if (!markerCols.some((c) => c.name === 'dedupe_key')) {
+      this.db.exec(`ALTER TABLE markers ADD COLUMN dedupe_key TEXT;`);
+    }
+    if (!markerCols.some((c) => c.name === 'detector_version')) {
+      this.db.exec(`ALTER TABLE markers ADD COLUMN detector_version TEXT;`);
+    }
+    if (!markerCols.some((c) => c.name === 'review_state')) {
+      this.db.exec(`ALTER TABLE markers ADD COLUMN review_state TEXT NOT NULL DEFAULT 'suggested';`);
+    }
+    if (!markerCols.some((c) => c.name === 'metadata_json')) {
+      this.db.exec(`ALTER TABLE markers ADD COLUMN metadata_json TEXT;`);
+    }
 
     this.db.exec(`
       CREATE INDEX IF NOT EXISTS idx_clips_match ON clips(match_id, match_offset_sec);
       CREATE INDEX IF NOT EXISTS idx_markers_match ON markers(match_id);
+      CREATE UNIQUE INDEX IF NOT EXISTS idx_markers_dedupe ON markers(clip_id, dedupe_key) WHERE dedupe_key IS NOT NULL;
     `);
   }
 
@@ -784,7 +823,9 @@ export class ZeroFrameDB {
   }): MatchRecord {
     const id = input.id ?? makeId('match');
     const startedAt = input.started_at ?? new Date().toISOString();
-    const canonical = input.map_name ? lookupCanonicalOw2Map(input.map_name) : null;
+    const canonical = input.map_name
+      ? lookupCanonicalMapForGame(input.game, input.map_name)
+      : null;
     const mapName = canonical ? canonical.canonical : input.map_name?.trim() || null;
     const gameMode = input.game_mode?.trim() || canonical?.mode || null;
 
@@ -1107,12 +1148,19 @@ export class ZeroFrameDB {
 
     const summaries: MatchSummary[] = [];
     const kindPriority: Record<MarkerKind, number> = {
+      ace: 8,
+      potg: 7,
+      clutch: 7,
       multikill: 6,
       bookmark: 5,
+      victory: 5,
+      defeat: 4,
       laugh: 4,
       rage: 4,
       hype: 3,
+      spike_plant: 3,
       kill: 2,
+      round_start: 1,
       death: 1,
     };
 
@@ -1133,6 +1181,13 @@ export class ZeroFrameDB {
         kill: 0,
         multikill: 0,
         death: 0,
+        potg: 0,
+        victory: 0,
+        defeat: 0,
+        round_start: 0,
+        spike_plant: 0,
+        clutch: 0,
+        ace: 0,
         bookmark: 0,
         total: 0,
       };
@@ -1143,9 +1198,11 @@ export class ZeroFrameDB {
 
       for (const clip of mClips) {
         for (const m of clip.markers ?? []) {
-          if (m.dismissed) continue;
-          counts[m.kind] += 1;
-          if (m.kind !== 'death') counts.total += 1;
+          if (m.dismissed || m.review_state === 'rejected') continue;
+          if (m.kind in counts) {
+            counts[m.kind] += 1;
+          }
+          if (m.kind !== 'death' && m.kind !== 'round_start') counts.total += 1;
           const prio = kindPriority[m.kind] ?? 1;
           if (prio > bestPriority) {
             bestPriority = prio;
@@ -1269,23 +1326,42 @@ export class ZeroFrameDB {
     session_id?: string | null;
     match_id?: string | null;
     timestamp_sec: number;
+    end_sec?: number | null;
     occurred_at?: string | null;
     dismissed?: boolean;
     kind: MarkerKind;
     label: string;
     confidence?: number;
     source: MarkerSource;
+    dedupe_key?: string | null;
+    detector_version?: string | null;
+    review_state?: MarkerReviewState;
+    metadata?: Record<string, unknown> | null;
     created_at?: string;
   }): MarkerRecord {
+    const dedupeKey = input.dedupe_key?.trim() || null;
+    // Idempotent rescan protection: never duplicate or overwrite an existing detector marker (including user-dismissed ones!)
+    if (dedupeKey && input.clip_id) {
+      const existing = this.db
+        .prepare('SELECT * FROM markers WHERE clip_id = ? AND dedupe_key = ? LIMIT 1')
+        .get(input.clip_id, dedupeKey) as Record<string, unknown> | undefined;
+      if (existing) {
+        return this.mapMarker(existing);
+      }
+    }
+
     const id = input.id ?? makeId('mrk');
     const createdAt = input.created_at ?? new Date().toISOString();
+    const reviewState: MarkerReviewState =
+      input.review_state ?? (input.source === 'manual' ? 'accepted' : 'suggested');
+    const metadataJson = input.metadata ? JSON.stringify(input.metadata) : null;
 
     this.db
       .prepare(
         `INSERT INTO markers (
-          id, clip_id, session_id, match_id, timestamp_sec, occurred_at, dismissed,
-          kind, label, confidence, source, created_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          id, clip_id, session_id, match_id, timestamp_sec, end_sec, occurred_at, dismissed,
+          kind, label, confidence, source, dedupe_key, detector_version, review_state, metadata_json, created_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(
         id,
@@ -1293,16 +1369,80 @@ export class ZeroFrameDB {
         input.session_id ?? null,
         input.match_id ?? null,
         input.timestamp_sec,
+        input.end_sec !== undefined ? input.end_sec : null,
         input.occurred_at ?? null,
         input.dismissed ? 1 : 0,
         input.kind,
         input.label,
         input.confidence ?? 1.0,
         input.source,
+        dedupeKey,
+        input.detector_version ?? null,
+        reviewState,
+        metadataJson,
         createdAt,
       );
 
     return this.getMarker(id)!;
+  }
+
+  updateMarker(
+    id: string,
+    patch: Partial<{
+      label: string;
+      timestamp_sec: number;
+      end_sec: number | null;
+      dismissed: boolean;
+      review_state: MarkerReviewState;
+      metadata: Record<string, unknown> | null;
+    }>,
+  ): MarkerRecord | null {
+    const existing = this.getMarker(id);
+    if (!existing) return null;
+
+    const nextDismissed =
+      patch.dismissed !== undefined
+        ? patch.dismissed
+        : patch.review_state === 'rejected'
+          ? true
+          : patch.review_state === 'accepted'
+            ? false
+            : Boolean(existing.dismissed);
+
+    const nextReviewState: MarkerReviewState =
+      patch.review_state ??
+      (patch.dismissed === true
+        ? 'rejected'
+        : patch.dismissed === false && existing.review_state === 'rejected'
+          ? 'suggested'
+          : existing.review_state ?? 'suggested');
+
+    const nextMetadata =
+      patch.metadata !== undefined
+        ? patch.metadata
+          ? JSON.stringify(patch.metadata)
+          : null
+        : existing.metadata
+          ? JSON.stringify(existing.metadata)
+          : null;
+
+    this.db
+      .prepare(
+        `UPDATE markers
+         SET label = ?, timestamp_sec = ?, end_sec = ?, dismissed = ?, review_state = ?, metadata_json = ?
+         WHERE id = ?`,
+      )
+      .run(
+        patch.label !== undefined ? patch.label : existing.label,
+        patch.timestamp_sec !== undefined ? patch.timestamp_sec : existing.timestamp_sec,
+        patch.end_sec !== undefined ? patch.end_sec : existing.end_sec ?? null,
+        nextDismissed ? 1 : 0,
+        nextReviewState,
+        nextMetadata,
+        id,
+      );
+
+    return this.getMarker(id);
   }
 
   /**
@@ -1388,19 +1528,140 @@ export class ZeroFrameDB {
   }
 
   private mapMarker(row: Record<string, unknown>): MarkerRecord {
+    let metadata: Record<string, unknown> | null = null;
+    if (row.metadata_json) {
+      try {
+        const parsed = JSON.parse(String(row.metadata_json));
+        if (parsed && typeof parsed === 'object') {
+          metadata = parsed as Record<string, unknown>;
+        }
+      } catch {
+        metadata = null;
+      }
+    }
     return {
       id: String(row.id),
       clip_id: row.clip_id ? String(row.clip_id) : null,
       session_id: row.session_id ? String(row.session_id) : null,
       match_id: row.match_id ? String(row.match_id) : null,
       timestamp_sec: Number(row.timestamp_sec ?? 0),
+      end_sec:
+        row.end_sec !== null && row.end_sec !== undefined ? Number(row.end_sec) : null,
       occurred_at: row.occurred_at ? String(row.occurred_at) : null,
       dismissed: Boolean(Number(row.dismissed ?? 0)),
       kind: String(row.kind) as MarkerKind,
       label: String(row.label),
       confidence: Number(row.confidence ?? 1.0),
       source: String(row.source) as MarkerSource,
+      dedupe_key: row.dedupe_key ? String(row.dedupe_key) : null,
+      detector_version: row.detector_version ? String(row.detector_version) : null,
+      review_state: (row.review_state ? String(row.review_state) : 'suggested') as MarkerReviewState,
+      metadata,
       created_at: String(row.created_at),
+    };
+  }
+
+  // ---- Analysis Jobs (Centralized Idle Analysis Queue) ----
+
+  createAnalysisJob(input: {
+    id?: string;
+    match_id?: string | null;
+    clip_id?: string | null;
+    game: GameId;
+    kind: AnalysisJobKind;
+    status?: AnalysisJobStatus;
+    detector_version?: string | null;
+  }): AnalysisJobRecord {
+    const id = input.id ?? makeId('anl');
+    const nowIso = new Date().toISOString();
+    this.db
+      .prepare(
+        `INSERT INTO analysis_jobs (
+          id, match_id, clip_id, game, kind, status, checkpoint_sec, markers_added,
+          detector_version, error, created_at, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, 0, 0, ?, NULL, ?, ?)`,
+      )
+      .run(
+        id,
+        input.match_id ?? null,
+        input.clip_id ?? null,
+        input.game,
+        input.kind,
+        input.status ?? 'queued',
+        input.detector_version ?? 'v6.5.0',
+        nowIso,
+        nowIso,
+      );
+    return this.getAnalysisJob(id)!;
+  }
+
+  updateAnalysisJob(
+    id: string,
+    patch: Partial<{
+      status: AnalysisJobStatus;
+      checkpoint_sec: number;
+      markers_added: number;
+      error: string | null;
+    }>,
+  ): AnalysisJobRecord | null {
+    const existing = this.getAnalysisJob(id);
+    if (!existing) return null;
+    const nowIso = new Date().toISOString();
+    this.db
+      .prepare(
+        `UPDATE analysis_jobs
+         SET status = ?, checkpoint_sec = ?, markers_added = ?, error = ?, updated_at = ?
+         WHERE id = ?`,
+      )
+      .run(
+        patch.status ?? existing.status,
+        patch.checkpoint_sec !== undefined ? patch.checkpoint_sec : existing.checkpoint_sec,
+        patch.markers_added !== undefined ? patch.markers_added : existing.markers_added,
+        patch.error !== undefined ? patch.error : existing.error,
+        nowIso,
+        id,
+      );
+    return this.getAnalysisJob(id);
+  }
+
+  getAnalysisJob(id: string): AnalysisJobRecord | null {
+    const row = this.db.prepare('SELECT * FROM analysis_jobs WHERE id = ?').get(id) as
+      | Record<string, unknown>
+      | undefined;
+    return row ? this.mapAnalysisJob(row) : null;
+  }
+
+  listAnalysisJobs(opts?: { matchId?: string; status?: AnalysisJobStatus; limit?: number }): AnalysisJobRecord[] {
+    const where: string[] = [];
+    const params: Array<string | number> = [];
+    if (opts?.matchId) {
+      where.push('match_id = ?');
+      params.push(opts.matchId);
+    }
+    if (opts?.status) {
+      where.push('status = ?');
+      params.push(opts.status);
+    }
+    const sql = `SELECT * FROM analysis_jobs${where.length ? ` WHERE ${where.join(' AND ')}` : ''} ORDER BY created_at DESC LIMIT ?`;
+    params.push(Math.max(1, Math.min(200, opts?.limit ?? 30)));
+    const rows = this.db.prepare(sql).all(...params) as Array<Record<string, unknown>>;
+    return rows.map((r) => this.mapAnalysisJob(r));
+  }
+
+  private mapAnalysisJob(row: Record<string, unknown>): AnalysisJobRecord {
+    return {
+      id: String(row.id),
+      match_id: row.match_id ? String(row.match_id) : null,
+      clip_id: row.clip_id ? String(row.clip_id) : null,
+      game: String(row.game) as GameId,
+      kind: String(row.kind) as AnalysisJobKind,
+      status: String(row.status) as AnalysisJobStatus,
+      checkpoint_sec: Number(row.checkpoint_sec ?? 0),
+      markers_added: Number(row.markers_added ?? 0),
+      detector_version: row.detector_version ? String(row.detector_version) : null,
+      error: row.error ? String(row.error) : null,
+      created_at: String(row.created_at),
+      updated_at: String(row.updated_at),
     };
   }
 

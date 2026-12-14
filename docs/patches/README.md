@@ -6,6 +6,7 @@ This directory stores detailed per-version engineering patch logs for every Zero
 
 | Version | Date | Scope | Git Tags (`zeroframe` / `desktop-apps`) | Patch Log |
 | :---: | :---: | :--- | :--- | :--- |
+| **v6.5.0** | 2026-12-14 | Smart Event Clips (OW2 Kills/Deaths/POTG/Win-Loss + Valorant Offline Scanner), Idle Analysis Scheduler & Studio Review Controls | `v6.5.0` / `zeroframe-v6.5.0` | [v6.5.0-smart-event-clips-and-idle-scheduler.md](./v6.5.0-smart-event-clips-and-idle-scheduler.md) |
 | **v6.4.0** | 2026-12-14 | Full Valorant WGC Parity, Studio v6 UX Polish, Config Audit & SemVer Governance | `v6.4.0` / `zeroframe-v6.4.0` | [v6.4.0-valorant-parity-and-studio-v6.md](./v6.4.0-valorant-parity-and-studio-v6.md) |
 | **v6.3.0** | 2026-12-14 | Joint Max-FPS Backend Overhaul, Mode-Aware OCR, Decoupled Desktop Telemetry & Game Boost | included in `v6.4.0` / `zeroframe-v6.4.0` | [v6.3.0-max-fps-backend.md](./v6.3.0-max-fps-backend.md) |
 | **v6.2.0** | 2026-12-14 | Match-Parent Library, Studio v6 Astra Console, Opaque 2nd-Monitor Widget & PerfLogger Baseline | `v6.2.0` / `zeroframe-v6.2.0` | Baseline commit (`a88e9ff` / `13aba3b`) |

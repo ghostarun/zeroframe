@@ -151,9 +151,11 @@ async function ensureFaststartMp4ForMkv(
   return work;
 }
 import type {
+  AnalysisJobKind,
   ClipSourceType,
   GameId,
   MarkerKind,
+  MarkerReviewState,
   MarkerSource,
   MatchFilterKey,
   MatchSortKey,
@@ -164,12 +166,33 @@ const VALID_MARKER_KINDS = new Set<MarkerKind>([
   'kill',
   'multikill',
   'death',
+  'potg',
+  'victory',
+  'defeat',
+  'round_start',
+  'spike_plant',
+  'clutch',
+  'ace',
   'hype',
   'laugh',
   'rage',
   'bookmark',
 ]);
-const VALID_MARKER_SOURCES = new Set<MarkerSource>(['manual', 'hype_audio', 'ow2_scanner']);
+const VALID_MARKER_SOURCES = new Set<MarkerSource>([
+  'manual',
+  'hype_audio',
+  'ow2_scanner',
+  'ow2_event_ocr',
+  'valorant_scanner',
+  'match_detector',
+]);
+const VALID_ANALYSIS_KINDS = new Set<AnalysisJobKind>([
+  'full_match_events',
+  'ow2_killfeed',
+  'ow2_tail_ocr',
+  'valorant_events',
+  'audio_emotion',
+]);
 const VALID_HIGHLIGHT_MODES = new Set<ScannerHighlightMode>(['all', 'personal_only', 'weighted']);
 
 function getMimeType(filePath: string): string {
@@ -390,6 +413,84 @@ export function createMediaRouter(ctx: ControllerContext): Router {
     res.status(201).json({ match: created });
   });
 
+  // ---- v6.5 Smart Event Clips & Centralized Idle Analysis Scheduler ----
+
+  router.post('/matches/:id/analyze', (req, res) => {
+    const match = ctx.db.getMatch(req.params.id);
+    if (!match) {
+      res.status(404).json({ error: `Match not found: ${req.params.id}` });
+      return;
+    }
+    const rawKind = typeof req.body?.kind === 'string' ? (req.body.kind as AnalysisJobKind) : 'full_match_events';
+    const kind: AnalysisJobKind = VALID_ANALYSIS_KINDS.has(rawKind) ? rawKind : 'full_match_events';
+    const clipId = typeof req.body?.clipId === 'string' ? req.body.clipId : null;
+    const job = ctx.analysisScheduler.enqueueMatchAnalysis(match.id, { kind, clipId });
+    res.status(202).json({
+      job,
+      scheduler: ctx.analysisScheduler.getStatus(),
+    });
+  });
+
+  router.get('/matches/:id/moments', (req, res) => {
+    const match = ctx.db.getMatchSummary(req.params.id);
+    if (!match) {
+      res.status(404).json({ error: `Match not found: ${req.params.id}` });
+      return;
+    }
+    const includeDeaths = String(req.query.includeDeaths ?? '') === 'true';
+    const rawKinds = req.query.kinds ? String(req.query.kinds).split(',').map((s) => s.trim()) : [];
+    const kinds = rawKinds.filter((k): k is MarkerKind => VALID_MARKER_KINDS.has(k as MarkerKind));
+    const label = match.map_name || `${match.game === 'overwatch2' ? 'Overwatch 2' : match.game.toUpperCase()} Match`;
+    const entries = match.clips.map((clip) => ({
+      matchId: match.id,
+      matchLabel: label,
+      clip,
+      markers: clip.markers ?? [],
+    }));
+    const moments = buildReelCandidates(entries, {
+      kinds: kinds.length > 0 ? kinds : undefined,
+      includeDeaths,
+    });
+    res.json({ matchId: match.id, moments });
+  });
+
+  router.post('/matches/:id/moments/accept', (req, res) => {
+    const match = ctx.db.getMatch(req.params.id);
+    if (!match) {
+      res.status(404).json({ error: `Match not found: ${req.params.id}` });
+      return;
+    }
+    const markerIds = Array.isArray(req.body?.markerIds) ? req.body.markerIds.map(String) : [];
+    if (markerIds.length === 0) {
+      res.status(400).json({ error: 'markerIds must be a non-empty array.' });
+      return;
+    }
+    const updated = [];
+    for (const id of markerIds) {
+      const m = ctx.db.updateMarker(id, { review_state: 'accepted', dismissed: false });
+      if (m) updated.push(m);
+    }
+    res.json({ accepted: updated.length, markers: updated });
+  });
+
+  router.get('/analysis/jobs', (req, res) => {
+    const matchId = req.query.matchId ? String(req.query.matchId) : undefined;
+    const limit = req.query.limit ? Number(req.query.limit) : 25;
+    res.json({
+      scheduler: ctx.analysisScheduler.getStatus(),
+      jobs: ctx.db.listAnalysisJobs({ matchId, limit }),
+    });
+  });
+
+  router.post('/analysis/:id/cancel', (req, res) => {
+    const cancelled = ctx.analysisScheduler.cancelJob(req.params.id);
+    if (!cancelled) {
+      res.status(404).json({ error: `Analysis job not found: ${req.params.id}` });
+      return;
+    }
+    res.json({ job: cancelled, scheduler: ctx.analysisScheduler.getStatus() });
+  });
+
   // ---- Server-Side Highlight Reel Candidates ----
 
   router.get('/reels/candidates', (req, res) => {
@@ -430,6 +531,42 @@ export function createMediaRouter(ctx: ControllerContext): Router {
       includeDeaths,
     });
     res.json({ candidates, totalMatches: scopedMatches.length });
+  });
+
+  router.patch('/markers/:id', (req, res) => {
+    const body = (req.body ?? {}) as {
+      label?: string;
+      timestamp_sec?: number;
+      end_sec?: number | null;
+      dismissed?: boolean;
+      review_state?: MarkerReviewState;
+    };
+    const validState =
+      body.review_state === 'suggested' ||
+      body.review_state === 'accepted' ||
+      body.review_state === 'rejected'
+        ? body.review_state
+        : undefined;
+    const marker = ctx.db.updateMarker(req.params.id, {
+      label: typeof body.label === 'string' ? body.label.trim().slice(0, 120) : undefined,
+      timestamp_sec:
+        typeof body.timestamp_sec === 'number' && Number.isFinite(body.timestamp_sec) && body.timestamp_sec >= 0
+          ? body.timestamp_sec
+          : undefined,
+      end_sec:
+        body.end_sec === null
+          ? null
+          : typeof body.end_sec === 'number' && Number.isFinite(body.end_sec)
+            ? body.end_sec
+            : undefined,
+      dismissed: body.dismissed !== undefined ? Boolean(body.dismissed) : undefined,
+      review_state: validState,
+    });
+    if (!marker) {
+      res.status(404).json({ error: `Marker not found: ${req.params.id}` });
+      return;
+    }
+    res.json({ marker });
   });
 
   router.patch('/markers/:id/dismiss', (req, res) => {

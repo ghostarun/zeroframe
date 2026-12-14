@@ -8,6 +8,7 @@ import {
   Pin,
   RefreshCw,
   Search,
+  Wand2,
 } from 'lucide-react';
 import type {
   ClipRecord,
@@ -32,6 +33,7 @@ interface MatchSidebarProps {
   search: string;
   storage: StorageQuotaStatus | null;
   scanningFolder: boolean;
+  analyzingMatchId?: string | null;
   onSortChange: (sort: MatchSortKey) => void;
   onFilterChange: (filter: MatchFilterKey) => void;
   onGameFilterChange?: (game: 'all' | GameId) => void;
@@ -40,6 +42,7 @@ interface MatchSidebarProps {
   onSelectClip: (match: MatchSummary, clip: ClipRecord) => void;
   onSaveMatchMeta: (matchId: string, mapName: string | null, gameMode: string | null) => Promise<void>;
   onBuildMatchReel: (match: MatchSummary) => void;
+  onAnalyzeMatch?: (match: MatchSummary) => void;
   onScanFolder: () => void;
   onOpenFolder: () => void;
 }
@@ -338,6 +341,21 @@ export function MatchSidebar(props: MatchSidebarProps) {
                           {match.game_mode && (
                             <span className="zf-mode-tag">{match.game_mode}</span>
                           )}
+                          {match.result && (
+                            <span
+                              className="zf-mode-tag"
+                              style={{
+                                color:
+                                  match.result === 'victory'
+                                    ? 'var(--pin-victory)'
+                                    : match.result === 'defeat'
+                                      ? 'var(--pin-defeat)'
+                                      : 'var(--ink-muted)',
+                              }}
+                            >
+                              {match.result === 'victory' ? 'WIN' : match.result === 'defeat' ? 'LOSS' : 'DRAW'}
+                            </span>
+                          )}
                           <button
                             type="button"
                             className="zf-match-expand-btn"
@@ -366,6 +384,21 @@ export function MatchSidebar(props: MatchSidebarProps) {
                         </div>
 
                         <div className="zf-match-counts">
+                          {(match.marker_counts.potg ?? 0) > 0 && (
+                            <span className="zf-count-dot" style={{ color: 'var(--pin-potg)' }}>
+                              ★ POTG
+                            </span>
+                          )}
+                          {(match.marker_counts.ace ?? 0) > 0 && (
+                            <span className="zf-count-dot" style={{ color: 'var(--pin-ace)' }}>
+                              ♛ {match.marker_counts.ace}
+                            </span>
+                          )}
+                          {(match.marker_counts.clutch ?? 0) > 0 && (
+                            <span className="zf-count-dot" style={{ color: 'var(--pin-clutch)' }}>
+                              ❖ {match.marker_counts.clutch}
+                            </span>
+                          )}
                           {match.marker_counts.laugh > 0 && (
                             <span className="zf-count-dot" style={{ color: 'var(--pin-laugh)' }}>
                               ☺ {match.marker_counts.laugh}
@@ -508,15 +541,28 @@ export function MatchSidebar(props: MatchSidebarProps) {
                             </div>
                           );
                         })}
-                        <div className="zf-match-quick-bar">
+                        <div className="zf-match-quick-bar" style={{ display: 'flex', gap: 6 }}>
+                          {props.onAnalyzeMatch && (
+                            <button
+                              type="button"
+                              className="zf-btn"
+                              style={{ flex: 1, padding: '4px 8px', fontSize: 11 }}
+                              disabled={props.analyzingMatchId === match.id}
+                              onClick={() => props.onAnalyzeMatch?.(match)}
+                              title="Queue idle-gated match analysis (Kills, Deaths, POTG, Win/Loss)"
+                            >
+                              <Wand2 size={11} />
+                              {props.analyzingMatchId === match.id ? 'Analyzing…' : 'Analyze'}
+                            </button>
+                          )}
                           <button
                             type="button"
                             className="zf-btn"
-                            style={{ width: '100%', padding: '4px 8px', fontSize: 11 }}
+                            style={{ flex: 1, padding: '4px 8px', fontSize: 11 }}
                             onClick={() => props.onBuildMatchReel(match)}
                           >
                             <Film size={11} />
-                            Build match reel
+                            Build reel
                           </button>
                         </div>
                       </div>

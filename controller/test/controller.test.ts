@@ -10,7 +10,9 @@ import { ObsWebsocketBackend, type ObsSocketLike } from '../src/capture/obsBacke
 import { ResilientBackendProxy } from '../src/capture/resilientBackend.js';
 import { ControllerContext } from '../src/context.js';
 import { ZeroFrameDB } from '../src/db.js';
+import { AnalysisSchedulerService } from '../src/services/analysisScheduler.js';
 import { analyzePcmForVocalEmotions } from '../src/services/audioEmotionScanner.js';
+import { extractTailEventsFromFrames } from '../src/services/vodTailScanner.js';
 import {
   classifyHudLinesForGame,
   classifyOw2HudLines,
@@ -2626,8 +2628,8 @@ describe('ZeroFrame Controller Daemon', () => {
     assert.equal(candidates.length, 2, 'Expected overlapping kill+laugh merged into 1 and dismissed rage excluded');
     const mergedKillLaugh = candidates.find((c) => c.kinds.includes('kill') && c.kinds.includes('laugh'));
     assert.ok(mergedKillLaugh, 'Expected kill + laugh merged into a single moment');
-    assert.equal(mergedKillLaugh!.startSec, 26); // min(30-4, 33-6) = 26
-    assert.equal(mergedKillLaugh!.endSec, 37); // max(30+2, 33+4) = 37
+    assert.equal(mergedKillLaugh!.startSec, 23); // min(30-7, 33-6) = 23
+    assert.equal(mergedKillLaugh!.endSec, 37); // max(30+3, 33+4) = 37
 
     const f10 = candidates.find((c) => c.primaryKind === 'bookmark');
     assert.ok(f10);
@@ -3039,5 +3041,328 @@ describe('ZeroFrame Controller Daemon', () => {
     assert.equal(auditRes.body.valorant.capturePolicy, 'wgc');
     assert.equal(auditRes.body.valorant.vanguardSafe, true);
     assert.ok(Array.isArray(auditRes.body.findings));
+  });
+
+  // =========================================================================
+  // v6.5.0 Smart Event Clips, Idle Analysis Scheduler & Tail OCR Suite
+  // =========================================================================
+
+  it('deduplicates detector markers by (clip_id, dedupe_key) and preserves user review state via PATCH /api/markers/:id', async () => {
+    const match = db.createMatch({
+      session_id: null,
+      game: 'overwatch2',
+      map_name: "King's Row",
+      started_at: new Date().toISOString(),
+      status: 'completed',
+      label_source: 'user',
+    });
+    const clip = db.createClip({
+      session_id: null,
+      match_id: match.id,
+      title: 'OW2_v65_dedupe_test',
+      game: 'overwatch2',
+      source_type: 'segment',
+      file_path: path.join(tmpDir, 'ow2_v65_dedupe.mkv'),
+      duration_sec: 120,
+      width: 1920,
+      height: 1080,
+      fps: 60,
+      codec: 'hevc',
+      audio_tracks: [],
+      size_bytes: 1024,
+      pinned: false,
+      reviewed: false,
+      tags: [],
+    });
+
+    const first = db.createMarker({
+      clip_id: clip.id,
+      session_id: null,
+      match_id: match.id,
+      timestamp_sec: 42.2,
+      end_sec: 56.2,
+      kind: 'potg',
+      label: 'Play of the Game — Tracer',
+      confidence: 0.91,
+      source: 'ow2_event_ocr',
+      dedupe_key: 'tail_ocr:potg:42',
+      detector_version: 'v6.5.0',
+      review_state: 'suggested',
+      metadata: { featuredPlayer: 'Tracer' },
+    });
+
+    // User accepts & renames the marker via PATCH /api/markers/:id
+    const patched = await api<{
+      marker: { id: string; label: string; review_state: string; end_sec: number | null };
+    }>(baseUrl, 'PATCH', `/api/markers/${first.id}`, {
+      label: 'Insane Pulse Bomb POTG',
+      review_state: 'accepted',
+      end_sec: 58.0,
+    });
+    assert.equal(patched.status, 200);
+    assert.equal(patched.body.marker.label, 'Insane Pulse Bomb POTG');
+    assert.equal(patched.body.marker.review_state, 'accepted');
+    assert.equal(patched.body.marker.end_sec, 58.0);
+
+    // Rescanning the same dedupe_key must NOT duplicate or overwrite user edits!
+    const dup = db.createMarker({
+      clip_id: clip.id,
+      session_id: null,
+      match_id: match.id,
+      timestamp_sec: 42.4,
+      kind: 'potg',
+      label: 'Play of the Game (raw)',
+      confidence: 0.85,
+      source: 'ow2_event_ocr',
+      dedupe_key: 'tail_ocr:potg:42',
+      detector_version: 'v6.5.0',
+      review_state: 'suggested',
+    });
+    assert.equal(dup.id, first.id);
+    assert.equal(dup.label, 'Insane Pulse Bomb POTG');
+    assert.equal(dup.review_state, 'accepted');
+    assert.equal(db.listMarkers({ clipId: clip.id }).length, 1);
+  });
+
+  it('enforces zero-live-tax gating, immediate preemption on game launch, and auto-resume in AnalysisSchedulerService', async () => {
+    let gameActive = false;
+    let recordingActive = false;
+    const runs: Array<{ jobId: string; aborted: boolean }> = [];
+    let releaseFirstRun: (() => void) | undefined;
+    let firstRunStarted: (() => void) | undefined;
+    const firstRunReady = new Promise<void>((r) => {
+      firstRunStarted = r;
+    });
+
+    const match = db.createMatch({
+      session_id: null,
+      game: 'valorant',
+      map_name: 'Ascent',
+      started_at: new Date().toISOString(),
+      status: 'completed',
+      label_source: 'user',
+    });
+
+    let attempt = 0;
+    const scheduler = new AnalysisSchedulerService({
+      db,
+      sse: new SseHub(),
+      scanner: ctx.scanner,
+      audioScanner: ctx.audioScanner,
+      ocrWorkerScriptPath: '',
+      isGameActive: () => gameActive,
+      isRecordingActive: () => recordingActive,
+      isFinalizing: () => false,
+      customJobRunner: async (job, signal) => {
+        attempt += 1;
+        if (attempt === 1) {
+          firstRunStarted?.();
+          await new Promise<void>((resolve) => {
+            releaseFirstRun = resolve;
+            signal.addEventListener('abort', () => resolve(), { once: true });
+          });
+          runs.push({ jobId: job.id, aborted: signal.aborted });
+          return { markersAdded: 0 };
+        }
+        runs.push({ jobId: job.id, aborted: signal.aborted });
+        return { markersAdded: 4 };
+      },
+    });
+
+    try {
+      // 1. Enqueue while idle -> starts running immediately
+      const job = scheduler.enqueueMatchAnalysis(match.id, { kind: 'valorant_events' });
+      await firstRunReady;
+      assert.equal(db.getAnalysisJob(job.id)?.status, 'running');
+
+      // 2. Competitive game launches -> immediately aborts active worker and checkpoints deferred_game_active
+      gameActive = true;
+      scheduler.onGameActiveChanged(true);
+      await new Promise((r) => setTimeout(r, 40));
+      assert.equal(runs[0]?.aborted, true);
+      assert.equal(db.getAnalysisJob(job.id)?.status, 'deferred_game_active');
+
+      // 3. Enqueueing another job while game is active stays deferred_game_active (0% live tax)
+      const job2 = scheduler.enqueueMatchAnalysis(match.id, { kind: 'full_match_events' });
+      assert.equal(job2.status, 'deferred_game_active');
+
+      // Cancel job2 before idle returns
+      const cancelled = scheduler.cancelJob(job2.id);
+      assert.equal(cancelled?.status, 'cancelled');
+
+      // 4. Game exits -> deferred job1 auto-resumes and completes!
+      gameActive = false;
+      scheduler.onGameActiveChanged(false);
+      for (let i = 0; i < 30 && db.getAnalysisJob(job.id)?.status !== 'completed'; i += 1) {
+        await new Promise((r) => setTimeout(r, 25));
+      }
+      const finalJob = db.getAnalysisJob(job.id);
+      assert.equal(finalJob?.status, 'completed');
+      assert.equal(finalJob?.markers_added, 4);
+      assert.equal(runs.length, 2);
+      assert.equal(runs[1]?.aborted, false);
+    } finally {
+      if (releaseFirstRun) releaseFirstRun();
+      scheduler.dispose();
+    }
+  });
+
+  it('extracts OW2 POTG/Victory/Defeat and Valorant Ace/Clutch/Draw from offline VOD tail OCR frames', () => {
+    const ow2Events = extractTailEventsFromFrames(
+      'overwatch2',
+      [
+        {
+          timestampSec: 410,
+          lines: [{ text: 'VICTORY', xPct: 45, yPct: 48 }],
+        },
+        {
+          timestampSec: 422,
+          lines: [
+            { text: 'PLAY OF THE GAME', xPct: 35, yPct: 32 },
+            { text: 'TARUN', xPct: 36, yPct: 48 },
+          ],
+        },
+        {
+          timestampSec: 432,
+          lines: [{ text: 'PLAY OF THE GAME', xPct: 35, yPct: 32 }],
+        },
+      ],
+      450,
+    );
+    const ow2Win = ow2Events.find((e) => e.kind === 'victory');
+    const ow2Potg = ow2Events.find((e) => e.kind === 'potg');
+    assert.ok(ow2Win, 'Expected OW2 victory event');
+    assert.equal(ow2Win.timestampSec, 410);
+    assert.ok(ow2Potg, 'Expected OW2 POTG event');
+    assert.equal(ow2Potg.timestampSec, 422);
+    assert.ok((ow2Potg.endSec ?? 0) >= 432, 'POTG endSec must span sustained frames');
+    assert.equal(ow2Potg.metadata?.featuredPlayer, 'TARUN');
+
+    const valEvents = extractTailEventsFromFrames(
+      'valorant',
+      [
+        {
+          timestampSec: 1200,
+          lines: [{ text: 'ACE', xPct: 46, yPct: 30 }],
+        },
+        {
+          timestampSec: 1205,
+          lines: [{ text: 'CLUTCH', xPct: 45, yPct: 34 }],
+        },
+        {
+          timestampSec: 1212,
+          lines: [{ text: 'DRAW', xPct: 47, yPct: 48 }],
+        },
+      ],
+      1225,
+    );
+    assert.ok(valEvents.some((e) => e.kind === 'ace'));
+    assert.ok(valEvents.some((e) => e.kind === 'clutch'));
+    assert.ok(valEvents.some((e) => e.matchResult === 'draw'));
+  });
+
+  it('builds calibrated v6.5.0 moment windows and serves /matches/:id/moments, /moments/accept, and /analysis/jobs', async () => {
+    const match = db.createMatch({
+      session_id: null,
+      game: 'valorant',
+      map_name: 'Haven',
+      started_at: new Date().toISOString(),
+      status: 'completed',
+      label_source: 'user',
+    });
+    const clip = db.createClip({
+      session_id: null,
+      match_id: match.id,
+      title: 'Valorant_Haven_Match',
+      game: 'valorant',
+      source_type: 'segment',
+      file_path: path.join(tmpDir, 'val_haven.mkv'),
+      duration_sec: 300,
+      width: 1920,
+      height: 1080,
+      fps: 60,
+      codec: 'hevc',
+      audio_tracks: [],
+      size_bytes: 4096,
+      pinned: false,
+      reviewed: false,
+      tags: [],
+    });
+
+    const mRound = db.createMarker({
+      clip_id: clip.id,
+      session_id: null,
+      match_id: match.id,
+      timestamp_sec: 20,
+      kind: 'round_start',
+      label: 'Round Start',
+      confidence: 0.72,
+      source: 'valorant_scanner',
+      dedupe_key: 'val_ev:round_start:20',
+    });
+    const mAce = db.createMarker({
+      clip_id: clip.id,
+      session_id: null,
+      match_id: match.id,
+      timestamp_sec: 110,
+      kind: 'ace',
+      label: 'ACE (5K)',
+      confidence: 0.94,
+      source: 'valorant_scanner',
+      dedupe_key: 'val_ev:ace:110',
+    });
+    const mDeath = db.createMarker({
+      clip_id: clip.id,
+      session_id: null,
+      match_id: match.id,
+      timestamp_sec: 210,
+      kind: 'death',
+      label: 'Player Eliminated',
+      confidence: 0.86,
+      source: 'valorant_scanner',
+      dedupe_key: 'val_ev:death:210',
+    });
+    assert.ok(mRound.id && mAce.id && mDeath.id);
+
+    // Default /moments excludes death and round_start, keeps Ace with -10/+5s window
+    const defaultMoments = await api<{
+      matchId: string;
+      moments: Array<{ primaryKind: string; startSec: number; endSec: number; markerIds: string[] }>;
+    }>(baseUrl, 'GET', `/api/matches/${match.id}/moments`);
+    assert.equal(defaultMoments.status, 200);
+    assert.equal(defaultMoments.body.moments.length, 1);
+    assert.equal(defaultMoments.body.moments[0]?.primaryKind, 'ace');
+    assert.equal(defaultMoments.body.moments[0]?.startSec, 100);
+    assert.equal(defaultMoments.body.moments[0]?.endSec, 115);
+
+    // includeDeaths=true includes Death with -12/+4s window for Death Review reels
+    const deathMoments = await api<{
+      moments: Array<{ primaryKind: string; startSec: number; endSec: number }>;
+    }>(baseUrl, 'GET', `/api/matches/${match.id}/moments?includeDeaths=true`);
+    assert.equal(deathMoments.status, 200);
+    const deathCard = deathMoments.body.moments.find((m) => m.primaryKind === 'death');
+    assert.ok(deathCard, 'Expected death moment when includeDeaths=true');
+    assert.equal(deathCard.startSec, 198);
+    assert.equal(deathCard.endSec, 214);
+
+    // Accept the Ace moment via POST /api/matches/:id/moments/accept
+    const acceptRes = await api<{
+      accepted: number;
+      markers: Array<{ id: string; review_state: string }>;
+    }>(baseUrl, 'POST', `/api/matches/${match.id}/moments/accept`, {
+      markerIds: [mAce.id],
+    });
+    assert.equal(acceptRes.status, 200);
+    assert.equal(acceptRes.body.accepted, 1);
+    assert.equal(acceptRes.body.markers[0]?.review_state, 'accepted');
+
+    // Verify GET /api/analysis/jobs returns scheduler snapshot
+    const jobsRes = await api<{
+      scheduler: { canRunNow: boolean; activeJobId: string | null };
+      jobs: unknown[];
+    }>(baseUrl, 'GET', '/api/analysis/jobs');
+    assert.equal(jobsRes.status, 200);
+    assert.equal(typeof jobsRes.body.scheduler.canRunNow, 'boolean');
+    assert.ok(Array.isArray(jobsRes.body.jobs));
   });
 });

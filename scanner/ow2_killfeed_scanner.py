@@ -933,40 +933,94 @@ def write_markers_to_db(
 ) -> int:
     """
     Idempotently writes OW2 scanner markers into ZeroFrame's SQLite `markers` table.
-    Replaces any prior `source = 'ow2_scanner'` markers for `clip_id`.
+    When `dedupe_key` exists (v6.5+), preserves user-dismissed / accepted review states
+    across rescans and never creates duplicate markers.
     """
     conn = sqlite3.connect(db_path, timeout=5.0)
     try:
         conn.execute("PRAGMA busy_timeout = 5000;")
         conn.execute("PRAGMA journal_mode = WAL;")
         conn.execute("PRAGMA foreign_keys = ON;")
-        conn.execute(
-            "DELETE FROM markers WHERE clip_id = ? AND source = 'ow2_scanner'",
-            (clip_id,),
-        )
+
+        cols = {row[1] for row in conn.execute("PRAGMA table_info(markers)").fetchall()}
+        has_v65 = "dedupe_key" in cols and "detector_version" in cols and "metadata_json" in cols
+
         now_iso = dt.datetime.now(dt.timezone.utc).isoformat().replace("+00:00", "Z")
         inserted = 0
-        for m in markers:
-            marker_id = f"mrk_{secrets.token_hex(6)}"
+
+        if has_v65:
+            # Resolve parent match_id from clip row if present
+            clip_row = conn.execute("SELECT match_id FROM clips WHERE id = ?", (clip_id,)).fetchone()
+            match_id = clip_row[0] if clip_row else None
+
+            for m in markers:
+                bucket = int(round(float(m.timestamp_sec) * 2.0))
+                dedupe_key = f"ow2_kf:{m.kind}:{bucket}"
+                exists = conn.execute(
+                    "SELECT 1 FROM markers WHERE clip_id = ? AND dedupe_key = ? LIMIT 1",
+                    (clip_id, dedupe_key),
+                ).fetchone()
+                if exists:
+                    continue
+                marker_id = f"mrk_{secrets.token_hex(6)}"
+                meta_json = json.dumps(
+                    {
+                        "attribution": m.attribution,
+                        "highlightScore": round(float(m.highlight_score), 3),
+                    }
+                )
+                conn.execute(
+                    """
+                    INSERT OR IGNORE INTO markers (
+                        id, clip_id, session_id, match_id, timestamp_sec, kind, label,
+                        confidence, source, dedupe_key, detector_version, review_state,
+                        metadata_json, created_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'suggested', ?, ?)
+                    """,
+                    (
+                        marker_id,
+                        clip_id,
+                        session_id,
+                        match_id,
+                        float(m.timestamp_sec),
+                        m.kind,
+                        m.label,
+                        float(m.confidence),
+                        m.source,
+                        dedupe_key,
+                        "ow2_kf_v6.5",
+                        meta_json,
+                        now_iso,
+                    ),
+                )
+                inserted += 1
+        else:
             conn.execute(
-                """
-                INSERT INTO markers (
-                    id, clip_id, session_id, timestamp_sec, kind, label, confidence, source, created_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-                """,
-                (
-                    marker_id,
-                    clip_id,
-                    session_id,
-                    float(m.timestamp_sec),
-                    m.kind,
-                    m.label,
-                    float(m.confidence),
-                    m.source,
-                    now_iso,
-                ),
+                "DELETE FROM markers WHERE clip_id = ? AND source = 'ow2_scanner'",
+                (clip_id,),
             )
-            inserted += 1
+            for m in markers:
+                marker_id = f"mrk_{secrets.token_hex(6)}"
+                conn.execute(
+                    """
+                    INSERT INTO markers (
+                        id, clip_id, session_id, timestamp_sec, kind, label, confidence, source, created_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        marker_id,
+                        clip_id,
+                        session_id,
+                        float(m.timestamp_sec),
+                        m.kind,
+                        m.label,
+                        float(m.confidence),
+                        m.source,
+                        now_iso,
+                    ),
+                )
+                inserted += 1
+
         conn.commit()
         return inserted
     finally:

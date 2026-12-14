@@ -131,6 +131,7 @@ export function App() {
   const [scanningFolder, setScanningFolder] = useState(false);
   const [scanningAudio, setScanningAudio] = useState(false);
   const [scanningKills, setScanningKills] = useState(false);
+  const [analyzingMatchId, setAnalyzingMatchId] = useState<string | null>(null);
   const [samplingFps, setSamplingFps] = useState(false);
   const [optimizingFps, setOptimizingFps] = useState(false);
   const [toast, setToast] = useState<{ msg: string; tone: 'accent' | 'mint' } | null>(null);
@@ -281,6 +282,25 @@ export function App() {
           setMatchDetector(payload as MatchDetectorStatus);
         } else if (eventName === 'fps.guard' && payload) {
           setFpsGuard(payload as FpsGuardReport);
+        } else if (eventName === 'analysis.completed') {
+          setAnalyzingMatchId(null);
+          void refreshMatchesRef.current();
+          void refreshSystemRef.current();
+          const job = (payload as { job?: { markers_added?: number } } | null)?.job;
+          const added = job?.markers_added ?? 0;
+          notify(
+            added > 0
+              ? `Match analysis complete (+${added} event markers)`
+              : 'Match analysis complete (up to date)',
+            'mint',
+          );
+        } else if (eventName === 'analysis.deferred') {
+          setAnalyzingMatchId(null);
+          notify('Analysis paused while game is active — will auto-resume when idle');
+        } else if (eventName === 'analysis.failed') {
+          setAnalyzingMatchId(null);
+          const errMsg = (payload as { job?: { error?: string } } | null)?.job?.error;
+          notify(errMsg || 'Match analysis failed');
         } else if (
           eventName === 'replay.saved' ||
           eventName === 'segment.created' ||
@@ -517,9 +537,25 @@ export function App() {
   };
 
   const handleSelectMarker = (m: MarkerRecord) => {
-    const preRoll = m.kind === 'bookmark' ? 10 : 4;
-    const start = Math.max(0, Number((m.timestamp_sec - preRoll).toFixed(1)));
-    const end = Math.min(videoDuration, Number(Math.max(start + 6, m.timestamp_sec + 4).toFixed(1)));
+    const windowByKind: Record<string, { pre: number; post: number }> = {
+      potg: { pre: 3, post: 14 },
+      ace: { pre: 10, post: 5 },
+      clutch: { pre: 12, post: 4 },
+      victory: { pre: 12, post: 5 },
+      defeat: { pre: 12, post: 5 },
+      death: { pre: 12, post: 4 },
+      kill: { pre: 7, post: 3 },
+      multikill: { pre: 8, post: 5 },
+      spike_plant: { pre: 6, post: 4 },
+      bookmark: { pre: 12, post: 2 },
+    };
+    const w = windowByKind[m.kind] ?? { pre: 4, post: 4 };
+    const start = Math.max(0, Number((m.timestamp_sec - w.pre).toFixed(1)));
+    const naturalEnd =
+      typeof m.end_sec === 'number' && m.end_sec > m.timestamp_sec
+        ? m.end_sec + 2
+        : m.timestamp_sec + w.post;
+    const end = Math.min(videoDuration, Number(Math.max(start + 6, naturalEnd).toFixed(1)));
     setTrimStart(start);
     setTrimEnd(end);
     seekTo(start);
@@ -564,12 +600,30 @@ export function App() {
       if (res.status === 'DEFERRED_GAME_ACTIVE') {
         notify('Deferred while game is running (0% FPS impact)');
       } else {
-        notify(res.detail || `Killfeed scan finished (${res.markersAdded} markers)`, 'mint');
+        notify(res.detail || `Event scan finished (${res.markersAdded} markers)`, 'mint');
       }
     } catch (err) {
-      notify(err instanceof Error ? err.message : 'Killfeed scan failed');
+      notify(err instanceof Error ? err.message : 'Event scan failed');
     } finally {
       setScanningKills(false);
+    }
+  };
+
+  const handleAnalyzeMatch = async (matchId?: string) => {
+    const targetId = matchId ?? selectedMatch?.id;
+    if (!targetId) return;
+    setAnalyzingMatchId(targetId);
+    try {
+      const res = await api.analyzeMatch(targetId, { kind: 'full_match_events' });
+      if (res.job.status === 'deferred_game_active') {
+        setAnalyzingMatchId(null);
+        notify('Queued — will run automatically as soon as your game closes (0% FPS tax)');
+      } else {
+        notify('Idle match analysis running (Kills, Deaths, POTG, Win/Loss & Audio)…', 'mint');
+      }
+    } catch (err) {
+      setAnalyzingMatchId(null);
+      notify(err instanceof Error ? err.message : 'Could not queue match analysis');
     }
   };
 
@@ -755,6 +809,7 @@ export function App() {
             search={search}
             storage={status?.storage ?? null}
             scanningFolder={scanningFolder}
+            analyzingMatchId={analyzingMatchId}
             onSortChange={setSort}
             onFilterChange={setFilter}
             onGameFilterChange={setGameFilter}
@@ -778,6 +833,7 @@ export function App() {
               setReelScopeNonce((n) => n + 1);
               setTab('reels');
             }}
+            onAnalyzeMatch={(match) => void handleAnalyzeMatch(match.id)}
             onScanFolder={() => void handleScanFolder()}
             onOpenFolder={() => {
               const dir = setup?.clipsDir || settings?.clipsDir;
@@ -949,6 +1005,7 @@ export function App() {
               filmstripUrl={filmstripUrl}
               scanningAudio={scanningAudio}
               scanningKills={scanningKills}
+              analyzingMatch={Boolean(selectedMatch && analyzingMatchId === selectedMatch.id)}
               onSeek={seekTo}
               onTrimChange={(s, e) => {
                 setTrimStart(s);
@@ -959,6 +1016,7 @@ export function App() {
               onDismissMarker={(id) => void handleDismissMarker(id)}
               onScanAudio={() => void handleScanAudio()}
               onScanKills={() => void handleScanKills()}
+              onAnalyzeMatch={() => void handleAnalyzeMatch()}
             />
 
             {/* Bottom Astra Export Footer */}

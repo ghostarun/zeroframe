@@ -1,0 +1,314 @@
+import type { ZeroFrameDB } from '../db.js';
+import type {
+  AnalysisJobKind,
+  AnalysisJobRecord,
+  ClipRecord,
+  GameId,
+} from '../types.js';
+import type { AudioEmotionScannerService } from './audioEmotionScanner.js';
+import type { ScannerBridgeService } from './scannerBridge.js';
+import type { SseHub } from './sse.js';
+import { scanClipTailForEvents } from './vodTailScanner.js';
+
+export interface AnalysisSchedulerOptions {
+  db: ZeroFrameDB;
+  sse: SseHub;
+  scanner: ScannerBridgeService;
+  audioScanner: AudioEmotionScannerService;
+  ocrWorkerScriptPath: string;
+  isGameActive: () => boolean;
+  isRecordingActive: () => boolean;
+  isFinalizing: () => boolean;
+  /** Optional override used in deterministic unit tests */
+  customJobRunner?: (job: AnalysisJobRecord, signal: AbortSignal) => Promise<{ markersAdded: number }>;
+}
+
+export interface AnalysisSchedulerStatus {
+  canRunNow: boolean;
+  activeJobId: string | null;
+  queuedCount: number;
+  pausedForGame: boolean;
+}
+
+/**
+ * Centralized single-slot idle analysis scheduler (Zero-Live-Tax execution gate).
+ * - Runs at most ONE heavy post-match worker (FFmpeg / Python / WinRT OCR / Audio DSP) at a time.
+ * - Strictly refuses to start while a game is running, recording is active, or a match is finalizing.
+ * - Immediately cancels active worker process trees via AbortSignal when a game launches,
+ *   checkpointing the job as `deferred_game_active` and resuming automatically when idle returns.
+ */
+export class AnalysisSchedulerService {
+  private readonly opts: AnalysisSchedulerOptions;
+  private readonly queue: string[] = [];
+  private activeJobId: string | null = null;
+  private activeAbort: AbortController | null = null;
+  private pausedForGame = false;
+  private disposed = false;
+  private pumping = false;
+
+  constructor(opts: AnalysisSchedulerOptions) {
+    this.opts = opts;
+  }
+
+  public canRunAnalysis(): boolean {
+    if (this.disposed || !this.opts.db.isOpen()) return false;
+    try {
+      return (
+        !this.opts.isGameActive() &&
+        !this.opts.isRecordingActive() &&
+        !this.opts.isFinalizing()
+      );
+    } catch {
+      // Fail closed if game/recording state is uncertain
+      return false;
+    }
+  }
+
+  public getStatus(): AnalysisSchedulerStatus {
+    return {
+      canRunNow: this.canRunAnalysis(),
+      activeJobId: this.activeJobId,
+      queuedCount: this.queue.length,
+      pausedForGame: this.pausedForGame,
+    };
+  }
+
+  /**
+   * Called by GameWatcher on every idle/active transition.
+   * - When game starts: immediately aborts active worker and checkpoints as deferred_game_active.
+   * - When game exits: re-queues deferred jobs and drains one at a time.
+   */
+  public onGameActiveChanged(gameActive: boolean): void {
+    this.pausedForGame = gameActive;
+    if (gameActive) {
+      if (this.activeJobId && this.activeAbort) {
+        const jobId = this.activeJobId;
+        this.activeAbort.abort();
+        if (this.opts.db.isOpen()) {
+          const updated = this.opts.db.updateAnalysisJob(jobId, {
+            status: 'deferred_game_active',
+            error: 'Preempted immediately on competitive game launch.',
+          });
+          if (updated) {
+            this.opts.sse.broadcast('analysis.deferred', { job: updated });
+          }
+        }
+        if (!this.queue.includes(jobId)) {
+          this.queue.unshift(jobId);
+        }
+      }
+      return;
+    }
+
+    // Idle returned — resume any deferred jobs persisted in SQLite
+    if (this.opts.db.isOpen()) {
+      const deferred = this.opts.db.listAnalysisJobs({ status: 'deferred_game_active', limit: 20 });
+      for (const job of deferred.reverse()) {
+        if (!this.queue.includes(job.id) && this.activeJobId !== job.id) {
+          this.opts.db.updateAnalysisJob(job.id, { status: 'queued', error: null });
+          this.queue.push(job.id);
+        }
+      }
+    }
+    this.kick();
+  }
+
+  public enqueueMatchAnalysis(
+    matchId: string,
+    opts?: { kind?: AnalysisJobKind; clipId?: string | null },
+  ): AnalysisJobRecord {
+    const match = this.opts.db.getMatch(matchId);
+    if (!match) {
+      throw new Error(`Match not found: ${matchId}`);
+    }
+
+    const kind: AnalysisJobKind = opts?.kind ?? 'full_match_events';
+    const initialStatus = this.canRunAnalysis() ? 'queued' : 'deferred_game_active';
+    const job = this.opts.db.createAnalysisJob({
+      match_id: match.id,
+      clip_id: opts?.clipId ?? null,
+      game: match.game as GameId,
+      kind,
+      status: initialStatus,
+      detector_version: 'v6.5.0',
+    });
+
+    if (initialStatus === 'queued') {
+      this.queue.push(job.id);
+      this.opts.sse.broadcast('analysis.queued', { job });
+      this.kick();
+    } else {
+      this.opts.sse.broadcast('analysis.deferred', { job });
+    }
+    return job;
+  }
+
+  public cancelJob(jobId: string): AnalysisJobRecord | null {
+    const existing = this.opts.db.getAnalysisJob(jobId);
+    if (!existing) return null;
+
+    const qIdx = this.queue.indexOf(jobId);
+    if (qIdx >= 0) this.queue.splice(qIdx, 1);
+
+    if (this.activeJobId === jobId && this.activeAbort) {
+      this.activeAbort.abort();
+    }
+
+    const updated = this.opts.db.updateAnalysisJob(jobId, {
+      status: 'cancelled',
+      error: 'Cancelled by user.',
+    });
+    if (updated) {
+      this.opts.sse.broadcast('analysis.cancelled', { job: updated });
+    }
+    return updated;
+  }
+
+  public kick(): void {
+    if (this.pumping || this.disposed) return;
+    if (!this.canRunAnalysis() || this.queue.length === 0) return;
+    this.pumping = true;
+    void this.pumpLoop().finally(() => {
+      this.pumping = false;
+    });
+  }
+
+  private async pumpLoop(): Promise<void> {
+    while (!this.disposed && this.queue.length > 0 && this.canRunAnalysis()) {
+      const nextId = this.queue.shift()!;
+      if (!this.opts.db.isOpen()) break;
+      const job = this.opts.db.getAnalysisJob(nextId);
+      if (!job || job.status === 'cancelled' || job.status === 'completed') continue;
+
+      const controller = new AbortController();
+      this.activeJobId = job.id;
+      this.activeAbort = controller;
+
+      const running = this.opts.db.updateAnalysisJob(job.id, { status: 'running', error: null }) ?? job;
+      this.opts.sse.broadcast('analysis.started', { job: running });
+
+      try {
+        const result = this.opts.customJobRunner
+          ? await this.opts.customJobRunner(running, controller.signal)
+          : await this.executeJob(running, controller.signal);
+
+        if (this.disposed || !this.opts.db.isOpen()) break;
+        const latest = this.opts.db.getAnalysisJob(job.id);
+        if (latest?.status === 'cancelled') {
+          continue;
+        }
+        if (controller.signal.aborted || !this.canRunAnalysis()) {
+          const deferred = this.opts.db.updateAnalysisJob(job.id, {
+            status: 'deferred_game_active',
+            markers_added: result.markersAdded,
+            error: 'Deferred until competitive game exits.',
+          });
+          if (deferred) this.opts.sse.broadcast('analysis.deferred', { job: deferred });
+          break;
+        }
+
+        const done = this.opts.db.updateAnalysisJob(job.id, {
+          status: 'completed',
+          markers_added: result.markersAdded,
+          error: null,
+        });
+        if (done) {
+          this.opts.sse.broadcast('analysis.completed', { job: done });
+          this.opts.sse.broadcast('scanner.completed', {
+            jobId: done.id,
+            matchId: done.match_id,
+            markersAdded: done.markers_added,
+          });
+        }
+      } catch (err) {
+        if (!this.opts.db.isOpen()) break;
+        const latest = this.opts.db.getAnalysisJob(job.id);
+        if (latest?.status === 'cancelled' || latest?.status === 'deferred_game_active') {
+          continue;
+        }
+        const failed = this.opts.db.updateAnalysisJob(job.id, {
+          status: 'failed',
+          error: err instanceof Error ? err.message : String(err),
+        });
+        if (failed) {
+          this.opts.sse.broadcast('analysis.failed', { job: failed });
+        }
+      } finally {
+        this.activeJobId = null;
+        this.activeAbort = null;
+      }
+    }
+  }
+
+  private async executeJob(
+    job: AnalysisJobRecord,
+    signal: AbortSignal,
+  ): Promise<{ markersAdded: number }> {
+    let totalMarkersAdded = 0;
+    const summary = job.match_id ? this.opts.db.getMatchSummary(job.match_id) : null;
+    const targetClips: ClipRecord[] = job.clip_id
+      ? ([this.opts.db.getClip(job.clip_id, false)].filter(Boolean) as ClipRecord[])
+      : (summary?.clips ?? []);
+
+    if (targetClips.length === 0) {
+      return { markersAdded: 0 };
+    }
+
+    const runEventScan =
+      job.kind === 'full_match_events' ||
+      job.kind === 'ow2_killfeed' ||
+      job.kind === 'valorant_events';
+    const runTailOcr = job.kind === 'full_match_events' || job.kind === 'ow2_tail_ocr';
+    const runAudio = job.kind === 'full_match_events' || job.kind === 'audio_emotion';
+
+    // 1. Per-clip killfeed / Valorant event scan (one clip at a time, check signal between clips)
+    if (runEventScan) {
+      for (const clip of targetClips) {
+        if (signal.aborted || !this.canRunAnalysis()) return { markersAdded: totalMarkersAdded };
+        if (clip.game === 'overwatch2' || clip.game === 'valorant') {
+          const res = await this.opts.scanner.scanClip(clip, { signal });
+          if (res.status === 'DEFERRED_GAME_ACTIVE') {
+            return { markersAdded: totalMarkersAdded };
+          }
+          totalMarkersAdded += res.markersAdded;
+        }
+      }
+    }
+
+    // 2. Offline Tail OCR on the match's final clip (recovers POTG + Victory/Defeat/Draw even if mid-match OCR was suspended!)
+    if (runTailOcr && !signal.aborted && this.canRunAnalysis()) {
+      const lastClip = targetClips[targetClips.length - 1]!;
+      const tailRes = await scanClipTailForEvents({
+        db: this.opts.db,
+        clip: lastClip,
+        ocrWorkerScriptPath: this.opts.ocrWorkerScriptPath,
+        isGameActive: () => !this.canRunAnalysis(),
+        signal,
+      });
+      totalMarkersAdded += tailRes.markersAdded;
+    }
+
+    // 3. Audio Emotion DSP (Laugh / Rage / Hype)
+    if (runAudio) {
+      for (const clip of targetClips) {
+        if (signal.aborted || !this.canRunAnalysis()) return { markersAdded: totalMarkersAdded };
+        const audioRes = await this.opts.audioScanner.scanClipAudio(clip).catch(() => null);
+        if (audioRes && audioRes.markers.length > 0) {
+          totalMarkersAdded += audioRes.markers.length;
+        }
+      }
+    }
+
+    return { markersAdded: totalMarkersAdded };
+  }
+
+  public dispose(): void {
+    this.disposed = true;
+    this.queue.length = 0;
+    if (this.activeAbort) {
+      this.activeAbort.abort();
+      this.activeAbort = null;
+    }
+    this.activeJobId = null;
+  }
+}

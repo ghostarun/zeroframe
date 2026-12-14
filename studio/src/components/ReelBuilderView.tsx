@@ -2,12 +2,14 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowDown,
   ArrowUp,
+  Check,
   CheckCircle2,
   Clipboard,
   Film,
   FolderOpen,
   Play,
   RefreshCw,
+  X,
 } from 'lucide-react';
 import { api } from '../api';
 import type {
@@ -35,11 +37,18 @@ interface EditableMoment extends ReelMomentCandidate {
 }
 
 const KIND_BADGE: Record<MarkerKind, { glyph: string; label: string; color: string }> = {
+  potg: { glyph: '★', label: 'POTG', color: 'var(--pin-potg)' },
+  ace: { glyph: '♛', label: 'Ace', color: 'var(--pin-ace)' },
+  clutch: { glyph: '❖', label: 'Clutch', color: 'var(--pin-clutch)' },
+  victory: { glyph: '▲', label: 'Win', color: 'var(--pin-victory)' },
+  defeat: { glyph: '▼', label: 'Loss', color: 'var(--pin-defeat)' },
   laugh: { glyph: '☺', label: 'Laugh', color: 'var(--pin-laugh)' },
   rage: { glyph: 'ϟ', label: 'Rage', color: 'var(--pin-rage)' },
   hype: { glyph: '∿', label: 'Hype', color: 'var(--pin-hype)' },
   multikill: { glyph: '✦', label: '3K', color: 'var(--pin-multikill)' },
   kill: { glyph: '◆', label: 'Kill', color: 'var(--pin-kill)' },
+  spike_plant: { glyph: '◎', label: 'Spike', color: 'var(--pin-spike)' },
+  round_start: { glyph: '▸', label: 'Round', color: 'var(--pin-round)' },
   bookmark: { glyph: '⚑', label: 'F10', color: 'var(--pin-bookmark)' },
   death: { glyph: '×', label: 'Death', color: 'var(--pin-death)' },
 };
@@ -71,6 +80,7 @@ export function ReelBuilderView({
 
   const [scopeMatchId, setScopeMatchId] = useState<string>(() => resolveSmartInitialScope(initialMatchId));
   const [selectedKinds, setSelectedKinds] = useState<MarkerKind[]>([]);
+  const [includeDeaths, setIncludeDeaths] = useState(false);
   const [moments, setMoments] = useState<EditableMoment[]>([]);
   const [loading, setLoading] = useState(false);
   const [preset, setPreset] = useState<MontagePreset>('discord_10mb');
@@ -124,6 +134,7 @@ export function ReelBuilderView({
       const res = await api.getReelCandidates({
         matchId: scopeMatchId === 'all' ? undefined : scopeMatchId,
         kinds: selectedKinds.length > 0 ? selectedKinds : undefined,
+        includeDeaths: includeDeaths || selectedKinds.includes('death'),
       });
       if (seq !== reqSeqRef.current) return;
       const list: EditableMoment[] = res.candidates.map((c, idx) => ({
@@ -139,7 +150,7 @@ export function ReelBuilderView({
     } finally {
       if (seq === reqSeqRef.current) setLoading(false);
     }
-  }, [scopeMatchId, selectedKinds, onNotify]);
+  }, [scopeMatchId, selectedKinds, includeDeaths, onNotify]);
 
   useEffect(() => {
     void loadCandidates();
@@ -224,6 +235,38 @@ export function ReelBuilderView({
     setMoments((prev) =>
       prev.map((m) => (m.momentId === momentId ? { ...m, included: !m.included } : m)),
     );
+  };
+
+  const handleAcceptMoment = async (m: EditableMoment) => {
+    try {
+      if (m.matchId && m.markerIds.length > 0) {
+        await api.acceptMatchMoments(m.matchId, m.markerIds);
+      } else {
+        await Promise.all(
+          m.markerIds.map((id) => api.updateMarker(id, { review_state: 'accepted', dismissed: false })),
+        );
+      }
+      setMoments((prev) =>
+        prev.map((x) =>
+          x.momentId === m.momentId ? { ...x, reviewState: 'accepted', included: true } : x,
+        ),
+      );
+      onNotify(`Accepted "${m.label}"`, 'mint');
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'Could not accept moment');
+    }
+  };
+
+  const handleRejectMoment = async (m: EditableMoment) => {
+    try {
+      await Promise.all(
+        m.markerIds.map((id) => api.updateMarker(id, { review_state: 'rejected', dismissed: true })),
+      );
+      setMoments((prev) => prev.filter((x) => x.momentId !== m.momentId));
+      onNotify(`Dismissed "${m.label}"`);
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'Could not dismiss moment');
+    }
   };
 
   const moveMoment = (index: number, delta: number) => {
@@ -361,7 +404,8 @@ export function ReelBuilderView({
               <option value="all">All recent matches ({matches.length})</option>
               {matches.map((m) => (
                 <option key={m.id} value={m.id}>
-                  {m.map_name || 'Overwatch 2 Match'} · {fmtMmSs(m.duration_sec)} ({m.highlight_count} highlights)
+                  {m.map_name || (m.game === 'valorant' ? 'Valorant Match' : 'Overwatch 2 Match')} ·{' '}
+                  {fmtMmSs(m.duration_sec)} ({m.highlight_count} highlights)
                 </option>
               ))}
             </select>
@@ -379,7 +423,21 @@ export function ReelBuilderView({
             >
               All Moments
             </button>
-            {(['laugh', 'rage', 'hype', 'multikill', 'kill', 'bookmark'] as MarkerKind[]).map((k) => (
+            {(
+              [
+                'potg',
+                'ace',
+                'clutch',
+                'multikill',
+                'kill',
+                'victory',
+                'defeat',
+                'laugh',
+                'rage',
+                'hype',
+                'bookmark',
+              ] as MarkerKind[]
+            ).map((k) => (
               <button
                 key={k}
                 type="button"
@@ -389,6 +447,14 @@ export function ReelBuilderView({
                 {KIND_BADGE[k].glyph} {KIND_BADGE[k].label}
               </button>
             ))}
+            <button
+              type="button"
+              className={`zf-filter-chip ${includeDeaths ? 'active' : ''}`}
+              onClick={() => setIncludeDeaths((v) => !v)}
+              title="Include Death moments for post-match Death Review reels"
+            >
+              × Deaths
+            </button>
           </div>
         </div>
 
@@ -447,9 +513,37 @@ export function ReelBuilderView({
                       <span className="mono">
                         {fmtMmSs(m.startSec)} – {fmtMmSs(m.endSec)} ({m.durationSec.toFixed(1)}s)
                       </span>
+                      {typeof m.confidence === 'number' && (
+                        <>
+                          <span>·</span>
+                          <span className="mono" style={{ color: m.reviewState === 'accepted' ? 'var(--mint)' : 'var(--ink-dim)' }}>
+                            {m.reviewState === 'accepted' ? '✓ ' : ''}
+                            {Math.round(m.confidence * 100)}%
+                          </span>
+                        </>
+                      )}
                     </div>
                   </div>
                   <div className="zf-moment-controls">
+                    {m.reviewState !== 'accepted' && (
+                      <button
+                        type="button"
+                        className="zf-btn zf-btn-ghost"
+                        title="Accept suggested moment"
+                        style={{ color: 'var(--mint)' }}
+                        onClick={() => void handleAcceptMoment(m)}
+                      >
+                        <Check size={12} />
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      className="zf-btn zf-btn-ghost"
+                      title="Dismiss moment"
+                      onClick={() => void handleRejectMoment(m)}
+                    >
+                      <X size={12} />
+                    </button>
                     <button
                       type="button"
                       className="zf-btn zf-btn-ghost"

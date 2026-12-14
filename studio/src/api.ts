@@ -1,4 +1,7 @@
 import type {
+  AnalysisJobKind,
+  AnalysisJobRecord,
+  AnalysisSchedulerStatus,
   AudioMixConfig,
   BenchmarkVerdictEntry,
   CaptureMethod,
@@ -18,6 +21,7 @@ import type {
   HealthResponse,
   MarkerKind,
   MarkerRecord,
+  MarkerReviewState,
   MarkerSource,
   MatchDetectorStatus,
   MatchFilterKey,
@@ -246,6 +250,65 @@ export const api = {
       method: 'PATCH',
       body: JSON.stringify({ dismissed }),
     }),
+  updateMarker: (
+    markerId: string,
+    patch: Partial<{
+      label: string;
+      timestamp_sec: number;
+      end_sec: number | null;
+      dismissed: boolean;
+      review_state: MarkerReviewState;
+    }>,
+  ) =>
+    request<{ marker: MarkerRecord }>(`/api/markers/${encodeURIComponent(markerId)}`, {
+      method: 'PATCH',
+      body: JSON.stringify(patch),
+    }),
+  analyzeMatch: (
+    matchId: string,
+    body?: { kind?: AnalysisJobKind; clipId?: string | null },
+  ) =>
+    request<{ job: AnalysisJobRecord; scheduler: AnalysisSchedulerStatus }>(
+      `/api/matches/${encodeURIComponent(matchId)}/analyze`,
+      {
+        method: 'POST',
+        body: JSON.stringify(body ?? {}),
+      },
+    ),
+  getMatchMoments: (
+    matchId: string,
+    params?: { kinds?: MarkerKind[]; includeDeaths?: boolean },
+  ) => {
+    const q = new URLSearchParams();
+    if (params?.kinds && params.kinds.length > 0) q.set('kinds', params.kinds.join(','));
+    if (params?.includeDeaths) q.set('includeDeaths', 'true');
+    const qs = q.toString();
+    return request<{ matchId: string; moments: ReelMomentCandidate[] }>(
+      `/api/matches/${encodeURIComponent(matchId)}/moments${qs ? `?${qs}` : ''}`,
+    );
+  },
+  acceptMatchMoments: (matchId: string, markerIds: string[]) =>
+    request<{ accepted: number; markers: MarkerRecord[] }>(
+      `/api/matches/${encodeURIComponent(matchId)}/moments/accept`,
+      {
+        method: 'POST',
+        body: JSON.stringify({ markerIds }),
+      },
+    ),
+  getAnalysisJobs: (params?: { matchId?: string; limit?: number }) => {
+    const q = new URLSearchParams();
+    if (params?.matchId) q.set('matchId', params.matchId);
+    if (params?.limit) q.set('limit', String(params.limit));
+    const qs = q.toString();
+    return request<{ scheduler: AnalysisSchedulerStatus; jobs: AnalysisJobRecord[] }>(
+      `/api/analysis/jobs${qs ? `?${qs}` : ''}`,
+    );
+  },
+  cancelAnalysisJob: (jobId: string) =>
+    request<{ job: AnalysisJobRecord; scheduler: AnalysisSchedulerStatus }>(
+      `/api/analysis/${encodeURIComponent(jobId)}/cancel`,
+      { method: 'POST' },
+    ),
   getReelCandidates: (params?: { matchId?: string; kinds?: MarkerKind[]; includeDeaths?: boolean }) => {
     const q = new URLSearchParams();
     if (params?.matchId) q.set('matchId', params.matchId);
@@ -556,6 +619,12 @@ export const SSE_EVENT_TYPES = [
   'scanner.deferred',
   'scanner.completed',
   'scanner.failed',
+  'analysis.queued',
+  'analysis.started',
+  'analysis.completed',
+  'analysis.deferred',
+  'analysis.failed',
+  'analysis.cancelled',
   'export.created',
   'export.completed',
   'export.failed',
