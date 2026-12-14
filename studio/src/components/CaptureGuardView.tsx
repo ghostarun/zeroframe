@@ -375,7 +375,7 @@ export function CaptureGuardView(props: CaptureGuardViewProps) {
                     {
                       id: 'zero_impact' as TelemetryImpactMode,
                       label: 'Zero Impact',
-                      est: 'Widget off · No logs',
+                      est: 'Rec & clips · No logs',
                     },
                     {
                       id: 'live_metrics' as TelemetryImpactMode,
@@ -404,19 +404,18 @@ export function CaptureGuardView(props: CaptureGuardViewProps) {
 
               <div style={{ fontSize: 11.5, color: 'var(--ink-muted)', marginBottom: 10 }}>
                 {props.widgetPrefs.TelemetryMode === 'zero_impact'
-                  ? 'Maximum FPS: hides the widget, pauses RTSS reads and stops all performance logging.'
+                  ? 'Ultra-light strip: shows recording status & clips count during game only — pauses RTSS FPS reads and all perf logging.'
                   : props.widgetPrefs.TelemetryMode === 'live_metrics'
-                    ? 'Shows live FPS & OBS status on your 2nd monitor without writing perf logs to disk.'
-                    : 'Shows live metrics and records FPS drops, 1% lows & focus-steal events for post-game review.'}
+                    ? 'Shows recording status, clips count & live FPS on your 2nd monitor without writing perf logs to disk.'
+                    : 'Shows live metrics, recording status & clips count, and records FPS drops & focus-steal events for post-game review.'}
               </div>
 
               <div className="zf-setting-row">
                 <span>Enable 2nd-monitor widget</span>
                 <button
                   type="button"
-                  className={`zf-switch ${props.widgetPrefs.Visible && props.widgetPrefs.TelemetryMode !== 'zero_impact' ? '' : 'off'}`}
+                  className={`zf-switch ${props.widgetPrefs.Visible ? '' : 'off'}`}
                   aria-pressed={props.widgetPrefs.Visible}
-                  disabled={props.widgetPrefs.TelemetryMode === 'zero_impact'}
                   onClick={() => props.onUpdateWidgetPrefs?.({ Visible: !props.widgetPrefs!.Visible })}
                 />
               </div>

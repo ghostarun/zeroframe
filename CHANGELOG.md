@@ -14,6 +14,25 @@ This project follows [Semantic Versioning](https://semver.org/) (`MAJOR.MINOR.PA
 
 ---
 
+## [6.5.6] — 2026-12-14
+
+**Patch log:** [`docs/patches/v6.5.6-widget-all-modes-and-taskbar-icon.md`](./docs/patches/v6.5.6-widget-all-modes-and-taskbar-icon.md) · **Git tags:** `zeroframe` `v6.5.6` / `desktop-apps` `zeroframe-v6.5.6`
+
+### Changed
+- **Widget Always Shows Recording Status & Clips Count In-Game Across All 3 Modes (`desktop-apps/ZeroFrameDesktop/MonitorWidget.cs`, `studio/src/components/CaptureGuardView.tsx`):**
+  - `Zero Impact` now keeps an ultra-minimal 90px recording status + clips-count strip (`● REC` / `IDLE` + `N session · M total clips` + `ZERO IMPACT` pill) visible on `DISPLAY2` while a game is running — still with 0 RTSS reads and 0 PerfLogger disk writes.
+  - `Live Metrics` and `Monitor & Store` (both Full and Compact modes) also guarantee recording status + session/total clips count are always visible even if the full Session/Storage module is toggled off.
+- **Native Windows 11 Taskbar Icon Fixed (`desktop-apps/ZeroFrameDesktop/ZeroFrame.ico`, `Program.cs`):**
+  - Rebuilt `ZeroFrame.ico` with native uncompressed 32-bit BGRA BMP-DIB frames (`16/24/32/48/64px`) + `256px` PNG verified in `System.Drawing.Icon`.
+  - Pushed explicit `WM_SETICON` (`ICON_SMALL` `16×16` + `ICON_BIG` `48×48`) on `ZeroFrameStudioForm.HandleCreated`, updated the Start Menu shortcut, and flushed Windows Shell icon cache (`SHChangeNotify` + `ie4uinit.exe -show`).
+
+### Verification
+- `controller`: `tsc` clean + **`52/52` unit tests PASS**.
+- `studio`: `tsc --noEmit && vite build` clean.
+- `ZeroFrameDesktop`: `dotnet publish` clean → `release/ZeroFrame/ZeroFrame.exe` (`6.5.6.0`), relaunched detached with OBS untouched.
+
+---
+
 ## [6.5.5] — 2026-12-14
 
 **Patch log:** [`docs/patches/v6.5.5-ingame-widget-config-and-bulk-actions.md`](./docs/patches/v6.5.5-ingame-widget-config-and-bulk-actions.md) · **Git tags:** `zeroframe` `v6.5.5` / `desktop-apps` `zeroframe-v6.5.5`
