@@ -17,6 +17,7 @@ import { extractTailEventsFromFrames } from '../src/services/vodTailScanner.js';
 import {
   classifyHudLinesForGame,
   classifyOw2HudLines,
+  classifyTheFinalsHudLines,
   classifyValorantHudLines,
   detectOw2InactivityBanner,
 } from '../src/services/matchDetector.js';
@@ -36,7 +37,9 @@ import {
   buildReelCandidates,
   clusterOrphanClips,
   extractOw2MatchMeta,
+  extractTheFinalsMatchMeta,
   extractValorantMatchMeta,
+  THE_FINALS_MAP_CATALOG,
   VALORANT_MAP_CATALOG,
 } from '../src/services/matchLibrary.js';
 import {
@@ -53,6 +56,7 @@ import {
   GameWatcherService,
   parseTasklistCsvOutput,
   parseTasklistCsvWithPids,
+  WATCHED_COMPETITIVE_GAMES,
 } from '../src/services/gameWatcher.js';
 import { SseHub } from '../src/services/sse.js';
 import {
@@ -1046,7 +1050,7 @@ describe('ZeroFrame Controller Daemon', () => {
     assert.equal(masterScenes.name, 'ZeroFrame-Master');
     assert.deepEqual(
       masterScenes.scene_order.map((s) => s.name),
-      ['ZeroFrame OW2', 'ZeroFrame Valorant'],
+      ['ZeroFrame OW2', 'ZeroFrame Valorant', 'ZeroFrame THE FINALS'],
     );
   });
 
@@ -3838,5 +3842,279 @@ describe('ZeroFrame Controller Daemon', () => {
       queueAlertsEnabled: false,
       queueAlertNtfyUrl: '',
     });
+  });
+
+  it('v6.8.1: auto-provisions missing ZeroFrame Valorant scene via OBS WebSocket, migrates stale UnrealWindow class, and falls back to program scene screenshot', async () => {
+    const calls: Array<{ req: string; data?: Record<string, unknown> }> = [];
+    const createdInputs = new Map<string, Record<string, unknown>>();
+    let currentProgramScene = 'ZeroFrame OW2';
+
+    const fakeObs: ObsSocketLike = {
+      connect: async () => ({}),
+      disconnect: async () => {},
+      on: () => {},
+      call: async (req: string, data?: Record<string, unknown>) => {
+        calls.push({ req, data });
+        if (req === 'GetProfileList') {
+          return { currentProfileName: 'ZeroFrame-Competitive', profiles: ['ZeroFrame-Competitive'] };
+        }
+        if (req === 'GetSceneCollectionList') {
+          // Only OW2 collection is loaded in OBS (no restart yet)
+          return { currentSceneCollectionName: 'ZeroFrame-OW2', sceneCollections: ['ZeroFrame-OW2'] };
+        }
+        if (req === 'GetSceneList') {
+          return { currentProgramSceneName: currentProgramScene, scenes: [{ sceneName: 'ZeroFrame OW2' }] };
+        }
+        if (req === 'GetVideoSettings') {
+          return { baseWidth: 1920, baseHeight: 1080, outputWidth: 1920, outputHeight: 1080, fpsNumerator: 60, fpsDenominator: 1 };
+        }
+        if (req === 'GetInputList') {
+          return {
+            inputs: [
+              { inputName: 'Audio - Discord' },
+              { inputName: 'Audio - Microphone' },
+              ...Array.from(createdInputs.keys()).map((inputName) => ({ inputName })),
+            ],
+          };
+        }
+        if (req === 'CreateInput') {
+          const name = String(data?.inputName ?? '');
+          createdInputs.set(name, (data?.inputSettings as Record<string, unknown>) ?? {});
+          return { sceneItemId: 42 };
+        }
+        if (req === 'CreateSceneItem') {
+          return { sceneItemId: 43 };
+        }
+        if (req === 'SetCurrentProgramScene') {
+          currentProgramScene = String(data?.sceneName ?? currentProgramScene);
+          return {};
+        }
+        if (req === 'GetInputSettings') {
+          const name = String(data?.inputName ?? '');
+          if (name === 'Valorant WGC Capture') {
+            return { inputSettings: { window: 'VALORANT  :UnrealWindow:VALORANT-Win64-Shipping.exe' } };
+          }
+          return { inputSettings: createdInputs.get(name) ?? {} };
+        }
+        if (req === 'GetCurrentProgramScene') {
+          return { currentProgramSceneName: currentProgramScene };
+        }
+        if (req === 'GetSourceScreenshot') {
+          if (data?.sourceName === 'Missing Source') {
+            throw new Error('No source was found by the name of Missing Source');
+          }
+          return { imageData: 'data:image/jpeg;base64,' + Buffer.from('FAKE_JPG_DATA').toString('base64') };
+        }
+        if (req === 'GetInputMute') return { inputMuted: false };
+        if (req === 'GetStats') {
+          return { activeFps: 60, averageFrameRenderTime: 0.2, renderSkippedFrames: 0, renderTotalFrames: 1000, outputSkippedFrames: 0, outputTotalFrames: 1000, memoryUsage: 150, cpuUsage: 0.8 };
+        }
+        return { outputActive: false };
+      },
+    };
+
+    const obs = new ObsWebsocketBackend({
+      wsUrl: 'ws://127.0.0.1:4455',
+      obsClient: fakeObs,
+      collectionSwitchDelayMs: 5,
+      statsPollIntervalMs: 0,
+    });
+    await obs.connect();
+
+    const policy = await obs.switchGameProfile('valorant');
+    assert.equal(policy.game, 'valorant');
+    assert.equal(currentProgramScene, 'ZeroFrame Valorant');
+
+    const createSceneCall = calls.find((c) => c.req === 'CreateScene' && c.data?.sceneName === 'ZeroFrame Valorant');
+    assert.ok(createSceneCall, 'Must auto-create ZeroFrame Valorant scene when absent from OBS');
+
+    const wgcSettings = createdInputs.get('Valorant WGC Capture');
+    assert.equal(wgcSettings?.method, 2, 'Must strictly use WGC method=2 for Riot Vanguard safety');
+    assert.equal(
+      wgcSettings?.window,
+      'VALORANT  :VALORANTUnrealWindow:VALORANT-Win64-Shipping.exe',
+      'Must target exact live Valorant Win32 class VALORANTUnrealWindow',
+    );
+
+    const boundsCall = calls.find(
+      (c) =>
+        c.req === 'SetSceneItemTransform' &&
+        (c.data?.sceneItemTransform as Record<string, unknown> | undefined)?.boundsType === 'OBS_BOUNDS_SCALE_INNER',
+    );
+    assert.ok(boundsCall, 'Must fit Valorant WGC Capture to OBS canvas with OBS_BOUNDS_SCALE_INNER');
+
+    const migrateCall = calls.find(
+      (c) =>
+        c.req === 'SetInputSettings' &&
+        c.data?.inputName === 'Valorant WGC Capture' &&
+        (c.data?.inputSettings as Record<string, unknown> | undefined)?.window ===
+          'VALORANT  :VALORANTUnrealWindow:VALORANT-Win64-Shipping.exe',
+    );
+    assert.ok(migrateCall, 'Must auto-migrate stale :UnrealWindow: window selector to :VALORANTUnrealWindow:');
+
+    // Screenshot fallback when named source is missing
+    const fallbackShot = await obs.captureSourceScreenshot('Missing Source', false);
+    assert.ok(fallbackShot && fallbackShot.toString('utf8') === 'FAKE_JPG_DATA');
+
+    await obs.disconnect();
+  });
+
+  it('v6.9.0: full THE FINALS compatibility (EAC-safe WGC provisioning, live window auto-bind, OCR classifier, map catalog, tail events & watcher)', async () => {
+    // 1. GameWatcher watches all THE FINALS Steam/UE5 binaries with strict WGC
+    for (const proc of ['Discovery-e.exe', 'Discovery-d.exe', 'Discovery-Win64-Shipping.exe', 'Discovery.exe']) {
+      const desc = WATCHED_COMPETITIVE_GAMES.find((g) => g.processName === proc);
+      assert.ok(desc, `Must watch ${proc}`);
+      assert.equal(desc?.game, 'the_finals');
+      assert.equal(desc?.forcedCaptureMethod, 'wgc');
+    }
+
+    // 2. HUD OCR classifier covers Practice Range, Menu/Queue, Match Start, In-Match Cashout/Ammo, Match End
+    assert.equal(
+      classifyTheFinalsHudLines([{ text: 'PRACTICE RANGE', xPct: 12, yPct: 8 }]).classification,
+      'practice_range',
+    );
+    assert.equal(
+      classifyTheFinalsHudLines([
+        { text: 'PLAY', xPct: 10, yPct: 6 },
+        { text: 'CONTESTANTS', xPct: 24, yPct: 6 },
+        { text: 'EQUIPMENT', xPct: 38, yPct: 6 },
+      ]).classification,
+      'menu_or_queue',
+    );
+    assert.equal(
+      classifyTheFinalsHudLines([{ text: 'MATCH FOUND', xPct: 44, yPct: 45 }]).classification,
+      'match_start',
+    );
+    assert.equal(
+      classifyHudLinesForGame('the_finals', [
+        { text: 'CASHOUT A', xPct: 14, yPct: 8 },
+        { text: '$20,000', xPct: 14, yPct: 12 },
+        { text: '28 / 112', xPct: 84, yPct: 90 },
+      ]).classification,
+      'in_match',
+    );
+    assert.equal(
+      classifyTheFinalsHudLines([{ text: '1ST PLACE', xPct: 42, yPct: 42 }]).classification,
+      'match_end',
+    );
+
+    // 3. Map & mode extractor
+    assert.ok(THE_FINALS_MAP_CATALOG.length >= 10);
+    const meta = extractTheFinalsMatchMeta([
+      { text: 'KYOTO 1568', xPct: 12, yPct: 10 },
+      { text: 'WORLD TOUR', xPct: 12, yPct: 16 },
+      { text: 'VICTORY', xPct: 45, yPct: 45 },
+    ]);
+    assert.equal(meta.mapName, 'Kyoto');
+    assert.equal(meta.gameMode, 'world_tour');
+    assert.equal(meta.result, 'victory');
+
+    // 4. Tail OCR recovers Victory, Team Wipe & Cashout Steal
+    const tail = extractTailEventsFromFrames(
+      'the_finals',
+      [
+        { timestampSec: 120, lines: [{ text: 'TEAM WIPED', xPct: 45, yPct: 25 }] },
+        { timestampSec: 140, lines: [{ text: 'CASHOUT STOLEN', xPct: 45, yPct: 25 }] },
+        { timestampSec: 160, lines: [{ text: '1ST PLACE', xPct: 45, yPct: 45 }] },
+      ],
+      180,
+    );
+    assert.ok(tail.some((e) => e.kind === 'multikill' && e.label.includes('Team Wipe')));
+    assert.ok(tail.some((e) => e.kind === 'clutch' && e.label.includes('Cashout')));
+    assert.ok(tail.some((e) => e.kind === 'victory' && e.matchResult === 'victory'));
+
+    // 5. OBS WebSocket live scene provisioning + dynamic window auto-bind for Discovery-d.exe
+    const calls: Array<{ req: string; data?: Record<string, unknown> }> = [];
+    const createdInputs = new Map<string, Record<string, unknown>>();
+    let currentScene = 'ZeroFrame OW2';
+    const fakeObs: ObsSocketLike = {
+      connect: async () => ({}),
+      disconnect: async () => {},
+      on: () => {},
+      call: async (req: string, data?: Record<string, unknown>) => {
+        calls.push({ req, data });
+        if (req === 'GetProfileList') {
+          return { currentProfileName: 'ZeroFrame-Competitive', profiles: ['ZeroFrame-Competitive'] };
+        }
+        if (req === 'GetSceneCollectionList') {
+          return { currentSceneCollectionName: 'ZeroFrame-OW2', sceneCollections: ['ZeroFrame-OW2'] };
+        }
+        if (req === 'GetSceneList') {
+          return { currentProgramSceneName: currentScene, scenes: [{ sceneName: 'ZeroFrame OW2' }] };
+        }
+        if (req === 'GetVideoSettings') {
+          return { baseWidth: 1920, baseHeight: 1080, outputWidth: 1920, outputHeight: 1080, fpsNumerator: 60, fpsDenominator: 1 };
+        }
+        if (req === 'GetInputList') {
+          return {
+            inputs: [
+              { inputName: 'Audio - Discord' },
+              { inputName: 'Audio - Microphone' },
+              ...Array.from(createdInputs.keys()).map((inputName) => ({ inputName })),
+            ],
+          };
+        }
+        if (req === 'CreateInput') {
+          createdInputs.set(String(data?.inputName ?? ''), (data?.inputSettings as Record<string, unknown>) ?? {});
+          return { sceneItemId: 77 };
+        }
+        if (req === 'GetInputPropertiesListPropertyItems') {
+          return {
+            propertyItems: [
+              {
+                itemEnabled: true,
+                itemName: '[Discovery-d.exe]: THE FINALS  ',
+                itemValue: 'THE FINALS  :UnrealWindow:Discovery-d.exe',
+              },
+            ],
+          };
+        }
+        if (req === 'GetInputSettings') {
+          return { inputSettings: createdInputs.get(String(data?.inputName ?? '')) ?? {} };
+        }
+        if (req === 'SetCurrentProgramScene') {
+          currentScene = String(data?.sceneName ?? currentScene);
+          return {};
+        }
+        if (req === 'GetInputMute') return { inputMuted: false };
+        if (req === 'GetStats') {
+          return { activeFps: 60, averageFrameRenderTime: 0.2, renderSkippedFrames: 0, renderTotalFrames: 1000, outputSkippedFrames: 0, outputTotalFrames: 1000, memoryUsage: 150, cpuUsage: 0.8 };
+        }
+        return { outputActive: false };
+      },
+    };
+
+    const obs = new ObsWebsocketBackend({
+      wsUrl: 'ws://127.0.0.1:4455',
+      obsClient: fakeObs,
+      collectionSwitchDelayMs: 5,
+      statsPollIntervalMs: 0,
+    });
+    await obs.connect();
+    const policy = await obs.switchGameProfile('the_finals');
+    assert.equal(policy.game, 'the_finals');
+    assert.equal(policy.activeCaptureMethod, 'wgc');
+    assert.equal(currentScene, 'ZeroFrame THE FINALS');
+    assert.equal(createdInputs.get('THE FINALS WGC Capture')?.method, 2);
+
+    const autoBound = calls.find(
+      (c) =>
+        c.req === 'SetInputSettings' &&
+        c.data?.inputName === 'THE FINALS WGC Capture' &&
+        (c.data?.inputSettings as Record<string, unknown> | undefined)?.window ===
+          'THE FINALS  :UnrealWindow:Discovery-d.exe',
+    );
+    assert.ok(autoBound, 'Must dynamically auto-bind live Discovery-d.exe window from OBS property list');
+
+    // 6. Live HTTP /api/matches/catalog exposes theFinalsMaps
+    const catRes = await api<{ theFinalsMaps?: Array<{ canonical: string }> }>(
+      baseUrl,
+      'GET',
+      '/api/matches/catalog',
+    );
+    assert.equal(catRes.status, 200);
+    assert.ok((catRes.body.theFinalsMaps ?? []).some((m) => m.canonical === 'Monaco'));
+
+    await obs.disconnect();
   });
 });

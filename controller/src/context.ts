@@ -266,7 +266,11 @@ export class ControllerContext {
           const inMatch = this.matchDetector.getStatus().recordingTriggered;
           const activeGame = this.gameWatcher.getStatus().activeGame;
           const sourceName =
-            activeGame === 'valorant' ? 'Valorant WGC Capture' : 'OW2 Game Capture';
+            activeGame === 'valorant'
+              ? 'Valorant WGC Capture'
+              : activeGame === 'the_finals'
+                ? 'THE FINALS WGC Capture'
+                : 'OW2 Game Capture';
           return cap.captureSourceScreenshot(sourceName, inMatch);
         }
         return null;
@@ -275,7 +279,11 @@ export class ControllerContext {
         const settings = this.db.getSettings();
         if (settings.mode !== 'full_match' && !settings.queueAlertsEnabled) return false;
         const gw = this.gameWatcher.getStatus();
-        return gw.activeGame === 'overwatch2' || gw.activeGame === 'valorant';
+        return (
+          gw.activeGame === 'overwatch2' ||
+          gw.activeGame === 'valorant' ||
+          gw.activeGame === 'the_finals'
+        );
       },
       onMatchFound: (reason, meta) => {
         const activeGame: GameId = this.gameWatcher.getStatus().activeGame ?? 'overwatch2';

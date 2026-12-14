@@ -84,12 +84,14 @@ function toAsciiHeaderValue(value: string): string {
 function gameDisplayName(game: GameId | null): string {
   if (game === 'valorant') return 'Valorant';
   if (game === 'overwatch2') return 'Overwatch 2';
+  if (game === 'the_finals') return 'THE FINALS';
   return 'Game';
 }
 
 function gameProcessName(game: GameId | null): string | null {
   if (game === 'valorant') return 'VALORANT-Win64-Shipping.exe';
   if (game === 'overwatch2') return 'Overwatch.exe';
+  if (game === 'the_finals') return 'Discovery-e.exe';
   return null;
 }
 

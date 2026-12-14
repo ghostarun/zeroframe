@@ -136,7 +136,9 @@ export function CaptureGuardView(props: CaptureGuardViewProps) {
       ? 'Overwatch 2'
       : activeGameId === 'valorant'
         ? 'Valorant'
-        : 'PC Capture';
+        : activeGameId === 'the_finals'
+          ? 'THE FINALS'
+          : 'PC Capture';
   const liveMapLabel = md?.detectedMapName || (isRecording ? 'Live Match' : 'Standby (0% GPU)');
 
   const audioTracks = props.status?.audioHealth?.tracks ?? [
@@ -184,7 +186,11 @@ export function CaptureGuardView(props: CaptureGuardViewProps) {
             </span>
             <span className="mono" style={{ fontSize: 12, color: 'var(--ink-muted)' }}>
               {props.videoSettings.outputHeight}p{props.videoSettings.fps} · NVENC HEVC
-              {activeGameId === 'valorant' ? ' · WGC Vanguard-Safe' : ''}
+              {activeGameId === 'valorant'
+                ? ' · WGC Vanguard-Safe'
+                : activeGameId === 'the_finals'
+                  ? ' · WGC EAC-Safe'
+                  : ''}
             </span>
           </div>
         </div>
@@ -446,6 +452,13 @@ export function CaptureGuardView(props: CaptureGuardViewProps) {
                 onClick={() => props.onSwitchGameProfile('valorant')}
               >
                 Valorant (WGC)
+              </button>
+              <button
+                type="button"
+                className={activeGameId === 'the_finals' ? 'active' : ''}
+                onClick={() => props.onSwitchGameProfile('the_finals')}
+              >
+                THE FINALS (WGC)
               </button>
             </div>
           </div>

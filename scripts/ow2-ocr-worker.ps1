@@ -165,15 +165,19 @@ while ($true) {
                 Invoke-OcrRegion -Decoder $decoder -ScaledW $scaledW -ScaledH $scaledH -CropX $midX -CropY $midY -CropW $midW -CropH $midH -OutLines $outLines
             }
             elseif ($mode -eq 'pre') {
-                # 1) Top strip (y 0..24%): map name, hero select, queue, practice range, main menu nav
+                # 1) Top strip (y 0..24%): OW2 & Valorant map name, hero/agent select, queue, round clock, practice range
                 $topH = [uint32][math]::Max(16, [math]::Floor($scaledH * 0.24))
                 Invoke-OcrRegion -Decoder $decoder -ScaledW $scaledW -ScaledH $scaledH -CropX 0 -CropY 0 -CropW $scaledW -CropH $topH -OutLines $outLines
 
-                # 2) Bottom-left + center HUD (y 68..98%, x 0..64%): HP bar + Ult % readout
+                # 2) Left navigation rail (x 0..24%, y 24..68%): Valorant main menu (PLAY / PREMIER / CAREER / AGENTS / STORE)
+                $leftW = [uint32][math]::Max(16, [math]::Floor($scaledW * 0.24))
+                $leftH = [uint32][math]::Max(16, [math]::Floor($scaledH * 0.44))
+                Invoke-OcrRegion -Decoder $decoder -ScaledW $scaledW -ScaledH $scaledH -CropX 0 -CropY $topH -CropW $leftW -CropH $leftH -OutLines $outLines
+
+                # 3) Bottom full-width HUD (y 68..100%, x 0..100%): OW2 HP/Ult + Valorant LOCK IN / FIND MATCH / bottom-right ammo
                 $botY = [uint32][math]::Floor($scaledH * 0.68)
-                $botW = [uint32][math]::Max(16, [math]::Floor($scaledW * 0.64))
                 $botH = [uint32][math]::Max(16, $scaledH - $botY)
-                Invoke-OcrRegion -Decoder $decoder -ScaledW $scaledW -ScaledH $scaledH -CropX 0 -CropY $botY -CropW $botW -CropH $botH -OutLines $outLines
+                Invoke-OcrRegion -Decoder $decoder -ScaledW $scaledW -ScaledH $scaledH -CropX 0 -CropY $botY -CropW $scaledW -CropH $botH -OutLines $outLines
             }
             else {
                 # Full frame ("full1x" at 1x safety net, or legacy "full")

@@ -437,12 +437,162 @@ export function classifyValorantHudLines(lines: OcrHudLine[]): {
   return { classification: 'unknown', reason: 'Transitional frame (loading / round transition / HUD hidden)' };
 }
 
+// ---- EAC / Elytra-Safe THE FINALS HUD Classifier (pure OCR on OBS WGC capture frames) ----
+
+const THE_FINALS_RANGE_PATTERNS = [
+  /\bPRACTICE\s+RANGE\b/i,
+  /\bTRAINING\s+RANGE\b/i,
+  /\bTUTORIAL\b/i,
+];
+
+const THE_FINALS_MATCH_END_PATTERNS = [
+  /\bVICTORY\b/i,
+  /\bDEFEAT\b/i,
+  /\bKNOCKED\s+OUT\b/i,
+  /\bTOURNAMENT\s+COMPLETE\b/i,
+  /\bFINAL\s+ROUND\s+COMPLETE\b/i,
+  /\bMATCH\s+SUMMARY\b/i,
+  /\b1ST\s+PLACE\b/i,
+  /\bYOU\s+WIN\b/i,
+];
+
+const THE_FINALS_MENU_QUEUE_PATTERNS = [
+  /\bFINDING\s+MATCH\b/i,
+  /\bSEARCHING\s+FOR\s+MATCH\b/i,
+  /\bCANCEL\s+MATCHMAKING\b/i,
+  /\bSELECT\s+GAME\s+MODE\b/i,
+  /\bCONTESTANTS\b/i,
+  /\bBATTLE\s+PASS\b/i,
+  /\bPRIVATE\s+MATCH\b/i,
+];
+
+const THE_FINALS_MATCH_START_PATTERNS = [
+  /\bMATCH\s+FOUND\b/i,
+  /\bCONNECTING\s+TO\s+MATCH\b/i,
+  /\bSELECT\s+LOADOUT\b/i,
+  /\bFINAL\s+ROUND\b/i,
+  /\bROUND\s+[123]\b/i,
+  /\bSHOWTIME\b/i,
+];
+
+const THE_FINALS_TOP_HUD_PATTERNS = [
+  /\b\d{1,2}:\d{2}\b/,
+  /\bCASHOUT\b/i,
+  /\bVAULT\b/i,
+  /\bSTEALING\b/i,
+  /\bOVERTIME\b/i,
+  /\bTEAM\s+WIPED?\b/i,
+  /\bPLATFORM\b/i,
+  /\$\s*\d{1,3},\d{3}\b/,
+];
+
+const THE_FINALS_COMBAT_PATTERNS = [
+  /\bCASHOUT\s+(?:STARTED|STOLEN|COMPLETE)\b/i,
+  /\bTEAM\s+WIPED?\b/i,
+  /\bINSERT\s+COIN\b/i,
+  /\bRESPAWN(?:ING)?\s+IN\b/i,
+  /\bREVIVING\b/i,
+  /\bELIMINATED\b/i,
+  /\bSPECTATING\b/i,
+];
+
+/**
+ * Pure, deterministic THE FINALS HUD classifier operating on OBS WGC OCR lines.
+ * Zero memory hooks, zero DLL injection — 100% Easy Anti-Cheat / Elytra compliant.
+ */
+export function classifyTheFinalsHudLines(lines: OcrHudLine[]): {
+  classification: Ow2ScreenClassification;
+  reason: string;
+} {
+  if (!lines || lines.length === 0) {
+    return { classification: 'unknown', reason: 'No OCR text on frame' };
+  }
+
+  const fullText = lines.map((l) => l.text).join(' | ');
+
+  // 1. Practice Range guard
+  for (const re of THE_FINALS_RANGE_PATTERNS) {
+    if (re.test(fullText)) {
+      return { classification: 'practice_range', reason: `THE FINALS Practice Range (${re.source})` };
+    }
+  }
+
+  // 2. Match End (Victory / Defeat / Knocked Out / 1st Place / Summary)
+  for (const re of THE_FINALS_MATCH_END_PATTERNS) {
+    if (re.test(fullText)) {
+      return { classification: 'match_end', reason: `THE FINALS match end (${re.source})` };
+    }
+  }
+
+  // 3. Main Menu / Lobby / Matchmaking Queue
+  const hasTopNavMenu =
+    /\bPLAY\b/i.test(fullText) &&
+    (/\bCONTESTANTS\b/i.test(fullText) ||
+      /\bEQUIPMENT\b/i.test(fullText) ||
+      /\bSTORE\b/i.test(fullText) ||
+      /\bCAREER\b/i.test(fullText) ||
+      /\bSTYLE\b/i.test(fullText));
+  if (hasTopNavMenu || THE_FINALS_MENU_QUEUE_PATTERNS.some((re) => re.test(fullText))) {
+    return {
+      classification: 'menu_or_queue',
+      reason: hasTopNavMenu ? 'THE FINALS main menu visible' : 'THE FINALS lobby / queue visible',
+    };
+  }
+
+  // 4. Match Found / Loadout / Round Intro
+  for (const re of THE_FINALS_MATCH_START_PATTERNS) {
+    if (re.test(fullText)) {
+      return { classification: 'match_start', reason: `THE FINALS match starting (${re.source})` };
+    }
+  }
+
+  // 5. Active In-Match HUD: top-left / top-center scoreboard ($cash, timer, Cashout/Vault/Platform)
+  const topLines = lines.filter((l) => l.yPct <= 24);
+  const topText = topLines.map((l) => l.text).join(' ');
+  const hasTopObjective = THE_FINALS_TOP_HUD_PATTERNS.some((re) => re.test(topText));
+
+  // Bottom HUD: weapon ammo counter (e.g. "28 / 112") or Reserve / Coins
+  const bottomText = lines
+    .filter((l) => l.yPct >= 68)
+    .map((l) => l.text)
+    .join(' ');
+  const hasAmmoCounter = /\b\d{1,3}\s*\/\s*\d{1,3}\b/.test(bottomText);
+
+  if (hasTopObjective && hasAmmoCounter) {
+    return {
+      classification: 'in_match',
+      reason: 'Active THE FINALS match HUD (cashout/timer + ammo HUD)',
+    };
+  }
+
+  if (hasTopObjective) {
+    return {
+      classification: 'in_match',
+      reason: `Active THE FINALS scoreboard/timer (${topText.slice(0, 40).trim()})`,
+    };
+  }
+
+  if (hasAmmoCounter || THE_FINALS_COMBAT_PATTERNS.some((re) => re.test(fullText))) {
+    return {
+      classification: 'in_match',
+      reason: hasAmmoCounter
+        ? 'Active THE FINALS weapon HUD visible'
+        : 'Active THE FINALS combat/cashout HUD visible',
+    };
+  }
+
+  return { classification: 'unknown', reason: 'Transitional frame (loading / arena intro / HUD hidden)' };
+}
+
 export function classifyHudLinesForGame(
   game: GameId,
   lines: OcrHudLine[],
 ): { classification: Ow2ScreenClassification; reason: string } {
   if (game === 'valorant') {
     return classifyValorantHudLines(lines);
+  }
+  if (game === 'the_finals') {
+    return classifyTheFinalsHudLines(lines);
   }
   return classifyOw2HudLines(lines);
 }

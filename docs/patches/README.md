@@ -6,6 +6,7 @@ This directory stores detailed per-version engineering patch logs for every Zero
 
 | Version | Date | Scope | Git Tags (`zeroframe` / `desktop-apps`) | Patch Log |
 | :---: | :---: | :--- | :--- | :--- |
+| **v6.9.0** | 2026-12-15 | Full THE FINALS Support (EAC-Safe WGC, OCR Classifier, 11-Arena Catalog, Tail Events) + Zero-Restart OBS Live Scene Provisioning & Valorant Window Auto-Bind | `v6.9.0` / `zeroframe-v6.9.0` | [v6.9.0-the-finals-and-obs-live-provisioning.md](./v6.9.0-the-finals-and-obs-live-provisioning.md) |
 | **v6.8.0** | 2026-12-14 | Deterministic Auto PC FPS Optimizer (Multi-GPU OBS + Rollback), Guided OBS & RTSS Setup Wizard & SHA-256 Auto-Updater | `v6.8.0` / `zeroframe-v6.8.0` | [v6.8.0-auto-fps-optimizer-guided-obs-rtss-updater.md](./v6.8.0-auto-fps-optimizer-guided-obs-rtss-updater.md) |
 | **v6.7.1** | 2026-12-14 | 1-Click `ntfy.sh` Topic Generator, Discord `<@ID>` Ping + Inline 30s Setup Guide & `v6.7.1` Public Friends Beta Release | `v6.7.1` / `zeroframe-v6.7.1` | [v6.7.1-friend-alert-setup-ux-and-dist.md](./v6.7.1-friend-alert-setup-ux-and-dist.md) |
 | **v6.7.0** | 2026-12-14 | 100% Read-Only Match Found & Queue Alerts (Local Chime, Opt-In Auto-Focus, `ntfy.sh`, Discord Webhook + Live OW2 Inactivity Countdown) | `v6.7.0` / `zeroframe-v6.7.0` | [v6.7.0-read-only-match-found-and-queue-alerts.md](./v6.7.0-read-only-match-found-and-queue-alerts.md) |

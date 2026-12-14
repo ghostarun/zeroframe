@@ -18,6 +18,7 @@ export const STREAMKIT_ZEROFRAME_PATH = '/api/integrations/zeroframe';
 const GAME_DISPLAY_NAMES: Record<GameId, string> = {
   overwatch2: 'Overwatch 2',
   valorant: 'Valorant',
+  the_finals: 'THE FINALS',
   marvel_rivals: 'Marvel Rivals',
   aaa_generic: 'PC Game',
 };

@@ -4,7 +4,7 @@ import { validateSrtHost } from '../services/security.js';
 import type { CaptureMethod, CaptureMode, GameId, StreamTarget } from '../types.js';
 
 const VALID_MODES = new Set<CaptureMode>(['competitive_replay', 'full_match']);
-const VALID_GAMES = new Set<GameId>(['overwatch2', 'valorant', 'marvel_rivals', 'aaa_generic']);
+const VALID_GAMES = new Set<GameId>(['overwatch2', 'valorant', 'the_finals', 'marvel_rivals', 'aaa_generic']);
 
 export function createCaptureRouter(ctx: ControllerContext): Router {
   const router = Router();

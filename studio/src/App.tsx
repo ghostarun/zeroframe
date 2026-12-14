@@ -41,6 +41,7 @@ import type {
   MatchSortKey,
   MatchSummary,
   Ow2MapEntry,
+  TheFinalsMapEntry,
   PerfLogSummary,
   PreflightReport,
   ReleaseUpdateInfo,
@@ -141,6 +142,7 @@ export function App() {
   const [matches, setMatches] = useState<MatchSummary[]>([]);
   const [mapCatalog, setMapCatalog] = useState<Ow2MapEntry[]>([]);
   const [valorantMapCatalog, setValorantMapCatalog] = useState<ValorantMapEntry[]>([]);
+  const [theFinalsMapCatalog, setTheFinalsMapCatalog] = useState<TheFinalsMapEntry[]>([]);
   const [gameFilter, setGameFilter] = useState<'all' | GameId>('all');
   const [sort, setSort] = useState<MatchSortKey>('newest');
   const [filter, setFilter] = useState<MatchFilterKey>('all');
@@ -323,6 +325,7 @@ export function App() {
       .then((r) => {
         setMapCatalog(r.maps);
         if (Array.isArray(r.valorantMaps)) setValorantMapCatalog(r.valorantMaps);
+        if (Array.isArray(r.theFinalsMaps)) setTheFinalsMapCatalog(r.theFinalsMaps);
       })
       .catch(() => {});
     void api
@@ -1094,6 +1097,7 @@ export function App() {
             matches={matches}
             mapCatalog={mapCatalog}
             valorantMapCatalog={valorantMapCatalog}
+            theFinalsMapCatalog={theFinalsMapCatalog}
             gameFilter={gameFilter}
             selectedMatchId={selectedMatch?.id ?? null}
             selectedClipId={selectedClip?.id ?? null}
@@ -1531,7 +1535,10 @@ export function App() {
           }}
           onSwitchGameProfile={async (game: GameId) => {
             try {
-              const res = await api.switchGameProfile(game, game === 'valorant' ? 'wgc' : undefined);
+              const res = await api.switchGameProfile(
+                game,
+                game === 'valorant' || game === 'the_finals' ? 'wgc' : undefined,
+              );
               await refreshSystem();
               notify(
                 `Armed ${res.policy.displayName} (${res.policy.activeCaptureMethod.toUpperCase()})`,

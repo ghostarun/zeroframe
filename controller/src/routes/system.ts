@@ -42,7 +42,7 @@ export function createSystemRouter(ctx: ControllerContext): Router {
     res.json({
       ok: true,
       service: 'zeroframe-controller',
-      version: '6.8.0',
+      version: '6.9.0',
       uptimeSec: Number(process.uptime().toFixed(2)),
       memoryRssMb: rssMb,
       timestamp: new Date().toISOString(),
@@ -752,8 +752,8 @@ export function createSystemRouter(ctx: ControllerContext): Router {
         }
       }
 
-      // Install OW2, Vanguard-safe Valorant WGC, and unified Master scene collections
-      for (const sceneFile of ['ZeroFrame-OW2.json', 'ZeroFrame-Valorant.json', 'ZeroFrame-Master.json']) {
+      // Install OW2, Vanguard-safe Valorant WGC, EAC-safe THE FINALS WGC, and unified Master scene collections
+      for (const sceneFile of ['ZeroFrame-OW2.json', 'ZeroFrame-Valorant.json', 'ZeroFrame-TheFinals.json', 'ZeroFrame-Master.json']) {
         const srcSceneFile = path.join(srcScenesDir, sceneFile);
         if (fs.existsSync(srcSceneFile)) {
           const dstScene = path.join(destScenesDir, sceneFile);
@@ -768,7 +768,7 @@ export function createSystemRouter(ctx: ControllerContext): Router {
         profileDir: destProfileDir,
         detectedGpu: encoderPlan?.gpuName ?? null,
         encoderSelected: encoderPlan?.encoderLabel ?? 'NVENC HEVC P1',
-        scenesInstalled: ['ZeroFrame-OW2', 'ZeroFrame-Valorant', 'ZeroFrame-Master'],
+        scenesInstalled: ['ZeroFrame-OW2', 'ZeroFrame-Valorant', 'ZeroFrame-TheFinals', 'ZeroFrame-Master'],
         copied,
       });
     } catch (err) {

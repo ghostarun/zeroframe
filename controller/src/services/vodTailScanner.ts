@@ -49,22 +49,30 @@ export function extractTailEventsFromFrames(
 
     // 1. Victory / Defeat / Draw outcome banner
     if (!foundOutcome) {
-      if (/\bVICTORY\b/i.test(fullText)) {
+      const gamePrefix =
+        game === 'valorant' ? 'Valorant' : game === 'the_finals' ? 'THE FINALS' : 'OW2';
+      if (
+        /\bVICTORY\b/i.test(fullText) ||
+        (game === 'the_finals' && /\b(?:1ST\s+PLACE|TOURNAMENT\s+WIN|YOU\s+WIN)\b/i.test(fullText))
+      ) {
         foundOutcome = true;
         events.push({
           kind: 'victory',
           timestampSec: Number(frame.timestampSec.toFixed(2)),
-          label: game === 'valorant' ? 'Valorant Victory' : 'OW2 Victory',
+          label: `${gamePrefix} Victory`,
           confidence: 0.94,
           dedupeKey: `tail_ocr:victory:${Math.round(frame.timestampSec / 5)}`,
           matchResult: 'victory',
         });
-      } else if (/\bDEFEAT\b/i.test(fullText)) {
+      } else if (
+        /\bDEFEAT\b/i.test(fullText) ||
+        (game === 'the_finals' && /\bKNOCKED\s+OUT\b/i.test(fullText))
+      ) {
         foundOutcome = true;
         events.push({
           kind: 'defeat',
           timestampSec: Number(frame.timestampSec.toFixed(2)),
-          label: game === 'valorant' ? 'Valorant Defeat' : 'OW2 Defeat',
+          label: `${gamePrefix} Defeat`,
           confidence: 0.94,
           dedupeKey: `tail_ocr:defeat:${Math.round(frame.timestampSec / 5)}`,
           matchResult: 'defeat',
@@ -124,6 +132,30 @@ export function extractTailEventsFromFrames(
           label: 'Valorant Clutch Banner',
           confidence: 0.88,
           dedupeKey: `tail_ocr:clutch:${Math.round(frame.timestampSec / 5)}`,
+        });
+      }
+    }
+
+    // 4. THE FINALS Team Wipe & Cashout Steal banners
+    if (game === 'the_finals') {
+      if (!foundAce && /\bTEAM\s+WIPED?\b/i.test(fullText)) {
+        foundAce = true;
+        events.push({
+          kind: 'multikill',
+          timestampSec: Number(frame.timestampSec.toFixed(2)),
+          label: 'THE FINALS Team Wipe',
+          confidence: 0.9,
+          dedupeKey: `tail_ocr:tf_wipe:${Math.round(frame.timestampSec / 5)}`,
+        });
+      }
+      if (!foundClutch && /\bCASHOUT\s+(?:STOLEN|COMPLETE)\b/i.test(fullText)) {
+        foundClutch = true;
+        events.push({
+          kind: 'clutch',
+          timestampSec: Number(frame.timestampSec.toFixed(2)),
+          label: 'THE FINALS Cashout Clutch',
+          confidence: 0.88,
+          dedupeKey: `tail_ocr:tf_cashout:${Math.round(frame.timestampSec / 5)}`,
         });
       }
     }

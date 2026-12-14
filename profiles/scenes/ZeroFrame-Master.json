@@ -8,6 +8,9 @@
     },
     {
       "name": "ZeroFrame Valorant"
+    },
+    {
+      "name": "ZeroFrame THE FINALS"
     }
   ],
   "sources": [
@@ -84,11 +87,61 @@
             "locked": true,
             "pos": { "x": 0.0, "y": 0.0 },
             "scale": { "x": 1.0, "y": 1.0 },
-            "bounds_type": 0
+            "bounds_type": 2,
+            "bounds": { "x": 1920.0, "y": 1080.0 }
           },
           {
             "id": 2,
             "name": "Audio - Valorant Game",
+            "visible": true,
+            "locked": true,
+            "pos": { "x": 0.0, "y": 0.0 },
+            "scale": { "x": 1.0, "y": 1.0 },
+            "bounds_type": 0
+          },
+          {
+            "id": 3,
+            "name": "Audio - Discord",
+            "visible": true,
+            "locked": true,
+            "pos": { "x": 0.0, "y": 0.0 },
+            "scale": { "x": 1.0, "y": 1.0 },
+            "bounds_type": 0
+          },
+          {
+            "id": 4,
+            "name": "Audio - Microphone",
+            "visible": true,
+            "locked": true,
+            "pos": { "x": 0.0, "y": 0.0 },
+            "scale": { "x": 1.0, "y": 1.0 },
+            "bounds_type": 0
+          }
+        ]
+      }
+    },
+    {
+      "name": "ZeroFrame THE FINALS",
+      "id": "scene",
+      "versioned_id": "scene",
+      "enabled": true,
+      "settings": {
+        "id_counter": 4,
+        "custom_size": false,
+        "items": [
+          {
+            "id": 1,
+            "name": "THE FINALS WGC Capture",
+            "visible": true,
+            "locked": true,
+            "pos": { "x": 0.0, "y": 0.0 },
+            "scale": { "x": 1.0, "y": 1.0 },
+            "bounds_type": 2,
+            "bounds": { "x": 1920.0, "y": 1080.0 }
+          },
+          {
+            "id": 2,
+            "name": "Audio - THE FINALS Game",
             "visible": true,
             "locked": true,
             "pos": { "x": 0.0, "y": 0.0 },
@@ -157,7 +210,22 @@
       "enabled": true,
       "filters": [],
       "settings": {
-        "window": "VALORANT  :UnrealWindow:VALORANT-Win64-Shipping.exe",
+        "window": "VALORANT  :VALORANTUnrealWindow:VALORANT-Win64-Shipping.exe",
+        "priority": 2,
+        "method": 2,
+        "cursor": false,
+        "client_area": true,
+        "force_sdr": false
+      }
+    },
+    {
+      "name": "THE FINALS WGC Capture",
+      "id": "window_capture",
+      "versioned_id": "window_capture",
+      "enabled": true,
+      "filters": [],
+      "settings": {
+        "window": "THE FINALS  :UnrealWindow:Discovery-e.exe",
         "priority": 2,
         "method": 2,
         "cursor": false,
@@ -189,7 +257,21 @@
       "volume": 1.0,
       "filters": [],
       "settings": {
-        "window": "VALORANT  :UnrealWindow:VALORANT-Win64-Shipping.exe",
+        "window": "VALORANT  :VALORANTUnrealWindow:VALORANT-Win64-Shipping.exe",
+        "priority": 2
+      }
+    },
+    {
+      "name": "Audio - THE FINALS Game",
+      "id": "wasapi_process_output_capture",
+      "versioned_id": "wasapi_process_output_capture",
+      "enabled": true,
+      "mixers": 3,
+      "muted": false,
+      "volume": 1.0,
+      "filters": [],
+      "settings": {
+        "window": "THE FINALS  :UnrealWindow:Discovery-e.exe",
         "priority": 2
       }
     },
@@ -224,7 +306,7 @@
   ],
   "zeroframe_metadata": {
     "collection_type": "unified_multi_game",
-    "supported_games": ["Overwatch 2", "Valorant"],
+    "supported_games": ["Overwatch 2", "Valorant", "THE FINALS"],
     "global_desktop_audio_disabled": true
   }
 }

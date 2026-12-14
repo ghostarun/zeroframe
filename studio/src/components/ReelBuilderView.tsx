@@ -410,7 +410,13 @@ export function ReelBuilderView({
               <option value="all">All recent matches ({matches.length})</option>
               {matches.map((m) => (
                 <option key={m.id} value={m.id}>
-                  {m.map_name || (m.game === 'valorant' ? 'Valorant Match' : 'Overwatch 2 Match')} ·{' '}
+                  {m.map_name ||
+                    (m.game === 'valorant'
+                      ? 'Valorant Match'
+                      : m.game === 'the_finals'
+                        ? 'THE FINALS Match'
+                        : 'Overwatch 2 Match')}{' '}
+                  ·{' '}
                   {fmtMmSs(m.duration_sec)} ({m.highlight_count} highlights)
                 </option>
               ))}

@@ -53,6 +53,26 @@ export const WATCHED_COMPETITIVE_GAMES: readonly WatchedGameDescriptor[] = [
     game: 'overwatch2',
   },
   {
+    processName: 'Discovery-e.exe',
+    game: 'the_finals',
+    forcedCaptureMethod: 'wgc', // Strict WGC default for Easy Anti-Cheat / Elytra safety
+  },
+  {
+    processName: 'Discovery-d.exe',
+    game: 'the_finals',
+    forcedCaptureMethod: 'wgc',
+  },
+  {
+    processName: 'Discovery-Win64-Shipping.exe',
+    game: 'the_finals',
+    forcedCaptureMethod: 'wgc',
+  },
+  {
+    processName: 'Discovery.exe',
+    game: 'the_finals',
+    forcedCaptureMethod: 'wgc',
+  },
+  {
     processName: 'Marvel-Win64-Shipping.exe',
     game: 'marvel_rivals',
   },

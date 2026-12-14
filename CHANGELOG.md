@@ -14,6 +14,24 @@ This project follows [Semantic Versioning](https://semver.org/) (`MAJOR.MINOR.PA
 
 ---
 
+## [6.9.0] — 2026-12-15
+
+**Patch log:** [`docs/patches/v6.9.0-the-finals-and-obs-live-provisioning.md`](./docs/patches/v6.9.0-the-finals-and-obs-live-provisioning.md) · **Git tags:** `zeroframe` `v6.9.0` / `desktop-apps` `zeroframe-v6.9.0`
+
+### Added
+- **Full THE FINALS Compatibility (EAC / Elytra Safe · WGC Only):**
+  - First-class `the_finals` game profile watching `Discovery-e.exe`, `Discovery-d.exe`, `Discovery-Win64-Shipping.exe`, and `Discovery.exe` with strict WGC capture (`gameWatcher.ts`, `backend.ts`, `fpsGuard.ts`, `queueAlerts.ts`, `streamKitBridge.ts`).
+  - Read-only OCR HUD classifier (`classifyTheFinalsHudLines`), 11-arena map catalog + mode extractor (`THE_FINALS_MAP_CATALOG` / `extractTheFinalsMatchMeta`), and offline tail OCR markers (Victory, Defeat, Team Wipe, Cashout Steal).
+  - New `profiles/scenes/ZeroFrame-TheFinals.json` + updated `ZeroFrame-Master.json` + Studio `THE FINALS (WGC)` switcher, sidebar game filter, and arena autocomplete.
+- **Zero-Restart OBS Live Scene Provisioning & Dynamic Window Auto-Bind (`obsBackend.ts`):**
+  - Automatically provisions missing `ZeroFrame Valorant`, `ZeroFrame THE FINALS`, or `ZeroFrame OW2` scenes + WGC capture (fitted to canvas via `OBS_BOUNDS_SCALE_INNER`) + isolated 4-track WASAPI audio directly over OBS WebSocket v5 with zero OBS restart.
+  - Queries OBS's live `window` property list (`GetInputPropertiesListPropertyItems`) to auto-bind capture & game audio to the exact active window string (`VALORANTUnrealWindow`, `Discovery-e.exe`, `Discovery-d.exe`, etc.).
+
+### Fixed
+- **Valorant Window Class & OCR Crops:** Updated `ZeroFrame-Valorant.json` and `ZeroFrame-Master.json` from `:UnrealWindow:` to live `:VALORANTUnrealWindow:`, added live migration in `obsBackend.ts`, added program-scene screenshot fallback, and expanded `scripts/ow2-ocr-worker.ps1` `'pre'` mode to cover Valorant's left navigation rail and bottom-right ammo HUD.
+
+---
+
 ## [6.8.0] — 2026-12-14
 
 **Patch log:** [`docs/patches/v6.8.0-auto-fps-optimizer-guided-obs-rtss-updater.md`](./docs/patches/v6.8.0-auto-fps-optimizer-guided-obs-rtss-updater.md) · **Git tags:** `zeroframe` `v6.8.0` / `desktop-apps` `zeroframe-v6.8.0`

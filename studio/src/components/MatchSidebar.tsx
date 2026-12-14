@@ -24,6 +24,7 @@ import type {
   MatchSummary,
   Ow2MapEntry,
   StorageQuotaStatus,
+  TheFinalsMapEntry,
   ValorantMapEntry,
 } from '../types';
 
@@ -31,6 +32,7 @@ interface MatchSidebarProps {
   matches: MatchSummary[];
   mapCatalog: Ow2MapEntry[];
   valorantMapCatalog?: ValorantMapEntry[];
+  theFinalsMapCatalog?: TheFinalsMapEntry[];
   gameFilter?: 'all' | GameId;
   selectedMatchId: string | null;
   selectedClipId: string | null;
@@ -99,6 +101,7 @@ function formatDateBucket(iso: string): string {
 function formatGameName(game: string): string {
   if (game === 'overwatch2') return 'Overwatch 2';
   if (game === 'valorant') return 'Valorant';
+  if (game === 'the_finals') return 'THE FINALS';
   if (game === 'marvel_rivals') return 'Marvel Rivals';
   return 'PC Capture';
 }
@@ -106,6 +109,7 @@ function formatGameName(game: string): string {
 function formatGameShort(game: string): string {
   if (game === 'overwatch2') return 'OW2';
   if (game === 'valorant') return 'VAL';
+  if (game === 'the_finals') return 'FINALS';
   if (game === 'marvel_rivals') return 'MR';
   return 'PC';
 }
@@ -144,7 +148,7 @@ function formatModeLabel(mode: string): string {
 function formatChildLabel(clip: ClipRecord, index: number, totalSegments: number): string {
   // Show user's custom title directly if it isn't a raw timestamp filename
   const t = clip.title?.trim() || '';
-  if (t && !/^OVERWATCH2 Match|^VALORANT Match|^\d{4}-\d{2}-\d{2}|^Replay \d{4}/i.test(t)) {
+  if (t && !/^OVERWATCH2 Match|^VALORANT Match|^THE_FINALS Match|^\d{4}-\d{2}-\d{2}|^Replay \d{4}/i.test(t)) {
     return t;
   }
   if (clip.source_type === 'segment') {
@@ -165,6 +169,17 @@ const VALORANT_MODES = [
   'team_deathmatch',
   'deathmatch',
   'premier',
+  'custom',
+] as const;
+const THE_FINALS_MODES = [
+  'quick_cash',
+  'world_tour',
+  'ranked_tournament',
+  'cashout',
+  'power_shift',
+  'team_deathmatch',
+  'terminal_attack',
+  'bank_it',
   'custom',
 ] as const;
 
@@ -393,12 +408,20 @@ export function MatchSidebar(props: MatchSidebarProps) {
               <div className="zf-map-editor">
                 <input
                   type="text"
-                  list={focusedMatch.game === 'valorant' ? 'zf-valorant-map-list' : 'zf-ow2-map-list'}
+                  list={
+                    focusedMatch.game === 'valorant'
+                      ? 'zf-valorant-map-list'
+                      : focusedMatch.game === 'the_finals'
+                        ? 'zf-the-finals-map-list'
+                        : 'zf-ow2-map-list'
+                  }
                   className="zf-input"
                   placeholder={
                     focusedMatch.game === 'valorant'
                       ? 'Map (Ascent, Bind, Haven…)'
-                      : "Map (King's Row, Suravasa…)"
+                      : focusedMatch.game === 'the_finals'
+                        ? 'Arena (Monaco, Seoul, Kyoto…)'
+                        : "Map (King's Row, Suravasa…)"
                   }
                   value={draftMap}
                   onChange={(e) => {
@@ -409,7 +432,7 @@ export function MatchSidebar(props: MatchSidebarProps) {
                         (m) => m.canonical.toLowerCase() === val.trim().toLowerCase(),
                       );
                       if (hit && hit.mode === 'team_deathmatch') setDraftMode('team_deathmatch');
-                    } else {
+                    } else if (focusedMatch.game === 'overwatch2') {
                       const hit = props.mapCatalog.find(
                         (m) => m.canonical.toLowerCase() === val.trim().toLowerCase(),
                       );
@@ -425,7 +448,12 @@ export function MatchSidebar(props: MatchSidebarProps) {
                     onChange={(e) => setDraftMode(e.target.value)}
                   >
                     <option value="">Mode (auto)</option>
-                    {(focusedMatch.game === 'valorant' ? VALORANT_MODES : OW2_MODES).map((mode) => (
+                    {(focusedMatch.game === 'valorant'
+                      ? VALORANT_MODES
+                      : focusedMatch.game === 'the_finals'
+                        ? THE_FINALS_MODES
+                        : OW2_MODES
+                    ).map((mode) => (
                       <option key={mode} value={mode}>
                         {formatModeLabel(mode)}
                       </option>
@@ -769,6 +797,11 @@ export function MatchSidebar(props: MatchSidebarProps) {
             <option key={m.canonical} value={m.canonical} />
           ))}
         </datalist>
+        <datalist id="zf-the-finals-map-list">
+          {(props.theFinalsMapCatalog ?? []).map((m) => (
+            <option key={m.canonical} value={m.canonical} />
+          ))}
+        </datalist>
 
         {props.storage && (
           <div className="zf-sidebar-footer">
@@ -810,6 +843,7 @@ export function MatchSidebar(props: MatchSidebarProps) {
                 <option value="all">All Games</option>
                 <option value="overwatch2">OW2</option>
                 <option value="valorant">Valorant</option>
+                <option value="the_finals">THE FINALS</option>
               </select>
             )}
             <button

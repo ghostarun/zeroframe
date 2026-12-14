@@ -6,6 +6,7 @@ import { Router, type Request, type Response } from 'express';
 import type { ControllerContext } from '../context.js';
 import {
   OW2_MAP_CATALOG,
+  THE_FINALS_MAP_CATALOG,
   VALORANT_MAP_CATALOG,
   buildReelCandidates,
   lookupCanonicalMapForGame,
@@ -304,9 +305,11 @@ export function createMediaRouter(ctx: ControllerContext): Router {
     res.json({
       maps: OW2_MAP_CATALOG,
       valorantMaps: VALORANT_MAP_CATALOG,
+      theFinalsMaps: THE_FINALS_MAP_CATALOG,
       byGame: {
         overwatch2: OW2_MAP_CATALOG,
         valorant: VALORANT_MAP_CATALOG,
+        the_finals: THE_FINALS_MAP_CATALOG,
       },
     });
   });

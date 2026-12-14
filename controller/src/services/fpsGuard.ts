@@ -92,7 +92,12 @@ export function parseNvidiaPmonOutput(raw: string): {
     const cmd = cols[9].toLowerCase();
     gpuProcesses.add(cmd);
 
-    if (cmd.startsWith('overwatch') || cmd.startsWith('valorant') || cmd.startsWith('marvel')) {
+    if (
+      cmd.startsWith('overwatch') ||
+      cmd.startsWith('valorant') ||
+      cmd.startsWith('discovery') ||
+      cmd.startsWith('marvel')
+    ) {
       gameSmPct = maxOpt(gameSmPct, smVal);
     } else if (cmd.startsWith('obs64')) {
       obsSmPct = maxOpt(obsSmPct, smVal);

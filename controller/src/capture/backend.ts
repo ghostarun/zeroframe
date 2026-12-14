@@ -91,6 +91,19 @@ export const GAME_PROFILE_POLICIES: Record<GameId, Omit<GameProfilePolicy, 'acti
     antiCheatNote:
       'WGC window capture is the strict default for Riot Vanguard safety (zero DLL hook injection).',
   },
+  the_finals: {
+    game: 'the_finals',
+    displayName: 'THE FINALS',
+    defaultCaptureMethod: 'wgc',
+    allowedCaptureMethods: ['wgc', 'desktop_duplication', 'game_capture'],
+    obsProfile: 'ZeroFrame-Competitive',
+    obsSceneCollection: 'ZeroFrame-TheFinals',
+    obsScene: 'ZeroFrame THE FINALS',
+    alternateScenes: ['ZF_TheFinals_WGC', 'ZeroFrame THE FINALS', 'ZeroFrame The Finals'],
+    processName: 'Discovery-e.exe',
+    antiCheatNote:
+      'WGC window capture is the strict default for Easy Anti-Cheat / Elytra safety (zero DLL hook injection; pair with Borderless Windowed in-game).',
+  },
   marvel_rivals: {
     game: 'marvel_rivals',
     displayName: 'Marvel Rivals',

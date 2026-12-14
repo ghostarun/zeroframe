@@ -43,6 +43,7 @@ import type {
   ReelMomentCandidate,
   ReleaseUpdateInfo,
   ResolvedMontageSegment,
+  TheFinalsMapEntry,
   ScanClipResult,
   ScannerHighlightMode,
   SessionRecord,
@@ -207,7 +208,11 @@ export const api = {
 
   // Match-Parent Library & Reel Builder
   getMatchCatalog: () =>
-    request<{ maps: Ow2MapEntry[]; valorantMaps?: ValorantMapEntry[] }>('/api/matches/catalog'),
+    request<{
+      maps: Ow2MapEntry[];
+      valorantMaps?: ValorantMapEntry[];
+      theFinalsMaps?: TheFinalsMapEntry[];
+    }>('/api/matches/catalog'),
   getMatches: (params?: {
     sort?: MatchSortKey;
     filter?: MatchFilterKey;

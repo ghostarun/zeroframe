@@ -1,6 +1,6 @@
 export type CaptureMode = 'competitive_replay' | 'full_match';
 
-export type GameId = 'overwatch2' | 'valorant' | 'marvel_rivals' | 'aaa_generic';
+export type GameId = 'overwatch2' | 'valorant' | 'the_finals' | 'marvel_rivals' | 'aaa_generic';
 
 export type CaptureMethod = 'game_capture' | 'wgc' | 'desktop_duplication';
 

@@ -68,7 +68,7 @@ const EXPECTED_AUDIO_SOURCES = [
   {
     track: 2 as const,
     name: 'Track 2 Game',
-    keywords: ['game', 'ow2', 'valorant', 'marvel', 'wasapi'],
+    keywords: ['game', 'ow2', 'valorant', 'finals', 'discovery', 'marvel', 'wasapi'],
     isWasapiProcess: true,
   },
   {
@@ -744,19 +744,38 @@ export class ObsWebsocketBackend implements CaptureBackend {
 
   public async captureSourceScreenshot(sourceName = 'OW2 Game Capture', small = false): Promise<Buffer | null> {
     if (!this.connected) return null;
+    const reqBase = {
+      imageFormat: 'jpg',
+      imageWidth: small ? 640 : 800,
+      imageHeight: small ? 360 : 450,
+      imageCompressionQuality: small ? 55 : 68,
+    };
     try {
       const shot = (await this.obs.call('GetSourceScreenshot', {
         sourceName,
-        imageFormat: 'jpg',
-        imageWidth: small ? 640 : 800,
-        imageHeight: small ? 360 : 450,
-        imageCompressionQuality: small ? 55 : 68,
+        ...reqBase,
       })) as { imageData?: string };
       if (!shot?.imageData) return null;
       const b64 = shot.imageData.replace(/^data:image\/\w+;base64,/, '');
       return Buffer.from(b64, 'base64');
     } catch {
-      return null;
+      // Graceful fallback: capture the active OBS program scene if the named input is missing or renamed
+      try {
+        const cur = (await this.obs.call('GetCurrentProgramScene')) as {
+          currentProgramSceneName?: string;
+        };
+        const fallbackScene = String(cur?.currentProgramSceneName ?? '');
+        if (!fallbackScene || fallbackScene === sourceName) return null;
+        const shot = (await this.obs.call('GetSourceScreenshot', {
+          sourceName: fallbackScene,
+          ...reqBase,
+        })) as { imageData?: string };
+        if (!shot?.imageData) return null;
+        const b64 = shot.imageData.replace(/^data:image\/\w+;base64,/, '');
+        return Buffer.from(b64, 'base64');
+      } catch {
+        return null;
+      }
     }
   }
 
@@ -1308,6 +1327,30 @@ export class ObsWebsocketBackend implements CaptureBackend {
         }
       }
 
+      // 2b. Live-provision target game scene via OBS WebSocket v5 if missing from all loaded collections
+      // (OBS does not hot-reload .json scene collections dropped on disk without a restart.)
+      if (
+        !matchedSceneInCurrent &&
+        (policy.game === 'valorant' || policy.game === 'overwatch2' || policy.game === 'the_finals')
+      ) {
+        matchedSceneInCurrent = await this.ensureGameSceneProvisioned(policy);
+      }
+
+      // 2c. Auto-migrate stale Valorant Win32 window class (:UnrealWindow: -> :VALORANTUnrealWindow:)
+      // and live-bind active OBS window selector for Valorant / THE FINALS so any exe/class update works automatically
+      if (policy.game === 'valorant') {
+        await this.repairValorantWindowClassIfStale();
+        await this.autoBindLiveObsWindow(
+          ['Valorant WGC Capture', 'Audio - Valorant Game'],
+          /VALORANT-Win64-Shipping\.exe/i,
+        );
+      } else if (policy.game === 'the_finals') {
+        await this.autoBindLiveObsWindow(
+          ['THE FINALS WGC Capture', 'Audio - THE FINALS Game'],
+          /Discovery(?:-[a-z0-9]+)?\.exe|THE\s*FINALS/i,
+        );
+      }
+
       // 3. Activate target program scene
       if (matchedSceneInCurrent && currentProgramScene !== matchedSceneInCurrent) {
         try {
@@ -1322,6 +1365,240 @@ export class ObsWebsocketBackend implements CaptureBackend {
 
     this.emit({ type: 'profile_changed', policy });
     return policy;
+  }
+
+  /**
+   * Provisions a missing ZeroFrame game scene (Valorant WGC or OW2 Game Capture) directly inside
+   * the currently active OBS scene collection over OBS WebSocket v5 so zero OBS restart is required.
+   */
+  private async ensureGameSceneProvisioned(policy: GameProfilePolicy): Promise<string | null> {
+    if (!this.connected) return null;
+    const sceneName = policy.obsScene;
+    try {
+      await this.obs.call('CreateScene', { sceneName });
+    } catch {
+      // Scene may already exist
+    }
+
+    let existingInputs = new Set<string>();
+    try {
+      const { inputs } = await this.obs.call('GetInputList');
+      if (Array.isArray(inputs)) {
+        existingInputs = new Set(inputs.map((i: Record<string, unknown>) => String(i.inputName ?? '')));
+      }
+    } catch {
+      // Continue best-effort
+    }
+
+    let baseWidth = 1920;
+    let baseHeight = 1080;
+    try {
+      const vid = await this.getVideoSettings();
+      baseWidth = vid.baseWidth || 1920;
+      baseHeight = vid.baseHeight || 1080;
+    } catch {
+      // Default to 1920x1080
+    }
+
+    const isValorant = policy.game === 'valorant';
+    const isTheFinals = policy.game === 'the_finals';
+    const videoInputName = isValorant
+      ? 'Valorant WGC Capture'
+      : isTheFinals
+        ? 'THE FINALS WGC Capture'
+        : 'OW2 Game Capture';
+    const videoInputKind = isValorant || isTheFinals ? 'window_capture' : 'game_capture';
+    const videoInputSettings = isValorant
+      ? {
+          window: 'VALORANT  :VALORANTUnrealWindow:VALORANT-Win64-Shipping.exe',
+          priority: 2,
+          method: 2, // Windows Graphics Capture (Riot Vanguard safe, zero DLL injection)
+          cursor: false,
+          client_area: true,
+          force_sdr: false,
+        }
+      : isTheFinals
+        ? {
+            window: 'THE FINALS  :UnrealWindow:Discovery-e.exe',
+            priority: 2,
+            method: 2, // Windows Graphics Capture (EAC / Elytra safe, zero DLL injection)
+            cursor: false,
+            client_area: true,
+            force_sdr: false,
+          }
+        : {
+            capture_mode: 'window',
+            window: 'Overwatch:TankWindowClass:Overwatch.exe',
+            priority: 2,
+            limit_framerate: true,
+            capture_overlays: false,
+            anti_cheat_hook: true,
+            allow_transparency: false,
+            capture_cursor: false,
+            force_scaling: false,
+            hook_rate: 1,
+          };
+
+    const audioGameName = isValorant
+      ? 'Audio - Valorant Game'
+      : isTheFinals
+        ? 'Audio - THE FINALS Game'
+        : 'Audio - OW2 Game';
+    const audioGameWindow = isValorant
+      ? 'VALORANT  :VALORANTUnrealWindow:VALORANT-Win64-Shipping.exe'
+      : isTheFinals
+        ? 'THE FINALS  :UnrealWindow:Discovery-e.exe'
+        : 'Overwatch:TankWindowClass:Overwatch.exe';
+
+    try {
+      let videoSceneItemId: number | null = null;
+      if (existingInputs.has(videoInputName)) {
+        const added = (await this.obs.call('CreateSceneItem', {
+          sceneName,
+          sourceName: videoInputName,
+          sceneItemEnabled: true,
+        })) as { sceneItemId?: number };
+        videoSceneItemId = typeof added?.sceneItemId === 'number' ? added.sceneItemId : null;
+      } else {
+        const created = (await this.obs.call('CreateInput', {
+          sceneName,
+          inputName: videoInputName,
+          inputKind: videoInputKind,
+          inputSettings: videoInputSettings,
+          sceneItemEnabled: true,
+        })) as { sceneItemId?: number };
+        videoSceneItemId = typeof created?.sceneItemId === 'number' ? created.sceneItemId : null;
+        existingInputs.add(videoInputName);
+      }
+
+      if (videoSceneItemId !== null) {
+        try {
+          await this.obs.call('SetSceneItemTransform', {
+            sceneName,
+            sceneItemId: videoSceneItemId,
+            sceneItemTransform: {
+              alignment: 5,
+              positionX: 0,
+              positionY: 0,
+              boundsType: 'OBS_BOUNDS_SCALE_INNER',
+              boundsAlignment: 0,
+              boundsWidth: baseWidth,
+              boundsHeight: baseHeight,
+            },
+          });
+        } catch {
+          // Non-fatal transform hint
+        }
+      }
+
+      // Attach isolated WASAPI Game Audio (Tracks 1 + 2)
+      if (existingInputs.has(audioGameName)) {
+        await this.obs
+          .call('CreateSceneItem', {
+            sceneName,
+            sourceName: audioGameName,
+            sceneItemEnabled: true,
+          })
+          .catch(() => {});
+      } else {
+        await this.obs
+          .call('CreateInput', {
+            sceneName,
+            inputName: audioGameName,
+            inputKind: 'wasapi_process_output_capture',
+            inputSettings: { window: audioGameWindow, priority: 2 },
+            sceneItemEnabled: true,
+          })
+          .catch(() => {});
+        await this.obs
+          .call('SetInputAudioTracks', {
+            inputName: audioGameName,
+            inputAudioTracks: { '1': true, '2': true, '3': false, '4': false, '5': false, '6': false },
+          })
+          .catch(() => {});
+        existingInputs.add(audioGameName);
+      }
+
+      // Reuse shared Discord (Tracks 1 + 3) and Microphone (Tracks 1 + 4) sources if present
+      for (const sharedName of ['Audio - Discord', 'Audio - Microphone']) {
+        if (existingInputs.has(sharedName)) {
+          await this.obs
+            .call('CreateSceneItem', {
+              sceneName,
+              sourceName: sharedName,
+              sceneItemEnabled: true,
+            })
+            .catch(() => {});
+        }
+      }
+
+      return sceneName;
+    } catch (err) {
+      this.lastError = err instanceof Error ? err.message : String(err);
+      return null;
+    }
+  }
+
+  private async repairValorantWindowClassIfStale(): Promise<void> {
+    if (!this.connected) return;
+    const correctWindow = 'VALORANT  :VALORANTUnrealWindow:VALORANT-Win64-Shipping.exe';
+    for (const inputName of ['Valorant WGC Capture', 'Audio - Valorant Game']) {
+      try {
+        const res = (await this.obs.call('GetInputSettings', { inputName })) as {
+          inputSettings?: Record<string, unknown>;
+        };
+        const currentWindow = String(res?.inputSettings?.window ?? '');
+        if (currentWindow.includes(':UnrealWindow:VALORANT-Win64-Shipping.exe')) {
+          await this.obs.call('SetInputSettings', {
+            inputName,
+            inputSettings: { window: correctWindow },
+            overlay: true,
+          });
+        }
+      } catch {
+        // Input may not exist in current collection
+      }
+    }
+  }
+
+  /**
+   * Queries OBS's live `window` property dropdown for the target capture/audio inputs and binds
+   * to the exact matching running game window string (e.g. Discovery-e.exe / Discovery-d.exe / VALORANT).
+   */
+  private async autoBindLiveObsWindow(inputNames: string[], pattern: RegExp): Promise<void> {
+    if (!this.connected) return;
+    for (const inputName of inputNames) {
+      try {
+        const props = (await this.obs.call('GetInputPropertiesListPropertyItems', {
+          inputName,
+          propertyName: 'window',
+        })) as { propertyItems?: Array<{ itemName?: string; itemValue?: unknown; itemEnabled?: boolean }> };
+        const items = Array.isArray(props?.propertyItems) ? props.propertyItems : [];
+        const matched =
+          items.find(
+            (p) =>
+              p.itemEnabled !== false &&
+              (pattern.test(String(p.itemValue ?? '')) || pattern.test(String(p.itemName ?? ''))),
+          ) ??
+          items.find(
+            (p) => pattern.test(String(p.itemValue ?? '')) || pattern.test(String(p.itemName ?? '')),
+          );
+        const liveValue = typeof matched?.itemValue === 'string' ? matched.itemValue : '';
+        if (!liveValue) continue;
+        const cur = (await this.obs.call('GetInputSettings', { inputName })) as {
+          inputSettings?: Record<string, unknown>;
+        };
+        if (String(cur?.inputSettings?.window ?? '') !== liveValue) {
+          await this.obs.call('SetInputSettings', {
+            inputName,
+            inputSettings: { window: liveValue },
+            overlay: true,
+          });
+        }
+      } catch {
+        // Non-fatal if OBS socket doesn't expose property list or input isn't in active collection
+      }
+    }
   }
 
   private buildAudioHealthSnapshot(): AudioHealthReport {

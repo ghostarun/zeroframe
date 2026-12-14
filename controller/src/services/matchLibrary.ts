@@ -15,6 +15,40 @@ export type ValorantGameMode =
   | 'escalation'
   | 'custom';
 
+export type TheFinalsGameMode =
+  | 'quick_cash'
+  | 'world_tour'
+  | 'ranked_tournament'
+  | 'cashout'
+  | 'power_shift'
+  | 'team_deathmatch'
+  | 'terminal_attack'
+  | 'bank_it'
+  | 'point_break'
+  | 'solo_showdown'
+  | 'custom';
+
+export interface TheFinalsMapEntry {
+  canonical: string;
+  aliases: string[];
+}
+
+export const THE_FINALS_MAP_CATALOG: readonly TheFinalsMapEntry[] = [
+  { canonical: 'Monaco', aliases: ['MONACO'] },
+  { canonical: 'Seoul', aliases: ['SEOUL'] },
+  { canonical: 'Skyway Stadium', aliases: ['SKYWAY STADIUM', 'SKYWAY'] },
+  { canonical: 'Las Vegas', aliases: ['LAS VEGAS', 'LAS VEGAS STADIUM', 'VEGAS'] },
+  { canonical: 'SYS$HORIZON', aliases: ['SYS HORIZON', 'SYSHORIZON', 'SYS$HORIZON', 'HORIZON'] },
+  { canonical: 'Kyoto', aliases: ['KYOTO', 'KYOTO 1568'] },
+  { canonical: 'Fortune Stadium', aliases: ['FORTUNE STADIUM'] },
+  { canonical: 'Bernal', aliases: ['BERNAL'] },
+  { canonical: 'P.E.A.C.E. Center', aliases: ['PEACE CENTER', 'P E A C E CENTER'] },
+  { canonical: 'Nozomi / Citadel', aliases: ['NOZOMI CITADEL', 'NOZOMI', 'CITADEL'] },
+  { canonical: 'Starlight Hollow', aliases: ['STARLIGHT HOLLOW'] },
+];
+
+export const THE_FINALS_MAP_NAMES: readonly string[] = THE_FINALS_MAP_CATALOG.map((m) => m.canonical);
+
 export interface Ow2MapEntry {
   canonical: string;
   mode: Ow2GameMode;
@@ -146,6 +180,16 @@ export function lookupCanonicalValorantMap(name: string): ValorantMapEntry | nul
   return null;
 }
 
+export function lookupCanonicalTheFinalsMap(name: string): TheFinalsMapEntry | null {
+  const norm = normalizeOcrText(name);
+  if (!norm) return null;
+  for (const entry of THE_FINALS_MAP_CATALOG) {
+    if (normalizeOcrText(entry.canonical) === norm) return entry;
+    if (entry.aliases.some((a) => normalizeOcrText(a) === norm)) return entry;
+  }
+  return null;
+}
+
 export function lookupCanonicalMapForGame(
   game: GameId,
   name: string,
@@ -153,6 +197,10 @@ export function lookupCanonicalMapForGame(
   if (game === 'valorant') {
     const val = lookupCanonicalValorantMap(name);
     return val ? { canonical: val.canonical, mode: val.mode === 'team_deathmatch' ? 'team_deathmatch' : 'competitive' } : null;
+  }
+  if (game === 'the_finals') {
+    const tf = lookupCanonicalTheFinalsMap(name);
+    return tf ? { canonical: tf.canonical, mode: 'cashout' } : null;
   }
   if (game === 'overwatch2') {
     const ow = lookupCanonicalOw2Map(name);
@@ -310,9 +358,96 @@ export function extractValorantMatchMeta(lines: OcrHudLine[]): ExtractedMatchMet
   return out;
 }
 
+/**
+ * Pure zero-latency THE FINALS map / mode / result extractor operating on OBS WGC OCR lines.
+ * Strictly EAC/Elytra-safe: operates only on captured frames, never reads game memory.
+ */
+export function extractTheFinalsMatchMeta(lines: OcrHudLine[]): ExtractedMatchMeta {
+  if (!lines || lines.length === 0) return {};
+
+  const fullText = lines.map((l) => l.text).join(' | ');
+  const out: ExtractedMatchMeta = {};
+
+  if (/\b(?:VICTORY|1ST\s+PLACE|TOURNAMENT\s+WIN|YOU\s+WIN)\b/i.test(fullText)) {
+    out.result = 'victory';
+  } else if (/\b(?:DEFEAT|KNOCKED\s+OUT|ELIMINATED\s+FROM\s+TOURNAMENT)\b/i.test(fullText)) {
+    out.result = 'defeat';
+  }
+
+  if (/\bWORLD\s+TOUR\b/i.test(fullText)) {
+    out.gameMode = 'world_tour';
+    out.queueType = 'world_tour';
+  } else if (/\bRANKED\s+TOURNAMENT\b|\bRANKED\s+CASHOUT\b/i.test(fullText)) {
+    out.gameMode = 'ranked_tournament';
+    out.queueType = 'competitive';
+  } else if (/\bQUICK\s+CASH\b/i.test(fullText)) {
+    out.gameMode = 'quick_cash';
+    out.queueType = 'quick_play';
+  } else if (/\bPOWER\s+SHIFT\b/i.test(fullText)) {
+    out.gameMode = 'power_shift';
+    out.queueType = 'quick_play';
+  } else if (/\bTEAM\s+DEATHMATCH\b/i.test(fullText)) {
+    out.gameMode = 'team_deathmatch';
+    out.queueType = 'quick_play';
+  } else if (/\bTERMINAL\s+ATTACK\b/i.test(fullText)) {
+    out.gameMode = 'terminal_attack';
+    out.queueType = 'quick_play';
+  } else if (/\bBANK\s+IT\b/i.test(fullText)) {
+    out.gameMode = 'bank_it';
+    out.queueType = 'quick_play';
+  } else if (/\bPOINT\s+BREAK\b/i.test(fullText)) {
+    out.gameMode = 'point_break';
+    out.queueType = 'quick_play';
+  } else if (/\bSOLO\s+SHOWDOWN\b/i.test(fullText)) {
+    out.gameMode = 'solo_showdown';
+    out.queueType = 'quick_play';
+  } else if (/\bPRIVATE\s+MATCH\b/i.test(fullText)) {
+    out.gameMode = 'custom';
+    out.queueType = 'custom';
+  } else if (/\bCASHOUT\b/i.test(fullText)) {
+    out.gameMode = 'cashout';
+  }
+
+  let bestEntry: TheFinalsMapEntry | null = null;
+  let bestDist = 99;
+
+  for (const line of lines) {
+    if (line.yPct > 76 && line.xPct > 55) continue;
+    if (line.xPct > 70 && line.yPct < 26) continue;
+    const norm = normalizeOcrText(line.text);
+    if (norm.length < 5 || norm.length > 26) continue;
+    const folded = foldOcrAmbiguous(norm);
+
+    for (const entry of THE_FINALS_MAP_CATALOG) {
+      for (const alias of entry.aliases) {
+        const target = normalizeOcrText(alias);
+        const maxDist = target.length <= 5 ? 0 : target.length <= 7 ? 1 : 2;
+        if (Math.abs(norm.length - target.length) > maxDist) continue;
+        const d1 = levenshtein(norm, target);
+        const d2 = levenshtein(folded, foldOcrAmbiguous(target));
+        const d = Math.min(d1, d2);
+        if (d <= maxDist && d < bestDist) {
+          bestDist = d;
+          bestEntry = entry;
+        }
+      }
+    }
+  }
+
+  if (bestEntry) {
+    out.mapName = bestEntry.canonical;
+    out.distance = bestDist;
+  }
+
+  return out;
+}
+
 export function extractMatchMetaForGame(game: GameId, lines: OcrHudLine[]): ExtractedMatchMeta {
   if (game === 'valorant') {
     return extractValorantMatchMeta(lines);
+  }
+  if (game === 'the_finals') {
+    return extractTheFinalsMatchMeta(lines);
   }
   return extractOw2MatchMeta(lines);
 }
