@@ -30,7 +30,7 @@ const PIN_META: Record<MarkerKind, { glyph: string; short: string; color: string
   clutch: { glyph: '❖', short: 'Clutch', color: 'var(--pin-clutch)' },
   victory: { glyph: '▲', short: 'Win', color: 'var(--pin-victory)' },
   defeat: { glyph: '▼', short: 'Loss', color: 'var(--pin-defeat)' },
-  multikill: { glyph: '✦', short: '3K', color: 'var(--pin-multikill)' },
+  multikill: { glyph: '✦', short: 'Multi', color: 'var(--pin-multikill)' },
   kill: { glyph: '◆', short: 'Kill', color: 'var(--pin-kill)' },
   death: { glyph: '×', short: 'Death', color: 'var(--pin-death)' },
   spike_plant: { glyph: '◎', short: 'Spike', color: 'var(--pin-spike)' },

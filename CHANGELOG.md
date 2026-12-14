@@ -14,6 +14,27 @@ This project follows [Semantic Versioning](https://semver.org/) (`MAJOR.MINOR.PA
 
 ---
 
+## [6.5.1] — 2026-12-14
+
+**Patch log:** [`docs/patches/v6.5.1-uniform-sidebar-focus-and-proxy-fallback.md`](./docs/patches/v6.5.1-uniform-sidebar-focus-and-proxy-fallback.md) · **Git tag:** `zeroframe` `v6.5.1`
+
+### Added
+- **Uniform 3-Row Match Sidebar & Focused Match Drill-Down (`studio/src/components/MatchSidebar.tsx`, `styles/studio.css`):**
+  - Widened left rail (`clamp(268px, 23vw, 316px)`) and fixed top `Sessions` header clipping.
+  - Enforced a consistent 3-row match card layout so map names are never crushed to `S...` or `Over...` by inline badges: Row 1 shows full-width Map Name (or `Unlabeled Match` / `Quick Clips` for replay-only bundles), Row 2 aligns uniform Result (`WIN` / `LOSS` / `DRAW` / `CLIPS` / `—`), Mode/Type, and Time slots, and Row 3 aligns Clip Count + Highlight counters, with `OW2`/`VAL` game tags on the thumbnail.
+  - **Match Focus View:** Clicking any match card drills down exclusively into that match's clips and active-clip moment jumps, with `← All Sessions`, quick Prev/Next match stepping (`‹ ›`), inline Map/Mode/Result (`Win`/`Loss`/`Draw`) editor, and 1-click `Analyze` & `Build Reel` actions.
+- **Automatic Idle-Gated H.264 Proxy Fallback (`studio/src/App.tsx`, `ReelBuilderView.tsx`):** When WebView2 fails to decode an HEVC clip (`onError`), Studio automatically requests `/api/clips/:id/proxy?meta=1` (strictly idle-only) and switches playback to the H.264 preview proxy.
+
+### Fixed
+- **Accurate Multikill Label (`studio/src/components/ReelBuilderView.tsx`, `PrecisionTimeline.tsx`):** Renamed `✦ 3K` filter chip & pin label to `✦ Multi` so `2K Double Kill` and `3K+` multikills are classified clearly.
+
+### Verification
+- Live dry-run of `ow2_killfeed_scanner.py` on real 6-minute 1080p60 HEVC OW2 recording (`2026-12-14 16-14-07.mp4`): completed in `15s`, detected **11 markers** (`Personal 2K Double Kill` at `98.3%` confidence, 2 personal eliminations, 7 team eliminations, 1 death).
+- `controller`: `tsc` clean + **`51/51` unit tests PASS** (`0` failures).
+- `studio`: `tsc --noEmit && vite build` clean (`0` errors).
+
+---
+
 ## [6.5.0] — 2026-12-14
 
 **Patch log:** [`docs/patches/v6.5.0-smart-event-clips-and-idle-scheduler.md`](./docs/patches/v6.5.0-smart-event-clips-and-idle-scheduler.md) · **Git tags:** `zeroframe` `v6.5.0` / `desktop-apps` `zeroframe-v6.5.0`

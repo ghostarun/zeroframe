@@ -119,6 +119,7 @@ export function App() {
   const [auditioning, setAuditioning] = useState(false);
   const [waveformPeaks, setWaveformPeaks] = useState<number[]>([]);
   const [filmstripUrl, setFilmstripUrl] = useState<string | null>(null);
+  const [videoProxyClipId, setVideoProxyClipId] = useState<string | null>(null);
 
   // Audio Rack & Export state
   const [audioMix, setAudioMix] = useState<AudioMixConfig>(DEFAULT_AUDIO_MIX);
@@ -330,6 +331,7 @@ export function App() {
     setPlayheadSec(0);
     setFilmstripUrl(null);
     setWaveformPeaks([]);
+    setVideoProxyClipId(null);
 
     if (!selectedClip) return;
     const dur = Math.max(1, selectedClip.duration_sec || 30);
@@ -823,10 +825,15 @@ export function App() {
               setSelectedMatchId(match.id);
               setSelectedClipId(clip.id);
             }}
-            onSaveMatchMeta={async (matchId, mapName, gameMode) => {
-              await api.updateMatch(matchId, { map_name: mapName, game_mode: gameMode });
+            onSelectMarker={handleSelectMarker}
+            onSaveMatchMeta={async (matchId, mapName, gameMode, result) => {
+              await api.updateMatch(matchId, {
+                map_name: mapName,
+                game_mode: gameMode,
+                ...(result !== undefined ? { result } : {}),
+              });
               await refreshMatches();
-              notify(mapName ? `Match labeled: ${mapName}` : 'Match label cleared', 'mint');
+              notify(mapName ? `Match updated: ${mapName}` : 'Match metadata saved', 'mint');
             }}
             onBuildMatchReel={(match) => {
               setReelScopeMatchId(match.id);
@@ -908,11 +915,29 @@ export function App() {
                   {selectedClip ? (
                     <video
                       ref={videoRef}
-                      key={selectedClip.id}
-                      src={`/api/clips/${encodeURIComponent(selectedClip.id)}/stream`}
+                      key={`${selectedClip.id}_${videoProxyClipId === selectedClip.id ? 'proxy' : 'raw'}`}
+                      src={
+                        videoProxyClipId === selectedClip.id
+                          ? `/api/clips/${encodeURIComponent(selectedClip.id)}/proxy`
+                          : `/api/clips/${encodeURIComponent(selectedClip.id)}/stream`
+                      }
                       className="zf-video"
                       preload="metadata"
                       onClick={togglePlay}
+                      onError={() => {
+                        if (videoProxyClipId === selectedClip.id) return;
+                        void api
+                          .getProxyMeta(selectedClip.id)
+                          .then((meta) => {
+                            if (meta.status === 'READY') {
+                              setVideoProxyClipId(selectedClip.id);
+                              notify('Switched to H.264 preview proxy for WebView2 playback', 'mint');
+                            } else if (meta.status === 'DEFERRED_GAME_ACTIVE') {
+                              notify('HEVC preview fallback deferred while game is running');
+                            }
+                          })
+                          .catch(() => {});
+                      }}
                       onLoadedMetadata={(e) => {
                         const d = e.currentTarget.duration;
                         if (Number.isFinite(d) && d > 0) {

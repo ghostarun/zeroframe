@@ -45,7 +45,7 @@ const KIND_BADGE: Record<MarkerKind, { glyph: string; label: string; color: stri
   laugh: { glyph: '☺', label: 'Laugh', color: 'var(--pin-laugh)' },
   rage: { glyph: 'ϟ', label: 'Rage', color: 'var(--pin-rage)' },
   hype: { glyph: '∿', label: 'Hype', color: 'var(--pin-hype)' },
-  multikill: { glyph: '✦', label: '3K', color: 'var(--pin-multikill)' },
+  multikill: { glyph: '✦', label: 'Multi', color: 'var(--pin-multikill)' },
   kill: { glyph: '◆', label: 'Kill', color: 'var(--pin-kill)' },
   spike_plant: { glyph: '◎', label: 'Spike', color: 'var(--pin-spike)' },
   round_start: { glyph: '▸', label: 'Round', color: 'var(--pin-round)' },
@@ -87,6 +87,7 @@ export function ReelBuilderView({
   const [crossfade, setCrossfade] = useState(true);
   const [plan, setPlan] = useState<MontagePlan | null>(null);
   const [previewMoment, setPreviewMoment] = useState<EditableMoment | null>(null);
+  const [proxyFallbackClipIds, setProxyFallbackClipIds] = useState<Record<string, boolean>>({});
 
   const [compiling, setCompiling] = useState(false);
   const [activeExport, setActiveExport] = useState<ExportRecord | null>(null);
@@ -630,10 +631,25 @@ export function ReelBuilderView({
           ) : previewMoment ? (
             <video
               ref={previewVideoRef}
-              key={previewMoment.clipId}
-              src={`/api/clips/${encodeURIComponent(previewMoment.clipId)}/stream`}
+              key={`${previewMoment.clipId}_${proxyFallbackClipIds[previewMoment.clipId] ? 'proxy' : 'raw'}`}
+              src={
+                proxyFallbackClipIds[previewMoment.clipId]
+                  ? `/api/clips/${encodeURIComponent(previewMoment.clipId)}/proxy`
+                  : `/api/clips/${encodeURIComponent(previewMoment.clipId)}/stream`
+              }
               className="zf-video"
               controls
+              onError={() => {
+                if (proxyFallbackClipIds[previewMoment.clipId]) return;
+                void api
+                  .getProxyMeta(previewMoment.clipId)
+                  .then((meta) => {
+                    if (meta.status === 'READY') {
+                      setProxyFallbackClipIds((prev) => ({ ...prev, [previewMoment.clipId]: true }));
+                    }
+                  })
+                  .catch(() => {});
+              }}
               onLoadedMetadata={(e) => {
                 e.currentTarget.currentTime = previewMoment.startSec;
               }}
