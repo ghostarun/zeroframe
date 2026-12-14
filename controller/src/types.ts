@@ -361,10 +361,12 @@ export interface ZeroFrameSettings {
   queueAlertAutoFocus?: boolean;
   queueAlertInactivityEnabled?: boolean;
   queueAlertInactivityDefaultSec?: number;
+  queueAlertNtfyEnabled?: boolean;
   queueAlertNtfyUrl?: string;
   queueAlertNtfyUrlSet?: boolean;
   queueAlertNtfyToken?: string;
   queueAlertNtfyTokenSet?: boolean;
+  queueAlertDiscordEnabled?: boolean;
   queueAlertDiscordWebhookUrl?: string;
   queueAlertDiscordWebhookSet?: boolean;
   queueAlertDiscordMention?: string;

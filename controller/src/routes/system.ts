@@ -42,7 +42,7 @@ export function createSystemRouter(ctx: ControllerContext): Router {
     res.json({
       ok: true,
       service: 'zeroframe-controller',
-      version: '6.9.2',
+      version: '6.10.0',
       uptimeSec: Number(process.uptime().toFixed(2)),
       memoryRssMb: rssMb,
       timestamp: new Date().toISOString(),
@@ -96,6 +96,7 @@ export function createSystemRouter(ctx: ControllerContext): Router {
         };
       }
 
+      const curSettings = ctx.db.getSettings();
       res.json({
         backend: {
           connected: backend.connected,
@@ -141,6 +142,13 @@ export function createSystemRouter(ctx: ControllerContext): Router {
         sessionSummary: cachedWidgetMeta.sessionSummary,
         queueAlert: ctx.queueAlerts.getLatestDesktopAlert(),
         inactivityCountdown: ctx.queueAlerts.getActiveInactivity(),
+        alertChannels: {
+          enabled: Boolean(curSettings.queueAlertsEnabled),
+          ntfyEnabled: Boolean(curSettings.queueAlertNtfyEnabled ?? true),
+          ntfyConfigured: Boolean((curSettings.queueAlertNtfyUrl ?? '').trim()),
+          discordEnabled: Boolean(curSettings.queueAlertDiscordEnabled ?? true),
+          discordConfigured: Boolean((curSettings.queueAlertDiscordWebhookUrl ?? '').trim()),
+        },
       });
     } catch (err) {
       res.status(500).json({ error: err instanceof Error ? err.message : String(err) });
@@ -1162,6 +1170,47 @@ export function createSystemRouter(ctx: ControllerContext): Router {
       fs.writeFileSync(file, JSON.stringify(next, null, 2), 'utf-8');
       ctx.sse.broadcast('settings.updated', { widgetPrefs: next });
       res.json({ prefs: next });
+    } catch (err) {
+      res.status(500).json({ error: err instanceof Error ? err.message : String(err) });
+    }
+  });
+
+  // ---- 1-Click Session Alert Channel Toggles (ntfy.sh & Discord Webhook — Studio, Widget & Tray) ----
+  router.post('/alerts/channels', (req, res) => {
+    try {
+      const body = (req.body ?? {}) as {
+        enabled?: boolean;
+        ntfyEnabled?: boolean;
+        discordEnabled?: boolean;
+      };
+      const cur = ctx.db.getSettings();
+      const patch: Partial<ZeroFrameSettings> = {};
+      if (typeof body.ntfyEnabled === 'boolean') {
+        patch.queueAlertNtfyEnabled = body.ntfyEnabled;
+      }
+      if (typeof body.discordEnabled === 'boolean') {
+        patch.queueAlertDiscordEnabled = body.discordEnabled;
+      }
+      if (typeof body.enabled === 'boolean') {
+        patch.queueAlertsEnabled = body.enabled;
+      } else if (body.ntfyEnabled === true || body.discordEnabled === true) {
+        // Turning on either channel automatically ensures master alerts are armed for this session
+        patch.queueAlertsEnabled = true;
+      }
+      const updated = ctx.db.updateSettings(patch);
+      const safeSettings = sanitizeSettingsForApi(updated);
+      ctx.sse.broadcast('settings.updated', { settings: safeSettings });
+      res.json({
+        ok: true,
+        alertChannels: {
+          enabled: Boolean(updated.queueAlertsEnabled),
+          ntfyEnabled: Boolean(updated.queueAlertNtfyEnabled ?? true),
+          ntfyConfigured: Boolean((updated.queueAlertNtfyUrl ?? '').trim()),
+          discordEnabled: Boolean(updated.queueAlertDiscordEnabled ?? true),
+          discordConfigured: Boolean((updated.queueAlertDiscordWebhookUrl ?? '').trim()),
+        },
+        settings: safeSettings,
+      });
     } catch (err) {
       res.status(500).json({ error: err instanceof Error ? err.message : String(err) });
     }

@@ -1,13 +1,18 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   Activity,
   Bell,
   CheckCircle2,
   Download,
   FolderOpen,
+  Gamepad2,
+  MessageSquare,
   Monitor,
   RefreshCw,
   ShieldCheck,
+  Sliders,
+  Smartphone,
+  Sparkles,
   Wrench,
 } from 'lucide-react';
 import type {
@@ -81,6 +86,12 @@ interface CaptureGuardViewProps {
   onCheckUpdates?: () => Promise<void>;
   onDownloadUpdate?: () => Promise<void>;
   onOpenExternalUrl?: (url: string) => void;
+  initialSubTab?: 'play' | 'setup' | 'pro';
+  onToggleAlertChannels?: (patch: {
+    enabled?: boolean;
+    ntfyEnabled?: boolean;
+    discordEnabled?: boolean;
+  }) => Promise<void> | void;
 }
 
 const LED_COUNT = 48;
@@ -114,7 +125,14 @@ const QUALITY_SPECS: Record<
 };
 
 export function CaptureGuardView(props: CaptureGuardViewProps) {
+  const [subTab, setSubTab] = useState<'play' | 'setup' | 'pro'>(props.initialSubTab ?? 'play');
   const [busyAction, setBusyAction] = useState(false);
+
+  useEffect(() => {
+    if (props.initialSubTab) {
+      setSubTab(props.initialSubTab);
+    }
+  }, [props.initialSubTab]);
   const [ntfyUrlDraft, setNtfyUrlDraft] = useState('');
   const [ntfyTokenDraft, setNtfyTokenDraft] = useState('');
   const [discordWebhookDraft, setDiscordWebhookDraft] = useState('');
@@ -195,7 +213,41 @@ export function CaptureGuardView(props: CaptureGuardViewProps) {
           </div>
         </div>
 
-        <div style={{ marginLeft: 'auto', display: 'flex', alignItems: 'center', gap: 10 }}>
+        <div style={{ marginLeft: 'auto', display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+          {props.settings && props.onToggleAlertChannels && (
+            <>
+              <button
+                type="button"
+                className={`zf-alert-pill ${
+                  props.settings.queueAlertsEnabled && (props.settings.queueAlertNtfyEnabled ?? true) ? 'on' : ''
+                }`}
+                title="Toggle Phone Push (ntfy.sh) for this session"
+                onClick={() => {
+                  const next = !(props.settings?.queueAlertsEnabled && (props.settings?.queueAlertNtfyEnabled ?? true));
+                  void props.onToggleAlertChannels?.({ ntfyEnabled: next });
+                }}
+              >
+                <Smartphone size={12} />
+                <span>ntfy {props.settings.queueAlertsEnabled && (props.settings.queueAlertNtfyEnabled ?? true) ? 'ON' : 'OFF'}</span>
+              </button>
+              <button
+                type="button"
+                className={`zf-alert-pill discord ${
+                  props.settings.queueAlertsEnabled && (props.settings.queueAlertDiscordEnabled ?? true) ? 'on' : ''
+                }`}
+                title="Toggle Discord channel alerts for this session"
+                onClick={() => {
+                  const next = !(
+                    props.settings?.queueAlertsEnabled && (props.settings?.queueAlertDiscordEnabled ?? true)
+                  );
+                  void props.onToggleAlertChannels?.({ discordEnabled: next });
+                }}
+              >
+                <MessageSquare size={12} />
+                <span>Discord {props.settings.queueAlertsEnabled && (props.settings.queueAlertDiscordEnabled ?? true) ? 'ON' : 'OFF'}</span>
+              </button>
+            </>
+          )}
           {backend?.replayBufferActive && (
             <button type="button" className="zf-btn" onClick={props.onSaveReplay}>
               Save Replay (F8)
@@ -207,6 +259,365 @@ export function CaptureGuardView(props: CaptureGuardViewProps) {
         </div>
       </div>
 
+      {/* Clean 3-Sub-Tab Bar: Simple Normie Default + Guided Setup + Pro Diagnostics */}
+      <div className="zf-capture-subtabs" role="tablist" aria-label="Capture workspace sections">
+        <button
+          type="button"
+          role="tab"
+          aria-selected={subTab === 'play'}
+          className={`zf-capture-subtab ${subTab === 'play' ? 'active' : ''}`}
+          onClick={() => setSubTab('play')}
+        >
+          <Gamepad2 size={14} />
+          Ready to Play
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={subTab === 'setup'}
+          className={`zf-capture-subtab ${subTab === 'setup' ? 'active' : ''}`}
+          onClick={() => setSubTab('setup')}
+        >
+          <Sparkles size={14} />
+          Setup, FPS &amp; Alerts
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={subTab === 'pro'}
+          className={`zf-capture-subtab ${subTab === 'pro' ? 'active' : ''}`}
+          onClick={() => setSubTab('pro')}
+        >
+          <Sliders size={14} />
+          Pro &amp; Diagnostics
+        </button>
+      </div>
+
+      {/* ========================================================================
+          SUB-TAB 1: READY TO PLAY (Beautified Normie-First Dashboard)
+         ======================================================================== */}
+      {subTab === 'play' && (
+        <>
+          <div className={`zf-ready-banner ${props.preflight?.overallReady ? 'ok' : 'warn'}`}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+              <CheckCircle2
+                size={16}
+                style={{ color: props.preflight?.overallReady ? 'var(--mint)' : 'var(--accent)' }}
+              />
+              <strong style={{ fontSize: 13 }}>
+                {props.preflight?.overallReady
+                  ? 'All set — just launch your game and play'
+                  : 'Quick 2-minute OBS setup needed before your first match'}
+              </strong>
+              <span className="zf-mini-badge ok">
+                <ShieldCheck size={10} style={{ display: 'inline', marginRight: 4, verticalAlign: '-1px' }} />
+                Anti-Cheat Safe · WGC
+              </span>
+            </div>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+              {!props.preflight?.overallReady && (
+                <button type="button" className="zf-cta" onClick={() => setSubTab('setup')}>
+                  Open Guided Setup →
+                </button>
+              )}
+              <button type="button" className="zf-btn" onClick={() => setSubTab('setup')}>
+                <Sparkles size={12} />
+                Auto PC FPS Optimizer
+              </button>
+            </div>
+          </div>
+
+          <div className="zf-normie-grid">
+            {/* Left Normie Card: Pick Game, Quality & Audio */}
+            <section className="zf-normie-card">
+              <div className="zf-normie-card-head">
+                <h2>
+                  <Gamepad2 size={16} style={{ color: 'var(--accent)' }} />
+                  Game &amp; Recording
+                </h2>
+                <span className="zf-mini-badge ok">Auto-detects on launch</span>
+              </div>
+
+              <div className="zf-game-cards" role="group" aria-label="Select game">
+                <button
+                  type="button"
+                  className={`zf-game-card-btn ${activeGameId === 'overwatch2' ? 'active' : ''}`}
+                  onClick={() => props.onSwitchGameProfile('overwatch2')}
+                >
+                  <strong>Overwatch 2</strong>
+                  <span>Auto-match + POTG</span>
+                </button>
+                <button
+                  type="button"
+                  className={`zf-game-card-btn ${activeGameId === 'valorant' ? 'active' : ''}`}
+                  onClick={() => props.onSwitchGameProfile('valorant')}
+                >
+                  <strong>Valorant</strong>
+                  <span>Vanguard-safe WGC</span>
+                </button>
+                <button
+                  type="button"
+                  className={`zf-game-card-btn ${activeGameId === 'the_finals' ? 'active' : ''}`}
+                  onClick={() => props.onSwitchGameProfile('the_finals')}
+                >
+                  <strong>THE FINALS</strong>
+                  <span>EAC-safe WGC</span>
+                </button>
+              </div>
+
+              <div className="zf-setting-row">
+                <span>Capture style</span>
+                <div className="zf-choice" role="group" aria-label="Capture style">
+                  <button
+                    type="button"
+                    className={mode === 'full_match' ? 'active' : ''}
+                    onClick={() => props.onModeChange('full_match')}
+                  >
+                    Auto Full Match
+                  </button>
+                  <button
+                    type="button"
+                    className={mode === 'competitive_replay' ? 'active' : ''}
+                    onClick={() => props.onModeChange('competitive_replay')}
+                  >
+                    Instant Replay (F8)
+                  </button>
+                </div>
+              </div>
+
+              <div className="zf-setting-row">
+                <span>Video quality</span>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                  <select
+                    className="zf-select"
+                    aria-label="Resolution"
+                    value={resValue}
+                    onChange={(e) => {
+                      const [w, h] = e.target.value.split('x').map(Number);
+                      props.onVideoChange(w, h, props.videoSettings.fps, props.qualityPreset);
+                    }}
+                  >
+                    <option value="1920x1080">1080p</option>
+                    <option value="1280x720">720p</option>
+                  </select>
+                  <select
+                    className="zf-select"
+                    aria-label="FPS"
+                    value={String(props.videoSettings.fps)}
+                    onChange={(e) =>
+                      props.onVideoChange(
+                        props.videoSettings.outputWidth,
+                        props.videoSettings.outputHeight,
+                        Number(e.target.value),
+                        props.qualityPreset,
+                      )
+                    }
+                  >
+                    <option value="60">60 fps</option>
+                    <option value="30">30 fps</option>
+                  </select>
+                  <div className="zf-choice">
+                    {(['compact', 'balanced', 'high'] as const).map((q) => (
+                      <button
+                        key={q}
+                        type="button"
+                        className={props.qualityPreset === q ? 'active' : ''}
+                        onClick={() =>
+                          props.onVideoChange(
+                            props.videoSettings.outputWidth,
+                            props.videoSettings.outputHeight,
+                            props.videoSettings.fps,
+                            q,
+                          )
+                        }
+                      >
+                        {QUALITY_SPECS[q].label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              </div>
+
+              <div style={{ paddingTop: 6, borderTop: '1px solid var(--line)' }}>
+                <div style={{ fontSize: 11.5, color: 'var(--ink-muted)', marginBottom: 8, display: 'flex', justifyContent: 'space-between' }}>
+                  <span>Live 4-track audio</span>
+                  <span className="mono">Game · Discord · Mic separated</span>
+                </div>
+                <div className="zf-smooth-meter-list">
+                  {audioTracks.map((t) => {
+                    const pct = t.muted || t.peakDb === null || !Number.isFinite(t.peakDb)
+                      ? 0
+                      : Math.round(Math.max(0, Math.min(1, (t.peakDb + 60) / 60)) * 100);
+                    return (
+                      <div key={t.track} className="zf-smooth-meter-row">
+                        <span style={{ color: 'var(--ink)' }}>{t.name.replace(/^Track \d+\s*/i, '')}</span>
+                        <div className="zf-smooth-meter-track">
+                          <div className="zf-smooth-meter-fill" style={{ width: `${pct}%` }} />
+                        </div>
+                        <span className="mono" style={{ textAlign: 'right', color: 'var(--ink-muted)', fontSize: 11 }}>
+                          {t.muted ? 'Muted' : t.peakDb !== null ? `${Math.round(t.peakDb)} dB` : '—'}
+                        </span>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            </section>
+
+            {/* Right Normie Card: Session Notifications, Widget & Shortcuts */}
+            <section className="zf-normie-card">
+              <div className="zf-normie-card-head">
+                <h2>
+                  <Bell size={16} style={{ color: 'var(--accent)' }} />
+                  Session Notifications
+                </h2>
+                <button
+                  type="button"
+                  className="zf-btn zf-btn-ghost"
+                  style={{ fontSize: 11.5, padding: '3px 8px' }}
+                  onClick={() => setSubTab('setup')}
+                >
+                  Configure →
+                </button>
+              </div>
+
+              {props.settings && (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+                  <div className="zf-setting-row">
+                    <div>
+                      <div style={{ fontWeight: 600 }}>Phone Push (ntfy.sh)</div>
+                      <div style={{ fontSize: 11.5, color: 'var(--ink-muted)' }}>
+                        {props.settings.queueAlertNtfyUrlSet ? 'Topic saved · instant toggle' : 'Not configured yet'}
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      className={`zf-switch ${
+                        props.settings.queueAlertsEnabled && (props.settings.queueAlertNtfyEnabled ?? true) ? '' : 'off'
+                      }`}
+                      aria-pressed={Boolean(
+                        props.settings.queueAlertsEnabled && (props.settings.queueAlertNtfyEnabled ?? true),
+                      )}
+                      onClick={() => {
+                        const next = !(
+                          props.settings?.queueAlertsEnabled && (props.settings?.queueAlertNtfyEnabled ?? true)
+                        );
+                        void props.onToggleAlertChannels?.({ ntfyEnabled: next });
+                      }}
+                    />
+                  </div>
+
+                  <div className="zf-setting-row">
+                    <div>
+                      <div style={{ fontWeight: 600 }}>Discord Channel Alerts</div>
+                      <div style={{ fontSize: 11.5, color: 'var(--ink-muted)' }}>
+                        {props.settings.queueAlertDiscordWebhookSet
+                          ? props.settings.queueAlertDiscordMention
+                            ? `Webhook saved · pings ${props.settings.queueAlertDiscordMention}`
+                            : 'Webhook saved · instant toggle'
+                          : 'Not configured yet'}
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      className={`zf-switch ${
+                        props.settings.queueAlertsEnabled && (props.settings.queueAlertDiscordEnabled ?? true) ? '' : 'off'
+                      }`}
+                      aria-pressed={Boolean(
+                        props.settings.queueAlertsEnabled && (props.settings.queueAlertDiscordEnabled ?? true),
+                      )}
+                      onClick={() => {
+                        const next = !(
+                          props.settings?.queueAlertsEnabled && (props.settings?.queueAlertDiscordEnabled ?? true)
+                        );
+                        void props.onToggleAlertChannels?.({ discordEnabled: next });
+                      }}
+                    />
+                  </div>
+
+                  <div className="zf-setting-row">
+                    <span>Match Found sound chime</span>
+                    <button
+                      type="button"
+                      className={`zf-switch ${(props.settings.queueAlertLocalChime ?? true) ? '' : 'off'}`}
+                      aria-pressed={Boolean(props.settings.queueAlertLocalChime ?? true)}
+                      onClick={() =>
+                        void props.onUpdateAlertSettings?.({
+                          queueAlertLocalChime: !(props.settings?.queueAlertLocalChime ?? true),
+                        })
+                      }
+                    />
+                  </div>
+                </div>
+              )}
+
+              {props.widgetPrefs && props.onUpdateWidgetPrefs && (
+                <div style={{ paddingTop: 10, borderTop: '1px solid var(--line)', display: 'flex', flexDirection: 'column', gap: 8 }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 7, fontWeight: 600, fontSize: 13 }}>
+                    <Monitor size={14} style={{ color: 'var(--mint)' }} />
+                    2nd-Monitor Companion Widget
+                  </div>
+                  <div className="zf-setting-row">
+                    <span>Show widget on 2nd monitor</span>
+                    <button
+                      type="button"
+                      className={`zf-switch ${props.widgetPrefs.Visible ? '' : 'off'}`}
+                      aria-pressed={props.widgetPrefs.Visible}
+                      onClick={() => props.onUpdateWidgetPrefs?.({ Visible: !props.widgetPrefs?.Visible })}
+                    />
+                  </div>
+                  <div className="zf-setting-row">
+                    <span>Auto-hide when not in a game</span>
+                    <button
+                      type="button"
+                      className={`zf-switch ${props.widgetPrefs.OnlyShowInGame ? '' : 'off'}`}
+                      aria-pressed={props.widgetPrefs.OnlyShowInGame}
+                      onClick={() =>
+                        props.onUpdateWidgetPrefs?.({ OnlyShowInGame: !props.widgetPrefs?.OnlyShowInGame })
+                      }
+                    />
+                  </div>
+                </div>
+              )}
+
+              <div style={{ paddingTop: 10, borderTop: '1px solid var(--line)', marginTop: 'auto' }}>
+                <div className="zf-shortcut-strip">
+                  <div className="zf-shortcut-tile">
+                    <kbd>F8</kbd> <span>Save clip</span>
+                  </div>
+                  <div className="zf-shortcut-tile">
+                    <kbd>F9</kbd> <span>Rec on/off</span>
+                  </div>
+                  <div className="zf-shortcut-tile">
+                    <kbd>F10</kbd> <span>Bookmark</span>
+                  </div>
+                </div>
+                <div style={{ display: 'flex', gap: 8, marginTop: 10, flexWrap: 'wrap' }}>
+                  <button type="button" className="zf-btn" onClick={props.onPickClipsFolder}>
+                    <FolderOpen size={12} />
+                    Clips Folder
+                  </button>
+                  <button
+                    type="button"
+                    className="zf-btn"
+                    disabled={props.exportingDiagnostics}
+                    onClick={() => props.onExportDiagnostics?.()}
+                  >
+                    <Download size={12} />
+                    {props.exportingDiagnostics ? 'Packing ZIP…' : 'Support Diagnostics ZIP'}
+                  </button>
+                </div>
+              </div>
+            </section>
+          </div>
+        </>
+      )}
+
+      {/* ========================================================================
+          SUB-TAB 2: SETUP, FPS OPTIMIZER & ALERTS CONFIG
+         ======================================================================== */}
+      {subTab === 'setup' && (
+        <div style={{ padding: '0 24px 20px' }}>
       {/* First-Run Setup Preflight & Support Card (Friends Beta — Zero Terminal Needed) */}
       {props.preflight && (
         <div
@@ -429,11 +840,15 @@ export function CaptureGuardView(props: CaptureGuardViewProps) {
           props.onOpenExternalUrl?.(url);
         }}
       />
+        </div>
+      )}
 
-      {/* Astra 2-Column Split Panel */}
+      {/* Astra 2-Column Split Panel (Shown across Setup & Pro sub-tabs cleanly) */}
+      {(subTab === 'setup' || subTab === 'pro') && (
       <div className="zf-panel-grid">
-        {/* Left Column: Match Capture + Recording Quality + 48-Segment LED Input Levels */}
-        <article className="zf-panel-col">
+        {/* Left Column: Match Capture + Recording Quality + Alerts Config */}
+        {subTab === 'setup' && (
+        <article className="zf-panel-col" style={{ gridColumn: '1 / -1' }}>
           <h2>Match capture</h2>
 
           <div className="zf-setting-row">
@@ -880,10 +1295,22 @@ export function CaptureGuardView(props: CaptureGuardViewProps) {
               {/* ntfy.sh Phone Push */}
               <div style={{ marginTop: 10, padding: '9px 10px', borderRadius: 8, background: 'rgba(255,255,255,0.025)', border: '1px solid var(--border)' }}>
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6, fontSize: 12 }}>
-                  <span>ntfy.sh Phone Push</span>
-                  <span className="mono" style={{ fontSize: 10.5, color: props.settings.queueAlertNtfyUrlSet ? 'var(--mint)' : 'var(--ink-muted)' }}>
-                    {props.settings.queueAlertNtfyUrlSet ? '● Configured (hidden)' : 'Not set'}
-                  </span>
+                  <span style={{ fontWeight: 600 }}>ntfy.sh Phone Push</span>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                    <span className="mono" style={{ fontSize: 10.5, color: props.settings.queueAlertNtfyUrlSet ? 'var(--mint)' : 'var(--ink-muted)' }}>
+                      {props.settings.queueAlertNtfyUrlSet ? '● Configured' : 'Not set'}
+                    </span>
+                    <button
+                      type="button"
+                      className={`zf-switch ${(props.settings.queueAlertNtfyEnabled ?? true) ? '' : 'off'}`}
+                      aria-label="Enable ntfy phone push channel"
+                      onClick={() =>
+                        void props.onToggleAlertChannels?.({
+                          ntfyEnabled: !(props.settings?.queueAlertNtfyEnabled ?? true),
+                        })
+                      }
+                    />
+                  </div>
                 </div>
                 {generatedNtfy && (
                   <div
@@ -1009,10 +1436,22 @@ export function CaptureGuardView(props: CaptureGuardViewProps) {
               {/* Discord Webhook */}
               <div style={{ marginTop: 8, padding: '9px 10px', borderRadius: 8, background: 'rgba(255,255,255,0.025)', border: '1px solid var(--border)' }}>
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6, fontSize: 12 }}>
-                  <span>Discord Webhook (Match Found + Live Countdown)</span>
-                  <span className="mono" style={{ fontSize: 10.5, color: props.settings.queueAlertDiscordWebhookSet ? 'var(--mint)' : 'var(--ink-muted)' }}>
-                    {props.settings.queueAlertDiscordWebhookSet ? '● Configured (hidden)' : 'Not set'}
-                  </span>
+                  <span style={{ fontWeight: 600 }}>Discord Webhook (Match Found + Live Countdown)</span>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                    <span className="mono" style={{ fontSize: 10.5, color: props.settings.queueAlertDiscordWebhookSet ? 'var(--mint)' : 'var(--ink-muted)' }}>
+                      {props.settings.queueAlertDiscordWebhookSet ? '● Configured' : 'Not set'}
+                    </span>
+                    <button
+                      type="button"
+                      className={`zf-switch ${(props.settings.queueAlertDiscordEnabled ?? true) ? '' : 'off'}`}
+                      aria-label="Enable Discord webhook alert channel"
+                      onClick={() =>
+                        void props.onToggleAlertChannels?.({
+                          discordEnabled: !(props.settings?.queueAlertDiscordEnabled ?? true),
+                        })
+                      }
+                    />
+                  </div>
                 </div>
                 <input
                   type="password"
@@ -1131,9 +1570,11 @@ export function CaptureGuardView(props: CaptureGuardViewProps) {
             </div>
           )}
         </article>
+        )}
 
-        {/* Right Column (#1A1B1E): FPS Guard + Real Match FPS History + Collapsible Setup */}
-        <article className="zf-panel-col alt">
+        {/* Right Column (#1A1B1E): Pro FPS Guard + Drop Autopsy + Config Audit + Diagnostics */}
+        {subTab === 'pro' && (
+        <article className="zf-panel-col alt" style={{ gridColumn: '1 / -1' }}>
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 8 }}>
             <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
               <Activity size={17} style={{ color: 'var(--mint)' }} />
@@ -1427,7 +1868,9 @@ export function CaptureGuardView(props: CaptureGuardViewProps) {
             </div>
           </details>
         </article>
+        )}
       </div>
+      )}
 
       {/* Hotkeys Footer (Astra Exact) */}
       <footer className="zf-footer">

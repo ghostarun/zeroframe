@@ -14,6 +14,19 @@ This project follows [Semantic Versioning](https://semver.org/) (`MAJOR.MINOR.PA
 
 ---
 
+## [6.10.0] — 2026-12-15
+
+**Patch log:** [`docs/patches/v6.10.0-session-alerts-and-beautified-capture-ui.md`](./docs/patches/v6.10.0-session-alerts-and-beautified-capture-ui.md) · **Git tags:** `zeroframe` `v6.10.0` / `desktop-apps` `zeroframe-v6.10.0`
+
+### Added
+- **Optional Per-Session `ntfy` & `Discord` Notification Toggles (`queueAlerts.ts`, `routes/system.ts`, `SessionAlertsPrompt.tsx`):**
+  - Independent `queueAlertNtfyEnabled` & `queueAlertDiscordEnabled` switches via `POST /api/alerts/channels` and `/api/widget-status` — toggle either off/on per session without deleting saved URLs or `<@ID>` pings.
+  - Auto-prompts cleanly once on app launch (`Silent Session` / `Both On` / `Save for Session`) + live `Alerts` quick pill in Studio's top header.
+- **Beautified Normie-First Capture Tab (`CaptureGuardView.tsx`, `studio.css`):**
+  - Split into 3 clean sub-tabs (**Ready to Play**, **Setup, FPS & Alerts**, **Pro & Diagnostics**) so default view is a clean 2-card dashboard (3-game picker, simple quality, smooth 4-track audio bars, session alert switches, widget toggle, and hotkeys) with zero developer clutter.
+
+---
+
 ## [6.9.2] — 2026-12-15
 
 **Patch log:** [`docs/patches/v6.9.2-fix-mid-match-false-timeout.md`](./docs/patches/v6.9.2-fix-mid-match-false-timeout.md) · **Git tag:** `zeroframe` `v6.9.2`

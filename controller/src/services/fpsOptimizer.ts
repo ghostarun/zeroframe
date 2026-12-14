@@ -685,7 +685,7 @@ export async function applyFpsOptimizations(
   const backupPath = getBackupFilePath();
   const backup: FpsOptimizerBackup = readOptimizerBackup() ?? {
     createdAt: new Date().toISOString(),
-    appVersion: process.env.ZEROFRAME_APP_VERSION || '6.9.2',
+    appVersion: process.env.ZEROFRAME_APP_VERSION || '6.10.0',
     registry: {
       gameDvrEnabled: cachedOptimizerProbe?.gameDvrEnabled ?? null,
       appCaptureEnabled: cachedOptimizerProbe?.appCaptureEnabled ?? null,

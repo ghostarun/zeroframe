@@ -170,7 +170,7 @@ export class QueueAlertService {
     });
 
     // Fire-and-forget async webhooks (strict 3s timeout, zero blocking on OCR loop)
-    if (settings.queueAlertNtfyUrl) {
+    if (settings.queueAlertNtfyUrl && (settings.queueAlertNtfyEnabled ?? true)) {
       void this.postNtfy({
         rawUrl: settings.queueAlertNtfyUrl,
         token: settings.queueAlertNtfyToken,
@@ -181,7 +181,7 @@ export class QueueAlertService {
       }).catch(() => {});
     }
 
-    if (settings.queueAlertDiscordWebhookUrl) {
+    if (settings.queueAlertDiscordWebhookUrl && (settings.queueAlertDiscordEnabled ?? true)) {
       void this.postDiscordEmbed({
         webhookUrl: settings.queueAlertDiscordWebhookUrl,
         mention: settings.queueAlertDiscordMention,
@@ -272,7 +272,7 @@ export class QueueAlertService {
       kickAtIso,
     });
 
-    if (settings.queueAlertNtfyUrl) {
+    if (settings.queueAlertNtfyUrl && (settings.queueAlertNtfyEnabled ?? true)) {
       void this.postNtfy({
         rawUrl: settings.queueAlertNtfyUrl,
         token: settings.queueAlertNtfyToken,
@@ -283,7 +283,7 @@ export class QueueAlertService {
       }).catch(() => {});
     }
 
-    if (settings.queueAlertDiscordWebhookUrl) {
+    if (settings.queueAlertDiscordWebhookUrl && (settings.queueAlertDiscordEnabled ?? true)) {
       void this.postDiscordEmbed({
         webhookUrl: settings.queueAlertDiscordWebhookUrl,
         mention: settings.queueAlertDiscordMention,
@@ -312,6 +312,7 @@ export class QueueAlertService {
     const settings = this.db.getSettings();
     if (
       !settings.queueAlertsEnabled ||
+      !(settings.queueAlertDiscordEnabled ?? true) ||
       !settings.queueAlertDiscordMatchSummary ||
       !settings.queueAlertDiscordWebhookUrl
     ) {

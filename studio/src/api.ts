@@ -659,6 +659,25 @@ export const api = {
       '/api/alerts/generate-ntfy',
       { method: 'POST', body: JSON.stringify({}) },
     ),
+  updateAlertChannels: (body: {
+    enabled?: boolean;
+    ntfyEnabled?: boolean;
+    discordEnabled?: boolean;
+  }) =>
+    request<{
+      ok: boolean;
+      alertChannels: {
+        enabled: boolean;
+        ntfyEnabled: boolean;
+        ntfyConfigured: boolean;
+        discordEnabled: boolean;
+        discordConfigured: boolean;
+      };
+      settings: ZeroFrameSettings;
+    }>('/api/alerts/channels', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
   testQueueAlert: (body: {
     channel?: 'all' | 'local' | 'ntfy' | 'discord';
     ntfyUrl?: string;

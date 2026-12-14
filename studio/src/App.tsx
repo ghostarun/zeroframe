@@ -20,6 +20,7 @@ import {
 import { api, subscribeEvents } from './api';
 import { AudioRack } from './components/AudioRack';
 import { CaptureGuardView } from './components/CaptureGuardView';
+import { SessionAlertsPrompt } from './components/SessionAlertsPrompt';
 import { MatchSidebar } from './components/MatchSidebar';
 import { PrecisionTimeline } from './components/PrecisionTimeline';
 import { ReelBuilderView } from './components/ReelBuilderView';
@@ -208,6 +209,8 @@ export function App() {
   const [scanningKills, setScanningKills] = useState(false);
   const [analyzingMatchId, setAnalyzingMatchId] = useState<string | null>(null);
   const [samplingFps, setSamplingFps] = useState(false);
+  const [sessionAlertsOpen, setSessionAlertsOpen] = useState(false);
+  const [captureInitialSubTab, setCaptureInitialSubTab] = useState<'play' | 'setup' | 'pro'>('play');
   const [optimizingFps, setOptimizingFps] = useState(false);
   const [toast, setToast] = useState<{ msg: string; tone: 'accent' | 'mint' } | null>(null);
   const toastTimerRef = useRef<number | null>(null);
@@ -316,6 +319,18 @@ export function App() {
   useEffect(() => {
     void refreshMatches();
   }, [refreshMatches]);
+
+  // Prompt once per app launch so the user can effortlessly choose ntfy / Discord alerts for this session
+  useEffect(() => {
+    if (!settings) return;
+    try {
+      if (sessionStorage.getItem('zf_session_alerts_prompted_v1')) return;
+      sessionStorage.setItem('zf_session_alerts_prompted_v1', '1');
+      setSessionAlertsOpen(true);
+    } catch {
+      // ignore storage restrictions
+    }
+  }, [settings]);
 
   // One-time initial load for system, map catalog, game config audit, and video settings (never re-runs on clip click!)
   useEffect(() => {
@@ -1055,6 +1070,31 @@ export function App() {
               ⚠ KICKOUT IN {Math.max(0, inactivityCountdown.kickEpoch - inactivityNowSec)}s
             </span>
           )}
+          {settings && (
+            <button
+              type="button"
+              className={`zf-alert-pill ${
+                settings.queueAlertsEnabled &&
+                ((settings.queueAlertNtfyEnabled ?? true) || (settings.queueAlertDiscordEnabled ?? true))
+                  ? 'on'
+                  : ''
+              }`}
+              title="Toggle ntfy Phone Push & Discord Alerts for this session"
+              onClick={() => setSessionAlertsOpen(true)}
+            >
+              <span>
+                Alerts:{' '}
+                {!settings.queueAlertsEnabled
+                  ? 'Off'
+                  : [
+                      (settings.queueAlertNtfyEnabled ?? true) ? 'ntfy' : null,
+                      (settings.queueAlertDiscordEnabled ?? true) ? 'Discord' : null,
+                    ]
+                      .filter(Boolean)
+                      .join(' + ') || 'Local'}
+              </span>
+            </button>
+          )}
           <div className="zf-theme-picker" role="group" aria-label="Theme color profile">
             {THEME_PROFILES.map((tp) => (
               <button
@@ -1512,8 +1552,27 @@ export function App() {
       {/* TAB 3: CAPTURE & FPS GUARD */}
       {tab === 'capture' && (
         <CaptureGuardView
+          initialSubTab={captureInitialSubTab}
           status={status}
           settings={settings}
+          onToggleAlertChannels={async (patch) => {
+            try {
+              const res = await api.updateAlertChannels(patch);
+              setSettings(res.settings);
+              const activeLabels = [
+                res.alertChannels.ntfyEnabled ? 'Phone (ntfy)' : null,
+                res.alertChannels.discordEnabled ? 'Discord' : null,
+              ].filter(Boolean);
+              notify(
+                activeLabels.length > 0
+                  ? `Session alerts: ${activeLabels.join(' + ')} ON`
+                  : 'Session alerts muted (saved URLs kept)',
+                'mint',
+              );
+            } catch (err) {
+              notify(err instanceof Error ? err.message : 'Failed to toggle alert channels');
+            }
+          }}
           setup={setup}
           configAudit={configAudit}
           matchDetector={matchDetector}
@@ -1825,6 +1884,32 @@ export function App() {
               window.open(url, '_blank', 'noopener,noreferrer');
             }
           }}
+        />
+      )}
+
+      {settings && (
+        <SessionAlertsPrompt
+          open={sessionAlertsOpen}
+          settings={settings}
+          onSaveChannels={async (patch) => {
+            const res = await api.updateAlertChannels(patch);
+            setSettings(res.settings);
+            const onList = [
+              res.alertChannels.ntfyEnabled ? 'ntfy' : null,
+              res.alertChannels.discordEnabled ? 'Discord' : null,
+            ].filter(Boolean);
+            notify(
+              onList.length > 0
+                ? `Session notifications active: ${onList.join(' + ')}`
+                : 'Silent session — ntfy & Discord paused (URLs saved)',
+              'mint',
+            );
+          }}
+          onOpenSetup={() => {
+            setCaptureInitialSubTab('setup');
+            setTab('capture');
+          }}
+          onDismiss={() => setSessionAlertsOpen(false)}
         />
       )}
 

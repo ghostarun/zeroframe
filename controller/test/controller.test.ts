@@ -4167,4 +4167,51 @@ describe('ZeroFrame Controller Daemon', () => {
     assert.equal(internal.recordingTriggered, false);
     detector.dispose();
   });
+
+  it('v6.10.0: independent ntfy & Discord per-channel toggles via POST /api/alerts/channels, /api/widget-status, and QueueAlertService gating', async () => {
+    // 1. Toggle Discord OFF while keeping ntfy ON without losing saved URLs
+    const ch1 = await api<{
+      ok: boolean;
+      alertChannels: { enabled: boolean; ntfyEnabled: boolean; discordEnabled: boolean };
+    }>(baseUrl, 'POST', '/api/alerts/channels', { ntfyEnabled: true, discordEnabled: false });
+    assert.equal(ch1.status, 200);
+    assert.equal(ch1.body.ok, true);
+    assert.equal(ch1.body.alertChannels.enabled, true);
+    assert.equal(ch1.body.alertChannels.ntfyEnabled, true);
+    assert.equal(ch1.body.alertChannels.discordEnabled, false);
+
+    // 2. /api/widget-status exposes live alertChannels for native 2nd-monitor widget & tray
+    const ws = await api<{
+      alertChannels: { enabled: boolean; ntfyEnabled: boolean; discordEnabled: boolean };
+    }>(baseUrl, 'GET', '/api/widget-status');
+    assert.equal(ws.status, 200);
+    assert.equal(ws.body.alertChannels.ntfyEnabled, true);
+    assert.equal(ws.body.alertChannels.discordEnabled, false);
+
+    // 3. QueueAlertService strictly respects queueAlertNtfyEnabled & queueAlertDiscordEnabled
+    const localDb = new ZeroFrameDB(':memory:');
+    localDb.updateSettings({
+      queueAlertsEnabled: true,
+      queueAlertNtfyEnabled: true,
+      queueAlertNtfyUrl: 'https://ntfy.sh/zf-test-channel',
+      queueAlertDiscordEnabled: false,
+      queueAlertDiscordWebhookUrl: 'https://discord.com/api/webhooks/1234567890/token',
+      queueAlertDiscordMatchSummary: true,
+    });
+    const sentUrls: string[] = [];
+    const mockFetch: typeof fetch = async (input) => {
+      sentUrls.push(String(input));
+      return new Response('', { status: 204 });
+    };
+    const alerts = new QueueAlertService({ db: localDb, sse: new SseHub(), fetchFn: mockFetch });
+    alerts.notifyMatchFound({ game: 'the_finals', mapName: 'Seoul' });
+    alerts.notifyMatchSummary({ game: 'the_finals', mapName: 'Seoul', result: 'victory', clipCount: 1, durationSec: 420 });
+    await new Promise((r) => setTimeout(r, 30));
+
+    assert.ok(sentUrls.some((u) => u.includes('ntfy.sh/zf-test-channel')), 'ntfy must fire when ntfyEnabled=true');
+    assert.ok(!sentUrls.some((u) => u.includes('discord.com/api/webhooks')), 'Discord must be skipped when discordEnabled=false');
+
+    localDb.close();
+    await api(baseUrl, 'POST', '/api/alerts/channels', { enabled: false, ntfyEnabled: false, discordEnabled: false });
+  });
 });
