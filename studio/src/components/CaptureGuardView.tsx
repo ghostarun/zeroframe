@@ -104,6 +104,7 @@ export function CaptureGuardView(props: CaptureGuardViewProps) {
   const [ntfyUrlDraft, setNtfyUrlDraft] = useState('');
   const [ntfyTokenDraft, setNtfyTokenDraft] = useState('');
   const [discordWebhookDraft, setDiscordWebhookDraft] = useState('');
+  const [discordMentionDraft, setDiscordMentionDraft] = useState('');
   const [testingChannel, setTestingChannel] = useState<string | null>(null);
 
   const backend = props.status?.backend;
@@ -904,6 +905,34 @@ export function CaptureGuardView(props: CaptureGuardViewProps) {
                   value={discordWebhookDraft}
                   onChange={(e) => setDiscordWebhookDraft(e.target.value)}
                 />
+                <div style={{ display: 'flex', gap: 6, marginTop: 6, flexWrap: 'wrap', alignItems: 'center' }}>
+                  <input
+                    type="text"
+                    className="zf-input"
+                    style={{ flex: '1 1 180px', fontSize: 12, padding: '5px 8px' }}
+                    placeholder={
+                      props.settings.queueAlertDiscordMention
+                        ? `Ping: ${props.settings.queueAlertDiscordMention} (enter Discord User ID for real ping)`
+                        : 'Discord User ID (e.g. 123456789012345678) or @name'
+                    }
+                    value={discordMentionDraft}
+                    onChange={(e) => setDiscordMentionDraft(e.target.value)}
+                  />
+                  <button
+                    type="button"
+                    className="zf-btn"
+                    style={{ fontSize: 11.5, padding: '4px 9px' }}
+                    disabled={!discordMentionDraft.trim()}
+                    onClick={async () => {
+                      await props.onUpdateAlertSettings?.({
+                        queueAlertDiscordMention: discordMentionDraft.trim(),
+                      });
+                      setDiscordMentionDraft('');
+                    }}
+                  >
+                    Save Ping
+                  </button>
+                </div>
                 <div style={{ display: 'flex', gap: 6, marginTop: 6, flexWrap: 'wrap' }}>
                   <button
                     type="button"

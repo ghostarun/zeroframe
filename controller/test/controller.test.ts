@@ -20,7 +20,7 @@ import {
   classifyValorantHudLines,
   detectOw2InactivityBanner,
 } from '../src/services/matchDetector.js';
-import { QueueAlertService } from '../src/services/queueAlerts.js';
+import { formatDiscordMention, QueueAlertService } from '../src/services/queueAlerts.js';
 import { validateDiscordWebhookUrl, validateNtfyUrl } from '../src/services/security.js';
 import {
   buildReelCandidates,
@@ -3613,6 +3613,10 @@ describe('ZeroFrame Controller Daemon', () => {
     assert.equal(validateNtfyUrl('http://evil.example.com/topic').ok, false);
     assert.equal(validateDiscordWebhookUrl('https://discord.com/api/webhooks/123456789/abcdef_token').ok, true);
     assert.equal(validateDiscordWebhookUrl('https://evil.example.com/api/webhooks/1/2').ok, false);
+    assert.equal(formatDiscordMention('123456789012345678'), '<@123456789012345678>');
+    assert.equal(formatDiscordMention('<@123456789012345678>'), '<@123456789012345678>');
+    assert.equal(formatDiscordMention('ghostarun'), '@ghostarun');
+    assert.equal(formatDiscordMention('@ghostarun'), '@ghostarun');
 
     const redacted = redactSensitiveText(
       '{"queueAlertNtfyUrl":"https://ntfy.sh/super-secret-topic","queueAlertNtfyToken":"tk_abc123"}',

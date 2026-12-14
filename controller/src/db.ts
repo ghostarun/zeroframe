@@ -99,6 +99,7 @@ export function getDefaultSettings(): ZeroFrameSettings {
     queueAlertNtfyUrl: '',
     queueAlertNtfyToken: '',
     queueAlertDiscordWebhookUrl: '',
+    queueAlertDiscordMention: '',
     queueAlertDiscordMatchSummary: false,
   };
 }
@@ -387,6 +388,10 @@ export class ZeroFrameDB {
       queueAlertDiscordWebhookUrl: str(
         'queueAlertDiscordWebhookUrl',
         defaults.queueAlertDiscordWebhookUrl ?? '',
+      ),
+      queueAlertDiscordMention: str(
+        'queueAlertDiscordMention',
+        defaults.queueAlertDiscordMention ?? '',
       ),
       queueAlertDiscordMatchSummary: bool(
         'queueAlertDiscordMatchSummary',

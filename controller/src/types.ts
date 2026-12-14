@@ -367,6 +367,7 @@ export interface ZeroFrameSettings {
   queueAlertNtfyTokenSet?: boolean;
   queueAlertDiscordWebhookUrl?: string;
   queueAlertDiscordWebhookSet?: boolean;
+  queueAlertDiscordMention?: string;
   queueAlertDiscordMatchSummary?: boolean;
 }
 

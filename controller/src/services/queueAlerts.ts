@@ -52,6 +52,22 @@ export type AlertFetchFn = typeof fetch;
 
 export const QUEUE_ALERT_HTTP_TIMEOUT_MS = 3000;
 
+export function formatDiscordMention(raw: string | undefined | null): string {
+  const trimmed = String(raw ?? '').trim();
+  if (!trimmed) return '';
+  // Raw 17–20 digit Discord snowflake User ID -> real clickable & ringing <@id> mention!
+  if (/^\d{17,20}$/.test(trimmed)) {
+    return `<@${trimmed}>`;
+  }
+  // Already formatted <@id>, <@!id>, or <@&roleId>
+  if (/^<@[!&]?\d{17,20}>$/.test(trimmed)) {
+    return trimmed;
+  }
+  // Plain handle fallback (e.g. ghostarun -> @ghostarun)
+  const cleanHandle = trimmed.replace(/^@+/, '').replace(/[\r\n]/g, '').slice(0, 64);
+  return cleanHandle ? `@${cleanHandle}` : '';
+}
+
 function toAsciiHeaderValue(value: string): string {
   return String(value ?? '')
     .replace(/[\u2013\u2014]/g, '-')
@@ -164,6 +180,7 @@ export class QueueAlertService {
     if (settings.queueAlertDiscordWebhookUrl) {
       void this.postDiscordEmbed({
         webhookUrl: settings.queueAlertDiscordWebhookUrl,
+        mention: settings.queueAlertDiscordMention,
         title,
         description: body,
         color: 0xff8c5a,
@@ -265,6 +282,7 @@ export class QueueAlertService {
     if (settings.queueAlertDiscordWebhookUrl) {
       void this.postDiscordEmbed({
         webhookUrl: settings.queueAlertDiscordWebhookUrl,
+        mention: settings.queueAlertDiscordMention,
         title,
         description: discordDesc,
         color: 0xff4655,
@@ -308,6 +326,7 @@ export class QueueAlertService {
 
     void this.postDiscordEmbed({
       webhookUrl: settings.queueAlertDiscordWebhookUrl,
+      mention: settings.queueAlertDiscordMention,
       title: `Match Summary — ${gameLabel} · ${mapLabel}`,
       description: `Match finished (**${resultLabel}**) — ready to review in ZeroFrame Studio.`,
       color,
@@ -375,6 +394,7 @@ export class QueueAlertService {
         ? discordTarget.trim()
           ? await this.postDiscordEmbed({
               webhookUrl: discordTarget,
+              mention: settings.queueAlertDiscordMention,
               title,
               description: body,
               color: 0x38d39f,
@@ -461,6 +481,7 @@ export class QueueAlertService {
 
   private async postDiscordEmbed(params: {
     webhookUrl: string;
+    mention?: string;
     title: string;
     description: string;
     color: number;
@@ -471,23 +492,31 @@ export class QueueAlertService {
       return { sent: false, statusCode: null, latencyMs: 0, error: check.error };
     }
     const t0 = Date.now();
+    const formattedMention = formatDiscordMention(params.mention);
+    const payload: Record<string, unknown> = {
+      username: 'ZeroFrame',
+      ...(formattedMention
+        ? {
+            content: formattedMention,
+            allowed_mentions: { parse: ['users', 'roles'] },
+          }
+        : {}),
+      embeds: [
+        {
+          title: params.title,
+          description: params.description,
+          color: params.color,
+          fields: params.fields ?? [],
+          footer: { text: 'ZeroFrame · Read-Only Queue Alert' },
+          timestamp: new Date().toISOString(),
+        },
+      ],
+    };
     try {
       const res = await this.fetchFn(check.url, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          username: 'ZeroFrame',
-          embeds: [
-            {
-              title: params.title,
-              description: params.description,
-              color: params.color,
-              fields: params.fields ?? [],
-              footer: { text: 'ZeroFrame · Read-Only Queue Alert' },
-              timestamp: new Date().toISOString(),
-            },
-          ],
-        }),
+        body: JSON.stringify(payload),
         signal: AbortSignal.timeout(QUEUE_ALERT_HTTP_TIMEOUT_MS),
       });
       const latencyMs = Date.now() - t0;
