@@ -31,6 +31,7 @@ import type {
   ClipRecord,
   ExportPreset,
   FpsGuardReport,
+  FpsOptimizerReport,
   FpsSessionRecord,
   GameConfigAuditResponse,
   GameId,
@@ -42,6 +43,7 @@ import type {
   Ow2MapEntry,
   PerfLogSummary,
   PreflightReport,
+  ReleaseUpdateInfo,
   SetupCheckResponse,
   SmartDiscordPlan,
   StudioTab,
@@ -162,6 +164,8 @@ export function App() {
   const [settings, setSettings] = useState<ZeroFrameSettings | null>(null);
   const [setup, setSetup] = useState<SetupCheckResponse | null>(null);
   const [preflight, setPreflight] = useState<PreflightReport | null>(null);
+  const [optimizer, setOptimizer] = useState<FpsOptimizerReport | null>(null);
+  const [updateInfo, setUpdateInfo] = useState<ReleaseUpdateInfo | null>(null);
   const [exportingDiagnostics, setExportingDiagnostics] = useState(false);
   const [inactivityCountdown, setInactivityCountdown] = useState<ActiveInactivityCountdown | null>(null);
   const [inactivityNowSec, setInactivityNowSec] = useState<number>(() => Math.floor(Date.now() / 1000));
@@ -265,13 +269,14 @@ export function App() {
 
   const refreshSystem = useCallback(async () => {
     try {
-      const [st, cfg, chk, fpsSess, perf, pf] = await Promise.all([
+      const [st, cfg, chk, fpsSess, perf, pf, opt] = await Promise.all([
         api.getStatus(),
         api.getSettings(),
         api.getSetupCheck(),
         api.getFpsSessions(20),
         api.getPerfLogs().catch(() => null),
         api.getPreflight().catch(() => null),
+        api.getFpsOptimizer().catch(() => null),
       ]);
       setStatus(st);
       setSettings(cfg.settings);
@@ -281,6 +286,7 @@ export function App() {
       setFpsSessions(fpsSess.sessions);
       if (perf?.summary) setPerfLogs(perf.summary);
       if (pf?.preflight) setPreflight(pf.preflight);
+      if (opt?.optimizer) setOptimizer(opt.optimizer);
       setInactivityCountdown(st.inactivityCountdown ?? null);
     } catch {
       // ignore
@@ -1654,10 +1660,14 @@ export function App() {
           exportingDiagnostics={exportingDiagnostics}
           onRefreshPreflight={async () => {
             try {
-              const pf = await api.getPreflight(true);
+              const [pf, opt] = await Promise.all([
+                api.getPreflight(true),
+                api.getFpsOptimizer(true).catch(() => null),
+              ]);
               setPreflight(pf.preflight);
+              if (opt?.optimizer) setOptimizer(opt.optimizer);
               await refreshSystem();
-              notify(pf.preflight.overallReady ? 'Preflight: All systems ready' : 'Preflight refreshed', 'mint');
+              notify(pf.preflight.overallReady ? 'Preflight & PC FPS scan refreshed' : 'Preflight refreshed', 'mint');
             } catch (err) {
               notify(err instanceof Error ? err.message : 'Preflight check failed');
             }
@@ -1719,6 +1729,93 @@ export function App() {
               }
             } catch (err) {
               notify(err instanceof Error ? err.message : 'Alert test failed');
+            }
+          }}
+          optimizer={optimizer}
+          updateInfo={updateInfo}
+          onLaunchObs={async () => {
+            try {
+              await api.launchObs();
+              notify('Launching OBS Studio — connecting WebSocket shortly…', 'mint');
+              window.setTimeout(() => void refreshSystem(), 3500);
+            } catch (err) {
+              notify(err instanceof Error ? err.message : 'Could not launch OBS Studio');
+            }
+          }}
+          onLaunchRtss={async () => {
+            try {
+              await api.launchRtss();
+              notify('Launched RivaTuner Statistics Server (RTSS)', 'mint');
+              window.setTimeout(() => void refreshSystem(), 2000);
+            } catch (err) {
+              notify(err instanceof Error ? err.message : 'Could not launch RTSS');
+            }
+          }}
+          onSaveObsPassword={async (pw) => {
+            try {
+              const res = await api.updateSettings({ obsWsPassword: pw });
+              setSettings(res.settings);
+              notify('Saved OBS WebSocket password', 'mint');
+            } catch (err) {
+              notify(err instanceof Error ? err.message : 'Could not save OBS password');
+            }
+          }}
+          onApplyOptimizer={async (opts) => {
+            try {
+              const res = await api.applyFpsOptimizations({ includeGameInis: opts.includeGameInis });
+              setOptimizer(res.report);
+              await refreshSystem();
+              notify(
+                res.applied.length > 0
+                  ? `Applied ${res.applied.length} reversible FPS optimization(s) (Score: ${res.report.score}%)`
+                  : 'All selected checks are already optimal!',
+                'mint',
+              );
+            } catch (err) {
+              notify(err instanceof Error ? err.message : 'FPS optimization failed');
+            }
+          }}
+          onRollbackOptimizer={async () => {
+            try {
+              const res = await api.rollbackFpsOptimizations();
+              setOptimizer(res.report);
+              await refreshSystem();
+              notify(`Restored original settings (${res.restored.length} item(s))`, 'mint');
+            } catch (err) {
+              notify(err instanceof Error ? err.message : 'Rollback failed');
+            }
+          }}
+          onCheckUpdates={async () => {
+            try {
+              const res = await api.checkUpdates(true);
+              setUpdateInfo(res.update);
+              notify(
+                res.update.updateAvailable
+                  ? `ZeroFrame v${res.update.latestVersion} is available! Click Install Update.`
+                  : `You're on the latest ZeroFrame (v${res.update.currentVersion})`,
+                'mint',
+              );
+            } catch (err) {
+              notify(err instanceof Error ? err.message : 'Could not check for updates');
+            }
+          }}
+          onDownloadUpdate={async () => {
+            try {
+              const res = await api.downloadUpdate();
+              notify(
+                `Verified ${res.fileName} (SHA-256 ${res.checksumVerified ? 'OK' : 'computed'}) — launching installer…`,
+                'mint',
+              );
+              if (!postNativeMessage({ type: 'launchInstaller', path: res.filePath })) {
+                handleRevealFile(res.filePath);
+              }
+            } catch (err) {
+              notify(err instanceof Error ? err.message : 'Update download failed');
+            }
+          }}
+          onOpenExternalUrl={(url) => {
+            if (!postNativeMessage({ type: 'openExternalUrl', url })) {
+              window.open(url, '_blank', 'noopener,noreferrer');
             }
           }}
         />

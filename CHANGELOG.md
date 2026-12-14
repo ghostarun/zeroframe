@@ -14,6 +14,27 @@ This project follows [Semantic Versioning](https://semver.org/) (`MAJOR.MINOR.PA
 
 ---
 
+## [6.8.0] — 2026-12-14
+
+**Patch log:** [`docs/patches/v6.8.0-auto-fps-optimizer-guided-obs-rtss-updater.md`](./docs/patches/v6.8.0-auto-fps-optimizer-guided-obs-rtss-updater.md) · **Git tags:** `zeroframe` `v6.8.0` / `desktop-apps` `zeroframe-v6.8.0`
+
+### Added
+- **Deterministic Auto PC FPS Optimizer & Multi-GPU OBS Auto-Config (`controller/src/services/fpsOptimizer.ts`, `studio/src/components/GuidedSetupAndOptimizer.tsx`):**
+  - Auto-detects NVIDIA (`NVENC HEVC P1`), AMD Radeon (`AMF HEVC Speed`), Intel Arc/QSV (`QSV HEVC TU7`), or fallback encoder when installing `ZeroFrame-Competitive`.
+  - Audits Windows GameDVR, Game Mode, Desktop Power Plan (battery-safe on laptops), Mouse Acceleration, OBS encoder/preview, OW2/Valorant INI alignment, and competing overlays (Overwolf/Outplayed, NVIDIA Overlay, Wallpaper Engine, SteelSeries Moments, Discord Clips).
+  - 1-click safe apply (`POST /api/system/fps-optimizer/apply`) with full pre-change backup + 1-click **Undo All** rollback (`POST /api/system/fps-optimizer/rollback`); refuses to run while a game is active.
+- **Guided OBS & Optional RTSS Setup Wizard (`diagnostics.ts`, `routes/system.ts`, `GuidedSetupAndOptimizer.tsx`):**
+  - Live RTSS + OBS process detection, 1-click `Launch OBS Studio` / `Launch RTSS`, inline OBS WebSocket v5 guide & password input, and 2-step zero-overlay RTSS setup guide.
+- **1-Click SHA-256 Verified Auto-Updater (`controller/src/services/updater.ts`, `Program.cs`):**
+  - Checks `ghostarun/zeroframe-releases/releases/latest`, verifies SHA-256 against `SHA256SUMS.txt`, and launches the installer cleanly.
+
+### Verification
+- `controller`: `tsc` clean + **`57/57` unit tests PASS**.
+- `studio`: `tsc --noEmit && vite build` clean.
+- Rebuilt & published `v6.8.0` installer + Portable ZIP + `SHA256SUMS.txt` on `ghostarun/zeroframe-releases`.
+
+---
+
 ## [6.7.1] — 2026-12-14
 
 **Patch log:** [`docs/patches/v6.7.1-friend-alert-setup-ux-and-dist.md`](./docs/patches/v6.7.1-friend-alert-setup-ux-and-dist.md) · **Git tags:** `zeroframe` `v6.7.1` / `desktop-apps` `zeroframe-v6.7.1`

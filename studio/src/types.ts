@@ -472,6 +472,7 @@ export interface PreflightReport {
   checkedAt: string;
   overallReady: boolean;
   obsInstalled: boolean;
+  obsProcessRunning?: boolean;
   obsPath: string | null;
   obsWebsocket: {
     connected: boolean;
@@ -486,6 +487,12 @@ export interface PreflightReport {
     valorantSceneInstalled: boolean;
     masterSceneInstalled: boolean;
     allInstalled: boolean;
+  };
+  rtss?: {
+    installed: boolean;
+    running: boolean;
+    path: string | null;
+    note: string;
   };
   ffmpeg: {
     installed: boolean;
@@ -531,6 +538,76 @@ export interface DiagnosticsExportResult {
   includedFiles: string[];
   redacted: true;
   generatedAt: string;
+}
+
+export interface FpsOptimizerItem {
+  id: string;
+  category: 'windows' | 'obs' | 'game';
+  title: string;
+  status: 'optimal' | 'needs_fix' | 'skipped';
+  severity: 'high' | 'medium' | 'low';
+  currentValue: string;
+  recommendedValue: string;
+  detail: string;
+  canAutoFix: boolean;
+  reversible: boolean;
+}
+
+export interface OverlayConflictFinding {
+  id: string;
+  processName: string;
+  title: string;
+  severity: 'high' | 'medium' | 'info';
+  detail: string;
+  actionHint: string;
+}
+
+export interface FpsOptimizerReport {
+  checkedAt: string;
+  pausedForGame: boolean;
+  hardware: {
+    primaryGpu: { name: string; vendor: string; vramGb: number | null; driverVersion: string | null };
+    cpuModel: string;
+    cpuCores: number;
+    ramGb: number;
+    isLaptop: boolean;
+    primaryRefreshHz: number | null;
+  };
+  obsEncoderPlan: {
+    vendor: string;
+    gpuName: string;
+    recEncoder: string;
+    encoderLabel: string;
+    recommendedRes: string;
+    recommendedFps: number;
+  };
+  items: FpsOptimizerItem[];
+  conflicts: OverlayConflictFinding[];
+  score: number;
+  hasBackup: boolean;
+  backupCreatedAt: string | null;
+}
+
+export interface ReleaseUpdateInfo {
+  currentVersion: string;
+  latestVersion: string | null;
+  updateAvailable: boolean;
+  releaseUrl: string | null;
+  installerUrl: string | null;
+  installerName: string | null;
+  installerSizeMb: number | null;
+  publishedAt: string | null;
+  checkedAt: string;
+  error?: string | null;
+}
+
+export interface UpdateDownloadResult {
+  ok: true;
+  filePath: string;
+  fileName: string;
+  sizeBytes: number;
+  sha256: string;
+  checksumVerified: boolean;
 }
 
 export interface GameConfigAuditFinding {

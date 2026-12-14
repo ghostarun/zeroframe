@@ -1,0 +1,183 @@
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+
+export const DEFAULT_UPDATES_REPO = 'ghostarun/zeroframe-releases';
+
+export interface ReleaseUpdateInfo {
+  currentVersion: string;
+  latestVersion: string | null;
+  updateAvailable: boolean;
+  releaseUrl: string | null;
+  installerUrl: string | null;
+  installerName: string | null;
+  installerSizeMb: number | null;
+  checksumsUrl: string | null;
+  publishedAt: string | null;
+  notesPreview: string | null;
+  checkedAt: string;
+  error?: string | null;
+}
+
+export interface UpdateDownloadResult {
+  ok: true;
+  filePath: string;
+  fileName: string;
+  sizeBytes: number;
+  sha256: string;
+  checksumVerified: boolean;
+}
+
+export function compareSemver(a: string, b: string): number {
+  const parse = (v: string) =>
+    String(v || '0.0.0')
+      .replace(/^v/i, '')
+      .split('-')[0]!
+      .split('.')
+      .map((n) => Number.parseInt(n, 10) || 0);
+  const pa = parse(a);
+  const pb = parse(b);
+  for (let i = 0; i < 3; i += 1) {
+    const diff = (pa[i] ?? 0) - (pb[i] ?? 0);
+    if (diff !== 0) return diff > 0 ? 1 : -1;
+  }
+  return 0;
+}
+
+export function parseSha256Sums(text: string): Map<string, string> {
+  const map = new Map<string, string>();
+  for (const line of String(text || '').split(/\r?\n/)) {
+    const m = /^\s*([a-fA-F0-9]{64})\s+\*?(.+?)\s*$/.exec(line);
+    if (m) {
+      map.set(m[2]!.trim(), m[1]!.toLowerCase());
+    }
+  }
+  return map;
+}
+
+let cachedUpdateCheck: { checkedAtMs: number; info: ReleaseUpdateInfo } | null = null;
+
+export async function checkForZeroFrameUpdates(opts?: {
+  currentVersion?: string;
+  repo?: string;
+  forceRefresh?: boolean;
+  fetchFn?: typeof fetch;
+}): Promise<ReleaseUpdateInfo> {
+  const currentVersion = opts?.currentVersion || process.env.ZEROFRAME_APP_VERSION || '6.8.0';
+  const repo = opts?.repo || DEFAULT_UPDATES_REPO;
+  const fetchFn = opts?.fetchFn ?? globalThis.fetch.bind(globalThis);
+  const nowMs = Date.now();
+
+  if (!opts?.forceRefresh && cachedUpdateCheck && nowMs - cachedUpdateCheck.checkedAtMs < 10 * 60_000) {
+    return cachedUpdateCheck.info;
+  }
+
+  try {
+    const res = await fetchFn(`https://api.github.com/repos/${repo}/releases/latest`, {
+      headers: {
+        Accept: 'application/vnd.github+json',
+        'User-Agent': `ZeroFrame/${currentVersion}`,
+      },
+      signal: AbortSignal.timeout(4500),
+    });
+    if (!res.ok) {
+      throw new Error(`GitHub releases API returned HTTP ${res.status}`);
+    }
+    const data = (await res.json()) as {
+      tag_name?: string;
+      html_url?: string;
+      published_at?: string;
+      body?: string;
+      assets?: Array<{ name?: string; size?: number; browser_download_url?: string }>;
+    };
+    const latestVersion = String(data.tag_name || '').replace(/^v/i, '') || null;
+    const assets = Array.isArray(data.assets) ? data.assets : [];
+    const installer = assets.find((a) => /^ZeroFrame-Setup-v.*\.exe$/i.test(String(a.name || '')));
+    const checksums = assets.find((a) => String(a.name || '').toUpperCase() === 'SHA256SUMS.TXT');
+    const updateAvailable = Boolean(latestVersion && compareSemver(latestVersion, currentVersion) > 0);
+
+    const info: ReleaseUpdateInfo = {
+      currentVersion,
+      latestVersion,
+      updateAvailable,
+      releaseUrl: data.html_url || `https://github.com/${repo}/releases/latest`,
+      installerUrl: installer?.browser_download_url || null,
+      installerName: installer?.name || null,
+      installerSizeMb:
+        typeof installer?.size === 'number' ? Number((installer.size / (1024 * 1024)).toFixed(1)) : null,
+      checksumsUrl: checksums?.browser_download_url || null,
+      publishedAt: data.published_at || null,
+      notesPreview: data.body ? String(data.body).slice(0, 600) : null,
+      checkedAt: new Date(nowMs).toISOString(),
+      error: null,
+    };
+    cachedUpdateCheck = { checkedAtMs: nowMs, info };
+    return info;
+  } catch (err) {
+    return {
+      currentVersion,
+      latestVersion: null,
+      updateAvailable: false,
+      releaseUrl: `https://github.com/${repo}/releases/latest`,
+      installerUrl: null,
+      installerName: null,
+      installerSizeMb: null,
+      checksumsUrl: null,
+      publishedAt: null,
+      notesPreview: null,
+      checkedAt: new Date(nowMs).toISOString(),
+      error: err instanceof Error ? err.message : 'Update check failed',
+    };
+  }
+}
+
+export async function downloadVerifiedInstallerUpdate(opts?: {
+  repo?: string;
+  outputDir?: string;
+  fetchFn?: typeof fetch;
+}): Promise<UpdateDownloadResult> {
+  const fetchFn = opts?.fetchFn ?? globalThis.fetch.bind(globalThis);
+  const info = await checkForZeroFrameUpdates({ repo: opts?.repo, forceRefresh: true, fetchFn });
+  if (!info.installerUrl || !info.installerName) {
+    throw new Error(info.error || 'No Windows installer asset found in the latest release.');
+  }
+  if (!info.installerUrl.startsWith('https://github.com/ghostarun/zeroframe-releases/')) {
+    throw new Error('Blocked unexpected installer download URL.');
+  }
+
+  // Fetch expected SHA-256 if SHA256SUMS.txt is attached
+  let expectedSha: string | null = null;
+  if (info.checksumsUrl && info.checksumsUrl.startsWith('https://github.com/ghostarun/zeroframe-releases/')) {
+    const sumRes = await fetchFn(info.checksumsUrl, { signal: AbortSignal.timeout(10_000) });
+    if (sumRes.ok) {
+      const sums = parseSha256Sums(await sumRes.text());
+      expectedSha = sums.get(info.installerName) ?? null;
+    }
+  }
+
+  const outDir = opts?.outputDir || path.join(process.env.LOCALAPPDATA || os.tmpdir(), 'ZeroFrame', 'updates');
+  fs.mkdirSync(outDir, { recursive: true });
+  const filePath = path.join(outDir, path.basename(info.installerName));
+
+  const binRes = await fetchFn(info.installerUrl, { signal: AbortSignal.timeout(120_000) });
+  if (!binRes.ok) {
+    throw new Error(`Installer download failed with HTTP ${binRes.status}`);
+  }
+  const buf = Buffer.from(await binRes.arrayBuffer());
+  const actualSha = crypto.createHash('sha256').update(buf).digest('hex').toLowerCase();
+
+  if (expectedSha && actualSha !== expectedSha) {
+    throw new Error(`SHA-256 mismatch! Expected ${expectedSha.slice(0, 12)}…, got ${actualSha.slice(0, 12)}…`);
+  }
+
+  fs.writeFileSync(filePath, buf);
+  return {
+    ok: true,
+    filePath,
+    fileName: path.basename(filePath),
+    sizeBytes: buf.length,
+    sha256: actualSha,
+    checksumVerified: Boolean(expectedSha),
+  };
+}

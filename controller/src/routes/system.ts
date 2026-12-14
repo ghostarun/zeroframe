@@ -1,3 +1,4 @@
+import { spawn } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -9,8 +10,18 @@ import { detectPythonRuntime, resolveFfmpegTool } from '../services/binaryResolv
 import {
   exportRedactedDiagnosticsZip,
   findObsExecutablePath,
+  findRtssExecutablePath,
   runPreflightChecks,
 } from '../services/diagnostics.js';
+import {
+  applyFpsOptimizations,
+  rollbackFpsOptimizations,
+  runFpsOptimizerAudit,
+} from '../services/fpsOptimizer.js';
+import {
+  checkForZeroFrameUpdates,
+  downloadVerifiedInstallerUpdate,
+} from '../services/updater.js';
 import {
   OBS_PASSWORD_MASK,
   sanitizeSettingsForApi,
@@ -31,7 +42,7 @@ export function createSystemRouter(ctx: ControllerContext): Router {
     res.json({
       ok: true,
       service: 'zeroframe-controller',
-      version: '6.7.1',
+      version: '6.8.0',
       uptimeSec: Number(process.uptime().toFixed(2)),
       memoryRssMb: rssMb,
       timestamp: new Date().toISOString(),
@@ -689,8 +700,8 @@ export function createSystemRouter(ctx: ControllerContext): Router {
     }
   });
 
-  // One-click writer for real zero-FPS-loss OBS NVENC HEVC profile
-  router.post('/system/install-obs-profile', (_req, res) => {
+  // One-click writer for real zero-FPS-loss OBS hardware profile (auto-detects NVIDIA NVENC / AMD AMF / Intel QSV!)
+  router.post('/system/install-obs-profile', async (_req, res) => {
     try {
       const appData = process.env.APPDATA;
       if (!appData) {
@@ -709,18 +720,35 @@ export function createSystemRouter(ctx: ControllerContext): Router {
       const clipsDir = ctx.db.getSettings().clipsDir;
       fs.mkdirSync(clipsDir, { recursive: true });
 
+      // Detect friend's GPU vendor cleanly so AMD Radeon / Intel Arc / NVIDIA all get the right zero-FPS-loss encoder
+      const optAudit = await runFpsOptimizerAudit(ctx, { skipHostProbe: ctx.gameWatcher.isGameActive() }).catch(
+        () => null,
+      );
+      const encoderPlan = optAudit?.obsEncoderPlan;
+
       const copied: string[] = [];
-      for (const fname of ['basic.ini', 'recordEncoder.json']) {
-        const src = path.join(srcProfileDir, fname);
-        if (fs.existsSync(src)) {
-          let content = fs.readFileSync(src, 'utf8');
-          if (fname === 'basic.ini') {
-            const normalizedClips = clipsDir.replace(/\\/g, '/');
-            content = content.replace(/^RecFilePath=.*$/m, `RecFilePath=${normalizedClips}`);
-          }
-          const dst = path.join(destProfileDir, fname);
-          fs.writeFileSync(dst, content, 'utf8');
-          copied.push(dst);
+      const srcBasic = path.join(srcProfileDir, 'basic.ini');
+      if (fs.existsSync(srcBasic)) {
+        let content = fs.readFileSync(srcBasic, 'utf8');
+        const normalizedClips = clipsDir.replace(/\\/g, '/');
+        content = content.replace(/^RecFilePath=.*$/m, `RecFilePath=${normalizedClips}`);
+        if (encoderPlan?.recEncoder) {
+          content = content.replace(/^RecEncoder=.*$/m, `RecEncoder=${encoderPlan.recEncoder}`);
+        }
+        const dst = path.join(destProfileDir, 'basic.ini');
+        fs.writeFileSync(dst, content, 'utf8');
+        copied.push(dst);
+      }
+
+      const dstEnc = path.join(destProfileDir, 'recordEncoder.json');
+      if (encoderPlan?.recordEncoderJson) {
+        fs.writeFileSync(dstEnc, JSON.stringify(encoderPlan.recordEncoderJson, null, 2), 'utf8');
+        copied.push(dstEnc);
+      } else {
+        const srcEnc = path.join(srcProfileDir, 'recordEncoder.json');
+        if (fs.existsSync(srcEnc)) {
+          fs.copyFileSync(srcEnc, dstEnc);
+          copied.push(dstEnc);
         }
       }
 
@@ -738,11 +766,116 @@ export function createSystemRouter(ctx: ControllerContext): Router {
         ok: true,
         profileName: 'ZeroFrame-Competitive',
         profileDir: destProfileDir,
+        detectedGpu: encoderPlan?.gpuName ?? null,
+        encoderSelected: encoderPlan?.encoderLabel ?? 'NVENC HEVC P1',
         scenesInstalled: ['ZeroFrame-OW2', 'ZeroFrame-Valorant', 'ZeroFrame-Master'],
         copied,
       });
     } catch (err) {
       res.status(500).json({ error: err instanceof Error ? err.message : String(err) });
+    }
+  });
+
+  // ---- Guided 1-Click Launchers for OBS Studio & RTSS (strictly installed exe allowlist) ----
+  router.post('/system/launch-obs', (_req, res) => {
+    const obsPath = findObsExecutablePath();
+    if (!obsPath) {
+      res.status(404).json({ ok: false, error: 'OBS Studio was not found on this PC. Download it from obsproject.com.' });
+      return;
+    }
+    try {
+      const child = spawn(obsPath, ['--minimize-to-tray'], {
+        cwd: path.dirname(obsPath),
+        detached: true,
+        stdio: 'ignore',
+      });
+      child.unref();
+      res.json({ ok: true, launched: obsPath });
+    } catch (err) {
+      res.status(500).json({ ok: false, error: err instanceof Error ? err.message : String(err) });
+    }
+  });
+
+  router.post('/system/launch-rtss', (_req, res) => {
+    const rtssPath = findRtssExecutablePath();
+    if (!rtssPath) {
+      res.status(404).json({
+        ok: false,
+        error: 'RivaTuner Statistics Server (RTSS) is not installed. It is optional and comes with MSI Afterburner.',
+      });
+      return;
+    }
+    try {
+      const child = spawn(rtssPath, [], {
+        cwd: path.dirname(rtssPath),
+        detached: true,
+        stdio: 'ignore',
+      });
+      child.unref();
+      res.json({ ok: true, launched: rtssPath });
+    } catch (err) {
+      res.status(500).json({ ok: false, error: err instanceof Error ? err.message : String(err) });
+    }
+  });
+
+  // ---- Deterministic Zero-LLM Auto-FPS Optimizer (Multi-GPU + Safe Backup & Rollback) ----
+  router.get('/system/fps-optimizer', async (req, res) => {
+    try {
+      const refresh = String(req.query.refresh ?? '') === '1';
+      const fast = String(req.query.fast ?? '') === '1';
+      const report = await runFpsOptimizerAudit(ctx, { forceRefresh: refresh, skipHostProbe: fast });
+      res.json({ optimizer: report });
+    } catch (err) {
+      res.status(500).json({ error: err instanceof Error ? err.message : String(err) });
+    }
+  });
+
+  router.post('/system/fps-optimizer/apply', async (req, res) => {
+    try {
+      const body = (req.body ?? {}) as { ids?: string[]; includeGameInis?: boolean };
+      const ids = Array.isArray(body.ids) ? body.ids.map(String) : undefined;
+      const result = await applyFpsOptimizations(ctx, {
+        ids,
+        includeGameInis: Boolean(body.includeGameInis),
+      });
+      res.json(result);
+    } catch (err) {
+      const code = (err as Error & { statusCode?: number }).statusCode ?? 500;
+      res.status(code).json({ ok: false, error: err instanceof Error ? err.message : String(err) });
+    }
+  });
+
+  router.post('/system/fps-optimizer/rollback', async (_req, res) => {
+    try {
+      const result = await rollbackFpsOptimizations(ctx);
+      res.json(result);
+    } catch (err) {
+      const code = (err as Error & { statusCode?: number }).statusCode ?? 500;
+      res.status(code).json({ ok: false, error: err instanceof Error ? err.message : String(err) });
+    }
+  });
+
+  // ---- 1-Click In-App Auto-Updater (Checks ghostarun/zeroframe-releases + SHA-256 verify) ----
+  router.get('/system/updates', async (req, res) => {
+    try {
+      const refresh = String(req.query.refresh ?? '') === '1';
+      const update = await checkForZeroFrameUpdates({ forceRefresh: refresh });
+      res.json({ update });
+    } catch (err) {
+      res.status(500).json({ error: err instanceof Error ? err.message : String(err) });
+    }
+  });
+
+  router.post('/system/updates/download', async (_req, res) => {
+    if (ctx.gameWatcher.isGameActive()) {
+      res.status(409).json({ ok: false, error: 'Pause update downloads while a game is running.' });
+      return;
+    }
+    try {
+      const result = await downloadVerifiedInstallerUpdate();
+      res.json(result);
+    } catch (err) {
+      res.status(500).json({ ok: false, error: err instanceof Error ? err.message : String(err) });
     }
   });
 

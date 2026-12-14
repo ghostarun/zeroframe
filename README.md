@@ -8,7 +8,8 @@
 
 ## Why ZeroFrame?
 
-- **Zero-Dependency Windows Installer & Portable ZIP:** Self-contained `.NET 11` desktop app + bundled portable `node.exe` + bundled `ffmpeg.exe` / `ffprobe.exe` + OBS scene profiles. Just run `ZeroFrame-Setup-v6.7.1.exe`.
+- **Zero-Dependency Windows Installer & Portable ZIP:** Self-contained `.NET 11` desktop app + bundled portable `node.exe` + bundled `ffmpeg.exe` / `ffprobe.exe` + multi-GPU OBS scene profiles (`NVIDIA NVENC` / `AMD AMF` / `Intel QuickSync`). Just run `ZeroFrame-Setup-v6.8.0.exe`.
+- **Guided OBS/RTSS Setup, Deterministic Auto PC FPS Optimizer & 1-Click Auto-Updater:** Built-in step-by-step OBS WebSocket + optional RTSS wizard, rule-based zero-LLM PC FPS optimizer with full backup/rollback & overlay conflict scanner, and SHA-256 verified in-app updates.
 - **0 MB UI Footprint While Gaming:** Closing or minimizing the Studio window completely disposes WebView2 so **0 MB of Chromium/GPU RAM** runs during matches.
 - **Riot Vanguard-Safe (WGC Only):** Uses stock **OBS Studio** (`obs-websocket` v5) with **Windows Graphics Capture** — zero DLL injection, zero game memory hooks, zero Riot lockfile sniffing.
 - **4-Track Isolated Audio (48 kHz):**
@@ -26,7 +27,7 @@
 
 ## Quick Start for Players (3 Minutes)
 
-1. Download and run **`ZeroFrame-Setup-v6.7.1.exe`** (click *More info → Run anyway* if Windows SmartScreen prompts on this unsigned Friends Beta build).
+1. Download and run **`ZeroFrame-Setup-v6.8.0.exe`** (click *More info → Run anyway* if Windows SmartScreen prompts on this unsigned Friends Beta build).
 2. In **OBS Studio**, open **Tools → WebSocket Server Settings** and check **Enable WebSocket server** (port `4455`).
 3. Open **ZeroFrame → Capture** and click **`Install ZeroFrame OBS Scenes`** (1 click).
 4. Minimize ZeroFrame to the tray, launch Overwatch 2 or Valorant, and hit **`F8`** anytime something crazy happens!

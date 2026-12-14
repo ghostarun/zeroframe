@@ -14,6 +14,7 @@ import type {
   ExportRecord,
   FilmstripArtifactMeta,
   FpsGuardReport,
+  FpsOptimizerReport,
   FpsSessionRecord,
   GameConfigAuditResponse,
   GameId,
@@ -40,6 +41,7 @@ import type {
   ProxyArtifactMeta,
   QueueAlertTestResponse,
   ReelMomentCandidate,
+  ReleaseUpdateInfo,
   ResolvedMontageSegment,
   ScanClipResult,
   ScannerHighlightMode,
@@ -49,6 +51,7 @@ import type {
   StreamKitDeliveryResult,
   StreamTarget,
   SystemStatusResponse,
+  UpdateDownloadResult,
   ValorantMapEntry,
   WidgetPrefs,
   ZeroFrameSettings,
@@ -662,6 +665,24 @@ export const api = {
       method: 'POST',
       body: JSON.stringify(body),
     }),
+  launchObs: () => request<{ ok: boolean; launched?: string; error?: string }>('/api/system/launch-obs', { method: 'POST', body: '{}' }),
+  launchRtss: () => request<{ ok: boolean; launched?: string; error?: string }>('/api/system/launch-rtss', { method: 'POST', body: '{}' }),
+  getFpsOptimizer: (refresh = false) =>
+    request<{ optimizer: FpsOptimizerReport }>(`/api/system/fps-optimizer${refresh ? '?refresh=1' : ''}`),
+  applyFpsOptimizations: (body?: { ids?: string[]; includeGameInis?: boolean }) =>
+    request<{ ok: boolean; applied: string[]; report: FpsOptimizerReport }>('/api/system/fps-optimizer/apply', {
+      method: 'POST',
+      body: JSON.stringify(body ?? {}),
+    }),
+  rollbackFpsOptimizations: () =>
+    request<{ ok: boolean; restored: string[]; report: FpsOptimizerReport }>('/api/system/fps-optimizer/rollback', {
+      method: 'POST',
+      body: '{}',
+    }),
+  checkUpdates: (refresh = false) =>
+    request<{ update: ReleaseUpdateInfo }>(`/api/system/updates${refresh ? '?refresh=1' : ''}`),
+  downloadUpdate: () =>
+    request<UpdateDownloadResult>('/api/system/updates/download', { method: 'POST', body: '{}' }),
 };
 
 export const SSE_EVENT_TYPES = [

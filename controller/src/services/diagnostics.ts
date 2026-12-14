@@ -22,6 +22,7 @@ export interface PreflightReport {
   checkedAt: string;
   overallReady: boolean;
   obsInstalled: boolean;
+  obsProcessRunning: boolean;
   obsPath: string | null;
   obsWebsocket: {
     connected: boolean;
@@ -36,6 +37,12 @@ export interface PreflightReport {
     valorantSceneInstalled: boolean;
     masterSceneInstalled: boolean;
     allInstalled: boolean;
+  };
+  rtss: {
+    installed: boolean;
+    running: boolean;
+    path: string | null;
+    note: string;
   };
   ffmpeg: {
     installed: boolean;
@@ -143,6 +150,14 @@ export function findObsExecutablePath(): string | null {
   return candidates.find((p) => fs.existsSync(p)) ?? null;
 }
 
+export function findRtssExecutablePath(): string | null {
+  const candidates = [
+    'C:\\Program Files (x86)\\RivaTuner Statistics Server\\RTSS.exe',
+    'C:\\Program Files\\RivaTuner Statistics Server\\RTSS.exe',
+  ];
+  return candidates.find((p) => fs.existsSync(p)) ?? null;
+}
+
 function detectOw2HdrEnabled(): boolean {
   const candidates = [
     process.env.OneDrive ? path.join(process.env.OneDrive, 'Documents', 'Overwatch', 'Settings', 'Settings_v0.ini') : '',
@@ -165,6 +180,8 @@ interface HostProbeCache {
   ocrAvailable: boolean;
   monitors: MonitorCheckInfo[];
   gpuSummary: Array<{ name: string; driverVersion: string; vramGb: number | null }>;
+  obsProcessRunning: boolean;
+  rtssRunning: boolean;
 }
 
 let cachedHostProbe: HostProbeCache | null = null;
@@ -224,11 +241,16 @@ try {
   }
 } catch {}
 
+$obsRunning = [bool](Get-Process -Name 'obs64' -ErrorAction SilentlyContinue)
+$rtssRunning = [bool](Get-Process -Name 'RTSS' -ErrorAction SilentlyContinue)
+
 [PSCustomObject]@{
   ocrAvailable = $ocrOk
   ocrLanguages = $ocrLangs
   monitors = $monitors
   gpus = $gpus
+  obsProcessRunning = $obsRunning
+  rtssRunning = $rtssRunning
 } | ConvertTo-Json -Depth 4 -Compress
 `;
 
@@ -245,6 +267,8 @@ try {
       ocrLanguages?: string[] | string;
       monitors?: MonitorCheckInfo[] | MonitorCheckInfo;
       gpus?: Array<{ name: string; driverVersion: string; vramGb: number | null }>;
+      obsProcessRunning?: boolean;
+      rtssRunning?: boolean;
     };
     const ocrLanguages = Array.isArray(parsed.ocrLanguages)
       ? parsed.ocrLanguages.map(String)
@@ -264,6 +288,8 @@ try {
       ocrLanguages,
       monitors,
       gpuSummary,
+      obsProcessRunning: Boolean(parsed.obsProcessRunning),
+      rtssRunning: Boolean(parsed.rtssRunning),
     };
     return cachedHostProbe;
   } catch {
@@ -275,7 +301,7 @@ export async function runPreflightChecks(
   ctx: ControllerContext,
   opts?: { forceRefresh?: boolean; skipHostProbe?: boolean },
 ): Promise<PreflightReport> {
-  const version = process.env.ZEROFRAME_APP_VERSION || '6.7.1';
+  const version = process.env.ZEROFRAME_APP_VERSION || '6.8.0';
   const settings = ctx.db.getSettings();
   const backendStatus = await ctx.backend.getStatus();
   const gameActive = ctx.gameWatcher.isGameActive();
@@ -283,6 +309,7 @@ export async function runPreflightChecks(
   const ffmpeg = resolveFfmpegTool('ffmpeg');
   const ffprobe = resolveFfmpegTool('ffprobe');
   const obsPath = findObsExecutablePath();
+  const rtssPath = findRtssExecutablePath();
 
   const appData = process.env.APPDATA || '';
   const profileIni = path.join(appData, 'obs-studio', 'basic', 'profiles', 'ZeroFrame-Competitive', 'basic.ini');
@@ -351,11 +378,20 @@ export async function runPreflightChecks(
     gameBoostEnabled = false;
   }
 
+  const rtssRunning = Boolean(hostProbe?.rtssRunning);
+  const rtssInstalled = Boolean(rtssPath || rtssRunning);
+  const rtssNote = rtssRunning
+    ? 'RTSS connected — live hardware FPS, 1% lows & drop autopsy active.'
+    : rtssInstalled
+      ? 'RTSS is installed but not running — click Launch RTSS for exact hardware FPS telemetry (optional).'
+      : 'Optional — ZeroFrame clips & records 100% without RTSS. Install MSI Afterburner / RTSS only if you want live 1% low FPS metrics.';
+
   return {
     version,
     checkedAt: new Date().toISOString(),
     overallReady: Boolean(backendStatus.connected && allInstalled && ffmpeg.available),
     obsInstalled: Boolean(obsPath || backendStatus.connected),
+    obsProcessRunning: Boolean(backendStatus.connected || hostProbe?.obsProcessRunning),
     obsPath,
     obsWebsocket: {
       connected: backendStatus.connected,
@@ -370,6 +406,12 @@ export async function runPreflightChecks(
       valorantSceneInstalled,
       masterSceneInstalled,
       allInstalled,
+    },
+    rtss: {
+      installed: rtssInstalled,
+      running: rtssRunning,
+      path: rtssPath,
+      note: rtssNote,
     },
     ffmpeg: {
       installed: ffmpeg.available,
@@ -450,7 +492,7 @@ export async function exportRedactedDiagnosticsZip(
 
     const summary = {
       generatedAt: now.toISOString(),
-      appVersion: process.env.ZEROFRAME_APP_VERSION || '6.7.1',
+      appVersion: process.env.ZEROFRAME_APP_VERSION || '6.8.0',
       nodeVersion: process.version,
       system: {
         platform: process.platform,

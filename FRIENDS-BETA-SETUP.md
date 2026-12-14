@@ -1,6 +1,6 @@
 # ZeroFrame — Friends Beta Setup Guide (Windows 11)
 
-Welcome to the **ZeroFrame Friends Beta** (`v6.7.1`) — a lightweight, zero-FPS-tax clipper and clip studio built for **Overwatch 2** and **Valorant**.
+Welcome to the **ZeroFrame Friends Beta** (`v6.8.0`) — a lightweight, zero-FPS-tax clipper and clip studio built for **Overwatch 2** and **Valorant**.
 
 **No coding tools, no terminal commands, no Python, no Node.js, and no `.NET` install required.** Everything ZeroFrame needs is bundled inside the installer (or Portable ZIP).
 
@@ -19,8 +19,8 @@ Welcome to the **ZeroFrame Friends Beta** (`v6.7.1`) — a lightweight, zero-FPS
 ## Step 1 — Download & Run the Installer
 
 You received either:
-- **`ZeroFrame-Setup-v6.7.1.exe`** *(Recommended — normal Windows installer with Start Menu & Desktop shortcuts)*, **or**
-- **`ZeroFrame-Portable-v6.7.1-win-x64.zip`** *(No install — unzip anywhere and double-click `ZeroFrame.exe`)*
+- **`ZeroFrame-Setup-v6.8.0.exe`** *(Recommended — normal Windows installer with Start Menu & Desktop shortcuts)*, **or**
+- **`ZeroFrame-Portable-v6.8.0-win-x64.zip`** *(No install — unzip anywhere and double-click `ZeroFrame.exe`)*
 
 ### Note on Windows SmartScreen
 Because this is a private Friends Beta build (not yet purchased with an enterprise code-signing certificate), Windows Defender SmartScreen may pop up a blue **"Windows protected your PC"** warning the first time you run the installer:
@@ -29,30 +29,27 @@ Because this is a private Friends Beta build (not yet purchased with an enterpri
 
 *(Optional — verify your download hash)*: If `SHA256SUMS.txt` was shared alongside the download, you can confirm the file wasn't tampered with by comparing its SHA-256 hash.
 
-### Running `ZeroFrame-Setup-v6.7.1.exe`
-1. Double-click **`ZeroFrame-Setup-v6.7.1.exe`**.
+### Running `ZeroFrame-Setup-v6.8.0.exe`
+1. Double-click **`ZeroFrame-Setup-v6.8.0.exe`**.
 2. Click **Next → Install** (installs cleanly under your user account — no admin UAC required!).
 3. Leave **Launch ZeroFrame** checked and click **Finish**.
 
 ---
 
-## Step 2 — 3-Step OBS Connection (Takes ~30 Seconds)
+## Step 2 — Guided OBS & Optional RTSS Setup (Built Right Into ZeroFrame)
 
-ZeroFrame talks to your normal **OBS Studio** locally over `127.0.0.1` (your PC only — nothing leaves your machine).
+Open **ZeroFrame → Capture** and follow the **Guided OBS & RTSS Setup Wizard** at the top:
 
-1. **Open OBS Studio.**
-2. In OBS's top menu bar, click **Tools → WebSocket Server Settings**.
-3. Check **Enable WebSocket server**, leave the port at **`4455`** (uncheck *Enable Authentication* for local-only use, or paste your password in ZeroFrame if you prefer one), and click **OK**.
-4. Now switch back to **ZeroFrame** → open the **Capture** tab at the top:
-   - Look at the **First-Run Setup Preflight** card.
-   - Click the orange **`Install ZeroFrame OBS Scenes`** button (1 click!).
-   - This installs the optimized `ZeroFrame-Competitive` NVENC profile plus three ready-to-go scene collections:
-     - **`ZeroFrame-OW2`** (Overwatch 2)
-     - **`ZeroFrame-Valorant`** (**Vanguard-Safe WGC Window Capture** — zero hooks!)
-     - **`ZeroFrame-Master`** (Unified OW2 + Valorant scenes so switching games never reloads OBS)
-5. Restart OBS once (or switch **Profile → `ZeroFrame-Competitive`** and **Scene Collection → `ZeroFrame-Master`** in OBS), then click **Reconnect OBS** in ZeroFrame.
+1. **Launch / Install OBS Studio:** ZeroFrame detects if OBS is installed; click **`Launch OBS Studio`** (or **`Download OBS Studio`** if you don't have it yet).
+2. **Enable OBS WebSocket v5 (30 seconds):** In OBS, open **Tools → WebSocket Server Settings**, check **Enable WebSocket server** (Port `4455`), click **OK**, and click **`Connect OBS`** in ZeroFrame (paste your OBS password inline if you enabled auth).
+3. **1-Click Auto GPU Profile & Scenes:** ZeroFrame automatically detects whether you have an **NVIDIA (NVENC)**, **AMD Radeon (AMF)**, or **Intel (QuickSync)** GPU and installs `ZeroFrame-Competitive` + `ZeroFrame-OW2` + `ZeroFrame-Valorant` (**Vanguard-Safe WGC**) + `ZeroFrame-Master` in 1 click!
+4. **Optional — RTSS (for Live 1% Low FPS & Drop Autopsy):** You do **not** need RTSS to clip or record! Only install/launch RTSS if you want live hardware FPS & 1% lows on the 2nd-monitor widget (set **Start with Windows: ON**, **Application detection level: Low**, **Show Own Statistics: OFF**).
 
-When the top-right status pill turns green (**`Ready`**) and the Preflight card says **`Setup Preflight · Ready to Play`**, you are 100% done with setup!
+### Bonus — 1-Click Auto PC FPS Optimizer (Zero LLM · 100% Reversible)
+Right below the setup wizard, the **Auto PC FPS Optimizer** checks your PC automatically (GameDVR, Game Mode, Desktop Power Plan, Mouse Acceleration, GPU-matched OBS encoder, competing overlays like Overwolf / NVIDIA Overlay / Discord Clips, and optional OW2/Valorant INI alignment). Click **`1-Click Apply Safe Fixes`** — ZeroFrame backs up your original settings first so **`Undo All`** restores everything in 1 click!
+
+### Staying Up to Date
+Click **`Check Updates`** inside the setup card anytime — ZeroFrame checks GitHub Releases, verifies the SHA-256 checksum automatically, and launches the new installer in 1 click.
 
 ---
 

@@ -21,6 +21,16 @@ import {
   detectOw2InactivityBanner,
 } from '../src/services/matchDetector.js';
 import { formatDiscordMention, QueueAlertService } from '../src/services/queueAlerts.js';
+import {
+  classifyGpuVendor,
+  detectOverlayConflicts,
+  selectOptimalObsEncoder,
+} from '../src/services/fpsOptimizer.js';
+import {
+  checkForZeroFrameUpdates,
+  compareSemver,
+  parseSha256Sums,
+} from '../src/services/updater.js';
 import { validateDiscordWebhookUrl, validateNtfyUrl } from '../src/services/security.js';
 import {
   buildReelCandidates,
@@ -3730,6 +3740,103 @@ describe('ZeroFrame Controller Daemon', () => {
       queueAlertNtfyUrl: '',
       queueAlertNtfyToken: '',
       queueAlertDiscordWebhookUrl: '',
+    });
+  });
+
+  it('v6.8.0: deterministic multi-GPU OBS encoder selection, overlay conflict audit, SemVer/SHA256 updater, and /api/system/fps-optimizer', async () => {
+    // 1. Multi-GPU OBS encoder selection (NVIDIA, AMD, Intel, Software + discrete over iGPU)
+    const nv = selectOptimalObsEncoder([
+      { name: 'Intel(R) UHD Graphics 770', vendor: classifyGpuVendor('Intel(R) UHD Graphics 770'), vramGb: 1, driverVersion: null },
+      { name: 'NVIDIA GeForce RTX 4070', vendor: classifyGpuVendor('NVIDIA GeForce RTX 4070'), vramGb: 12, driverVersion: null },
+    ]);
+    assert.equal(nv.vendor, 'nvidia');
+    assert.equal(nv.recEncoder, 'obs_nvenc_hevc_tex');
+
+    const amd = selectOptimalObsEncoder([
+      { name: 'AMD Radeon RX 7800 XT', vendor: classifyGpuVendor('AMD Radeon RX 7800 XT'), vramGb: 16, driverVersion: null },
+    ]);
+    assert.equal(amd.vendor, 'amd');
+    assert.equal(amd.recEncoder, 'h265_texture_amf');
+
+    const intel = selectOptimalObsEncoder([
+      { name: 'Intel(R) Arc(TM) A770 Graphics', vendor: classifyGpuVendor('Intel(R) Arc(TM) A770 Graphics'), vramGb: 16, driverVersion: null },
+    ]);
+    assert.equal(intel.vendor, 'intel');
+    assert.equal(intel.recEncoder, 'obs_qsv11_hevc');
+
+    const sw = selectOptimalObsEncoder([]);
+    assert.equal(sw.vendor, 'software');
+    assert.equal(sw.recEncoder, 'obs_x264');
+
+    // 2. Competing overlay / recorder conflict detection
+    const conflicts = detectOverlayConflicts(['Overwolf', 'NVIDIA Overlay', 'wallpaper64', 'Discord']);
+    assert.ok(conflicts.some((c) => c.id === 'overwolf_outplayed'));
+    assert.ok(conflicts.some((c) => c.id === 'nvidia_overlay'));
+    assert.ok(conflicts.some((c) => c.id === 'wallpaper_engine'));
+    assert.ok(conflicts.some((c) => c.id === 'discord_overlay_check'));
+
+    // 3. SemVer + SHA256SUMS + Updater check
+    assert.equal(compareSemver('6.8.0', '6.7.1'), 1);
+    assert.equal(compareSemver('6.8.0', '6.8.0'), 0);
+    assert.equal(compareSemver('6.7.1', '6.8.0'), -1);
+
+    const sums = parseSha256Sums(
+      'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa  ZeroFrame-Setup-v6.9.0.exe\r\n',
+    );
+    assert.equal(
+      sums.get('ZeroFrame-Setup-v6.9.0.exe'),
+      'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
+    );
+
+    const mockUpdateFetch: typeof fetch = async () =>
+      new Response(
+        JSON.stringify({
+          tag_name: 'v6.9.0',
+          html_url: 'https://github.com/ghostarun/zeroframe-releases/releases/tag/v6.9.0',
+          assets: [
+            {
+              name: 'ZeroFrame-Setup-v6.9.0.exe',
+              size: 230 * 1024 * 1024,
+              browser_download_url:
+                'https://github.com/ghostarun/zeroframe-releases/releases/download/v6.9.0/ZeroFrame-Setup-v6.9.0.exe',
+            },
+          ],
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      );
+    const upd = await checkForZeroFrameUpdates({
+      currentVersion: '6.8.0',
+      forceRefresh: true,
+      fetchFn: mockUpdateFetch,
+    });
+    assert.equal(upd.updateAvailable, true);
+    assert.equal(upd.latestVersion, '6.9.0');
+    assert.equal(upd.installerName, 'ZeroFrame-Setup-v6.9.0.exe');
+
+    // 4. Live HTTP /api/system/fps-optimizer?fast=1 + /api/alerts/generate-ntfy
+    const optRes = await api<{ optimizer: { score: number; obsEncoderPlan: { recEncoder: string }; items: unknown[] } }>(
+      baseUrl,
+      'GET',
+      '/api/system/fps-optimizer?fast=1',
+    );
+    assert.equal(optRes.status, 200);
+    assert.equal(typeof optRes.body.optimizer.score, 'number');
+    assert.ok(Array.isArray(optRes.body.optimizer.items));
+
+    const genRes = await api<{ ok: boolean; topic: string; url: string }>(
+      baseUrl,
+      'POST',
+      '/api/alerts/generate-ntfy',
+      {},
+    );
+    assert.equal(genRes.status, 200);
+    assert.equal(genRes.body.ok, true);
+    assert.ok(genRes.body.topic.startsWith('zeroframe-'));
+    assert.equal(genRes.body.url, `https://ntfy.sh/${genRes.body.topic}`);
+
+    await api(baseUrl, 'PUT', '/api/settings', {
+      queueAlertsEnabled: false,
+      queueAlertNtfyUrl: '',
     });
   });
 });

@@ -13,18 +13,21 @@ import {
 import type {
   CaptureMode,
   FpsGuardReport,
+  FpsOptimizerReport,
   FpsSessionRecord,
   GameConfigAuditResponse,
   GameId,
   MatchDetectorStatus,
   PerfLogSummary,
   PreflightReport,
+  ReleaseUpdateInfo,
   SetupCheckResponse,
   SystemStatusResponse,
   TelemetryImpactMode,
   WidgetPrefs,
   ZeroFrameSettings,
 } from '../types';
+import { GuidedSetupAndOptimizer } from './GuidedSetupAndOptimizer';
 
 interface CaptureGuardViewProps {
   status: SystemStatusResponse | null;
@@ -68,6 +71,16 @@ interface CaptureGuardViewProps {
     ntfyToken?: string;
     discordWebhookUrl?: string;
   }) => Promise<void> | void;
+  optimizer?: FpsOptimizerReport | null;
+  updateInfo?: ReleaseUpdateInfo | null;
+  onLaunchObs?: () => Promise<void>;
+  onLaunchRtss?: () => Promise<void>;
+  onSaveObsPassword?: (password: string) => Promise<void>;
+  onApplyOptimizer?: (opts: { includeGameInis: boolean }) => Promise<void>;
+  onRollbackOptimizer?: () => Promise<void>;
+  onCheckUpdates?: () => Promise<void>;
+  onDownloadUpdate?: () => Promise<void>;
+  onOpenExternalUrl?: (url: string) => void;
 }
 
 const LED_COUNT = 48;
@@ -369,6 +382,47 @@ export function CaptureGuardView(props: CaptureGuardViewProps) {
           </div>
         </div>
       )}
+
+      {/* Guided OBS & RTSS Setup Wizard + Deterministic Zero-LLM Auto PC FPS Optimizer */}
+      <GuidedSetupAndOptimizer
+        preflight={props.preflight ?? null}
+        optimizer={props.optimizer ?? null}
+        updateInfo={props.updateInfo ?? null}
+        settings={props.settings}
+        onLaunchObs={async () => {
+          await props.onLaunchObs?.();
+        }}
+        onLaunchRtss={async () => {
+          await props.onLaunchRtss?.();
+        }}
+        onReconnectObs={async () => {
+          await props.onReconnectObs();
+        }}
+        onSaveObsPassword={async (pw) => {
+          await props.onSaveObsPassword?.(pw);
+        }}
+        onInstallObsProfile={async () => {
+          await props.onInstallObsProfile();
+        }}
+        onRefreshAll={async () => {
+          await props.onRefreshPreflight?.();
+        }}
+        onApplyOptimizer={async (opts) => {
+          await props.onApplyOptimizer?.(opts);
+        }}
+        onRollbackOptimizer={async () => {
+          await props.onRollbackOptimizer?.();
+        }}
+        onCheckUpdates={async () => {
+          await props.onCheckUpdates?.();
+        }}
+        onDownloadUpdate={async () => {
+          await props.onDownloadUpdate?.();
+        }}
+        onOpenExternalUrl={(url) => {
+          props.onOpenExternalUrl?.(url);
+        }}
+      />
 
       {/* Astra 2-Column Split Panel */}
       <div className="zf-panel-grid">
