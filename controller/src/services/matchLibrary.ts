@@ -45,6 +45,7 @@ export const THE_FINALS_MAP_CATALOG: readonly TheFinalsMapEntry[] = [
   { canonical: 'P.E.A.C.E. Center', aliases: ['PEACE CENTER', 'P E A C E CENTER'] },
   { canonical: 'Nozomi / Citadel', aliases: ['NOZOMI CITADEL', 'NOZOMI', 'CITADEL'] },
   { canonical: 'Starlight Hollow', aliases: ['STARLIGHT HOLLOW'] },
+  { canonical: 'Fangwai City', aliases: ['FANGWAI CITY', 'FANGWAI'] },
 ];
 
 export const THE_FINALS_MAP_NAMES: readonly string[] = THE_FINALS_MAP_CATALOG.map((m) => m.canonical);
@@ -139,7 +140,7 @@ function normalizeOcrText(raw: string): string {
 
 function foldOcrAmbiguous(norm: string): string {
   // Fold common OCR digit/letter confusions for map comparison only (except "66" in Route 66)
-  return norm.replace(/0/g, 'O').replace(/1/g, 'I');
+  return norm.replace(/0/g, 'O').replace(/1/g, 'I').replace(/5/g, 'S');
 }
 
 function levenshtein(a: string, b: string): number {
@@ -368,9 +369,13 @@ export function extractTheFinalsMatchMeta(lines: OcrHudLine[]): ExtractedMatchMe
   const fullText = lines.map((l) => l.text).join(' | ');
   const out: ExtractedMatchMeta = {};
 
-  if (/\b(?:VICTORY|1ST\s+PLACE|TOURNAMENT\s+WIN|YOU\s+WIN)\b/i.test(fullText)) {
+  if (/\b(?:VICTORY|WINNERS?|1ST\s+PLACE|FIRST\s+PLACE|TOURNAMENT\s+WIN|YOU\s+WIN)\b/i.test(fullText)) {
     out.result = 'victory';
-  } else if (/\b(?:DEFEAT|KNOCKED\s+OUT|ELIMINATED\s+FROM\s+TOURNAMENT)\b/i.test(fullText)) {
+  } else if (
+    /\b(?:DEFEAT(?:ED)?|SECOND\s+PLACE|2ND\s+PLACE|THIRD\s+PLACE|3RD\s+PLACE|FOURTH\s+PLACE|4TH\s+PLACE|KNOCKED\s+OUT|ELIMINATED(?:\s+FROM\s+TOURNAMENT)?)\b/i.test(
+      fullText,
+    )
+  ) {
     out.result = 'defeat';
   }
 
@@ -380,7 +385,7 @@ export function extractTheFinalsMatchMeta(lines: OcrHudLine[]): ExtractedMatchMe
   } else if (/\bRANKED\s+TOURNAMENT\b|\bRANKED\s+CASHOUT\b/i.test(fullText)) {
     out.gameMode = 'ranked_tournament';
     out.queueType = 'competitive';
-  } else if (/\bQUICK\s+CASH\b/i.test(fullText)) {
+  } else if (/\bQUICK\s*CA[S5]H\b/i.test(fullText)) {
     out.gameMode = 'quick_cash';
     out.queueType = 'quick_play';
   } else if (/\bPOWER\s+SHIFT\b/i.test(fullText)) {
@@ -414,21 +419,29 @@ export function extractTheFinalsMatchMeta(lines: OcrHudLine[]): ExtractedMatchMe
   for (const line of lines) {
     if (line.yPct > 76 && line.xPct > 55) continue;
     if (line.xPct > 70 && line.yPct < 26) continue;
-    const norm = normalizeOcrText(line.text);
-    if (norm.length < 5 || norm.length > 26) continue;
-    const folded = foldOcrAmbiguous(norm);
+    // THE FINALS end-of-match header often combines "WINNERS QUICK CASH / FORTUNE STADIUM" on one OCR line
+    const segments = [line.text, ...line.text.split(/[\/|·•]+/)];
+    for (const seg of segments) {
+      const norm = normalizeOcrText(seg);
+      if (norm.length < 5 || norm.length > 28) continue;
+      const folded = foldOcrAmbiguous(norm);
+      const compactFolded = folded.replace(/\s+/g, '');
 
-    for (const entry of THE_FINALS_MAP_CATALOG) {
-      for (const alias of entry.aliases) {
-        const target = normalizeOcrText(alias);
-        const maxDist = target.length <= 5 ? 0 : target.length <= 7 ? 1 : 2;
-        if (Math.abs(norm.length - target.length) > maxDist) continue;
-        const d1 = levenshtein(norm, target);
-        const d2 = levenshtein(folded, foldOcrAmbiguous(target));
-        const d = Math.min(d1, d2);
-        if (d <= maxDist && d < bestDist) {
-          bestDist = d;
-          bestEntry = entry;
+      for (const entry of THE_FINALS_MAP_CATALOG) {
+        for (const alias of entry.aliases) {
+          const target = normalizeOcrText(alias);
+          const foldedTarget = foldOcrAmbiguous(target);
+          const compactTarget = foldedTarget.replace(/\s+/g, '');
+          const maxDist = target.length <= 5 ? 0 : target.length <= 7 ? 1 : target.length >= 13 ? 3 : 2;
+          if (Math.abs(compactFolded.length - compactTarget.length) > maxDist + 1) continue;
+          const d1 = levenshtein(norm, target);
+          const d2 = levenshtein(folded, foldedTarget);
+          const d3 = levenshtein(compactFolded, compactTarget);
+          const d = Math.min(d1, d2, d3);
+          if (d <= maxDist && d < bestDist) {
+            bestDist = d;
+            bestEntry = entry;
+          }
         }
       }
     }
@@ -626,6 +639,9 @@ export interface ReelMomentCandidate {
   reviewState: 'suggested' | 'accepted' | 'rejected';
   markerIds: string[];
   audioTrackCount: number;
+  sourceKind?: 'favorite' | 'suggested' | 'custom';
+  favoriteId?: string | null;
+  calibrated?: boolean;
 }
 
 const MARKER_WINDOW_SPEC: Record<MarkerKind, { pre: number; post: number; weight: number }> = {
@@ -658,9 +674,10 @@ export function buildReelCandidates(
     clip: ClipRecord;
     markers: MarkerRecord[];
   }>,
-  opts?: { kinds?: MarkerKind[]; includeDeaths?: boolean },
+  opts?: { kinds?: MarkerKind[]; includeDeaths?: boolean; suppressLegacyAudio?: boolean },
 ): ReelMomentCandidate[] {
   const allowedKinds = opts?.kinds && opts.kinds.length > 0 ? new Set(opts.kinds) : null;
+  const suppressLegacyAudio = Boolean(opts?.suppressLegacyAudio);
   const out: ReelMomentCandidate[] = [];
 
   for (const entry of entries) {
@@ -670,6 +687,9 @@ export function buildReelCandidates(
     const validMarkers = entry.markers
       .filter((m) => {
         if (m.dismissed || m.review_state === 'rejected') return false;
+        if (suppressLegacyAudio && m.source === 'hype_audio' && m.review_state !== 'accepted') {
+          return false;
+        }
         if (!opts?.includeDeaths && m.kind === 'death') return false;
         if (!allowedKinds && m.kind === 'round_start') return false;
         if (allowedKinds && !allowedKinds.has(m.kind)) return false;
@@ -729,6 +749,8 @@ export function buildReelCandidates(
           reviewState: m.review_state ?? 'suggested',
           markerIds: [m.id],
           audioTrackCount: entry.clip.audio_tracks?.length || 1,
+          sourceKind: m.source === 'manual' ? 'custom' : 'suggested',
+          calibrated: m.source !== 'hype_audio',
         });
       }
     }

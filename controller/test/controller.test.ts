@@ -13,6 +13,7 @@ import { ZeroFrameDB } from '../src/db.js';
 import { AnalysisSchedulerService } from '../src/services/analysisScheduler.js';
 import { analyzePcmForVocalEmotions } from '../src/services/audioEmotionScanner.js';
 import { redactSensitiveText } from '../src/services/diagnostics.js';
+import { buildFilmstripTileFfmpegArgs } from '../src/services/thumbnailer.js';
 import { extractTailEventsFromFrames } from '../src/services/vodTailScanner.js';
 import {
   classifyHudLinesForGame,
@@ -4213,5 +4214,201 @@ describe('ZeroFrame Controller Daemon', () => {
 
     localDb.close();
     await api(baseUrl, 'POST', '/api/alerts/channels', { enabled: false, ntfyEnabled: false, discordEnabled: false });
+  });
+
+  it('v7.0.0: exclusive ★ Favorites, legacy audio suppression, scoped Reel Builder & persistent drafts, safe settings quota, online SQLite backup, THE FINALS Fangwai/WINNERS/DEFEATED/SECOND PLACE & shared-VOD match_spans split', async () => {
+    // 1. THE FINALS Fangwai City + WINNERS / DEFEATED / SECOND PLACE recognition
+    assert.ok(
+      THE_FINALS_MAP_CATALOG.some((m) => m.canonical === 'Fangwai City'),
+      'Fangwai City must exist in THE_FINALS_MAP_CATALOG',
+    );
+    const metaWin = extractTheFinalsMatchMeta([
+      { text: 'WINNERS', xPct: 45, yPct: 30 },
+      { text: 'QUICK CASH', xPct: 45, yPct: 38 },
+      { text: 'FORTUNE STADIUM', xPct: 45, yPct: 44 },
+    ]);
+    assert.equal(metaWin.mapName, 'Fortune Stadium');
+    assert.equal(metaWin.gameMode, 'quick_cash');
+    assert.equal(metaWin.result, 'victory');
+
+    const meta2nd = extractTheFinalsMatchMeta([
+      { text: 'SECOND PLACE', xPct: 45, yPct: 30 },
+      { text: 'FANGWAI CITY', xPct: 45, yPct: 42 },
+    ]);
+    assert.equal(meta2nd.mapName, 'Fangwai City');
+    assert.equal(meta2nd.result, 'defeat');
+
+    const tailEvents = extractTailEventsFromFrames(
+      'the_finals',
+      [{ timestampSec: 218, lines: [{ text: 'WINNERS', xPct: 45, yPct: 30 }] }],
+      224.62,
+    );
+    assert.equal(tailEvents.length, 1);
+    assert.equal(tailEvents[0]!.matchResult, 'victory');
+
+    // 2. Exclusive ★ Favorites vs suppressed legacy hype_audio spam
+    const match = db.createMatch({
+      game: 'the_finals',
+      map_name: 'SYS$HORIZON',
+      game_mode: 'quick_cash',
+      result: 'defeat',
+      duration_sec: 1890,
+      status: 'completed',
+    });
+    const sharedFile = path.join(db.getSettings().clipsDir, 'v7_shared_two_match_vod.mp4');
+    fs.writeFileSync(sharedFile, Buffer.from('FAKE_MP4_DATA_FOR_SHARED_VOD_TEST'));
+    const vodClip = db.createClip({
+      match_id: match.id,
+      title: 'Two Match VOD',
+      game: 'the_finals',
+      source_type: 'segment',
+      file_path: sharedFile,
+      duration_sec: 1890,
+      size_bytes: 2 * 1024 * 1024 * 1024,
+      pinned: false,
+      reviewed: true,
+    });
+    // Add legacy unreviewed hype_audio spam — must NEVER count as favorite or default reel candidate!
+    db.createMarker({
+      clip_id: vodClip.id,
+      match_id: match.id,
+      timestamp_sec: 120,
+      kind: 'hype',
+      label: 'Legacy Hype Spam',
+      confidence: 0.94,
+      source: 'hype_audio',
+      review_state: 'suggested',
+    });
+
+    const beforeFav = db.getMatchSummary(match.id)!;
+    assert.equal(beforeFav.favorite_count, 0, 'Legacy audio spam must NEVER inflate favorite_count');
+    assert.equal(beforeFav.suggested_count, 0, 'Unreviewed legacy hype_audio must be suppressed from suggested_count');
+
+    // Empty match in Reel Builder must NEVER widen to other matches!
+    const emptyCand = await api<{ candidates: unknown[]; totalMatches: number }>(
+      baseUrl,
+      'GET',
+      `/api/reels/candidates?matchId=${encodeURIComponent(match.id)}`,
+    );
+    assert.equal(emptyCand.status, 200);
+    assert.equal(emptyCand.body.candidates.length, 0, 'Empty match scope must NOT widen to unrelated matches');
+
+    // Star a 3-second moment via POST /api/favorites
+    const favRes = await api<{ favorite: { id: string; start_ms: number; end_ms: number } }>(
+      baseUrl,
+      'POST',
+      '/api/favorites',
+      { clipId: vodClip.id, targetType: 'moment', startSec: 210, endSec: 213, label: 'Cashout Steal' },
+    );
+    assert.equal(favRes.status, 201);
+    assert.equal(favRes.body.favorite.start_ms, 210_000);
+    assert.equal(favRes.body.favorite.end_ms, 213_000);
+
+    const afterFav = db.getMatchSummary(match.id)!;
+    assert.equal(afterFav.favorite_count, 1);
+
+    // Favorited clip must NEVER be purgeable even when over quota, and PUT /api/settings must NEVER purge!
+    const overSettingsRes = await api<{ purgeResult: { purgedIds: string[] }; quotaPlan: { overQuotaBytes: number } }>(
+      baseUrl,
+      'PUT',
+      '/api/settings',
+      { maxStorageGb: 1 },
+    );
+    assert.equal(overSettingsRes.status, 200);
+    assert.equal(overSettingsRes.body.purgeResult.purgedIds.length, 0, 'Updating settings must NEVER auto-delete clips');
+    const purgeableIds = db.listPurgeableSegments().map((c) => c.id);
+    assert.ok(!purgeableIds.includes(vodClip.id), 'Moment-favorited VOD must be strictly protected from quota');
+    await api(baseUrl, 'PUT', '/api/settings', { maxStorageGb: 30 });
+
+    // Reel candidates now returns the exact ★ Favorite moment, and draft saves cleanly
+    const favCand = await api<{ candidates: Array<{ sourceKind: string; startSec: number; endSec: number }> }>(
+      baseUrl,
+      'GET',
+      `/api/reels/candidates?matchId=${encodeURIComponent(match.id)}&sources=favorites`,
+    );
+    assert.equal(favCand.status, 200);
+    assert.equal(favCand.body.candidates.length, 1);
+    assert.equal(favCand.body.candidates[0]!.sourceKind, 'favorite');
+    assert.equal(favCand.body.candidates[0]!.startSec, 210);
+    assert.equal(favCand.body.candidates[0]!.endSec, 213);
+
+    const draftRes = await api<{ draft: { id: string; items: unknown[] } }>(
+      baseUrl,
+      'POST',
+      '/api/reels/drafts',
+      {
+        title: 'SYS$HORIZON Best',
+        scope: { matchIds: [match.id], sources: ['favorites'] },
+        items: [{ clipId: vodClip.id, startSec: 210, endSec: 213, label: 'Cashout Steal', source_kind: 'favorite' }],
+      },
+    );
+    assert.equal(draftRes.status, 200);
+    assert.equal(draftRes.body.draft.items.length, 1);
+
+    // 3. Split single physical VOD into 2 logical matches via match_spans, verify favorite survives & shared-VOD delete preserves file!
+    const splitRes = await api<{
+      firstMatch: { id: string; duration_sec: number; favorite_count: number };
+      secondMatch: { id: string; map_name: string; duration_sec: number };
+    }>(baseUrl, 'POST', `/api/matches/${encodeURIComponent(match.id)}/split-at`, {
+      clipId: vodClip.id,
+      splitSec: 960,
+      firstSpanEndSec: 900,
+      secondSpanStartSec: 1120,
+      secondMapName: 'Fangwai City',
+      secondGameMode: 'quick_cash',
+      secondResult: 'defeat',
+    });
+    assert.equal(splitRes.status, 201);
+    assert.equal(splitRes.body.firstMatch.duration_sec, 900);
+    assert.equal(splitRes.body.firstMatch.favorite_count, 1, 'Favorite must survive match split!');
+    assert.equal(splitRes.body.secondMatch.map_name, 'Fangwai City');
+    assert.equal(splitRes.body.secondMatch.duration_sec, 770);
+
+    // Delete Match A with deleteFiles=true -> Match B AND the shared physical MP4 MUST survive!
+    const delMatchA = await api<{ deleted: boolean; preservedSharedClips: number; filesDeleted: number }>(
+      baseUrl,
+      'DELETE',
+      `/api/matches/${encodeURIComponent(match.id)}?deleteFiles=true`,
+    );
+    assert.equal(delMatchA.status, 200);
+    assert.equal(delMatchA.body.preservedSharedClips, 1);
+    assert.equal(delMatchA.body.filesDeleted, 0);
+    assert.ok(fs.existsSync(sharedFile), 'Shared physical MP4 must remain on disk while Match B references it');
+    assert.ok(db.getMatchSummary(splitRes.body.secondMatch.id), 'Match B must remain intact');
+
+    // 4. Multi-resolution filmstrip manifest & fast-seek FFmpeg tile args
+    const manifestRes = await api<{ manifest: { levels: Array<{ level: number }> } }>(
+      baseUrl,
+      'GET',
+      `/api/clips/${encodeURIComponent(vodClip.id)}/filmstrip/manifest`,
+    );
+    assert.equal(manifestRes.status, 200);
+    assert.deepEqual(
+      manifestRes.body.manifest.levels.map((l) => l.level),
+      [1, 2, 4, 8, 16],
+    );
+    const tileArgs = buildFilmstripTileFfmpegArgs({
+      inputPath: sharedFile,
+      outputPath: path.join(tmpDir, 'tile.jpg'),
+      startSec: 420,
+      chunkDurationSec: 120,
+      framesPerChunk: 8,
+      tileWidth: 280,
+      tileHeight: 158,
+    });
+    assert.ok(tileArgs.indexOf('-ss') < tileArgs.indexOf('-i'), 'Fast-seek -ss must precede -i');
+
+    // 5. Online SQLite Backup API
+    const backupRes = await api<{ backup: { id: string; path: string; sha256: string } }>(
+      baseUrl,
+      'POST',
+      '/api/storage/backup',
+    );
+    assert.equal(backupRes.status, 201);
+    assert.ok(fs.existsSync(backupRes.body.backup.path), 'Backup SQLite file must exist on disk');
+    assert.equal(backupRes.body.backup.sha256.length, 64);
+
+    // Cleanup test match B
+    await api(baseUrl, 'DELETE', `/api/matches/${encodeURIComponent(splitRes.body.secondMatch.id)}?deleteFiles=true`);
   });
 });

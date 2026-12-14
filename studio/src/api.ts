@@ -12,7 +12,10 @@ import type {
   DiagnosticsExportResult,
   ExportPreset,
   ExportRecord,
+  FavoriteRecord,
+  FavoriteTargetType,
   FilmstripArtifactMeta,
+  FilmstripManifest,
   FpsGuardReport,
   FpsOptimizerReport,
   FpsSessionRecord,
@@ -40,7 +43,10 @@ import type {
   PresentMonHealthStatus,
   ProxyArtifactMeta,
   QueueAlertTestResponse,
+  ReelCandidateSource,
+  ReelDraftRecord,
   ReelMomentCandidate,
+  ReelScope,
   ReleaseUpdateInfo,
   ResolvedMontageSegment,
   TheFinalsMapEntry,
@@ -49,6 +55,9 @@ import type {
   SessionRecord,
   SetupCheckResponse,
   SmartDiscordPlan,
+  StorageBackupRecord,
+  StorageQuotaPlan,
+  StorageQuotaStatus,
   StreamKitDeliveryResult,
   StreamTarget,
   SystemStatusResponse,
@@ -253,6 +262,69 @@ export const api = {
       method: 'POST',
       body: JSON.stringify({ clipIds }),
     }),
+  splitMatchAt: (
+    matchId: string,
+    body: {
+      clipId: string;
+      splitSec: number;
+      firstSpanEndSec?: number;
+      secondSpanStartSec?: number;
+      secondMapName?: string | null;
+      secondGameMode?: string | null;
+      secondResult?: string | null;
+    },
+  ) =>
+    request<{ firstMatch: MatchSummary; secondMatch: MatchSummary }>(
+      `/api/matches/${encodeURIComponent(matchId)}/split-at`,
+      {
+        method: 'POST',
+        body: JSON.stringify(body),
+      },
+    ),
+  listFavorites: (params?: { clipId?: string; targetType?: FavoriteTargetType }) => {
+    const q = new URLSearchParams();
+    if (params?.clipId) q.set('clipId', params.clipId);
+    if (params?.targetType) q.set('targetType', params.targetType);
+    const qs = q.toString();
+    return request<{ favorites: FavoriteRecord[] }>(`/api/favorites${qs ? `?${qs}` : ''}`);
+  },
+  createFavorite: (body: {
+    clipId: string;
+    targetType: FavoriteTargetType;
+    startSec?: number;
+    endSec?: number;
+    label?: string;
+  }) =>
+    request<{ favorite: FavoriteRecord }>('/api/favorites', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+  toggleClipFavorite: (clipId: string, label?: string) =>
+    request<{ favorited: boolean; favorite: FavoriteRecord | null }>(
+      `/api/clips/${encodeURIComponent(clipId)}/favorite/toggle`,
+      {
+        method: 'POST',
+        body: JSON.stringify({ label }),
+      },
+    ),
+  deleteFavorite: (id: string) =>
+    request<{ deleted: boolean; id: string }>(`/api/favorites/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+    }),
+  getFilmstripManifest: (clipId: string) =>
+    request<{ manifest: FilmstripManifest }>(
+      `/api/clips/${encodeURIComponent(clipId)}/filmstrip/manifest`,
+    ),
+  getStorageQuotaPlan: () =>
+    request<{ storage: StorageQuotaStatus; plan: StorageQuotaPlan }>('/api/storage/quota/plan'),
+  enforceStorageQuota: () =>
+    request<{ purgeResult: { purgedIds: string[]; freedBytes: number }; storage: StorageQuotaStatus }>(
+      '/api/storage/quota/enforce',
+      { method: 'POST' },
+    ),
+  listStorageBackups: () => request<{ backups: StorageBackupRecord[] }>('/api/storage/backups'),
+  createStorageBackup: () =>
+    request<{ backup: StorageBackupRecord }>('/api/storage/backup', { method: 'POST' }),
   backfillMatches: () =>
     request<{ matchesCreated: number; clipsLinked: number; totalMatches: number }>('/api/matches/backfill', {
       method: 'POST',
@@ -352,16 +424,63 @@ export const api = {
       `/api/analysis/${encodeURIComponent(jobId)}/cancel`,
       { method: 'POST' },
     ),
-  getReelCandidates: (params?: { matchId?: string; kinds?: MarkerKind[]; includeDeaths?: boolean }) => {
+  getReelCandidates: (params?: {
+    matchId?: string;
+    matchIds?: string[];
+    game?: GameId;
+    fromUtc?: string;
+    toUtc?: string;
+    sources?: ReelCandidateSource[];
+    kinds?: MarkerKind[];
+    includeDeaths?: boolean;
+    includeLegacyAudio?: boolean;
+  }) => {
     const q = new URLSearchParams();
     if (params?.matchId) q.set('matchId', params.matchId);
+    if (params?.matchIds && params.matchIds.length > 0) q.set('matchIds', params.matchIds.join(','));
+    if (params?.game) q.set('game', params.game);
+    if (params?.fromUtc) q.set('fromUtc', params.fromUtc);
+    if (params?.toUtc) q.set('toUtc', params.toUtc);
+    if (params?.sources && params.sources.length > 0) q.set('sources', params.sources.join(','));
     if (params?.kinds && params.kinds.length > 0) q.set('kinds', params.kinds.join(','));
     if (params?.includeDeaths) q.set('includeDeaths', 'true');
+    if (params?.includeLegacyAudio) q.set('includeLegacyAudio', 'true');
     const qs = q.toString();
-    return request<{ candidates: ReelMomentCandidate[]; totalMatches: number }>(
-      `/api/reels/candidates${qs ? `?${qs}` : ''}`,
-    );
+    return request<{
+      candidates: ReelMomentCandidate[];
+      favoriteCount?: number;
+      suggestedCount?: number;
+      totalMatches: number;
+    }>(`/api/reels/candidates${qs ? `?${qs}` : ''}`);
   },
+  listReelDrafts: () => request<{ drafts: ReelDraftRecord[] }>('/api/reels/drafts'),
+  saveReelDraft: (body: {
+    id?: string;
+    title: string;
+    scope: ReelScope;
+    mix?: AudioMixConfig | null;
+    items: Array<{
+      id?: string;
+      clipId: string;
+      startSec: number;
+      endSec: number;
+      favorite_id?: string | null;
+      event_id?: string | null;
+      label: string;
+      source_kind?: 'favorite' | 'suggested' | 'custom';
+    }>;
+  }) =>
+    request<{ draft: ReelDraftRecord }>(
+      body.id ? `/api/reels/drafts/${encodeURIComponent(body.id)}` : '/api/reels/drafts',
+      {
+        method: body.id ? 'PUT' : 'POST',
+        body: JSON.stringify(body),
+      },
+    ),
+  deleteReelDraft: (id: string) =>
+    request<{ deleted: boolean; id: string }>(`/api/reels/drafts/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+    }),
   getExport: (exportId: string) =>
     request<{ export: ExportRecord }>(`/api/exports/${encodeURIComponent(exportId)}`),
   scanFolder: () =>

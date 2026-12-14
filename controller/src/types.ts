@@ -205,8 +205,83 @@ export interface SessionRecord {
 
 export type MatchStatus = 'recording' | 'finalizing' | 'completed';
 export type MatchLabelSource = 'inferred' | 'ocr' | 'user';
-export type MatchSortKey = 'newest' | 'longest' | 'highlights' | 'largest';
-export type MatchFilterKey = 'all' | 'laugh' | 'rage' | 'hype' | 'kill' | 'pinned';
+export type MatchSortKey = 'newest' | 'longest' | 'favorites' | 'highlights' | 'largest';
+export type MatchFilterKey = 'all' | 'favorites' | 'suggested' | 'laugh' | 'rage' | 'hype' | 'kill' | 'pinned';
+
+export type FavoriteTargetType = 'clip' | 'moment';
+
+export interface FavoriteRecord {
+  id: string;
+  clip_id: string;
+  target_type: FavoriteTargetType;
+  start_ms: number | null;
+  end_ms: number | null;
+  label: string | null;
+  created_at: string;
+}
+
+export interface MatchSpanRecord {
+  id: string;
+  match_id: string;
+  clip_id: string;
+  source_in_ms: number;
+  source_out_ms: number;
+  match_offset_ms: number;
+  ordinal: number;
+  origin: 'backfill' | 'ocr' | 'manual';
+  confidence: number;
+  locked: boolean;
+}
+
+export type ReelCandidateSource = 'favorites' | 'suggested' | 'custom';
+
+export interface ReelScope {
+  matchIds?: string[];
+  game?: GameId;
+  fromUtc?: string;
+  toUtc?: string;
+  timeZone?: string;
+  sources: ReelCandidateSource[];
+  selectionIds?: string[];
+  kinds?: MarkerKind[];
+  includeDeaths?: boolean;
+}
+
+export interface ReelDraftItemRecord {
+  id: string;
+  draft_id: string;
+  clip_id: string;
+  start_ms: number;
+  end_ms: number;
+  ordinal: number;
+  favorite_id: string | null;
+  event_id: string | null;
+  label: string;
+  match_id?: string | null;
+  match_label?: string | null;
+  clip_title?: string | null;
+  source_kind?: 'favorite' | 'suggested' | 'custom';
+}
+
+export interface ReelDraftRecord {
+  id: string;
+  title: string;
+  scope: ReelScope;
+  mix: AudioMixConfig | null;
+  updated_at: string;
+  items: ReelDraftItemRecord[];
+}
+
+export interface StorageBackupRecord {
+  id: string;
+  schema_version: number;
+  app_version: string;
+  path: string;
+  sha256: string;
+  created_at: string;
+  verified_at: string | null;
+  counts_json: string;
+}
 
 export interface MatchRecord {
   id: string;
@@ -246,11 +321,14 @@ export interface MatchSummary extends MatchRecord {
   clip_count: number;
   total_size_bytes: number;
   has_pinned: boolean;
+  favorite_count: number;
+  suggested_count: number;
   highlight_count: number;
   marker_counts: MatchMarkerCounts;
   hero_clip_id: string | null;
   hero_thumb_sec: number;
   clips: ClipRecord[];
+  spans?: MatchSpanRecord[];
 }
 
 export interface ClipRecord {
@@ -275,6 +353,13 @@ export interface ClipRecord {
   tags: string[];
   created_at: string;
   media_available?: boolean;
+  media_revision?: number;
+  media_state?: 'available' | 'missing' | 'offline' | 'writing';
+  favorited?: boolean;
+  favorite_id?: string | null;
+  favorites?: FavoriteRecord[];
+  span_in_sec?: number | null;
+  span_out_sec?: number | null;
   markers?: MarkerRecord[];
 }
 
@@ -371,6 +456,8 @@ export interface ZeroFrameSettings {
   queueAlertDiscordWebhookSet?: boolean;
   queueAlertDiscordMention?: string;
   queueAlertDiscordMatchSummary?: boolean;
+  autoAudioHighlightsEnabled?: boolean;
+  autoQuotaDeleteEnabled?: boolean;
 }
 
 export type GameWatcherLifecycleState = 'IDLE' | 'GAME_ACTIVE' | 'POST_MATCH_COOLDOWN';
@@ -528,6 +615,10 @@ export interface StorageQuotaStatus {
   maxStorageGb: number;
   usagePercent: number;
   pinnedCount: number;
+  favoritedCount?: number;
+  protectedBytes?: number;
+  reclaimableBytes?: number;
+  autoDeleteEnabled?: boolean;
   segmentCount: number;
   purgeableSegmentCount: number;
 }

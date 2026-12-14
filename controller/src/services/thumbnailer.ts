@@ -172,6 +172,69 @@ export interface FilmstripArtifactResult {
   detail: string;
 }
 
+export interface FilmstripManifest {
+  clipId: string;
+  durationSec: number;
+  mediaRevision: number;
+  overviewUrl: string;
+  levels: Array<{
+    level: number;
+    chunkCount: number;
+    chunkDurationSec: number;
+    framesPerChunk: number;
+    tileWidth: number;
+    tileHeight: number;
+  }>;
+}
+
+export interface FilmstripTileResult {
+  status: 'READY' | 'DEFERRED_GAME_ACTIVE' | 'FFMPEG_UNAVAILABLE' | 'SOURCE_MISSING' | 'FAILED';
+  clipId: string;
+  level: number;
+  chunk: number;
+  startSec: number;
+  endSec: number;
+  framesPerChunk: number;
+  tileWidth: number;
+  tileHeight: number;
+  filePath: string;
+  cached: boolean;
+  detail: string;
+}
+
+export function buildFilmstripTileFfmpegArgs(input: {
+  inputPath: string;
+  outputPath: string;
+  startSec: number;
+  chunkDurationSec: number;
+  framesPerChunk: number;
+  tileWidth: number;
+  tileHeight: number;
+}): string[] {
+  const absInput = path.resolve(input.inputPath);
+  const absOutput = path.resolve(input.outputPath);
+  const start = Math.max(0, Number(input.startSec) || 0);
+  const span = Math.max(1, Number(input.chunkDurationSec) || 10);
+  const count = Math.min(12, Math.max(4, Math.round(input.framesPerChunk)));
+  const step = span / count;
+
+  // Multi-input keyframe fast-seek (-ss before each -i) extracts N crisp zoomed frames in ~1s even on 30-min 1080p60 HEVC VODs!
+  const args: string[] = ['-y', '-hide_banner', '-loglevel', 'error'];
+  const scaleFilters: string[] = [];
+  const concatInputs: string[] = [];
+
+  for (let i = 0; i < count; i++) {
+    const t = Math.max(0, start + (i + 0.5) * step);
+    args.push('-ss', t.toFixed(2), '-i', absInput);
+    scaleFilters.push(`[${i}:v]scale=${input.tileWidth}:${input.tileHeight}:flags=bilinear[v${i}]`);
+    concatInputs.push(`[v${i}]`);
+  }
+
+  const filterGraph = `${scaleFilters.join(';')};${concatInputs.join('')}hstack=inputs=${count}`;
+  args.push('-filter_complex', filterGraph, '-frames:v', '1', '-q:v', '6', absOutput);
+  return args;
+}
+
 export interface ProxyArtifactResult {
   status: 'READY' | 'DEFERRED_GAME_ACTIVE' | 'FFMPEG_UNAVAILABLE' | 'SOURCE_MISSING' | 'FAILED';
   clipId: string;
@@ -279,22 +342,35 @@ export class ThumbnailerService {
     });
     const ffmpegCommand = formatFfmpegCommand(cpuArgs);
 
-    // Serving an already-cached JPEG requires zero FFmpeg GPU/CPU work
+    // Serving an already-cached JPEG requires zero FFmpeg GPU/CPU work — unless clip duration changed after ffprobe reconciliation!
     if (fs.existsSync(stripPath) && fs.statSync(stripPath).size > 0) {
-      return {
-        status: 'READY',
-        clipId: clip.id,
-        idleOnlyEnforced: true,
-        filePath: stripPath,
-        tileCount,
-        tileWidth,
-        tileHeight,
-        durationSec,
-        cached: true,
-        ffmpegArgs: cpuArgs,
-        ffmpegCommand,
-        detail: 'Served cached timeline filmstrip.',
-      };
+      let stale = false;
+      if (fs.existsSync(metaPath)) {
+        try {
+          const meta = JSON.parse(fs.readFileSync(metaPath, 'utf8')) as { durationSec?: number };
+          if (typeof meta.durationSec === 'number' && Math.abs(meta.durationSec - durationSec) > 1.0) {
+            stale = true;
+          }
+        } catch {
+          // ignore
+        }
+      }
+      if (!stale) {
+        return {
+          status: 'READY',
+          clipId: clip.id,
+          idleOnlyEnforced: true,
+          filePath: stripPath,
+          tileCount,
+          tileWidth,
+          tileHeight,
+          durationSec,
+          cached: true,
+          ffmpegArgs: cpuArgs,
+          ffmpegCommand,
+          detail: 'Served cached timeline filmstrip.',
+        };
+      }
     }
 
     // STRICT 320 Hz IDLE-ONLY GUARD
@@ -455,6 +531,195 @@ export class ThumbnailerService {
           ffmpegArgs: cpuArgs,
           ffmpegCommand,
           detail: lastErr || 'FFmpeg did not produce a valid filmstrip JPEG.',
+        };
+      } finally {
+        this.inFlightJobs.delete(jobKey);
+      }
+    })();
+
+    this.inFlightJobs.set(jobKey, jobPromise);
+    return jobPromise;
+  }
+
+  getFilmstripManifest(clip: ClipRecord): FilmstripManifest {
+    const durationSec = Math.max(1, Number(clip.duration_sec || 60));
+    const mediaRevision = Math.max(1, Number(clip.media_revision ?? 1));
+    const levelSpecs = [
+      { level: 1, chunkCount: 1, framesPerChunk: 16, tileWidth: 160, tileHeight: 90 },
+      { level: 2, chunkCount: 2, framesPerChunk: 12, tileWidth: 200, tileHeight: 112 },
+      { level: 4, chunkCount: 4, framesPerChunk: 10, tileWidth: 240, tileHeight: 135 },
+      { level: 8, chunkCount: 8, framesPerChunk: 8, tileWidth: 280, tileHeight: 158 },
+      { level: 16, chunkCount: 16, framesPerChunk: 8, tileWidth: 320, tileHeight: 180 },
+    ];
+    return {
+      clipId: clip.id,
+      durationSec,
+      mediaRevision,
+      overviewUrl: `/api/clips/${encodeURIComponent(clip.id)}/filmstrip?rev=${mediaRevision}`,
+      levels: levelSpecs.map((s) => ({
+        ...s,
+        chunkDurationSec: Number((durationSec / s.chunkCount).toFixed(3)),
+      })),
+    };
+  }
+
+  async ensureFilmstripTile(
+    clip: ClipRecord,
+    opts: { level: number; chunk: number },
+  ): Promise<FilmstripTileResult> {
+    const manifest = this.getFilmstripManifest(clip);
+    const chosen =
+      manifest.levels.find((l) => l.level === opts.level) ??
+      manifest.levels.reduce((best, cur) =>
+        Math.abs(cur.level - opts.level) < Math.abs(best.level - opts.level) ? cur : best,
+      );
+    const chunk = Math.max(0, Math.min(chosen.chunkCount - 1, Math.floor(opts.chunk)));
+    const startSec = Number((chunk * chosen.chunkDurationSec).toFixed(2));
+    const endSec = Number(Math.min(manifest.durationSec, (chunk + 1) * chosen.chunkDurationSec).toFixed(2));
+    const span = Math.max(1, endSec - startSec);
+
+    const tilesDir = path.join(this.getCacheDirForClip(clip.id), 'tiles');
+    const tilePath = path.join(
+      tilesDir,
+      `tile_r${manifest.mediaRevision}_l${chosen.level}_c${chunk}.jpg`,
+    );
+
+    // Cache hit costs ZERO FFmpeg work — safe to serve even during gameplay!
+    if (fs.existsSync(tilePath) && fs.statSync(tilePath).size > 0) {
+      return {
+        status: 'READY',
+        clipId: clip.id,
+        level: chosen.level,
+        chunk,
+        startSec,
+        endSec,
+        framesPerChunk: chosen.framesPerChunk,
+        tileWidth: chosen.tileWidth,
+        tileHeight: chosen.tileHeight,
+        filePath: tilePath,
+        cached: true,
+        detail: 'Served cached zoomed filmstrip tile.',
+      };
+    }
+
+    if (this.isGameActive()) {
+      return {
+        status: 'DEFERRED_GAME_ACTIVE',
+        clipId: clip.id,
+        level: chosen.level,
+        chunk,
+        startSec,
+        endSec,
+        framesPerChunk: chosen.framesPerChunk,
+        tileWidth: chosen.tileWidth,
+        tileHeight: chosen.tileHeight,
+        filePath: tilePath,
+        cached: false,
+        detail: 'Deferred zoomed filmstrip tile while competitive game is active.',
+      };
+    }
+
+    if (!clip.file_path || !fs.existsSync(clip.file_path)) {
+      return {
+        status: 'SOURCE_MISSING',
+        clipId: clip.id,
+        level: chosen.level,
+        chunk,
+        startSec,
+        endSec,
+        framesPerChunk: chosen.framesPerChunk,
+        tileWidth: chosen.tileWidth,
+        tileHeight: chosen.tileHeight,
+        filePath: tilePath,
+        cached: false,
+        detail: 'Source video file missing on disk.',
+      };
+    }
+
+    const ffmpegEnv = await this.detectFfmpeg();
+    if (!ffmpegEnv.installed) {
+      return {
+        status: 'FFMPEG_UNAVAILABLE',
+        clipId: clip.id,
+        level: chosen.level,
+        chunk,
+        startSec,
+        endSec,
+        framesPerChunk: chosen.framesPerChunk,
+        tileWidth: chosen.tileWidth,
+        tileHeight: chosen.tileHeight,
+        filePath: tilePath,
+        cached: false,
+        detail: 'FFmpeg unavailable.',
+      };
+    }
+
+    const jobKey = `tile:${clip.id}:r${manifest.mediaRevision}:l${chosen.level}:c${chunk}`;
+    const existing = this.inFlightJobs.get(jobKey) as Promise<FilmstripTileResult> | undefined;
+    if (existing) return existing;
+
+    const jobPromise = (async (): Promise<FilmstripTileResult> => {
+      try {
+        fs.mkdirSync(tilesDir, { recursive: true });
+        const args = buildFilmstripTileFfmpegArgs({
+          inputPath: clip.file_path,
+          outputPath: tilePath,
+          startSec,
+          chunkDurationSec: span,
+          framesPerChunk: chosen.framesPerChunk,
+          tileWidth: chosen.tileWidth,
+          tileHeight: chosen.tileHeight,
+        });
+        await this.runner('ffmpeg', args, { timeoutMs: 25_000 });
+        if (fs.existsSync(tilePath) && fs.statSync(tilePath).size > 0) {
+          this.sse.broadcast('thumbnailer.filmstrip_ready', {
+            clipId: clip.id,
+            level: chosen.level,
+            chunk,
+          });
+          return {
+            status: 'READY',
+            clipId: clip.id,
+            level: chosen.level,
+            chunk,
+            startSec,
+            endSec,
+            framesPerChunk: chosen.framesPerChunk,
+            tileWidth: chosen.tileWidth,
+            tileHeight: chosen.tileHeight,
+            filePath: tilePath,
+            cached: false,
+            detail: `Generated L${chosen.level} chunk ${chunk} filmstrip tile.`,
+          };
+        }
+        return {
+          status: 'FAILED',
+          clipId: clip.id,
+          level: chosen.level,
+          chunk,
+          startSec,
+          endSec,
+          framesPerChunk: chosen.framesPerChunk,
+          tileWidth: chosen.tileWidth,
+          tileHeight: chosen.tileHeight,
+          filePath: tilePath,
+          cached: false,
+          detail: 'FFmpeg did not output tile JPEG.',
+        };
+      } catch (err) {
+        return {
+          status: 'FAILED',
+          clipId: clip.id,
+          level: chosen.level,
+          chunk,
+          startSec,
+          endSec,
+          framesPerChunk: chosen.framesPerChunk,
+          tileWidth: chosen.tileWidth,
+          tileHeight: chosen.tileHeight,
+          filePath: tilePath,
+          cached: false,
+          detail: err instanceof Error ? err.message : String(err),
         };
       } finally {
         this.inFlightJobs.delete(jobKey);

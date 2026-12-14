@@ -317,9 +317,16 @@ export function createMediaRouter(ctx: ControllerContext): Router {
   router.get('/matches', (req, res) => {
     const rawSort = String(req.query.sort ?? 'newest');
     const sort: MatchSortKey =
-      rawSort === 'longest' || rawSort === 'highlights' || rawSort === 'largest' ? rawSort : 'newest';
+      rawSort === 'longest' ||
+      rawSort === 'favorites' ||
+      rawSort === 'highlights' ||
+      rawSort === 'largest'
+        ? rawSort
+        : 'newest';
     const rawFilter = String(req.query.filter ?? 'all');
     const filter: MatchFilterKey =
+      rawFilter === 'favorites' ||
+      rawFilter === 'suggested' ||
       rawFilter === 'laugh' ||
       rawFilter === 'rage' ||
       rawFilter === 'hype' ||
@@ -602,13 +609,18 @@ export function createMediaRouter(ctx: ControllerContext): Router {
     }
     const deleteFiles =
       String(req.query.deleteFiles ?? req.query.deleteFile ?? '') === 'true';
+    const clipPathById = new Map(match.clips.map((c) => [c.id, c.file_path]));
+    const result = ctx.db.deleteMatch(match.id);
+
+    // Only unlink physical files whose clip rows were actually removed (NEVER unlink a shared VOD still referenced by another match!)
     let filesDeleted = 0;
     if (deleteFiles) {
       const clipsDir = path.resolve(ctx.db.getSettings().clipsDir);
-      for (const clip of match.clips) {
-        if (!clip.file_path) continue;
+      for (const cid of result.clipIds) {
+        const fp = clipPathById.get(cid);
+        if (!fp) continue;
         try {
-          const resolved = path.resolve(clip.file_path);
+          const resolved = path.resolve(fp);
           if (
             isPathInsideRoot(clipsDir, resolved) &&
             fs.existsSync(resolved) &&
@@ -622,12 +634,12 @@ export function createMediaRouter(ctx: ControllerContext): Router {
         }
       }
     }
-    const result = ctx.db.deleteMatch(match.id);
     ctx.sse.broadcast('clip.deleted', { matchId: match.id, clipIds: result.clipIds });
     res.json({
       deleted: result.deleted,
       id: match.id,
       clipsDeleted: result.clipIds.length,
+      preservedSharedClips: result.preservedSharedClipIds?.length ?? 0,
       filesDeleted,
     });
   });
@@ -660,6 +672,117 @@ export function createMediaRouter(ctx: ControllerContext): Router {
     }
     ctx.sse.broadcast('match.created', { match: created });
     res.status(201).json({ match: created });
+  });
+
+  // v7.0 Timeline-based VOD span split (splits one physical recording into two logical matches cleanly!)
+  router.post('/matches/:id/split-at', (req, res) => {
+    const body = (req.body ?? {}) as {
+      clipId?: string;
+      splitSec?: number;
+      firstSpanEndSec?: number;
+      secondSpanStartSec?: number;
+      secondMapName?: string | null;
+      secondGameMode?: string | null;
+      secondResult?: string | null;
+    };
+    const clipId = typeof body.clipId === 'string' ? body.clipId.trim() : '';
+    const splitSec = Number(body.splitSec);
+    if (!clipId || !Number.isFinite(splitSec) || splitSec <= 3) {
+      res.status(400).json({ error: 'clipId and valid splitSec (> 3) are required.' });
+      return;
+    }
+    const split = ctx.db.splitMatchAtTimestamp(req.params.id, clipId, {
+      splitSec,
+      firstSpanEndSec: typeof body.firstSpanEndSec === 'number' ? body.firstSpanEndSec : undefined,
+      secondSpanStartSec: typeof body.secondSpanStartSec === 'number' ? body.secondSpanStartSec : undefined,
+      secondMapName: body.secondMapName ?? null,
+      secondGameMode: body.secondGameMode ?? null,
+      secondResult: body.secondResult ?? null,
+      origin: 'manual',
+    });
+    if (!split) {
+      res.status(400).json({ error: 'Could not split VOD at that timestamp (ensure at least 5s on both sides).' });
+      return;
+    }
+    ctx.sse.broadcast('match.updated', { match: split.firstMatch });
+    ctx.sse.broadcast('match.created', { match: split.secondMatch });
+    res.status(201).json(split);
+  });
+
+  // ---- v7.0 Exclusive User Favorites (★ Stars) ----
+
+  router.get('/favorites', (req, res) => {
+    const clipId = req.query.clipId ? String(req.query.clipId) : undefined;
+    const rawType = req.query.targetType ? String(req.query.targetType) : undefined;
+    const targetType = rawType === 'clip' || rawType === 'moment' ? rawType : undefined;
+    const favorites = ctx.db.listFavorites({ clipId, targetType });
+    res.json({ favorites });
+  });
+
+  router.post('/favorites', (req, res) => {
+    const body = (req.body ?? {}) as {
+      clipId?: string;
+      targetType?: 'clip' | 'moment';
+      startSec?: number;
+      endSec?: number;
+      startMs?: number;
+      endMs?: number;
+      label?: string;
+    };
+    const clipId = typeof body.clipId === 'string' ? body.clipId.trim() : '';
+    if (!clipId) {
+      res.status(400).json({ error: 'clipId is required.' });
+      return;
+    }
+    const targetType = body.targetType === 'moment' ? 'moment' : 'clip';
+    try {
+      const startMs =
+        typeof body.startMs === 'number' && Number.isFinite(body.startMs)
+          ? body.startMs
+          : typeof body.startSec === 'number' && Number.isFinite(body.startSec)
+            ? Math.round(body.startSec * 1000)
+            : null;
+      const endMs =
+        typeof body.endMs === 'number' && Number.isFinite(body.endMs)
+          ? body.endMs
+          : typeof body.endSec === 'number' && Number.isFinite(body.endSec)
+            ? Math.round(body.endSec * 1000)
+            : null;
+      const favorite = ctx.db.createFavorite({
+        clip_id: clipId,
+        target_type: targetType,
+        start_ms: startMs,
+        end_ms: endMs,
+        label: typeof body.label === 'string' ? body.label.trim().slice(0, 120) : null,
+      });
+      ctx.sse.broadcast('favorite.updated', { clipId, favorite });
+      res.status(201).json({ favorite });
+    } catch (err) {
+      res.status(404).json({ error: err instanceof Error ? err.message : String(err) });
+    }
+  });
+
+  router.post('/clips/:id/favorite/toggle', (req, res) => {
+    const clip = ctx.db.getClip(req.params.id, false);
+    if (!clip) {
+      res.status(404).json({ error: `Clip not found: ${req.params.id}` });
+      return;
+    }
+    const label = typeof req.body?.label === 'string' ? req.body.label.trim().slice(0, 120) : undefined;
+    const result = ctx.db.toggleClipFavorite(clip.id, label);
+    ctx.sse.broadcast('favorite.updated', { clipId: clip.id, ...result });
+    res.json(result);
+  });
+
+  router.delete('/favorites/:id', (req, res) => {
+    const existing = ctx.db.getFavorite(req.params.id);
+    if (!existing) {
+      res.status(404).json({ error: `Favorite not found: ${req.params.id}` });
+      return;
+    }
+    ctx.db.deleteFavorite(existing.id);
+    ctx.sse.broadcast('favorite.updated', { clipId: existing.clip_id, deletedId: existing.id });
+    res.json({ deleted: true, id: existing.id });
   });
 
   // ---- v6.5 Smart Event Clips & Centralized Idle Analysis Scheduler ----
@@ -740,20 +863,58 @@ export function createMediaRouter(ctx: ControllerContext): Router {
     res.json({ job: cancelled, scheduler: ctx.analysisScheduler.getStatus() });
   });
 
-  // ---- Server-Side Highlight Reel Candidates ----
+  // ---- Server-Side Scoped Highlight & Favorites Reel Candidates (v7.0 Connected Reel Builder) ----
 
   router.get('/reels/candidates', (req, res) => {
-    const matchId = req.query.matchId ? String(req.query.matchId) : undefined;
+    const matchId = req.query.matchId ? String(req.query.matchId).trim() : '';
+    const rawMatchIds = req.query.matchIds
+      ? String(req.query.matchIds)
+          .split(',')
+          .map((s) => s.trim())
+          .filter(Boolean)
+      : [];
+    const requestedMatchIds = Array.from(new Set([...(matchId ? [matchId] : []), ...rawMatchIds]));
+    const game = req.query.game ? (String(req.query.game).trim() as GameId) : undefined;
+    const fromUtc = req.query.fromUtc ? Date.parse(String(req.query.fromUtc)) : Number.NaN;
+    const toUtc = req.query.toUtc ? Date.parse(String(req.query.toUtc)) : Number.NaN;
     const includeDeaths = String(req.query.includeDeaths ?? '') === 'true';
+    const includeLegacyAudio = String(req.query.includeLegacyAudio ?? '') === 'true';
     const rawKinds = req.query.kinds ? String(req.query.kinds).split(',').map((s) => s.trim()) : [];
     const kinds = rawKinds.filter((k): k is MarkerKind => VALID_MARKER_KINDS.has(k as MarkerKind));
+    const rawSources = req.query.sources
+      ? String(req.query.sources)
+          .split(',')
+          .map((s) => s.trim().toLowerCase())
+          .filter(Boolean)
+      : ['favorites', 'suggested', 'custom'];
+    const sourceSet = new Set(rawSources);
+    const wantFavorites = sourceSet.has('favorites');
+    const wantSuggested = sourceSet.has('suggested');
+    const wantCustom = sourceSet.has('custom');
 
     let scopedMatches;
-    if (matchId) {
-      const single = ctx.db.getMatchSummary(matchId);
-      scopedMatches = single ? [single] : [];
+    if (requestedMatchIds.length > 0) {
+      // Explicit match scope: NEVER silently widen to all matches!
+      scopedMatches = requestedMatchIds
+        .map((id) => ctx.db.getMatchSummary(id))
+        .filter((m): m is NonNullable<typeof m> => Boolean(m));
     } else {
-      scopedMatches = ctx.db.listMatches({ limit: 20 });
+      scopedMatches = ctx.db.listMatches({ game, limit: 200 });
+    }
+
+    if (game) {
+      scopedMatches = scopedMatches.filter((m) => m.game === game);
+    }
+    if (Number.isFinite(fromUtc) || Number.isFinite(toUtc)) {
+      scopedMatches = scopedMatches.filter((m) => {
+        const startMs = Date.parse(m.started_at);
+        const endMs = m.ended_at ? Date.parse(m.ended_at) : startMs + (m.duration_sec || 0) * 1000;
+        if (!Number.isFinite(startMs)) return false;
+        // Include matches overlapping the requested local calendar day window
+        if (Number.isFinite(fromUtc) && endMs < fromUtc) return false;
+        if (Number.isFinite(toUtc) && startMs > toUtc) return false;
+        return true;
+      });
     }
 
     const entries: Array<{
@@ -763,23 +924,197 @@ export function createMediaRouter(ctx: ControllerContext): Router {
       markers: NonNullable<(typeof scopedMatches)[number]['clips'][number]['markers']>;
     }> = [];
 
+    const favoriteCandidates: ReturnType<typeof buildReelCandidates> = [];
+
     for (const m of scopedMatches) {
-      const label = m.map_name || `${m.game === 'overwatch2' ? 'Overwatch 2' : m.game.toUpperCase()} Match`;
+      const label =
+        m.map_name ||
+        (m.game === 'overwatch2'
+          ? 'Overwatch 2 Match'
+          : m.game === 'the_finals'
+            ? 'THE FINALS Match'
+            : `${m.game.toUpperCase()} Match`);
+
       for (const clip of m.clips) {
-        entries.push({
-          matchId: m.id,
-          matchLabel: label,
-          clip,
-          markers: clip.markers ?? [],
-        });
+        if (wantFavorites) {
+          // Exact moment favorites (user-selected source ranges — preserved verbatim!)
+          for (const fav of clip.favorites ?? []) {
+            const s = Number(((fav.start_ms ?? 0) / 1000).toFixed(2));
+            const e = Number(
+              Math.min(
+                Math.max(1, clip.duration_sec),
+                Math.max(s + 1, (fav.end_ms ?? (s + 15) * 1000) / 1000),
+              ).toFixed(2),
+            );
+            favoriteCandidates.push({
+              momentId: `fav_${fav.id}`,
+              matchId: m.id,
+              matchLabel: label,
+              clipId: clip.id,
+              clipTitle: clip.title,
+              startSec: s,
+              endSec: e,
+              peakSec: Number(((s + e) / 2).toFixed(2)),
+              durationSec: Number((e - s).toFixed(2)),
+              kinds: ['bookmark'],
+              primaryKind: 'bookmark',
+              label: fav.label || `★ ${clip.title}`,
+              score: 10,
+              confidence: 1,
+              reviewState: 'accepted',
+              markerIds: [],
+              audioTrackCount: clip.audio_tracks?.length || 1,
+              sourceKind: 'favorite',
+              favoriteId: fav.id,
+              calibrated: true,
+            });
+          }
+          // Whole-clip favorite
+          if (clip.favorited && clip.favorite_id) {
+            const spanIn = clip.span_in_sec ?? 0;
+            const spanOut = clip.span_out_sec ?? clip.duration_sec;
+            const dur = Math.max(1, spanOut - spanIn);
+            const endSec = Number(Math.min(spanOut, spanIn + Math.min(dur, 30)).toFixed(2));
+            favoriteCandidates.push({
+              momentId: `fav_${clip.favorite_id}`,
+              matchId: m.id,
+              matchLabel: label,
+              clipId: clip.id,
+              clipTitle: clip.title,
+              startSec: Number(spanIn.toFixed(2)),
+              endSec,
+              peakSec: Number(((spanIn + endSec) / 2).toFixed(2)),
+              durationSec: Number((endSec - spanIn).toFixed(2)),
+              kinds: ['bookmark'],
+              primaryKind: 'bookmark',
+              label: `★ ${clip.title}`,
+              score: 9.5,
+              confidence: 1,
+              reviewState: 'accepted',
+              markerIds: [],
+              audioTrackCount: clip.audio_tracks?.length || 1,
+              sourceKind: 'favorite',
+              favoriteId: clip.favorite_id,
+              calibrated: true,
+            });
+          }
+        }
+
+        if (wantSuggested || wantCustom) {
+          const filteredMarkers = (clip.markers ?? []).filter((mk) => {
+            if (mk.source === 'manual') return wantCustom || wantSuggested;
+            return wantSuggested;
+          });
+          entries.push({
+            matchId: m.id,
+            matchLabel: label,
+            clip,
+            markers: filteredMarkers,
+          });
+        }
       }
     }
 
-    const candidates = buildReelCandidates(entries, {
-      kinds: kinds.length > 0 ? kinds : undefined,
-      includeDeaths,
+    const suggestedCandidates =
+      entries.length > 0
+        ? buildReelCandidates(entries, {
+            kinds: kinds.length > 0 ? kinds : undefined,
+            includeDeaths,
+            suppressLegacyAudio: !includeLegacyAudio,
+          })
+        : [];
+
+    const candidates = [...favoriteCandidates, ...suggestedCandidates];
+    res.json({
+      candidates,
+      favoriteCount: favoriteCandidates.length,
+      suggestedCount: suggestedCandidates.length,
+      totalMatches: scopedMatches.length,
     });
-    res.json({ candidates, totalMatches: scopedMatches.length });
+  });
+
+  // ---- v7.0 Persistent Reel Drafts ----
+
+  router.get('/reels/drafts', (_req, res) => {
+    res.json({ drafts: ctx.db.listReelDrafts(20) });
+  });
+
+  router.get('/reels/drafts/:id', (req, res) => {
+    const draft = ctx.db.getReelDraft(req.params.id);
+    if (!draft) {
+      res.status(404).json({ error: `Reel draft not found: ${req.params.id}` });
+      return;
+    }
+    res.json({ draft });
+  });
+
+  const handleSaveDraft = (req: import('express').Request, res: import('express').Response) => {
+    const body = (req.body ?? {}) as {
+      id?: string;
+      title?: string;
+      scope?: import('../types.js').ReelScope;
+      mix?: import('../types.js').AudioMixConfig | null;
+      items?: Array<{
+        id?: string;
+        clip_id?: string;
+        clipId?: string;
+        start_ms?: number;
+        end_ms?: number;
+        startSec?: number;
+        endSec?: number;
+        favorite_id?: string | null;
+        event_id?: string | null;
+        label?: string;
+        source_kind?: 'favorite' | 'suggested' | 'custom';
+      }>;
+    };
+    const rawParamId = Array.isArray(req.params.id) ? req.params.id[0] : req.params.id;
+    const draftId = rawParamId || body.id;
+    const rawItems = Array.isArray(body.items) ? body.items : [];
+    const normalizedItems = rawItems
+      .map((it) => {
+        const cid = String(it.clip_id ?? it.clipId ?? '').trim();
+        const sMs =
+          typeof it.start_ms === 'number'
+            ? it.start_ms
+            : Math.round(Number(it.startSec ?? 0) * 1000);
+        const eMs =
+          typeof it.end_ms === 'number'
+            ? it.end_ms
+            : Math.round(Number(it.endSec ?? 15) * 1000);
+        return {
+          id: it.id,
+          clip_id: cid,
+          start_ms: Math.max(0, sMs),
+          end_ms: Math.max(sMs + 500, eMs),
+          favorite_id: it.favorite_id ?? null,
+          event_id: it.event_id ?? null,
+          label: String(it.label ?? 'Moment').slice(0, 120),
+          source_kind: it.source_kind ?? 'custom',
+        };
+      })
+      .filter((it) => Boolean(it.clip_id));
+
+    const draft = ctx.db.saveReelDraft({
+      id: draftId,
+      title: String(body.title ?? 'ZeroFrame Reel').slice(0, 120),
+      scope: body.scope ?? { sources: ['favorites', 'suggested'] },
+      mix: body.mix ?? null,
+      items: normalizedItems,
+    });
+    res.status(200).json({ draft });
+  };
+
+  router.post('/reels/drafts', handleSaveDraft);
+  router.put('/reels/drafts/:id', handleSaveDraft);
+
+  router.delete('/reels/drafts/:id', (req, res) => {
+    const deleted = ctx.db.deleteReelDraft(req.params.id);
+    if (!deleted) {
+      res.status(404).json({ error: `Reel draft not found: ${req.params.id}` });
+      return;
+    }
+    res.json({ deleted: true, id: req.params.id });
   });
 
   router.patch('/markers/:id', (req, res) => {
@@ -842,27 +1177,33 @@ export function createMediaRouter(ctx: ControllerContext): Router {
     res.json({ clips });
   });
 
-  // Scan real video files from clipsDir on disk (and purge missing/stale entries)
-  router.post('/clips/scan-folder', async (_req, res) => {
+  // Scan real video files from clipsDir on disk (non-destructive by default so disconnected archive drives never wipe metadata!)
+  router.post('/clips/scan-folder', async (req, res) => {
     try {
       const clipsDir = ctx.db.getSettings().clipsDir;
       fs.mkdirSync(clipsDir, { recursive: true });
+      const pruneMissing = String(req.query.pruneMissing ?? '') === 'true';
 
       const existing = ctx.db.listClips({ limit: 500 });
       const byPath = new Map<string, (typeof existing)[number]>();
       let removedMissing = 0;
+      let offlineCount = 0;
       for (const c of existing) {
         if (!c.file_path || !fs.existsSync(c.file_path)) {
-          ctx.db.deleteClip(c.id);
-          removedMissing += 1;
+          if (pruneMissing && !c.pinned && !c.favorited) {
+            ctx.db.deleteClip(c.id);
+            removedMissing += 1;
+          } else {
+            offlineCount += 1;
+          }
         } else {
           const resolved = path.resolve(c.file_path);
           byPath.set(resolved.toLowerCase(), c);
-          // Re-probe any clip with stale/hardcoded duration (e.g. 300s default or 0s) and prune accidental <3.5s stubs
-          if (c.duration_sec === 0 || c.duration_sec === 300) {
+          // Re-probe any clip with stale/hardcoded duration (e.g. 300s default or 0s or unprobed) and prune accidental <3.5s stubs
+          if (c.duration_sec === 0 || c.duration_sec === 300 || !c.tracks_probed) {
             const stat = fs.statSync(resolved);
             const probe = await ctx.mediaProbe.probeFile(resolved, { sizeBytes: stat.size });
-            if (probe.probed && probe.durationSec > 0 && probe.durationSec < 3.5 && !c.pinned) {
+            if (probe.probed && probe.durationSec > 0 && probe.durationSec < 3.5 && !c.pinned && !c.favorited) {
               ctx.db.deleteClip(c.id);
               removedMissing += 1;
               continue;
@@ -875,8 +1216,12 @@ export function createMediaRouter(ctx: ControllerContext): Router {
                 fps: probe.fps,
                 codec: probe.codec,
                 audio_tracks: probe.audioTracks,
+                tracks_probed: true,
                 size_bytes: stat.size,
               });
+              if (c.match_id) {
+                ctx.db.refreshMatchAggregates(c.match_id);
+              }
             }
           }
         }
@@ -909,7 +1254,9 @@ export function createMediaRouter(ctx: ControllerContext): Router {
             ? 'overwatch2'
             : /valorant|val/i.test(baseName)
               ? 'valorant'
-              : 'overwatch2',
+              : /finals|discovery/i.test(baseName)
+                ? 'the_finals'
+                : 'aaa_generic',
           source_type: inferredSourceType,
           file_path: fullPath,
           duration_sec: probe.durationSec || 0,
@@ -930,8 +1277,8 @@ export function createMediaRouter(ctx: ControllerContext): Router {
 
       const backfill = ctx.db.backfillOrphanMatches();
       const clips = ctx.db.listClips({ limit: 200 });
-      ctx.sse.broadcast('clips.scanned', { added, removedMissing, total: clips.length, backfill });
-      res.json({ added, removedMissing, backfill, clips });
+      ctx.sse.broadcast('clips.scanned', { added, removedMissing, offlineCount, total: clips.length, backfill });
+      res.json({ added, removedMissing, offlineCount, backfill, clips });
     } catch (err) {
       res.status(500).json({ error: err instanceof Error ? err.message : String(err) });
     }
@@ -1170,6 +1517,52 @@ export function createMediaRouter(ctx: ControllerContext): Router {
     res.setHeader('X-Filmstrip-Tiles', String(result.tileCount));
     res.setHeader('X-Filmstrip-Tile-Width', String(result.tileWidth));
     res.setHeader('X-Filmstrip-Tile-Height', String(result.tileHeight));
+    pipeFileSafely(res, result.filePath);
+  });
+
+  // v7.0 Multi-Resolution Zoomed Filmstrip Manifest & Tile Endpoints (1x..16x)
+  router.get('/clips/:id/filmstrip/manifest', (req, res) => {
+    const clip = ctx.db.getClip(req.params.id, false);
+    if (!clip) {
+      res.status(404).json({ error: `Clip not found: ${req.params.id}` });
+      return;
+    }
+    res.json({ manifest: ctx.thumbnailer.getFilmstripManifest(clip) });
+  });
+
+  router.get('/clips/:id/filmstrip/tile', async (req, res) => {
+    const clip = ctx.db.getClip(req.params.id, false);
+    if (!clip) {
+      res.status(404).json({ error: `Clip not found: ${req.params.id}` });
+      return;
+    }
+    const level = Math.max(1, Math.min(16, Number(req.query.level ?? 4) || 4));
+    const chunk = Math.max(0, Math.floor(Number(req.query.chunk ?? 0) || 0));
+    const result = await ctx.thumbnailer.ensureFilmstripTile(clip, { level, chunk });
+
+    if (result.status === 'DEFERRED_GAME_ACTIVE') {
+      res.status(202).json(result);
+      return;
+    }
+    if (result.status === 'SOURCE_MISSING') {
+      res.status(404).json(result);
+      return;
+    }
+    if (result.status === 'FFMPEG_UNAVAILABLE') {
+      res.status(503).json(result);
+      return;
+    }
+    if (result.status === 'FAILED' || !fs.existsSync(result.filePath)) {
+      res.status(500).json(result);
+      return;
+    }
+
+    res.setHeader('Content-Type', 'image/jpeg');
+    res.setHeader('Cache-Control', 'public, max-age=86400');
+    res.setHeader('X-Filmstrip-Level', String(result.level));
+    res.setHeader('X-Filmstrip-Chunk', String(result.chunk));
+    res.setHeader('X-Filmstrip-Start-Sec', String(result.startSec));
+    res.setHeader('X-Filmstrip-End-Sec', String(result.endSec));
     pipeFileSafely(res, result.filePath);
   });
 

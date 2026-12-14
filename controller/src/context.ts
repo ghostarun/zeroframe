@@ -165,7 +165,7 @@ export class ControllerContext {
         void this.flushDeferredSegmentProbes();
         void this.thumbnailer.flushDeferredQueue();
 
-        if (!autoScanOnExit || (game !== 'overwatch2' && game !== 'valorant')) {
+        if (!autoScanOnExit || (game !== 'overwatch2' && game !== 'valorant' && game !== 'the_finals')) {
           return false;
         }
 
@@ -184,14 +184,17 @@ export class ControllerContext {
         this.lastAutoScannedClipIds = candidateClips.map((c) => c.id);
         this.pendingAutoScanPromise = (async () => {
           try {
+            const allowAutoAudio = Boolean(this.db.getSettings().autoAudioHighlightsEnabled);
             for (const clip of candidateClips) {
               if (this.disposed || !this.db.isOpen() || this.gameWatcher.isGameActive()) break;
               if (clip.game === 'overwatch2') {
                 await this.scanner.scanClip(clip);
               }
               if (this.disposed || !this.db.isOpen() || this.gameWatcher.isGameActive()) break;
-              // Audio Emotion DSP (Laugh / Rage / Hype) works cleanly across both Overwatch 2 & Valorant
-              await this.audioScanner.scanClipAudio(clip).catch(() => {});
+              // v7.0: Automatic RMS Laugh / Rage / Hype labeling is OFF by default!
+              if (allowAutoAudio) {
+                await this.audioScanner.scanClipAudio(clip).catch(() => {});
+              }
             }
           } catch {
             // Isolate background auto-scan errors across shutdown boundaries
@@ -632,7 +635,7 @@ export class ControllerContext {
     });
 
     const reason = opts?.reason ?? 'manual';
-    this.quota.enforceQuota();
+    this.quota.enforceQuotaIfAutoEnabled();
     this.sse.broadcast('replay.saved', {
       clip,
       saveDurationMs: saved.saveDurationMs,
@@ -762,7 +765,7 @@ export class ControllerContext {
     if (wasFinalizing && matchId) {
       this.completeFinalizingMatch(matchId);
     }
-    this.quota.enforceQuota();
+    this.quota.enforceQuotaIfAutoEnabled();
     this.sse.broadcast('segment.created', { clip: this.db.getClip(clip.id) ?? clip });
 
     // For real files on disk, probe exact duration/fps/tracks asynchronously and auto-prune accidental < 3.5s stubs.

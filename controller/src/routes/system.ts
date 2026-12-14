@@ -42,7 +42,7 @@ export function createSystemRouter(ctx: ControllerContext): Router {
     res.json({
       ok: true,
       service: 'zeroframe-controller',
-      version: '6.10.0',
+      version: '7.0.0',
       uptimeSec: Number(process.uptime().toFixed(2)),
       memoryRssMb: rssMb,
       timestamp: new Date().toISOString(),
@@ -364,10 +364,16 @@ export function createSystemRouter(ctx: ControllerContext): Router {
     if (patch.maxFpsSuspendOcrInMatch !== undefined) {
       ctx.matchDetector.setSuspendInMatch(Boolean(updated.maxFpsSuspendOcrInMatch));
     }
-    const purgeResult = ctx.quota.enforceQuota();
+    // v7.0 Safety: NEVER auto-delete recordings as a side effect of updating settings!
+    const quotaPlan = ctx.quota.planQuota();
+    const purgeResult = {
+      purgedIds: [] as string[],
+      freedBytes: 0,
+      remainingBytes: ctx.db.getTotalClipBytes().usedBytes,
+    };
     const safeSettings = sanitizeSettingsForApi(updated);
     ctx.sse.broadcast('settings.updated', { settings: safeSettings });
-    res.json({ settings: safeSettings, purgeResult });
+    res.json({ settings: safeSettings, purgeResult, quotaPlan });
   };
 
   router.put('/settings', handleUpdateSettings);
@@ -1305,6 +1311,39 @@ export function createSystemRouter(ctx: ControllerContext): Router {
       const skipHostProbe = String(req.query.fast ?? '') === '1';
       const preflight = await runPreflightChecks(ctx, { forceRefresh: refresh, skipHostProbe });
       res.json({ preflight });
+    } catch (err) {
+      res.status(500).json({ error: err instanceof Error ? err.message : String(err) });
+    }
+  });
+
+  // ---- v7.0 Smart Storage Quota Preview, Explicit Cleanup & Online SQLite Backup ----
+  router.get('/storage/quota/plan', (_req, res) => {
+    res.json({
+      storage: ctx.quota.getStatus(),
+      plan: ctx.quota.planQuota(),
+    });
+  });
+
+  router.post('/storage/quota/enforce', (_req, res) => {
+    const purgeResult = ctx.quota.enforceQuota();
+    res.json({
+      purgeResult,
+      storage: ctx.quota.getStatus(),
+    });
+  });
+
+  router.get('/storage/backups', (_req, res) => {
+    res.json({ backups: ctx.db.listBackups(25) });
+  });
+
+  router.post('/storage/backup', async (_req, res) => {
+    try {
+      const clipsDir = ctx.db.getSettings().clipsDir;
+      const now = new Date();
+      const stamp = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}_${String(now.getHours()).padStart(2, '0')}-${String(now.getMinutes()).padStart(2, '0')}-${String(now.getSeconds()).padStart(2, '0')}`;
+      const destPath = path.join(clipsDir, 'Backups', 'Manual', `ZeroFrame-Library-${stamp}.sqlite`);
+      const backup = await ctx.db.createOnlineBackup(destPath, '7.0.0');
+      res.status(201).json({ backup });
     } catch (err) {
       res.status(500).json({ error: err instanceof Error ? err.message : String(err) });
     }

@@ -1,8 +1,27 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { ChevronLeft, ChevronRight, Minus, Plus, Sparkles, Volume2, Wand2 } from 'lucide-react';
-import type { ClipRecord, MarkerKind, MarkerRecord, MatchSummary } from '../types';
+import {
+  ChevronLeft,
+  ChevronRight,
+  Minus,
+  Plus,
+  Scissors,
+  Sparkles,
+  Split,
+  Star,
+  Volume2,
+  Wand2,
+} from 'lucide-react';
+import type {
+  ClipRecord,
+  FavoriteRecord,
+  MarkerKind,
+  MarkerRecord,
+  MatchSummary,
+  SessionsViewMode,
+} from '../types';
 
 interface PrecisionTimelineProps {
+  mode?: SessionsViewMode;
   match: MatchSummary | null;
   clip: ClipRecord | null;
   durationSec: number;
@@ -10,6 +29,7 @@ interface PrecisionTimelineProps {
   trimStart: number;
   trimEnd: number;
   markers: MarkerRecord[];
+  favorites?: FavoriteRecord[];
   waveformPeaks: number[];
   filmstripUrl: string | null;
   scanningAudio: boolean;
@@ -19,13 +39,17 @@ interface PrecisionTimelineProps {
   onTrimChange: (startSec: number, endSec: number) => void;
   onSelectMarker: (marker: MarkerRecord) => void;
   onDismissMarker: (markerId: string) => void;
+  onFavoriteMoment?: (startSec: number, endSec: number) => void;
+  onDeleteFavorite?: (favoriteId: string) => void;
+  onQuickTrim?: () => void;
+  onSplitMatchHere?: (sec: number) => void;
   onScanAudio: () => void;
   onScanKills: () => void;
   onAnalyzeMatch?: () => void;
 }
 
 const PIN_META: Record<MarkerKind, { glyph: string; short: string; color: string }> = {
-  potg: { glyph: '★', short: 'POTG', color: 'var(--pin-potg)' },
+  potg: { glyph: '🏆', short: 'POTG', color: 'var(--pin-potg)' },
   ace: { glyph: '♛', short: 'ACE', color: 'var(--pin-ace)' },
   clutch: { glyph: '❖', short: 'Clutch', color: 'var(--pin-clutch)' },
   victory: { glyph: '▲', short: 'Win', color: 'var(--pin-victory)' },
@@ -41,6 +65,17 @@ const PIN_META: Record<MarkerKind, { glyph: string; short: string; color: string
   bookmark: { glyph: '⚑', short: 'F10', color: 'var(--pin-bookmark)' },
 };
 
+function isLegacyAudioSpam(m: MarkerRecord): boolean {
+  return m.source === 'hype_audio' && m.review_state !== 'accepted';
+}
+
+function pickTileLevel(zoomFactor: number): 2 | 4 | 8 | 16 {
+  if (zoomFactor >= 10) return 16;
+  if (zoomFactor >= 5) return 8;
+  if (zoomFactor >= 2.5) return 4;
+  return 2;
+}
+
 function fmtMmSs(sec: number): string {
   if (!Number.isFinite(sec) || sec < 0) return '00:00';
   const total = Math.floor(sec);
@@ -50,6 +85,7 @@ function fmtMmSs(sec: number): string {
 }
 
 export function PrecisionTimeline({
+  mode = 'simple',
   match,
   clip,
   durationSec,
@@ -57,6 +93,7 @@ export function PrecisionTimeline({
   trimStart,
   trimEnd,
   markers,
+  favorites = [],
   waveformPeaks,
   filmstripUrl,
   scanningAudio,
@@ -66,6 +103,10 @@ export function PrecisionTimeline({
   onTrimChange,
   onSelectMarker,
   onDismissMarker,
+  onFavoriteMoment,
+  onDeleteFavorite,
+  onQuickTrim,
+  onSplitMatchHere,
   onScanAudio,
   onScanKills,
   onAnalyzeMatch,
@@ -75,15 +116,30 @@ export function PrecisionTimeline({
   const [activeMarkerIdx, setActiveMarkerIdx] = useState(0);
   // Detail zoom window: zoomFactor=1 shows full clip, higher values zoom around trim/playhead
   const [zoomFactor, setZoomFactor] = useState(1);
+  const [showLegacyAudio, setShowLegacyAudio] = useState(false);
+  const [failedTileKeys, setFailedTileKeys] = useState<Record<string, boolean>>({});
 
   const safeDur = Math.max(1, durationSec || clip?.duration_sec || 30);
+  const legacyAudioCount = useMemo(
+    () => markers.filter((m) => !m.dismissed && isLegacyAudioSpam(m)).length,
+    [markers],
+  );
   const visibleMarkers = useMemo(
     () =>
       markers
-        .filter((m) => !m.dismissed)
+        .filter((m) => {
+          if (m.dismissed || m.review_state === 'rejected') return false;
+          if (!showLegacyAudio && isLegacyAudioSpam(m)) return false;
+          return true;
+        })
         .sort((a, b) => a.timestamp_sec - b.timestamp_sec),
-    [markers],
+    [markers, showLegacyAudio],
   );
+
+  // Reset tile error state when clip or media revision changes
+  useEffect(() => {
+    setFailedTileKeys({});
+  }, [clip?.id, clip?.media_revision]);
 
   // Clamp activeMarkerIdx whenever markers change (e.g. after dismiss!)
   useEffect(() => {
@@ -226,7 +282,8 @@ export function PrecisionTimeline({
     for (const c of match.clips) {
       const off = Math.max(0, c.match_offset_sec ?? 0);
       for (const m of c.markers ?? []) {
-        if (m.dismissed) continue;
+        if (m.dismissed || m.review_state === 'rejected') continue;
+        if (!showLegacyAudio && isLegacyAudioSpam(m)) continue;
         list.push({
           id: m.id,
           absSec: off + m.timestamp_sec,
@@ -234,9 +291,18 @@ export function PrecisionTimeline({
           isActive: c.id === clip?.id && m.id === activeMarker?.id,
         });
       }
+      for (const fav of c.favorites ?? []) {
+        const sec = (fav.start_ms ?? 0) / 1000;
+        list.push({
+          id: `fav_${fav.id}`,
+          absSec: off + sec,
+          label: `★ ${fav.label || 'Favorite'} @ ${fmtMmSs(off + sec)}`,
+          isActive: false,
+        });
+      }
     }
     return list;
-  }, [match, visibleMarkers, clipOffset, clip?.id, activeMarker?.id]);
+  }, [match, visibleMarkers, clipOffset, clip?.id, activeMarker?.id, showLegacyAudio]);
 
   const vpLeftPct = Math.max(0, Math.min(96, ((clipOffset + viewStart) / matchTotalDur) * 100));
   const vpWidthPct = Math.max(3, Math.min(100 - vpLeftPct, (viewLen / matchTotalDur) * 100));
@@ -244,6 +310,55 @@ export function PrecisionTimeline({
   const windowMarkers = visibleMarkers.filter(
     (m) => m.timestamp_sec >= viewStart - 0.5 && m.timestamp_sec <= viewEnd + 0.5,
   );
+  const windowFavorites = favorites.filter((f) => {
+    const s = (f.start_ms ?? 0) / 1000;
+    return s >= viewStart - 1 && s <= viewEnd + 1;
+  });
+
+  // Compute exact multi-resolution visible-window tiles when zoomed in (>= 1.8x)
+  const zoomedTiles = useMemo(() => {
+    if (!clip || zoomFactor < 1.8 || safeDur < 20) return [];
+    const level = pickTileLevel(zoomFactor);
+    const chunkDur = safeDur / level;
+    const rev = clip.media_revision ?? 1;
+    const firstChunk = Math.max(0, Math.floor(viewStart / chunkDur));
+    const lastChunk = Math.min(level - 1, Math.floor(Math.max(viewStart, viewEnd - 0.01) / chunkDur));
+    const tiles: Array<{ key: string; url: string; leftPct: number; widthPct: number }> = [];
+    for (let c = firstChunk; c <= lastChunk; c++) {
+      const cStart = c * chunkDur;
+      const cEnd = Math.min(safeDur, (c + 1) * chunkDur);
+      const leftPct = ((cStart - viewStart) / viewLen) * 100;
+      const widthPct = ((cEnd - cStart) / viewLen) * 100;
+      const key = `${clip.id}_r${rev}_l${level}_c${c}`;
+      tiles.push({
+        key,
+        url: `/api/clips/${encodeURIComponent(clip.id)}/filmstrip/tile?level=${level}&chunk=${c}&rev=${rev}`,
+        leftPct,
+        widthPct,
+      });
+    }
+    return tiles;
+  }, [clip, zoomFactor, safeDur, viewStart, viewEnd, viewLen]);
+
+  // Exact subpixel background mapping for the overview filmstrip (ALWAYS visible at 1x..16x!)
+  const overviewFilmstripStyle = useMemo(() => {
+    if (!filmstripUrl) return undefined;
+    if (zoomFactor <= 1.02 || viewLen >= safeDur - 0.1) {
+      return {
+        backgroundImage: `url("${filmstripUrl}")`,
+        backgroundSize: '100% 100%',
+        backgroundPosition: '0% 0%',
+      };
+    }
+    const scalePct = (safeDur / viewLen) * 100;
+    const maxStart = Math.max(0.001, safeDur - viewLen);
+    const posPct = Math.max(0, Math.min(100, (viewStart / maxStart) * 100));
+    return {
+      backgroundImage: `url("${filmstripUrl}")`,
+      backgroundSize: `${scalePct.toFixed(2)}% 100%`,
+      backgroundPosition: `${posPct.toFixed(3)}% 0%`,
+    };
+  }, [filmstripUrl, zoomFactor, viewLen, safeDur, viewStart]);
 
   return (
     <div className="zf-timeline" aria-label="Precision timeline">
@@ -281,43 +396,77 @@ export function PrecisionTimeline({
         </span>
       </div>
 
-      {/* Tier 2: Highlight Navigator + Scanners + I / O Readout + Zoom */}
+      {/* Tier 2: Favorites + Suggested Navigator + Mode-Aware Tools + I / O Readout + Zoom */}
       <div className="zf-tl-header">
         <div className="zf-hl-nav">
+          {onFavoriteMoment && (
+            <button
+              type="button"
+              className="zf-btn"
+              disabled={!clip}
+              onClick={() => onFavoriteMoment(trimStart, trimEnd)}
+              title="Save current In–Out selection as a ★ Favorite moment (survives rescans & quota)"
+              style={{
+                borderColor: 'rgba(250, 204, 21, 0.45)',
+                color: '#facc15',
+                background: 'rgba(250, 204, 21, 0.08)',
+              }}
+            >
+              <Star size={12} fill="currentColor" />
+              Favorite Moment
+            </button>
+          )}
+          {onQuickTrim && (
+            <button
+              type="button"
+              className="zf-btn"
+              disabled={!clip}
+              onClick={onQuickTrim}
+              title="Set a clean 15-second selection around the current playhead"
+            >
+              <Scissors size={12} />
+              Quick Trim 15s
+            </button>
+          )}
+
           {activeMarker ? (
             <>
-              <span style={{ color: PIN_META[activeMarker.kind]?.color ?? 'var(--accent)', fontWeight: 650 }}>
+              <span style={{ color: PIN_META[activeMarker.kind]?.color ?? 'var(--accent)', fontWeight: 650, marginLeft: 4 }}>
                 {PIN_META[activeMarker.kind]?.glyph} {PIN_META[activeMarker.kind]?.short}
               </span>
               <span style={{ color: 'var(--ink-muted)', fontSize: 12 }}>
-                Highlight {activeMarkerIdx + 1} of {visibleMarkers.length}
+                {activeMarkerIdx + 1}/{visibleMarkers.length}
               </span>
             </>
           ) : (
-            <span style={{ color: 'var(--ink-muted)', fontSize: 12 }}>
-              No markers on this clip yet
+            <span style={{ color: 'var(--ink-muted)', fontSize: 11.5, marginLeft: 4 }}>
+              {favorites.length > 0
+                ? `${favorites.length} ★ saved`
+                : 'No suggested highlights yet'}
             </span>
           )}
-          <button
-            type="button"
-            className="zf-btn zf-btn-ghost"
-            disabled={visibleMarkers.length === 0}
-            onClick={() => jumpMarker(-1)}
-            title="Previous highlight"
-          >
-            <ChevronLeft size={14} />
-          </button>
-          <button
-            type="button"
-            className="zf-btn zf-btn-ghost"
-            disabled={visibleMarkers.length === 0}
-            onClick={() => jumpMarker(1)}
-            title="Next highlight"
-          >
-            <ChevronRight size={14} />
-          </button>
+          {visibleMarkers.length > 0 && (
+            <>
+              <button
+                type="button"
+                className="zf-btn zf-btn-ghost"
+                onClick={() => jumpMarker(-1)}
+                title="Previous suggested highlight"
+              >
+                <ChevronLeft size={14} />
+              </button>
+              <button
+                type="button"
+                className="zf-btn zf-btn-ghost"
+                onClick={() => jumpMarker(1)}
+                title="Next suggested highlight"
+              >
+                <ChevronRight size={14} />
+              </button>
+            </>
+          )}
 
-          {combatMarkers.length > 0 && (
+          {mode === 'detailed' && combatMarkers.length > 0 && (
             <button
               type="button"
               className="zf-btn zf-btn-ghost"
@@ -329,7 +478,7 @@ export function PrecisionTimeline({
             </button>
           )}
 
-          {deathMarkers.length > 0 && (
+          {mode === 'detailed' && deathMarkers.length > 0 && (
             <button
               type="button"
               className="zf-btn zf-btn-ghost"
@@ -342,47 +491,76 @@ export function PrecisionTimeline({
           )}
         </div>
 
-        <button
-          type="button"
-          className="zf-btn"
-          disabled={!clip || scanningAudio}
-          onClick={onScanAudio}
-          title="Scan Mic & Discord tracks for Laugh, Rage & Hype"
-        >
-          <Volume2 size={12} />
-          {scanningAudio ? 'Scanning audio…' : 'Scan Laugh / Rage'}
-        </button>
+        {mode === 'detailed' && (
+          <>
+            <button
+              type="button"
+              className="zf-btn"
+              disabled={!clip || scanningAudio}
+              onClick={onScanAudio}
+              title="Optional experimental audio scan (OFF by default in v7.0)"
+            >
+              <Volume2 size={12} />
+              {scanningAudio ? 'Scanning…' : 'Audio Scan'}
+            </button>
 
-        <button
-          type="button"
-          className="zf-btn"
-          disabled={!clip || scanningKills}
-          onClick={onScanKills}
-          title={
-            clip?.game === 'valorant'
-              ? 'Scan Valorant HUD offline for Kills, Aces, Spike & Rounds (Vanguard-safe)'
-              : 'Scan OW2 killfeed offline for Kills, Multikills & Deaths'
-          }
-        >
-          <Sparkles size={12} />
-          {scanningKills
-            ? 'Scanning…'
-            : clip?.game === 'valorant'
-              ? 'Scan Events'
-              : 'Scan Kills'}
-        </button>
+            <button
+              type="button"
+              className="zf-btn"
+              disabled={!clip || scanningKills}
+              onClick={onScanKills}
+              title={
+                clip?.game === 'valorant'
+                  ? 'Scan Valorant HUD offline for Kills, Aces, Spike & Rounds (Vanguard-safe)'
+                  : 'Scan killfeed offline for Kills, Multikills & Deaths'
+              }
+            >
+              <Sparkles size={12} />
+              {scanningKills
+                ? 'Scanning…'
+                : clip?.game === 'valorant'
+                  ? 'Scan Events'
+                  : 'Scan Kills'}
+            </button>
 
-        {match && onAnalyzeMatch && (
-          <button
-            type="button"
-            className="zf-btn"
-            disabled={analyzingMatch}
-            onClick={onAnalyzeMatch}
-            title="Idle-gated full match analysis: Kills, Deaths, POTG, Win/Loss & Vocal highlights"
-          >
-            <Wand2 size={12} />
-            {analyzingMatch ? 'Analyzing…' : 'Analyze Match'}
-          </button>
+            {match && onAnalyzeMatch && (
+              <button
+                type="button"
+                className="zf-btn"
+                disabled={analyzingMatch}
+                onClick={onAnalyzeMatch}
+                title="Idle-gated match scan (map, mode, outcome & gameplay events)"
+              >
+                <Wand2 size={12} />
+                {analyzingMatch ? 'Analyzing…' : 'Analyze'}
+              </button>
+            )}
+
+            {match && clip && onSplitMatchHere && safeDur > 60 && (
+              <button
+                type="button"
+                className="zf-btn"
+                disabled={playheadSec < 10 || playheadSec > safeDur - 10}
+                onClick={() => onSplitMatchHere(playheadSec)}
+                title="Split this multi-match VOD into two separate matches at the current playhead (zero file duplication)"
+              >
+                <Split size={12} />
+                Split Here
+              </button>
+            )}
+
+            {legacyAudioCount > 0 && (
+              <button
+                type="button"
+                className={`zf-btn zf-btn-ghost ${showLegacyAudio ? 'active' : ''}`}
+                style={{ fontSize: 10.5, color: showLegacyAudio ? 'var(--accent)' : 'var(--ink-dim)' }}
+                onClick={() => setShowLegacyAudio((v) => !v)}
+                title="Toggle legacy unreviewed RMS audio markers from v6.x"
+              >
+                {showLegacyAudio ? `Hide legacy (${legacyAudioCount})` : `Legacy audio (${legacyAudioCount})`}
+              </button>
+            )}
+          </>
         )}
 
         <div className="zf-tl-io">
@@ -409,9 +587,9 @@ export function PrecisionTimeline({
             <button
               type="button"
               className="zf-btn zf-btn-ghost"
-              title="Zoom in timeline detail window"
-              disabled={zoomFactor >= 12}
-              onClick={() => setZoomFactor((z) => Math.min(12, Number((z * 1.6).toFixed(2))))}
+              title="Zoom in timeline detail window (up to 16×)"
+              disabled={zoomFactor >= 16}
+              onClick={() => setZoomFactor((z) => Math.min(16, Number((z * 1.6).toFixed(2))))}
             >
               <Plus size={12} />
             </button>
@@ -426,8 +604,48 @@ export function PrecisionTimeline({
         ))}
       </div>
 
-      {/* Flagged Pins + Filmstrip + 120-bin Waveform + Trim Box + White Needle */}
+      {/* Gold ★ User Favorite Moment Pins + Suggested Marker Pins + Multi-Res Filmstrip + Waveform */}
       <div className="zf-strip-stage">
+        {windowFavorites.map((fav) => {
+          const s = (fav.start_ms ?? 0) / 1000;
+          const e = (fav.end_ms ?? (s + 15) * 1000) / 1000;
+          const pct = secToViewPct(s);
+          return (
+            <div
+              key={fav.id}
+              className="zf-pin"
+              style={{
+                left: `${pct}%`,
+                color: '#facc15',
+                borderColor: 'rgba(250, 204, 21, 0.55)',
+                background: 'rgba(250, 204, 21, 0.14)',
+                zIndex: 4,
+                transform: pct > 88 ? 'translateX(-100%)' : undefined,
+              }}
+              title={`★ ${fav.label || 'Favorite'} (${fmtMmSs(s)}–${fmtMmSs(e)})`}
+              onClick={() => {
+                onTrimChange(s, Math.min(safeDur, Math.max(s + 1, e)));
+                onSeek(s);
+              }}
+            >
+              <span>★ {fav.label ? fav.label.slice(0, 14) : 'Fav'}</span>
+              {onDeleteFavorite && (
+                <button
+                  type="button"
+                  className="zf-pin-x"
+                  title="Remove favorite"
+                  onClick={(ev) => {
+                    ev.stopPropagation();
+                    onDeleteFavorite(fav.id);
+                  }}
+                >
+                  ×
+                </button>
+              )}
+            </div>
+          );
+        })}
+
         {windowMarkers.slice(0, 18).map((m) => {
           const pct = secToViewPct(m.timestamp_sec);
           const meta = PIN_META[m.kind] ?? PIN_META.bookmark;
@@ -475,14 +693,32 @@ export function PrecisionTimeline({
             setDragging('scrub');
           }}
         >
-          <div
-            className="zf-filmstrip"
-            style={
-              filmstripUrl && zoomFactor <= 1.05
-                ? { backgroundImage: `url("${filmstripUrl}")` }
-                : undefined
-            }
-          >
+          {/* Layer 1: Overview filmstrip ALWAYS visible across 1x..16x zoom */}
+          <div className="zf-filmstrip" style={overviewFilmstripStyle}>
+            {/* Layer 2: Progressive high-resolution zoomed FFmpeg frame tiles */}
+            {zoomedTiles.map((tile) =>
+              failedTileKeys[tile.key] ? null : (
+                <img
+                  key={tile.key}
+                  src={tile.url}
+                  alt=""
+                  draggable={false}
+                  style={{
+                    position: 'absolute',
+                    top: 0,
+                    bottom: 0,
+                    left: `${tile.leftPct}%`,
+                    width: `${tile.widthPct}%`,
+                    height: '100%',
+                    objectFit: 'fill',
+                    pointerEvents: 'none',
+                  }}
+                  onError={() =>
+                    setFailedTileKeys((prev) => ({ ...prev, [tile.key]: true }))
+                  }
+                />
+              ),
+            )}
             {Array.from({ length: 16 }, (_, i) => (
               <div key={i} className="zf-filmstrip-cell" />
             ))}

@@ -12,6 +12,7 @@ import {
   RefreshCw,
   Search,
   Sparkles,
+  Star,
   Trash2,
   Wand2,
   X,
@@ -23,12 +24,15 @@ import type {
   MatchSortKey,
   MatchSummary,
   Ow2MapEntry,
+  SessionsViewMode,
   StorageQuotaStatus,
   TheFinalsMapEntry,
   ValorantMapEntry,
 } from '../types';
 
 interface MatchSidebarProps {
+  mode?: SessionsViewMode;
+  onModeChange?: (mode: SessionsViewMode) => void;
   matches: MatchSummary[];
   mapCatalog: Ow2MapEntry[];
   valorantMapCatalog?: ValorantMapEntry[];
@@ -48,6 +52,7 @@ interface MatchSidebarProps {
   onSearchChange: (q: string) => void;
   onSelectMatch: (match: MatchSummary) => void;
   onSelectClip: (match: MatchSummary, clip: ClipRecord) => void;
+  onToggleFavoriteClip?: (clip: ClipRecord) => Promise<void>;
   onRenameClip?: (clip: ClipRecord, newTitle: string) => Promise<void>;
   onDeleteClip?: (clip: ClipRecord) => Promise<void>;
   onDeleteMatch?: (match: MatchSummary) => Promise<void>;
@@ -660,8 +665,12 @@ export function MatchSidebar(props: MatchSidebarProps) {
           {focusedMatch.clips.map((clip, ci) => {
             const childActive = clip.id === activeClip?.id;
             const visibleMarkers = (clip.markers ?? []).filter(
-              (m) => !m.dismissed && m.review_state !== 'rejected',
+              (m) =>
+                !m.dismissed &&
+                m.review_state !== 'rejected' &&
+                !(m.source === 'hype_audio' && m.review_state !== 'accepted'),
             );
+            const favCount = (clip.favorited ? 1 : 0) + (clip.favorites?.length ?? 0);
             const displayLabel = formatChildLabel(clip, ci, totalSegments);
             const isRenaming = renamingClipId === clip.id;
             const isChecked = selectedClipIds.has(clip.id);
@@ -743,12 +752,20 @@ export function MatchSidebar(props: MatchSidebarProps) {
                       </div>
                       <div className="zf-focus-clip-sub">
                         <span className="mono">{formatDuration(clip.duration_sec)}</span>
-                        <span>·</span>
-                        <span>
-                          {visibleMarkers.length > 0
-                            ? `${visibleMarkers.length} ${visibleMarkers.length === 1 ? 'moment' : 'moments'}`
-                            : 'No markers'}
-                        </span>
+                        {favCount > 0 && (
+                          <>
+                            <span>·</span>
+                            <span style={{ color: '#facc15', fontWeight: 600 }}>★ {favCount}</span>
+                          </>
+                        )}
+                        {visibleMarkers.length > 0 && (
+                          <>
+                            <span>·</span>
+                            <span style={{ color: '#22d3ee' }}>
+                              ✦ {visibleMarkers.length}
+                            </span>
+                          </>
+                        )}
                         {clip.pinned && <Pin size={10} style={{ color: 'var(--accent)' }} />}
                       </div>
                     </>
@@ -757,6 +774,17 @@ export function MatchSidebar(props: MatchSidebarProps) {
 
                 {!isRenaming && (
                   <div className="zf-clip-actions" onClick={(e) => e.stopPropagation()}>
+                    {props.onToggleFavoriteClip && (
+                      <button
+                        type="button"
+                        className="zf-clip-icon-btn"
+                        style={clip.favorited ? { color: '#facc15' } : undefined}
+                        title={clip.favorited ? 'Remove clip from ★ Favorites' : 'Add clip to ★ Favorites'}
+                        onClick={() => void props.onToggleFavoriteClip?.(clip)}
+                      >
+                        <Star size={11} fill={clip.favorited ? 'currentColor' : 'none'} />
+                      </button>
+                    )}
                     {props.onRenameClip && (
                       <button
                         type="button"
@@ -824,41 +852,75 @@ export function MatchSidebar(props: MatchSidebarProps) {
   }
 
   // ============================================================================
-  // LEVEL 1: CLEAN 2-LINE MATCH LIST — Minimal, Uniform, Zero Clutter
+  // LEVEL 1: CLEAN 2-LINE MATCH LIST — Simple (Default) vs Detailed Modes
   // ============================================================================
+  const viewMode: SessionsViewMode = props.mode ?? 'simple';
+
   return (
     <aside className="zf-sidebar" aria-label="Match Sessions">
       <div className="zf-sidebar-head">
         <div className="zf-sidebar-top">
           <h2>Sessions</h2>
           <div className="zf-sidebar-actions">
-            {props.onGameFilterChange && (
-              <select
-                className="zf-select"
-                aria-label="Filter by game"
-                style={{ padding: '2px 6px', fontSize: 11 }}
-                value={props.gameFilter ?? 'all'}
-                onChange={(e) => props.onGameFilterChange?.(e.target.value as 'all' | GameId)}
+            {props.onModeChange && (
+              <div
+                role="group"
+                aria-label="Sessions detail level"
+                style={{
+                  display: 'inline-flex',
+                  border: '1px solid var(--border)',
+                  borderRadius: 6,
+                  overflow: 'hidden',
+                  background: 'var(--surface-2)',
+                }}
               >
-                <option value="all">All Games</option>
-                <option value="overwatch2">OW2</option>
-                <option value="valorant">Valorant</option>
-                <option value="the_finals">THE FINALS</option>
-              </select>
+                <button
+                  type="button"
+                  onClick={() => props.onModeChange?.('simple')}
+                  style={{
+                    border: 'none',
+                    padding: '2px 7px',
+                    fontSize: 10.5,
+                    cursor: 'pointer',
+                    fontWeight: viewMode === 'simple' ? 650 : 500,
+                    background: viewMode === 'simple' ? 'var(--accent)' : 'transparent',
+                    color: viewMode === 'simple' ? '#fff' : 'var(--ink-muted)',
+                  }}
+                >
+                  Simple
+                </button>
+                <button
+                  type="button"
+                  onClick={() => props.onModeChange?.('detailed')}
+                  style={{
+                    border: 'none',
+                    padding: '2px 7px',
+                    fontSize: 10.5,
+                    cursor: 'pointer',
+                    fontWeight: viewMode === 'detailed' ? 650 : 500,
+                    background: viewMode === 'detailed' ? 'var(--accent)' : 'transparent',
+                    color: viewMode === 'detailed' ? '#fff' : 'var(--ink-muted)',
+                  }}
+                >
+                  Detailed
+                </button>
+              </div>
             )}
-            <button
-              type="button"
-              className={`zf-btn zf-btn-ghost ${matchSelectMode ? 'active' : ''}`}
-              style={matchSelectMode ? { color: 'var(--accent)' } : undefined}
-              title={matchSelectMode ? 'Exit multi-select' : 'Select multiple matches / clips for bulk delete or auto-rename'}
-              onClick={() => {
-                setMatchSelectMode((v) => !v);
-                setSelectedMatchIds(new Set());
-                setBulkRenameOpen(false);
-              }}
-            >
-              <CheckSquare size={13} />
-            </button>
+            {viewMode === 'detailed' && (
+              <button
+                type="button"
+                className={`zf-btn zf-btn-ghost ${matchSelectMode ? 'active' : ''}`}
+                style={matchSelectMode ? { color: 'var(--accent)' } : undefined}
+                title={matchSelectMode ? 'Exit multi-select' : 'Select multiple matches / clips for bulk delete or auto-rename'}
+                onClick={() => {
+                  setMatchSelectMode((v) => !v);
+                  setSelectedMatchIds(new Set());
+                  setBulkRenameOpen(false);
+                }}
+              >
+                <CheckSquare size={13} />
+              </button>
+            )}
             <button
               type="button"
               className="zf-btn zf-btn-ghost"
@@ -880,54 +942,84 @@ export function MatchSidebar(props: MatchSidebarProps) {
         </div>
 
         <div className="zf-sidebar-controls">
-          <div style={{ position: 'relative', minWidth: 0 }}>
-            <Search
-              size={12}
-              style={{
-                position: 'absolute',
-                left: 8,
-                top: '50%',
-                transform: 'translateY(-50%)',
-                color: 'var(--ink-dim)',
-                pointerEvents: 'none',
-              }}
-            />
-            <input
-              type="search"
-              className="zf-input"
-              placeholder="Search map or clip..."
-              value={props.search}
-              onChange={(e) => props.onSearchChange(e.target.value)}
-              style={{ width: '100%', paddingLeft: 26 }}
-            />
-          </div>
-          <select
-            className="zf-select"
-            aria-label="Sort matches"
-            value={props.sort}
-            onChange={(e) => props.onSortChange(e.target.value as MatchSortKey)}
-          >
-            <option value="newest">Newest</option>
-            <option value="longest">Longest</option>
-            <option value="highlights">Highlights</option>
-            <option value="largest">Largest</option>
-          </select>
+          {props.onGameFilterChange && (
+            <select
+              className="zf-select"
+              aria-label="Filter by game"
+              style={{ flex: viewMode === 'simple' ? 1 : '0 0 auto', fontSize: 11.5 }}
+              value={props.gameFilter ?? 'all'}
+              onChange={(e) => props.onGameFilterChange?.(e.target.value as 'all' | GameId)}
+            >
+              <option value="all">All Games</option>
+              <option value="the_finals">THE FINALS</option>
+              <option value="overwatch2">Overwatch 2</option>
+              <option value="valorant">Valorant</option>
+            </select>
+          )}
+          {viewMode === 'detailed' && (
+            <div style={{ position: 'relative', minWidth: 0, flex: 1 }}>
+              <Search
+                size={12}
+                style={{
+                  position: 'absolute',
+                  left: 8,
+                  top: '50%',
+                  transform: 'translateY(-50%)',
+                  color: 'var(--ink-dim)',
+                  pointerEvents: 'none',
+                }}
+              />
+              <input
+                type="search"
+                className="zf-input"
+                placeholder="Search map or clip..."
+                value={props.search}
+                onChange={(e) => props.onSearchChange(e.target.value)}
+                style={{ width: '100%', paddingLeft: 26 }}
+              />
+            </div>
+          )}
+          {viewMode === 'detailed' && (
+            <select
+              className="zf-select"
+              aria-label="Sort matches"
+              value={props.sort}
+              onChange={(e) => props.onSortChange(e.target.value as MatchSortKey)}
+            >
+              <option value="newest">Newest</option>
+              <option value="favorites">★ Favorites</option>
+              <option value="longest">Longest</option>
+              <option value="highlights">Suggested</option>
+              <option value="largest">Largest</option>
+            </select>
+          )}
         </div>
 
         <div className="zf-filter-row" role="group" aria-label="Filter matches">
           {(
-            [
-              ['all', 'All'],
-              ['kill', 'Kills'],
-              ['laugh', 'Laugh'],
-              ['rage', 'Rage'],
-              ['pinned', 'Pinned'],
-            ] as Array<[MatchFilterKey, string]>
+            viewMode === 'simple'
+              ? ([
+                  ['all', 'All'],
+                  ['favorites', '★ Favorites'],
+                  ['suggested', '✦ Suggested'],
+                ] as Array<[MatchFilterKey, string]>)
+              : ([
+                  ['all', 'All'],
+                  ['favorites', '★ Favorites'],
+                  ['suggested', '✦ Suggested'],
+                  ['kill', 'Kills'],
+                  ['pinned', 'Pinned'],
+                ] as Array<[MatchFilterKey, string]>)
           ).map(([key, label]) => (
             <button
               key={key}
               type="button"
               className={`zf-filter-chip ${props.filter === key ? 'active' : ''}`}
+              style={
+                key === 'favorites' && props.filter === key
+                  ? { borderColor: 'rgba(250, 204, 21, 0.55)', color: '#facc15' }
+                  : undefined
+              }
               onClick={() => props.onFilterChange(key)}
             >
               {label}
@@ -1164,14 +1256,33 @@ export function MatchSidebar(props: MatchSidebarProps) {
                             style={{
                               flex: 'none',
                               fontSize: 10.5,
-                              color: match.highlight_count > 0 ? 'var(--accent)' : 'var(--ink-dim)',
+                              color: 'var(--ink-dim)',
                               display: 'inline-flex',
                               alignItems: 'center',
-                              gap: 4,
+                              gap: 5,
                             }}
                           >
-                            {match.has_pinned && <Pin size={10} style={{ color: 'var(--accent)' }} />}
-                            {match.highlight_count > 0 ? `${match.highlight_count}★` : '—'}
+                            {match.has_pinned && (
+                              <span title="Pinned">
+                                <Pin size={10} style={{ color: 'var(--accent)' }} />
+                              </span>
+                            )}
+                            {match.favorite_count > 0 && (
+                              <span
+                                style={{ color: '#facc15', fontWeight: 650 }}
+                                title={`${match.favorite_count} user-favorited ${match.favorite_count === 1 ? 'clip/moment' : 'clips/moments'}`}
+                              >
+                                ★ {match.favorite_count}
+                              </span>
+                            )}
+                            {match.suggested_count > 0 && (
+                              <span
+                                style={{ color: '#22d3ee' }}
+                                title={`${match.suggested_count} suggested ${match.suggested_count === 1 ? 'highlight' : 'highlights'}`}
+                              >
+                                ✦ {match.suggested_count}
+                              </span>
+                            )}
                           </span>
                         </div>
                       </div>

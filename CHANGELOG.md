@@ -8,9 +8,26 @@ This project follows [Semantic Versioning](https://semver.org/) (`MAJOR.MINOR.PA
 
 ## [Unreleased]
 
-- **v6.8 (Planned — Match Intelligence & VOD Review):** Evidence-based recorded scoreboard OCR (`match_stats`), fight/round navigator, frame stepping & A–B looping, vector telestrator, and optional Riot Production API provider interface.
-- **v6.9 (Planned — Sharing, Team Review & `ZeroFrame Stream` Phase 2):** Opt-in lazy-loaded Stream Kit module, pluggable `StorageProvider` (Local/NAS, S3/R2, Google Drive), explicit clip sharing, and portable team review bundles.
-- Controlled 60s PresentMon `REC OFF` vs `REC ON` A/B FPS benchmark on Overwatch 2 and Valorant.
+- **v7.1 (Next — `ZeroFrame Stream` First-Party Extension):** Opt-in lazy-loaded Stream Kit module (default OFF, 0% overhead when disabled) with transparent `1920×1080` OBS Browser Source overlay, atomic macro engine, and QR-paired LAN mobile deck.
+- **v7.0b–d (Planned):** Structured `Library/<Game>/<YYYY>/<MM>/<DD>/` organizer, 7-day `.trash` retention, and opt-in Offline AI Model Pack (RapidOCR ONNX, YOLOX-Nano HUD detectors, Silero VAD + YAMNet calibrated audio classifier).
+
+---
+
+## [7.0.0] — 2026-12-15
+
+**Patch log:** [`docs/patches/v7.0.0-sessions-favorites-filmstrip-and-storage-safety.md`](./docs/patches/v7.0.0-sessions-favorites-filmstrip-and-storage-safety.md) · **Git tags:** `zeroframe` `v7.0.0` / `desktop-apps` `zeroframe-v7.0.0`
+
+### Added
+- **Sessions `Simple | Detailed` Dual Modes (`MatchSidebar.tsx`, `PrecisionTimeline.tsx`, `App.tsx`):** Clean `Simple` default with large video canvas, `All / ★ Favorites / ✦ Suggested` filters, `Quick Trim 15s`, and zero player remount when switching to `Detailed` power tools.
+- **Exclusive `★ Favorites` System (`db.ts`, `routes/media.ts`):** Dedicated `favorites` SQLite table for whole-clip & exact `[start_ms, end_ms)` moment favorites that survive rescans, splits, and storage quota caps.
+- **Zoom-Aware Multi-Resolution Filmstrip (`thumbnailer.ts`, `PrecisionTimeline.tsx`):** Fixed blank zoomed filmstrip (`zoomFactor <= 1.05` suppression removed) + multi-input keyframe fast-seek tile cache (`/api/clips/:id/filmstrip/manifest` & `/tile`) across `1×`–`16×` zoom.
+- **Connected Scoped Reel Builder & Persistent Drafts (`ReelBuilderView.tsx`, `routes/media.ts`):** Launched directly from Sessions (`This Match`, `This Game`, `This Day`, `★ Favorites Only`), never widens empty match scopes, and persists ordered drafts in SQLite (`reel_drafts`, `reel_items`).
+- **Multi-Match VOD Spans & THE FINALS Recovery (`matchLibrary.ts`, `vodTailScanner.ts`, `db.ts`):** Added `Fangwai City`, `WINNERS`/`DEFEATED`/`SECOND PLACE` & combined `/` header OCR recovery, automatic FFprobe duration reconciliation before tail OCR, `match_spans` timeline splitting (`POST /api/matches/:id/split-at`), and shared-VOD safe deletion.
+- **Smart Storage Protection & Online SQLite Backup (`quota.ts`, `routes/system.ts`, `CaptureGuardView.tsx`):** Removed auto-purge side effects on settings updates, protected favorited & draft-referenced VODs from quota, made `scan-folder` non-destructive for offline drives, and added 1-click online SQLite backups (`POST /api/storage/backup`).
+
+### Changed
+- **Disabled Automatic RMS Laugh/Hype/Rage Scanning by Default:** `autoAudioHighlightsEnabled` now defaults to `false`; unreviewed legacy `hype_audio` spam is suppressed from default counts, timeline pins, and reel candidates.
+- **No Fake Stars:** Removed `highlight_count★` badges and replaced POTG star glyphs with `🏆` so gold `★` belongs exclusively to user favorites.
 
 ---
 

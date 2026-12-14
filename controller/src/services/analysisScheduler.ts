@@ -254,12 +254,17 @@ export class AnalysisSchedulerService {
       return { markersAdded: 0 };
     }
 
+    const settings = this.opts.db.getSettings();
     const runEventScan =
       job.kind === 'full_match_events' ||
       job.kind === 'ow2_killfeed' ||
       job.kind === 'valorant_events';
     const runTailOcr = job.kind === 'full_match_events' || job.kind === 'ow2_tail_ocr';
-    const runAudio = job.kind === 'full_match_events' || job.kind === 'audio_emotion';
+    // v7.0: Automatic heuristic RMS Laugh/Hype/Rage labeling is OFF by default!
+    // Only runs when explicitly requested (`audio_emotion`) OR user explicitly enabled `autoAudioHighlightsEnabled`.
+    const runAudio =
+      job.kind === 'audio_emotion' ||
+      (job.kind === 'full_match_events' && Boolean(settings.autoAudioHighlightsEnabled));
 
     // 1. Per-clip killfeed / Valorant event scan (one clip at a time, check signal between clips)
     if (runEventScan) {

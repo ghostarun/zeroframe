@@ -15,6 +15,7 @@ import {
   Sparkles,
   Wrench,
 } from 'lucide-react';
+import { api } from '../api';
 import type {
   CaptureMode,
   FpsGuardReport,
@@ -127,6 +128,18 @@ const QUALITY_SPECS: Record<
 export function CaptureGuardView(props: CaptureGuardViewProps) {
   const [subTab, setSubTab] = useState<'play' | 'setup' | 'pro'>(props.initialSubTab ?? 'play');
   const [busyAction, setBusyAction] = useState(false);
+  const [backupBusy, setBackupBusy] = useState(false);
+  const [backupMsg, setBackupMsg] = useState<string | null>(null);
+  const [autoAudioOn, setAutoAudioOn] = useState<boolean>(
+    Boolean(props.settings?.autoAudioHighlightsEnabled),
+  );
+  const [autoQuotaOn, setAutoQuotaOn] = useState<boolean>(
+    Boolean(props.settings?.autoQuotaDeleteEnabled),
+  );
+  useEffect(() => {
+    setAutoAudioOn(Boolean(props.settings?.autoAudioHighlightsEnabled));
+    setAutoQuotaOn(Boolean(props.settings?.autoQuotaDeleteEnabled));
+  }, [props.settings?.autoAudioHighlightsEnabled, props.settings?.autoQuotaDeleteEnabled]);
 
   useEffect(() => {
     if (props.initialSubTab) {
@@ -1867,6 +1880,103 @@ export function CaptureGuardView(props: CaptureGuardViewProps) {
               </div>
             </div>
           </details>
+
+          {/* v7.0 Smart Storage Protection, Audio Scan Opt-in & Online SQLite Backup */}
+          <div
+            style={{
+              marginTop: 14,
+              padding: 12,
+              borderRadius: 10,
+              border: '1px solid var(--border)',
+              background: 'var(--surface-2)',
+              display: 'flex',
+              flexDirection: 'column',
+              gap: 10,
+            }}
+          >
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+              <b style={{ fontSize: 13 }}>Library Safety, Storage & Backup</b>
+              <span className="mono" style={{ fontSize: 11, color: 'var(--mint)' }}>
+                ★ Favorites Protected
+              </span>
+            </div>
+            <div style={{ fontSize: 11.5, color: 'var(--ink-muted)', lineHeight: 1.45 }}>
+              {props.status?.storage ? (
+                <>
+                  Used: <b className="mono">{props.status.storage.usedGb.toFixed(2)} GB</b> /{' '}
+                  {props.status.storage.maxStorageGb} GB &nbsp;·&nbsp; Protected (★/Pins/Replays):{' '}
+                  <b className="mono">
+                    {((props.status.storage.protectedBytes ?? 0) / (1024 * 1024 * 1024)).toFixed(2)} GB
+                  </b>{' '}
+                  &nbsp;·&nbsp; Reclaimable:{' '}
+                  <b className="mono">
+                    {((props.status.storage.reclaimableBytes ?? 0) / (1024 * 1024 * 1024)).toFixed(2)} GB
+                  </b>
+                </>
+              ) : (
+                'Loading storage breakdown…'
+              )}
+            </div>
+            <div className="zf-setting-row">
+              <span style={{ fontSize: 12 }}>
+                Auto-delete old unstarred VODs over cap{' '}
+                <small style={{ color: 'var(--ink-dim)' }}>(OFF = preview-only)</small>
+              </span>
+              <button
+                type="button"
+                className={`zf-switch ${autoQuotaOn ? '' : 'off'}`}
+                aria-pressed={autoQuotaOn}
+                onClick={async () => {
+                  const next = !autoQuotaOn;
+                  setAutoQuotaOn(next);
+                  await api.updateSettings({ autoQuotaDeleteEnabled: next }).catch(() => {});
+                }}
+              />
+            </div>
+            <div className="zf-setting-row">
+              <span style={{ fontSize: 12 }}>
+                Auto experimental audio scan after matches{' '}
+                <small style={{ color: 'var(--ink-dim)' }}>(OFF recommended)</small>
+              </span>
+              <button
+                type="button"
+                className={`zf-switch ${autoAudioOn ? '' : 'off'}`}
+                aria-pressed={autoAudioOn}
+                onClick={async () => {
+                  const next = !autoAudioOn;
+                  setAutoAudioOn(next);
+                  await api.updateSettings({ autoAudioHighlightsEnabled: next }).catch(() => {});
+                }}
+              />
+            </div>
+            <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+              <button
+                type="button"
+                className="zf-btn"
+                disabled={backupBusy}
+                onClick={async () => {
+                  setBackupBusy(true);
+                  setBackupMsg(null);
+                  try {
+                    const res = await api.createStorageBackup();
+                    setBackupMsg(`Saved online snapshot: ${res.backup.path}`);
+                  } catch (err) {
+                    setBackupMsg(err instanceof Error ? err.message : 'Backup failed');
+                  } finally {
+                    setBackupBusy(false);
+                  }
+                }}
+              >
+                <Download size={12} />
+                {backupBusy ? 'Creating Snapshot…' : 'Backup Library Now (SQLite)'}
+              </button>
+              {backupMsg && (
+                <span style={{ fontSize: 11, color: 'var(--mint)', wordBreak: 'break-all' }}>
+                  {backupMsg}
+                </span>
+              )}
+            </div>
+          </div>
         </article>
         )}
       </div>

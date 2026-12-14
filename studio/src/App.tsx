@@ -2,15 +2,18 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Check,
   CheckCircle2,
+  ChevronDown,
   Clipboard,
   Edit3,
   ExternalLink,
+  Film,
   FolderOpen,
   Pause,
   Pin,
   Play,
   SkipBack,
   SkipForward,
+  Star,
   Trash2,
   Volume1,
   Volume2,
@@ -45,7 +48,9 @@ import type {
   TheFinalsMapEntry,
   PerfLogSummary,
   PreflightReport,
+  ReelScope,
   ReleaseUpdateInfo,
+  SessionsViewMode,
   SetupCheckResponse,
   SmartDiscordPlan,
   StudioTab,
@@ -140,6 +145,21 @@ export function App() {
   }, [volumePct]);
 
   const [tab, setTab] = useState<StudioTab>('sessions');
+  const [sessionsMode, setSessionsMode] = useState<SessionsViewMode>(() => {
+    try {
+      const saved = localStorage.getItem('zf_sessions_mode');
+      return saved === 'detailed' ? 'detailed' : 'simple';
+    } catch {
+      return 'simple';
+    }
+  });
+  useEffect(() => {
+    try {
+      localStorage.setItem('zf_sessions_mode', sessionsMode);
+    } catch {
+      // ignore
+    }
+  }, [sessionsMode]);
   const [matches, setMatches] = useState<MatchSummary[]>([]);
   const [mapCatalog, setMapCatalog] = useState<Ow2MapEntry[]>([]);
   const [valorantMapCatalog, setValorantMapCatalog] = useState<ValorantMapEntry[]>([]);
@@ -161,7 +181,10 @@ export function App() {
   const selectedClipIdRef = useRef<string | null>(selectedClipId);
   selectedClipIdRef.current = selectedClipId;
   const [reelScopeMatchId, setReelScopeMatchId] = useState<string | null>(null);
+  const [reelScope, setReelScope] = useState<ReelScope | null>(null);
   const [reelScopeNonce, setReelScopeNonce] = useState(0);
+  const [reelDraftCount, setReelDraftCount] = useState(0);
+  const [reelMenuOpen, setReelMenuOpen] = useState(false);
 
   const [status, setStatus] = useState<SystemStatusResponse | null>(null);
   const [settings, setSettings] = useState<ZeroFrameSettings | null>(null);
@@ -993,11 +1016,109 @@ export function App() {
     }
   };
 
+  const handleToggleFavoriteClip = async (targetClip?: ClipRecord | null) => {
+    const clip = targetClip ?? selectedClip;
+    if (!clip) return;
+    try {
+      const res = await api.toggleClipFavorite(clip.id, clip.title);
+      await refreshMatches();
+      notify(
+        res.favorited
+          ? `★ Added "${clip.title}" to Favorites (protected from quota)`
+          : `Removed "${clip.title}" from Favorites`,
+        'mint',
+      );
+    } catch (err) {
+      notify(err instanceof Error ? err.message : 'Could not update favorite');
+    }
+  };
+
+  const handleFavoriteMoment = async (startSec: number, endSec: number) => {
+    if (!selectedClip) return;
+    try {
+      const label = selectedMatch?.map_name
+        ? `${selectedMatch.map_name} · ${Math.floor(startSec / 60)}:${String(Math.floor(startSec % 60)).padStart(2, '0')}`
+        : `Moment · ${Math.floor(startSec / 60)}:${String(Math.floor(startSec % 60)).padStart(2, '0')}`;
+      await api.createFavorite({
+        clipId: selectedClip.id,
+        targetType: 'moment',
+        startSec,
+        endSec,
+        label,
+      });
+      await refreshMatches();
+      notify(`★ Saved favorite moment (${(endSec - startSec).toFixed(1)}s) — survives rescans!`, 'mint');
+    } catch (err) {
+      notify(err instanceof Error ? err.message : 'Could not save favorite moment');
+    }
+  };
+
+  const handleDeleteFavorite = async (favoriteId: string) => {
+    try {
+      await api.deleteFavorite(favoriteId);
+      await refreshMatches();
+      notify('Removed favorite moment');
+    } catch (err) {
+      notify(err instanceof Error ? err.message : 'Could not remove favorite');
+    }
+  };
+
+  const handleQuickTrim = () => {
+    if (!selectedClip) return;
+    const dur = Math.max(1, videoDuration || selectedClip.duration_sec || 30);
+    const start = Math.max(0, Number((playheadSec - 10).toFixed(2)));
+    const end = Math.min(dur, Number(Math.max(start + 2, playheadSec + 5).toFixed(2)));
+    setTrimStart(start);
+    setTrimEnd(end);
+    setExportDoneCopied(false);
+    notify(`Quick Trim set (${(end - start).toFixed(1)}s around playhead)`, 'mint');
+  };
+
+  const handleSplitMatchHere = async (splitSec: number) => {
+    if (!selectedMatch || !selectedClip) return;
+    const mm = `${Math.floor(splitSec / 60)}:${String(Math.floor(splitSec % 60)).padStart(2, '0')}`;
+    if (
+      !window.confirm(
+        `Split "${selectedMatch.map_name || 'this VOD'}" at ${mm} into two separate matches?\n\nThe physical MP4 file is NOT duplicated, and all ★ Favorites stay intact.`,
+      )
+    ) {
+      return;
+    }
+    try {
+      const res = await api.splitMatchAt(selectedMatch.id, {
+        clipId: selectedClip.id,
+        splitSec,
+      });
+      await refreshMatches();
+      setSelectedMatchId(res.secondMatch.id);
+      notify(`Split VOD into 2 logical matches cleanly at ${mm}!`, 'mint');
+    } catch (err) {
+      notify(err instanceof Error ? err.message : 'Could not split VOD');
+    }
+  };
+
+  const openScopedReel = (scope: ReelScope) => {
+    setReelMenuOpen(false);
+    setReelScope(scope);
+    setReelScopeMatchId(scope.matchIds?.[0] ?? null);
+    setReelScopeNonce((n) => n + 1);
+    setTab('reels');
+  };
+
+  const buildLocalDayRange = (isoDate?: string | null): { fromUtc: string; toUtc: string; label: string } => {
+    const base = isoDate ? new Date(isoDate) : new Date();
+    const d = Number.isFinite(base.getTime()) ? base : new Date();
+    const start = new Date(d.getFullYear(), d.getMonth(), d.getDate(), 0, 0, 0, 0);
+    const end = new Date(d.getFullYear(), d.getMonth(), d.getDate(), 23, 59, 59, 999);
+    const label = d.toLocaleDateString([], { month: 'short', day: 'numeric' });
+    return { fromUtc: start.toISOString(), toUtc: end.toISOString(), label };
+  };
+
   const backend = status?.backend;
   const isRecording = Boolean(backend?.recordingActive);
   const obsConnected = Boolean(backend?.connected);
-  const totalHighlights = useMemo(
-    () => matches.reduce((sum, m) => sum + m.highlight_count, 0),
+  const totalFavorites = useMemo(
+    () => matches.reduce((sum, m) => sum + (m.favorite_count ?? 0), 0),
     [matches],
   );
 
@@ -1041,7 +1162,11 @@ export function App() {
             onClick={() => setTab('reels')}
           >
             Reel Builder
-            {totalHighlights > 0 && <span className="zf-nav-count">{totalHighlights}</span>}
+            {reelDraftCount > 0 ? (
+              <span className="zf-nav-count">{reelDraftCount}</span>
+            ) : totalFavorites > 0 ? (
+              <span className="zf-nav-count" style={{ color: '#facc15' }}>★{totalFavorites}</span>
+            ) : null}
           </button>
           <button
             type="button"
@@ -1134,6 +1259,8 @@ export function App() {
       {tab === 'sessions' && (
         <div className="zf-workspace">
           <MatchSidebar
+            mode={sessionsMode}
+            onModeChange={setSessionsMode}
             matches={matches}
             mapCatalog={mapCatalog}
             valorantMapCatalog={valorantMapCatalog}
@@ -1160,6 +1287,7 @@ export function App() {
               setSelectedMatchId(match.id);
               setSelectedClipId(clip.id);
             }}
+            onToggleFavoriteClip={handleToggleFavoriteClip}
             onRenameClip={handleRenameClip}
             onDeleteClip={(clip) => handleDeleteClip(clip)}
             onDeleteMatch={handleDeleteMatch}
@@ -1176,9 +1304,10 @@ export function App() {
               notify(mapName ? `Match updated: ${mapName}` : 'Match metadata saved', 'mint');
             }}
             onBuildMatchReel={(match) => {
-              setReelScopeMatchId(match.id);
-              setReelScopeNonce((n) => n + 1);
-              setTab('reels');
+              openScopedReel({
+                matchIds: [match.id],
+                sources: ['favorites', 'suggested', 'custom'],
+              });
             }}
             onAnalyzeMatch={(match) => void handleAnalyzeMatch(match.id)}
             onScanFolder={() => void handleScanFolder()}
@@ -1270,34 +1399,56 @@ export function App() {
                       <button
                         type="button"
                         className="zf-btn zf-btn-ghost"
-                        title="Open in default browser (useful for Discord screenshare with audio)"
-                        onClick={() => {
-                          const url = `${window.location.origin}/?clip=${encodeURIComponent(selectedClip.id)}`;
-                          if (!postNativeMessage({ type: 'openExternalUrl', url })) {
-                            window.open(url, '_blank');
-                          }
-                        }}
+                        title={
+                          selectedClip.favorited
+                            ? 'Remove clip from ★ Favorites'
+                            : 'Star this clip as a ★ Favorite (protected from quota)'
+                        }
+                        style={
+                          selectedClip.favorited
+                            ? { color: '#facc15', background: 'rgba(250, 204, 21, 0.1)' }
+                            : undefined
+                        }
+                        onClick={() => void handleToggleFavoriteClip(selectedClip)}
                       >
-                        <ExternalLink size={12} />
-                        Browser Audio
+                        <Star size={12} fill={selectedClip.favorited ? 'currentColor' : 'none'} />
+                        {selectedClip.favorited ? 'Favorited' : 'Favorite'}
                       </button>
-                      <button
-                        type="button"
-                        className="zf-btn zf-btn-ghost"
-                        title="Show in Windows Explorer"
-                        onClick={() => handleRevealFile(selectedClip.file_path)}
-                      >
-                        <FolderOpen size={12} />
-                      </button>
-                      <button
-                        type="button"
-                        className="zf-btn zf-btn-ghost"
-                        title={selectedClip.pinned ? 'Unpin clip' : 'Pin clip'}
-                        style={selectedClip.pinned ? { color: 'var(--accent)' } : undefined}
-                        onClick={() => void handleTogglePin()}
-                      >
-                        <Pin size={12} />
-                      </button>
+                      {sessionsMode === 'detailed' && (
+                        <>
+                          <button
+                            type="button"
+                            className="zf-btn zf-btn-ghost"
+                            title="Open in default browser (useful for Discord screenshare with audio)"
+                            onClick={() => {
+                              const url = `${window.location.origin}/?clip=${encodeURIComponent(selectedClip.id)}`;
+                              if (!postNativeMessage({ type: 'openExternalUrl', url })) {
+                                window.open(url, '_blank');
+                              }
+                            }}
+                          >
+                            <ExternalLink size={12} />
+                            Browser Audio
+                          </button>
+                          <button
+                            type="button"
+                            className="zf-btn zf-btn-ghost"
+                            title="Show in Windows Explorer"
+                            onClick={() => handleRevealFile(selectedClip.file_path)}
+                          >
+                            <FolderOpen size={12} />
+                          </button>
+                          <button
+                            type="button"
+                            className="zf-btn zf-btn-ghost"
+                            title={selectedClip.pinned ? 'Unpin clip' : 'Pin clip'}
+                            style={selectedClip.pinned ? { color: 'var(--accent)' } : undefined}
+                            onClick={() => void handleTogglePin()}
+                          >
+                            <Pin size={12} />
+                          </button>
+                        </>
+                      )}
                       <button
                         type="button"
                         className="zf-btn zf-btn-ghost zf-btn-danger"
@@ -1459,20 +1610,23 @@ export function App() {
                 </div>
               </div>
 
-              {/* Right 226px Audio Rack */}
-              <AudioRack
-                clip={selectedClip}
-                audioMix={audioMix}
-                exportPreset={exportPreset}
-                auditioning={auditioning}
-                onChange={setAudioMix}
-                onReset={() => setAudioMix(DEFAULT_AUDIO_MIX)}
-                onToggleAudition={() => void handleToggleAudition()}
-              />
+              {/* Right 226px Audio Rack — Full 4-track stem mixer in Detailed mode (Simple mode keeps canvas wide!) */}
+              {sessionsMode === 'detailed' && (
+                <AudioRack
+                  clip={selectedClip}
+                  audioMix={audioMix}
+                  exportPreset={exportPreset}
+                  auditioning={auditioning}
+                  onChange={setAudioMix}
+                  onReset={() => setAudioMix(DEFAULT_AUDIO_MIX)}
+                  onToggleAudition={() => void handleToggleAudition()}
+                />
+              )}
             </div>
 
             {/* Two-Tier Precision Timeline */}
             <PrecisionTimeline
+              mode={sessionsMode}
               match={selectedMatch}
               clip={selectedClip}
               durationSec={videoDuration}
@@ -1480,6 +1634,7 @@ export function App() {
               trimStart={trimStart}
               trimEnd={trimEnd}
               markers={selectedClip?.markers ?? []}
+              favorites={selectedClip?.favorites ?? []}
               waveformPeaks={waveformPeaks}
               filmstripUrl={filmstripUrl}
               scanningAudio={scanningAudio}
@@ -1493,13 +1648,109 @@ export function App() {
               }}
               onSelectMarker={handleSelectMarker}
               onDismissMarker={(id) => void handleDismissMarker(id)}
+              onFavoriteMoment={(s, e) => void handleFavoriteMoment(s, e)}
+              onDeleteFavorite={(id) => void handleDeleteFavorite(id)}
+              onQuickTrim={handleQuickTrim}
+              onSplitMatchHere={(sec) => void handleSplitMatchHere(sec)}
               onScanAudio={() => void handleScanAudio()}
               onScanKills={() => void handleScanKills()}
               onAnalyzeMatch={() => void handleAnalyzeMatch()}
             />
 
-            {/* Bottom Astra Export Footer */}
+            {/* Bottom Astra Export Footer + Connected Build Reel ▾ Menu */}
             <footer className="zf-footer">
+              <div style={{ position: 'relative' }}>
+                <button
+                  type="button"
+                  className="zf-btn"
+                  style={{ fontWeight: 600 }}
+                  onClick={() => setReelMenuOpen((v) => !v)}
+                  title="Open Reel Builder scoped to this match, game, day, or ★ Favorites"
+                >
+                  <Film size={13} />
+                  Build Reel
+                  <ChevronDown size={12} />
+                </button>
+                {reelMenuOpen && (
+                  <div
+                    style={{
+                      position: 'absolute',
+                      bottom: 'calc(100% + 6px)',
+                      left: 0,
+                      minWidth: 195,
+                      background: 'var(--surface-2)',
+                      border: '1px solid var(--border-strong, var(--border))',
+                      borderRadius: 8,
+                      padding: 5,
+                      display: 'flex',
+                      flexDirection: 'column',
+                      gap: 2,
+                      boxShadow: '0 10px 28px rgba(0,0,0,0.55)',
+                      zIndex: 50,
+                    }}
+                  >
+                    <button
+                      type="button"
+                      className="zf-btn zf-btn-ghost"
+                      style={{ justifyContent: 'flex-start', width: '100%' }}
+                      disabled={!selectedMatch}
+                      onClick={() =>
+                        selectedMatch &&
+                        openScopedReel({
+                          matchIds: [selectedMatch.id],
+                          sources: ['favorites', 'suggested', 'custom'],
+                        })
+                      }
+                    >
+                      This Match
+                    </button>
+                    <button
+                      type="button"
+                      className="zf-btn zf-btn-ghost"
+                      style={{ justifyContent: 'flex-start', width: '100%' }}
+                      disabled={!selectedMatch}
+                      onClick={() =>
+                        selectedMatch &&
+                        openScopedReel({
+                          game: selectedMatch.game,
+                          sources: ['favorites', 'suggested', 'custom'],
+                        })
+                      }
+                    >
+                      This Game ({selectedMatch?.game === 'the_finals' ? 'THE FINALS' : selectedMatch?.game === 'valorant' ? 'Valorant' : 'OW2'})
+                    </button>
+                    <button
+                      type="button"
+                      className="zf-btn zf-btn-ghost"
+                      style={{ justifyContent: 'flex-start', width: '100%' }}
+                      onClick={() => {
+                        const day = buildLocalDayRange(selectedMatch?.started_at);
+                        openScopedReel({
+                          fromUtc: day.fromUtc,
+                          toUtc: day.toUtc,
+                          dayLabel: day.label,
+                          sources: ['favorites', 'suggested', 'custom'],
+                        });
+                      }}
+                    >
+                      This Day ({buildLocalDayRange(selectedMatch?.started_at).label})
+                    </button>
+                    <button
+                      type="button"
+                      className="zf-btn zf-btn-ghost"
+                      style={{ justifyContent: 'flex-start', width: '100%', color: '#facc15' }}
+                      onClick={() =>
+                        openScopedReel({
+                          sources: ['favorites'],
+                        })
+                      }
+                    >
+                      ★ Favorites Only
+                    </button>
+                  </div>
+                )}
+              </div>
+
               <select
                 className="zf-select"
                 aria-label="Export preset"
@@ -1517,6 +1768,18 @@ export function App() {
               </select>
 
               <span className="zf-footer-meta mono">{footerMeta}</span>
+
+              {sessionsMode === 'simple' && (
+                <button
+                  type="button"
+                  className="zf-btn zf-btn-ghost"
+                  style={{ fontSize: 11, color: 'var(--ink-muted)' }}
+                  title="Switch to Detailed mode to adjust 4-track audio stems"
+                  onClick={() => setSessionsMode('detailed')}
+                >
+                  Mix: {audioMix.mode === 'passthrough_track1' ? 'Full' : 'Game+Mic'}
+                </button>
+              )}
 
               <span className="zf-footer-hint">Then Ctrl + V in Discord</span>
 
@@ -1540,10 +1803,13 @@ export function App() {
           active={tab === 'reels'}
           matches={matches}
           initialMatchId={reelScopeMatchId ?? selectedMatch?.id ?? null}
+          initialScope={reelScope}
           explicitScopeNonce={reelScopeNonce}
           audioMix={audioMix}
           volumePct={volumePct}
           muted={muted}
+          onDraftCountChange={setReelDraftCount}
+          onBackToSessions={() => setTab('sessions')}
           onNotify={notify}
           onRevealFile={handleRevealFile}
         />

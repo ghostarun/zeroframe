@@ -22,6 +22,8 @@ import type {
   ExportPreset,
   ExportRecord,
   ExportStatus,
+  FavoriteRecord,
+  FavoriteTargetType,
   GameId,
   MarkerKind,
   MarkerRecord,
@@ -32,15 +34,26 @@ import type {
   MatchMarkerCounts,
   MatchRecord,
   MatchSortKey,
+  MatchSpanRecord,
   MatchStatus,
   MatchSummary,
+  ReelDraftItemRecord,
+  ReelDraftRecord,
+  ReelScope,
   ScanStatus,
   ScannerHighlightMode,
   SessionRecord,
   SessionStatus,
+  StorageBackupRecord,
   StreamTarget,
   ZeroFrameSettings,
 } from './types.js';
+
+export function isLegacyUnreviewedAudioMarker(
+  marker: Pick<MarkerRecord, 'source' | 'review_state'>,
+): boolean {
+  return marker.source === 'hype_audio' && marker.review_state !== 'accepted';
+}
 
 export function makeId(prefix: string): string {
   return `${prefix}_${crypto.randomBytes(6).toString('hex')}`;
@@ -103,6 +116,8 @@ export function getDefaultSettings(): ZeroFrameSettings {
     queueAlertDiscordWebhookUrl: '',
     queueAlertDiscordMention: '',
     queueAlertDiscordMatchSummary: false,
+    autoAudioHighlightsEnabled: false,
+    autoQuotaDeleteEnabled: false,
   };
 }
 
@@ -278,6 +293,12 @@ export class ZeroFrameDB {
     if (!clipCols.some((c) => c.name === 'tracks_probed')) {
       this.db.exec(`ALTER TABLE clips ADD COLUMN tracks_probed INTEGER NOT NULL DEFAULT 0;`);
     }
+    if (!clipCols.some((c) => c.name === 'media_revision')) {
+      this.db.exec(`ALTER TABLE clips ADD COLUMN media_revision INTEGER NOT NULL DEFAULT 1;`);
+    }
+    if (!clipCols.some((c) => c.name === 'media_state')) {
+      this.db.exec(`ALTER TABLE clips ADD COLUMN media_state TEXT NOT NULL DEFAULT 'available';`);
+    }
 
     const markerCols = this.db.prepare('PRAGMA table_info(markers)').all() as Array<{ name?: string }>;
     if (!markerCols.some((c) => c.name === 'match_id')) {
@@ -306,9 +327,75 @@ export class ZeroFrameDB {
     }
 
     this.db.exec(`
+      CREATE TABLE IF NOT EXISTS favorites (
+        id TEXT PRIMARY KEY,
+        clip_id TEXT NOT NULL,
+        target_type TEXT NOT NULL,
+        start_ms INTEGER,
+        end_ms INTEGER,
+        label TEXT,
+        created_at TEXT NOT NULL,
+        FOREIGN KEY (clip_id) REFERENCES clips(id) ON DELETE CASCADE
+      );
+
+      CREATE TABLE IF NOT EXISTS match_spans (
+        id TEXT PRIMARY KEY,
+        match_id TEXT NOT NULL,
+        clip_id TEXT NOT NULL,
+        source_in_ms INTEGER NOT NULL DEFAULT 0,
+        source_out_ms INTEGER NOT NULL DEFAULT 0,
+        match_offset_ms INTEGER NOT NULL DEFAULT 0,
+        ordinal INTEGER NOT NULL DEFAULT 0,
+        origin TEXT NOT NULL DEFAULT 'backfill',
+        confidence REAL NOT NULL DEFAULT 1.0,
+        locked INTEGER NOT NULL DEFAULT 0,
+        FOREIGN KEY (match_id) REFERENCES matches(id) ON DELETE CASCADE,
+        FOREIGN KEY (clip_id) REFERENCES clips(id) ON DELETE CASCADE
+      );
+
+      CREATE TABLE IF NOT EXISTS reel_drafts (
+        id TEXT PRIMARY KEY,
+        title TEXT NOT NULL,
+        scope_json TEXT NOT NULL,
+        mix_json TEXT,
+        updated_at TEXT NOT NULL
+      );
+
+      CREATE TABLE IF NOT EXISTS reel_items (
+        id TEXT PRIMARY KEY,
+        draft_id TEXT NOT NULL,
+        clip_id TEXT NOT NULL,
+        start_ms INTEGER NOT NULL,
+        end_ms INTEGER NOT NULL,
+        ordinal INTEGER NOT NULL DEFAULT 0,
+        favorite_id TEXT,
+        event_id TEXT,
+        label TEXT NOT NULL DEFAULT '',
+        source_kind TEXT NOT NULL DEFAULT 'custom',
+        FOREIGN KEY (draft_id) REFERENCES reel_drafts(id) ON DELETE CASCADE,
+        FOREIGN KEY (clip_id) REFERENCES clips(id) ON DELETE CASCADE
+      );
+
+      CREATE TABLE IF NOT EXISTS backup_manifest (
+        id TEXT PRIMARY KEY,
+        schema_version INTEGER NOT NULL DEFAULT 7,
+        app_version TEXT NOT NULL,
+        path TEXT NOT NULL,
+        sha256 TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        verified_at TEXT,
+        counts_json TEXT NOT NULL DEFAULT '{}'
+      );
+
       CREATE INDEX IF NOT EXISTS idx_clips_match ON clips(match_id, match_offset_sec);
       CREATE INDEX IF NOT EXISTS idx_markers_match ON markers(match_id);
       CREATE UNIQUE INDEX IF NOT EXISTS idx_markers_dedupe ON markers(clip_id, dedupe_key) WHERE dedupe_key IS NOT NULL;
+      CREATE UNIQUE INDEX IF NOT EXISTS idx_favorites_clip_unique ON favorites(clip_id) WHERE target_type = 'clip';
+      CREATE UNIQUE INDEX IF NOT EXISTS idx_favorites_moment_unique ON favorites(clip_id, start_ms, end_ms) WHERE target_type = 'moment';
+      CREATE INDEX IF NOT EXISTS idx_favorites_clip ON favorites(clip_id, created_at DESC);
+      CREATE INDEX IF NOT EXISTS idx_match_spans_match ON match_spans(match_id, ordinal);
+      CREATE INDEX IF NOT EXISTS idx_match_spans_clip ON match_spans(clip_id);
+      CREATE INDEX IF NOT EXISTS idx_reel_items_draft ON reel_items(draft_id, ordinal);
     `);
   }
 
@@ -403,6 +490,14 @@ export class ZeroFrameDB {
       queueAlertDiscordMatchSummary: bool(
         'queueAlertDiscordMatchSummary',
         defaults.queueAlertDiscordMatchSummary ?? false,
+      ),
+      autoAudioHighlightsEnabled: bool(
+        'autoAudioHighlightsEnabled',
+        defaults.autoAudioHighlightsEnabled ?? false,
+      ),
+      autoQuotaDeleteEnabled: bool(
+        'autoQuotaDeleteEnabled',
+        defaults.autoQuotaDeleteEnabled ?? false,
       ),
     };
   }
@@ -604,6 +699,11 @@ export class ZeroFrameDB {
       | undefined;
     if (!row) return null;
     const clip = this.mapClip(row);
+    const favs = this.listFavorites({ clipId: clip.id });
+    const wholeFav = favs.find((f) => f.target_type === 'clip');
+    clip.favorited = Boolean(wholeFav);
+    clip.favorite_id = wholeFav?.id ?? null;
+    clip.favorites = favs.filter((f) => f.target_type === 'moment');
     if (includeMarkers) {
       clip.markers = this.listMarkers({ clipId: clip.id });
     }
@@ -673,6 +773,7 @@ export class ZeroFrameDB {
     for (const clip of clips) {
       clip.markers = markersByClip.get(clip.id) ?? [];
     }
+    this.attachFavoritesToClips(clips);
     return clips;
   }
 
@@ -706,13 +807,20 @@ export class ZeroFrameDB {
       patch.match_offset_sec !== undefined ? patch.match_offset_sec : (existing.match_offset_sec ?? 0);
     const nextTracksProbed =
       patch.tracks_probed !== undefined ? patch.tracks_probed : Boolean(existing.tracks_probed);
+    const durationChanged =
+      patch.duration_sec !== undefined &&
+      Math.abs(patch.duration_sec - existing.duration_sec) > 0.25;
+    const nextMediaRevision = durationChanged
+      ? (existing.media_revision ?? 1) + 1
+      : (existing.media_revision ?? 1);
 
     this.db
       .prepare(
         `UPDATE clips
          SET title = ?, file_path = ?, pinned = ?, reviewed = ?, tags_json = ?,
              size_bytes = ?, duration_sec = ?, width = ?, height = ?, fps = ?,
-             codec = ?, audio_tracks_json = ?, match_id = ?, match_offset_sec = ?, tracks_probed = ?
+             codec = ?, audio_tracks_json = ?, match_id = ?, match_offset_sec = ?, tracks_probed = ?,
+             media_revision = ?
          WHERE id = ?`,
       )
       .run(
@@ -731,6 +839,7 @@ export class ZeroFrameDB {
         nextMatchId,
         nextOffset,
         nextTracksProbed ? 1 : 0,
+        nextMediaRevision,
         id,
       );
 
@@ -770,36 +879,70 @@ export class ZeroFrameDB {
     return true;
   }
 
-  deleteMatch(id: string): { deleted: boolean; clipIds: string[] } {
+  deleteMatch(id: string): { deleted: boolean; clipIds: string[]; preservedSharedClipIds?: string[] } {
     const match = this.getMatch(id);
     if (!match) return { deleted: false, clipIds: [] };
-    const clipRows = this.db
+
+    const directClipRows = this.db
       .prepare('SELECT id, session_id FROM clips WHERE match_id = ?')
       .all(id) as Array<{ id: string; session_id: string | null }>;
-    const clipIds = clipRows.map((r) => r.id);
+
+    const spanRows = this.db
+      .prepare('SELECT DISTINCT clip_id FROM match_spans WHERE match_id = ?')
+      .all(id) as Array<{ clip_id: string }>;
+
+    const candidateClipIds = new Set<string>([
+      ...directClipRows.map((r) => r.id),
+      ...spanRows.map((r) => r.clip_id),
+    ]);
+
+    const deletableClipIds: string[] = [];
+    const preservedSharedClipIds: string[] = [];
     const sessionIds = new Set<string>(
-      clipRows.map((r) => r.session_id).filter((s): s is string => Boolean(s)),
+      directClipRows.map((r) => r.session_id).filter((s): s is string => Boolean(s)),
     );
     if (match.session_id) sessionIds.add(match.session_id);
 
+    for (const cid of candidateClipIds) {
+      const otherSpan = this.db
+        .prepare('SELECT match_id FROM match_spans WHERE clip_id = ? AND match_id != ? LIMIT 1')
+        .get(cid, id) as { match_id?: string } | undefined;
+      if (otherSpan?.match_id) {
+        // Another logical match still references this physical VOD! Preserve the clip and re-point match_id.
+        preservedSharedClipIds.push(cid);
+        this.db
+          .prepare('UPDATE clips SET match_id = ? WHERE id = ? AND match_id = ?')
+          .run(otherSpan.match_id, cid, id);
+      } else {
+        deletableClipIds.push(cid);
+      }
+    }
+
+    this.db.prepare('DELETE FROM match_spans WHERE match_id = ?').run(id);
     this.db.prepare('DELETE FROM analysis_jobs WHERE match_id = ?').run(id);
     this.db.prepare('DELETE FROM markers WHERE match_id = ?').run(id);
-    this.db.prepare('DELETE FROM clips WHERE match_id = ?').run(id);
+    for (const cid of deletableClipIds) {
+      this.db.prepare('DELETE FROM clips WHERE id = ?').run(cid);
+    }
     this.db.prepare('DELETE FROM matches WHERE id = ?').run(id);
 
     for (const sid of sessionIds) {
       this.refreshSessionAggregates(sid);
     }
-    return { deleted: true, clipIds };
+    return { deleted: true, clipIds: deletableClipIds, preservedSharedClipIds };
   }
 
   listPurgeableSegments(): Array<ClipRecord & { session_scan_status: string | null }> {
+    // NEVER purge pinned clips, favorited clips (whole clip OR moment favorite), or clips referenced in saved reel drafts!
     const rows = this.db
       .prepare(
         `SELECT c.*, s.scan_status AS session_scan_status
          FROM clips c
          LEFT JOIN sessions s ON c.session_id = s.id
-         WHERE c.source_type = 'segment' AND c.pinned = 0
+         WHERE c.source_type = 'segment'
+           AND c.pinned = 0
+           AND NOT EXISTS (SELECT 1 FROM favorites f WHERE f.clip_id = c.id)
+           AND NOT EXISTS (SELECT 1 FROM reel_items ri WHERE ri.clip_id = c.id)
          ORDER BY
            CASE WHEN c.reviewed = 1 OR s.scan_status = 'completed' THEN 0 ELSE 1 END ASC,
            c.created_at ASC`,
@@ -812,22 +955,43 @@ export class ZeroFrameDB {
     }));
   }
 
-  getTotalClipBytes(): { usedBytes: number; pinnedCount: number; segmentCount: number } {
+  getTotalClipBytes(): {
+    usedBytes: number;
+    pinnedCount: number;
+    favoritedCount: number;
+    protectedBytes: number;
+    segmentCount: number;
+  } {
     const row = this.db
       .prepare(
         `SELECT
-           COALESCE(SUM(size_bytes), 0) AS used_bytes,
-           SUM(CASE WHEN pinned = 1 THEN 1 ELSE 0 END) AS pinned_count,
-           SUM(CASE WHEN source_type = 'segment' THEN 1 ELSE 0 END) AS segment_count
-         FROM clips`,
+           COALESCE(SUM(c.size_bytes), 0) AS used_bytes,
+           SUM(CASE WHEN c.pinned = 1 THEN 1 ELSE 0 END) AS pinned_count,
+           SUM(CASE WHEN EXISTS (SELECT 1 FROM favorites f WHERE f.clip_id = c.id) THEN 1 ELSE 0 END) AS fav_count,
+           COALESCE(SUM(CASE
+             WHEN c.pinned = 1
+               OR c.source_type != 'segment'
+               OR EXISTS (SELECT 1 FROM favorites f WHERE f.clip_id = c.id)
+               OR EXISTS (SELECT 1 FROM reel_items ri WHERE ri.clip_id = c.id)
+             THEN c.size_bytes ELSE 0 END), 0) AS protected_bytes,
+           SUM(CASE WHEN c.source_type = 'segment' THEN 1 ELSE 0 END) AS segment_count
+         FROM clips c`,
       )
       .get() as
-      | { used_bytes: number | null; pinned_count: number | null; segment_count: number | null }
+      | {
+          used_bytes: number | null;
+          pinned_count: number | null;
+          fav_count: number | null;
+          protected_bytes: number | null;
+          segment_count: number | null;
+        }
       | undefined;
 
     return {
       usedBytes: Number(row?.used_bytes ?? 0),
       pinnedCount: Number(row?.pinned_count ?? 0),
+      favoritedCount: Number(row?.fav_count ?? 0),
+      protectedBytes: Number(row?.protected_bytes ?? 0),
       segmentCount: Number(row?.segment_count ?? 0),
     };
   }
@@ -877,6 +1041,8 @@ export class ZeroFrameDB {
       tags,
       created_at: String(row.created_at),
       media_available: Boolean(filePath && fs.existsSync(filePath)),
+      media_revision: Number(row.media_revision ?? 1),
+      media_state: (String(row.media_state || 'available') as ClipRecord['media_state']),
     };
   }
 
@@ -964,7 +1130,9 @@ export class ZeroFrameDB {
     let nextMode = existing.game_mode;
     if (!lockedByUser) {
       if (patch.map_name !== undefined) {
-        const canonical = patch.map_name ? lookupCanonicalOw2Map(patch.map_name) : null;
+        const canonical = patch.map_name
+          ? lookupCanonicalMapForGame(existing.game, patch.map_name)
+          : null;
         nextMap = canonical ? canonical.canonical : patch.map_name?.trim() || null;
         if (canonical && patch.game_mode === undefined) {
           nextMode = canonical.mode;
@@ -1182,21 +1350,82 @@ export class ZeroFrameDB {
     return built[0] ?? null;
   }
 
+  private attachFavoritesToClips(clips: ClipRecord[]): void {
+    if (clips.length === 0) return;
+    const ids = Array.from(new Set(clips.map((c) => c.id)));
+    const placeholders = ids.map(() => '?').join(', ');
+    const favRows = this.db
+      .prepare(`SELECT * FROM favorites WHERE clip_id IN (${placeholders}) ORDER BY created_at DESC`)
+      .all(...ids) as Array<Record<string, unknown>>;
+    const byClip = new Map<string, FavoriteRecord[]>();
+    for (const r of favRows) {
+      const f = this.mapFavorite(r);
+      let list = byClip.get(f.clip_id);
+      if (!list) {
+        list = [];
+        byClip.set(f.clip_id, list);
+      }
+      list.push(f);
+    }
+    for (const clip of clips) {
+      const favs = byClip.get(clip.id) ?? [];
+      const whole = favs.find((f) => f.target_type === 'clip');
+      clip.favorited = Boolean(whole);
+      clip.favorite_id = whole?.id ?? null;
+      clip.favorites = favs.filter((f) => f.target_type === 'moment');
+    }
+  }
+
   private hydrateMatchSummaries(matches: MatchRecord[]): MatchSummary[] {
     if (matches.length === 0) return [];
 
     const mIds = matches.map((m) => m.id);
     const placeholders = mIds.map(() => '?').join(', ');
-    const clipRows = this.db
+
+    // Fetch match_spans (authoritative for multi-match VODs) and direct clips.match_id rows
+    const spanRows = this.db
+      .prepare(`SELECT * FROM match_spans WHERE match_id IN (${placeholders}) ORDER BY ordinal ASC, source_in_ms ASC`)
+      .all(...mIds) as Array<Record<string, unknown>>;
+    const spansByMatch = new Map<string, MatchSpanRecord[]>();
+    const spanClipIds = new Set<string>();
+    for (const sr of spanRows) {
+      const sp = this.mapMatchSpan(sr);
+      spanClipIds.add(sp.clip_id);
+      let list = spansByMatch.get(sp.match_id);
+      if (!list) {
+        list = [];
+        spansByMatch.set(sp.match_id, list);
+      }
+      list.push(sp);
+    }
+
+    const directClipRows = this.db
       .prepare(`SELECT * FROM clips WHERE match_id IN (${placeholders}) ORDER BY match_offset_sec ASC, created_at ASC`)
       .all(...mIds) as Array<Record<string, unknown>>;
 
-    const clips = clipRows.map((r) => this.mapClip(r));
-    if (clips.length > 0) {
-      const cPlaceholders = clips.map(() => '?').join(', ');
+    const clipById = new Map<string, ClipRecord>();
+    for (const r of directClipRows) {
+      const c = this.mapClip(r);
+      clipById.set(c.id, c);
+    }
+    const missingSpanClipIds = Array.from(spanClipIds).filter((cid) => !clipById.has(cid));
+    if (missingSpanClipIds.length > 0) {
+      const spPlaceholders = missingSpanClipIds.map(() => '?').join(', ');
+      const extraRows = this.db
+        .prepare(`SELECT * FROM clips WHERE id IN (${spPlaceholders})`)
+        .all(...missingSpanClipIds) as Array<Record<string, unknown>>;
+      for (const r of extraRows) {
+        const c = this.mapClip(r);
+        clipById.set(c.id, c);
+      }
+    }
+
+    const allClips = Array.from(clipById.values());
+    if (allClips.length > 0) {
+      const cPlaceholders = allClips.map(() => '?').join(', ');
       const markerRows = this.db
         .prepare(`SELECT * FROM markers WHERE clip_id IN (${cPlaceholders}) ORDER BY timestamp_sec ASC`)
-        .all(...clips.map((c) => c.id)) as Array<Record<string, unknown>>;
+        .all(...allClips.map((c) => c.id)) as Array<Record<string, unknown>>;
       const markersByClip = new Map<string, MarkerRecord[]>();
       for (const mr of markerRows) {
         const mk = this.mapMarker(mr);
@@ -1208,16 +1437,17 @@ export class ZeroFrameDB {
         }
         b.push(mk);
       }
-      for (const c of clips) c.markers = markersByClip.get(c.id) ?? [];
+      for (const c of allClips) c.markers = markersByClip.get(c.id) ?? [];
+      this.attachFavoritesToClips(allClips);
     }
 
-    const clipsByMatch = new Map<string, ClipRecord[]>();
-    for (const clip of clips) {
+    const directClipsByMatch = new Map<string, ClipRecord[]>();
+    for (const clip of allClips) {
       if (!clip.match_id) continue;
-      let bucket = clipsByMatch.get(clip.match_id);
+      let bucket = directClipsByMatch.get(clip.match_id);
       if (!bucket) {
         bucket = [];
-        clipsByMatch.set(clip.match_id, bucket);
+        directClipsByMatch.set(clip.match_id, bucket);
       }
       bucket.push(clip);
     }
@@ -1241,11 +1471,46 @@ export class ZeroFrameDB {
     };
 
     for (const match of matches) {
-      const mClips = (clipsByMatch.get(match.id) ?? []).sort(
-        (a, b) =>
-          (a.match_offset_sec ?? 0) - (b.match_offset_sec ?? 0) ||
-          Date.parse(a.created_at) - Date.parse(b.created_at),
-      );
+      const mSpans = spansByMatch.get(match.id) ?? [];
+      let mClips: ClipRecord[];
+
+      if (mSpans.length > 0) {
+        mClips = [];
+        for (const sp of mSpans) {
+          const baseClip = clipById.get(sp.clip_id);
+          if (!baseClip) continue;
+          const inSec = Number((sp.source_in_ms / 1000).toFixed(2));
+          const outSec = Number(
+            (sp.source_out_ms > sp.source_in_ms
+              ? sp.source_out_ms / 1000
+              : baseClip.duration_sec
+            ).toFixed(2),
+          );
+          const spanMarkers = (baseClip.markers ?? []).filter(
+            (mk) => mk.timestamp_sec >= inSec - 1 && mk.timestamp_sec <= outSec + 1,
+          );
+          const spanMomentFavs = (baseClip.favorites ?? []).filter((f) => {
+            const fStart = (f.start_ms ?? 0) / 1000;
+            return fStart >= inSec - 1 && fStart <= outSec + 1;
+          });
+          mClips.push({
+            ...baseClip,
+            match_id: match.id,
+            match_offset_sec: Number((sp.match_offset_ms / 1000).toFixed(2)),
+            span_in_sec: inSec,
+            span_out_sec: outSec,
+            markers: spanMarkers,
+            favorites: spanMomentFavs,
+          });
+        }
+      } else {
+        mClips = (directClipsByMatch.get(match.id) ?? []).sort(
+          (a, b) =>
+            (a.match_offset_sec ?? 0) - (b.match_offset_sec ?? 0) ||
+            Date.parse(a.created_at) - Date.parse(b.created_at),
+        );
+      }
+
       if (mClips.length === 0 && match.status !== 'recording' && match.status !== 'finalizing') {
         continue;
       }
@@ -1268,13 +1533,28 @@ export class ZeroFrameDB {
         total: 0,
       };
 
+      let favoriteCount = 0;
       let bestClip: ClipRecord | null = mClips[0] ?? null;
       let bestPriority = -1;
-      let bestMarkerSec = bestClip ? Math.min(10, Math.max(1, bestClip.duration_sec * 0.25)) : 0;
+      let bestMarkerSec = bestClip
+        ? bestClip.span_in_sec !== undefined && bestClip.span_in_sec !== null
+          ? Number(
+              (
+                bestClip.span_in_sec +
+                Math.min(10, Math.max(1, ((bestClip.span_out_sec ?? bestClip.duration_sec) - bestClip.span_in_sec) * 0.25))
+              ).toFixed(1),
+            )
+          : Math.min(10, Math.max(1, bestClip.duration_sec * 0.25))
+        : 0;
 
       for (const clip of mClips) {
+        if (clip.favorited) favoriteCount += 1;
+        favoriteCount += clip.favorites?.length ?? 0;
+
         for (const m of clip.markers ?? []) {
           if (m.dismissed || m.review_state === 'rejected') continue;
+          // Suppress unreviewed legacy heuristic audio spam from suggested highlight counts!
+          if (isLegacyUnreviewedAudioMarker(m)) continue;
           if (m.kind in counts) {
             counts[m.kind] += 1;
           }
@@ -1289,8 +1569,19 @@ export class ZeroFrameDB {
       }
 
       const totalSizeBytes = mClips.reduce((s, c) => s + (c.size_bytes || 0), 0);
-      const totalClipDuration = mClips.reduce((s, c) => s + (c.duration_sec || 0), 0);
-      const durationSec = match.duration_sec > 0 ? match.duration_sec : Number(totalClipDuration.toFixed(1));
+      const totalClipDuration =
+        mSpans.length > 0
+          ? mSpans.reduce(
+              (s, sp) => s + Math.max(0, (sp.source_out_ms - sp.source_in_ms) / 1000),
+              0,
+            )
+          : mClips.reduce((s, c) => s + (c.duration_sec || 0), 0);
+      const durationSec =
+        mSpans.length > 0
+          ? Number(totalClipDuration.toFixed(1))
+          : match.duration_sec > 0
+            ? match.duration_sec
+            : Number(totalClipDuration.toFixed(1));
       const hasPinned = mClips.some((c) => c.pinned);
 
       summaries.push({
@@ -1299,11 +1590,14 @@ export class ZeroFrameDB {
         clip_count: mClips.length,
         total_size_bytes: totalSizeBytes,
         has_pinned: hasPinned,
+        favorite_count: favoriteCount,
+        suggested_count: counts.total,
         highlight_count: counts.total,
         marker_counts: counts,
         hero_clip_id: bestClip?.id ?? null,
         hero_thumb_sec: Number(bestMarkerSec.toFixed(1)),
         clips: mClips,
+        spans: mSpans.length > 0 ? mSpans : undefined,
       });
     }
 
@@ -1340,6 +1634,8 @@ export class ZeroFrameDB {
     // Apply Filter
     const filter = opts?.filter ?? 'all';
     let filtered = summaries.filter((m) => {
+      if (filter === 'favorites') return m.favorite_count > 0;
+      if (filter === 'suggested') return m.suggested_count > 0;
       if (filter === 'laugh') return m.marker_counts.laugh > 0;
       if (filter === 'rage') return m.marker_counts.rage > 0;
       if (filter === 'hype') return m.marker_counts.hype > 0 || m.marker_counts.laugh > 0 || m.marker_counts.rage > 0;
@@ -1366,8 +1662,9 @@ export class ZeroFrameDB {
     // Apply Sort
     const sort = opts?.sort ?? 'newest';
     filtered.sort((a, b) => {
+      if (sort === 'favorites') return b.favorite_count - a.favorite_count || Date.parse(b.started_at) - Date.parse(a.started_at);
       if (sort === 'longest') return b.duration_sec - a.duration_sec || Date.parse(b.started_at) - Date.parse(a.started_at);
-      if (sort === 'highlights') return b.highlight_count - a.highlight_count || Date.parse(b.started_at) - Date.parse(a.started_at);
+      if (sort === 'highlights') return b.suggested_count - a.suggested_count || Date.parse(b.started_at) - Date.parse(a.started_at);
       if (sort === 'largest') return b.total_size_bytes - a.total_size_bytes || Date.parse(b.started_at) - Date.parse(a.started_at);
       return Date.parse(b.started_at) - Date.parse(a.started_at);
     });
@@ -2208,5 +2505,469 @@ export class ZeroFrameDB {
   public deleteFpsSession(id: string): boolean {
     const res = this.db.prepare('DELETE FROM fps_sessions WHERE id = ?').run(id);
     return Number(res.changes ?? 0) > 0;
+  }
+
+  // ---- v7.0 Exclusive User Favorites (★ Stars belong exclusively to the player) ----
+
+  createFavorite(input: {
+    id?: string;
+    clip_id: string;
+    target_type: FavoriteTargetType;
+    start_ms?: number | null;
+    end_ms?: number | null;
+    label?: string | null;
+  }): FavoriteRecord {
+    const clip = this.getClip(input.clip_id, false);
+    if (!clip) {
+      throw new Error(`Clip not found: ${input.clip_id}`);
+    }
+    const nowIso = new Date().toISOString();
+    if (input.target_type === 'clip') {
+      const existing = this.db
+        .prepare("SELECT * FROM favorites WHERE clip_id = ? AND target_type = 'clip' LIMIT 1")
+        .get(input.clip_id) as Record<string, unknown> | undefined;
+      if (existing) {
+        return this.mapFavorite(existing);
+      }
+      const id = input.id ?? makeId('fav');
+      this.db
+        .prepare(
+          `INSERT INTO favorites (id, clip_id, target_type, start_ms, end_ms, label, created_at)
+           VALUES (?, ?, 'clip', NULL, NULL, ?, ?)`,
+        )
+        .run(id, input.clip_id, input.label?.trim() || clip.title, nowIso);
+      return this.getFavorite(id)!;
+    }
+
+    const startMs = Math.max(0, Math.round(Number(input.start_ms ?? 0)));
+    const maxMs = Math.max(startMs + 500, Math.round(Math.max(1, clip.duration_sec) * 1000));
+    const endMs = Math.min(maxMs, Math.max(startMs + 500, Math.round(Number(input.end_ms ?? startMs + 15_000))));
+
+    const existingMoment = this.db
+      .prepare(
+        "SELECT * FROM favorites WHERE clip_id = ? AND target_type = 'moment' AND start_ms = ? AND end_ms = ? LIMIT 1",
+      )
+      .get(input.clip_id, startMs, endMs) as Record<string, unknown> | undefined;
+    if (existingMoment) {
+      if (input.label?.trim()) {
+        this.db.prepare('UPDATE favorites SET label = ? WHERE id = ?').run(input.label.trim(), String(existingMoment.id));
+      }
+      return this.getFavorite(String(existingMoment.id))!;
+    }
+
+    const id = input.id ?? makeId('fav');
+    this.db
+      .prepare(
+        `INSERT INTO favorites (id, clip_id, target_type, start_ms, end_ms, label, created_at)
+         VALUES (?, ?, 'moment', ?, ?, ?, ?)`,
+      )
+      .run(id, input.clip_id, startMs, endMs, input.label?.trim() || 'Favorite Moment', nowIso);
+    return this.getFavorite(id)!;
+  }
+
+  toggleClipFavorite(clipId: string, label?: string): { favorited: boolean; favorite: FavoriteRecord | null } {
+    const existing = this.db
+      .prepare("SELECT * FROM favorites WHERE clip_id = ? AND target_type = 'clip' LIMIT 1")
+      .get(clipId) as Record<string, unknown> | undefined;
+    if (existing) {
+      this.db.prepare('DELETE FROM favorites WHERE id = ?').run(String(existing.id));
+      return { favorited: false, favorite: null };
+    }
+    const created = this.createFavorite({ clip_id: clipId, target_type: 'clip', label });
+    return { favorited: true, favorite: created };
+  }
+
+  getFavorite(id: string): FavoriteRecord | null {
+    const row = this.db.prepare('SELECT * FROM favorites WHERE id = ?').get(id) as
+      | Record<string, unknown>
+      | undefined;
+    return row ? this.mapFavorite(row) : null;
+  }
+
+  listFavorites(opts?: { clipId?: string; targetType?: FavoriteTargetType; limit?: number }): FavoriteRecord[] {
+    const clauses: string[] = [];
+    const params: Array<string | number> = [];
+    if (opts?.clipId) {
+      clauses.push('clip_id = ?');
+      params.push(opts.clipId);
+    }
+    if (opts?.targetType) {
+      clauses.push('target_type = ?');
+      params.push(opts.targetType);
+    }
+    const where = clauses.length > 0 ? `WHERE ${clauses.join(' AND ')}` : '';
+    const limit = Math.min(Math.max(opts?.limit ?? 500, 1), 2000);
+    params.push(limit);
+    const rows = this.db
+      .prepare(`SELECT * FROM favorites ${where} ORDER BY created_at DESC LIMIT ?`)
+      .all(...params) as Array<Record<string, unknown>>;
+    return rows.map((r) => this.mapFavorite(r));
+  }
+
+  deleteFavorite(id: string): boolean {
+    const res = this.db.prepare('DELETE FROM favorites WHERE id = ?').run(id);
+    return Number(res.changes ?? 0) > 0;
+  }
+
+  private mapFavorite(row: Record<string, unknown>): FavoriteRecord {
+    return {
+      id: String(row.id),
+      clip_id: String(row.clip_id),
+      target_type: String(row.target_type) === 'moment' ? 'moment' : 'clip',
+      start_ms: row.start_ms !== null && row.start_ms !== undefined ? Number(row.start_ms) : null,
+      end_ms: row.end_ms !== null && row.end_ms !== undefined ? Number(row.end_ms) : null,
+      label: row.label !== null && row.label !== undefined ? String(row.label) : null,
+      created_at: String(row.created_at),
+    };
+  }
+
+  // ---- v7.0 Match Spans (Multi-Match VOD Splitting without duplicating physical files) ----
+
+  listMatchSpans(matchId: string): MatchSpanRecord[] {
+    const rows = this.db
+      .prepare('SELECT * FROM match_spans WHERE match_id = ? ORDER BY ordinal ASC, source_in_ms ASC')
+      .all(matchId) as Array<Record<string, unknown>>;
+    return rows.map((r) => this.mapMatchSpan(r));
+  }
+
+  createMatchSpan(input: {
+    id?: string;
+    match_id: string;
+    clip_id: string;
+    source_in_ms: number;
+    source_out_ms: number;
+    match_offset_ms?: number;
+    ordinal?: number;
+    origin?: 'backfill' | 'ocr' | 'manual';
+    confidence?: number;
+    locked?: boolean;
+  }): MatchSpanRecord {
+    const id = input.id ?? makeId('spn');
+    this.db
+      .prepare(
+        `INSERT INTO match_spans (
+          id, match_id, clip_id, source_in_ms, source_out_ms, match_offset_ms, ordinal, origin, confidence, locked
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      )
+      .run(
+        id,
+        input.match_id,
+        input.clip_id,
+        Math.max(0, Math.round(input.source_in_ms)),
+        Math.max(0, Math.round(input.source_out_ms)),
+        Math.max(0, Math.round(input.match_offset_ms ?? 0)),
+        Math.max(0, Math.round(input.ordinal ?? 0)),
+        input.origin ?? 'manual',
+        Number(input.confidence ?? 1.0),
+        input.locked ? 1 : 0,
+      );
+    const row = this.db.prepare('SELECT * FROM match_spans WHERE id = ?').get(id) as Record<string, unknown>;
+    return this.mapMatchSpan(row);
+  }
+
+  /**
+   * Splits a single physical VOD inside `matchId` into two logical matches using `match_spans`:
+   * - Match A (original `matchId`): `[spanAInSec, splitSec]`
+   * - Match B (new match): `[spanBInSec, spanBOutSec]`
+   * Never duplicates or deletes the physical file and preserves all existing favorites on the clip!
+   */
+  splitMatchAtTimestamp(
+    matchId: string,
+    clipId: string,
+    opts: {
+      splitSec: number;
+      firstSpanEndSec?: number;
+      secondSpanStartSec?: number;
+      secondMapName?: string | null;
+      secondGameMode?: string | null;
+      secondResult?: string | null;
+      origin?: 'ocr' | 'manual';
+    },
+  ): { firstMatch: MatchSummary; secondMatch: MatchSummary } | null {
+    const parent = this.getMatch(matchId);
+    const clip = this.getClip(clipId, false);
+    if (!parent || !clip) return null;
+
+    const existingSpans = this.listMatchSpans(matchId);
+    const parentSpan = existingSpans.find((s) => s.clip_id === clipId);
+    const baseInSec = parentSpan ? parentSpan.source_in_ms / 1000 : 0;
+    const baseOutSec = parentSpan && parentSpan.source_out_ms > 0 ? parentSpan.source_out_ms / 1000 : clip.duration_sec;
+
+    const firstEnd = Math.min(baseOutSec - 5, Math.max(baseInSec + 5, opts.firstSpanEndSec ?? opts.splitSec));
+    const secondStart = Math.min(baseOutSec - 5, Math.max(firstEnd, opts.secondSpanStartSec ?? opts.splitSec));
+    if (firstEnd <= baseInSec + 3 || baseOutSec <= secondStart + 3) return null;
+
+    const clipStartMs = resolveClipStartMs(clip);
+    const firstStartIso = new Date(clipStartMs + baseInSec * 1000).toISOString();
+    const firstEndIso = new Date(clipStartMs + firstEnd * 1000).toISOString();
+    const secondStartIso = new Date(clipStartMs + secondStart * 1000).toISOString();
+    const secondEndIso = new Date(clipStartMs + baseOutSec * 1000).toISOString();
+
+    const origin = opts.origin ?? 'manual';
+
+    // Replace/update span for first match
+    this.db.prepare('DELETE FROM match_spans WHERE match_id = ? AND clip_id = ?').run(matchId, clipId);
+    this.createMatchSpan({
+      match_id: matchId,
+      clip_id: clipId,
+      source_in_ms: Math.round(baseInSec * 1000),
+      source_out_ms: Math.round(firstEnd * 1000),
+      match_offset_ms: 0,
+      ordinal: 0,
+      origin,
+      locked: origin === 'manual',
+    });
+    this.updateMatch(matchId, {
+      started_at: firstStartIso,
+      ended_at: firstEndIso,
+      duration_sec: Number((firstEnd - baseInSec).toFixed(1)),
+    });
+
+    // Create logical second match referencing the same physical clip via match_spans
+    const secondMatch = this.createMatch({
+      session_id: parent.session_id,
+      game: parent.game,
+      map_name: opts.secondMapName ?? null,
+      game_mode: opts.secondGameMode ?? parent.game_mode,
+      queue_type: parent.queue_type,
+      result: opts.secondResult ?? null,
+      started_at: secondStartIso,
+      ended_at: secondEndIso,
+      duration_sec: Number((baseOutSec - secondStart).toFixed(1)),
+      status: 'completed',
+      label_source: opts.secondMapName ? (origin === 'ocr' ? 'ocr' : 'user') : 'inferred',
+    });
+
+    this.createMatchSpan({
+      match_id: secondMatch.id,
+      clip_id: clipId,
+      source_in_ms: Math.round(secondStart * 1000),
+      source_out_ms: Math.round(baseOutSec * 1000),
+      match_offset_ms: 0,
+      ordinal: 0,
+      origin,
+      locked: origin === 'manual',
+    });
+
+    const s1 = this.getMatchSummary(matchId);
+    const s2 = this.getMatchSummary(secondMatch.id);
+    if (!s1 || !s2) return null;
+    return { firstMatch: s1, secondMatch: s2 };
+  }
+
+  private mapMatchSpan(row: Record<string, unknown>): MatchSpanRecord {
+    return {
+      id: String(row.id),
+      match_id: String(row.match_id),
+      clip_id: String(row.clip_id),
+      source_in_ms: Number(row.source_in_ms ?? 0),
+      source_out_ms: Number(row.source_out_ms ?? 0),
+      match_offset_ms: Number(row.match_offset_ms ?? 0),
+      ordinal: Number(row.ordinal ?? 0),
+      origin: (String(row.origin || 'backfill') as MatchSpanRecord['origin']),
+      confidence: Number(row.confidence ?? 1.0),
+      locked: Boolean(Number(row.locked ?? 0)),
+    };
+  }
+
+  // ---- v7.0 Persistent Reel Drafts ----
+
+  saveReelDraft(input: {
+    id?: string;
+    title: string;
+    scope: ReelScope;
+    mix?: AudioMixConfig | null;
+    items: Array<{
+      id?: string;
+      clip_id: string;
+      start_ms: number;
+      end_ms: number;
+      favorite_id?: string | null;
+      event_id?: string | null;
+      label: string;
+      source_kind?: 'favorite' | 'suggested' | 'custom';
+    }>;
+  }): ReelDraftRecord {
+    const id = input.id ?? makeId('drf');
+    const nowIso = new Date().toISOString();
+    this.db
+      .prepare(
+        `INSERT INTO reel_drafts (id, title, scope_json, mix_json, updated_at)
+         VALUES (?, ?, ?, ?, ?)
+         ON CONFLICT(id) DO UPDATE SET
+           title = excluded.title,
+           scope_json = excluded.scope_json,
+           mix_json = excluded.mix_json,
+           updated_at = excluded.updated_at`,
+      )
+      .run(
+        id,
+        input.title.trim() || 'Untitled Reel',
+        JSON.stringify(input.scope),
+        input.mix ? JSON.stringify(input.mix) : null,
+        nowIso,
+      );
+
+    this.db.prepare('DELETE FROM reel_items WHERE draft_id = ?').run(id);
+    const ins = this.db.prepare(
+      `INSERT INTO reel_items (
+        id, draft_id, clip_id, start_ms, end_ms, ordinal, favorite_id, event_id, label, source_kind
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    );
+    input.items.forEach((item, idx) => {
+      // Only insert if clip exists
+      const exists = this.db.prepare('SELECT 1 FROM clips WHERE id = ?').get(item.clip_id);
+      if (!exists) return;
+      ins.run(
+        item.id ?? makeId('rit'),
+        id,
+        item.clip_id,
+        Math.max(0, Math.round(item.start_ms)),
+        Math.max(500, Math.round(item.end_ms)),
+        idx,
+        item.favorite_id ?? null,
+        item.event_id ?? null,
+        item.label || 'Clip Moment',
+        item.source_kind ?? 'custom',
+      );
+    });
+
+    return this.getReelDraft(id)!;
+  }
+
+  getReelDraft(id: string): ReelDraftRecord | null {
+    const row = this.db.prepare('SELECT * FROM reel_drafts WHERE id = ?').get(id) as
+      | Record<string, unknown>
+      | undefined;
+    if (!row) return null;
+    const itemRows = this.db
+      .prepare(
+        `SELECT ri.*, c.title AS clip_title, c.match_id AS match_id
+         FROM reel_items ri
+         LEFT JOIN clips c ON ri.clip_id = c.id
+         WHERE ri.draft_id = ?
+         ORDER BY ri.ordinal ASC`,
+      )
+      .all(id) as Array<Record<string, unknown>>;
+
+    let scope: ReelScope = { sources: ['favorites', 'suggested'] };
+    try {
+      scope = JSON.parse(String(row.scope_json)) as ReelScope;
+    } catch {
+      // fallback
+    }
+    let mix: AudioMixConfig | null = null;
+    if (row.mix_json) {
+      try {
+        mix = JSON.parse(String(row.mix_json)) as AudioMixConfig;
+      } catch {
+        mix = null;
+      }
+    }
+
+    const items: ReelDraftItemRecord[] = itemRows.map((r) => ({
+      id: String(r.id),
+      draft_id: String(r.draft_id),
+      clip_id: String(r.clip_id),
+      start_ms: Number(r.start_ms ?? 0),
+      end_ms: Number(r.end_ms ?? 0),
+      ordinal: Number(r.ordinal ?? 0),
+      favorite_id: r.favorite_id ? String(r.favorite_id) : null,
+      event_id: r.event_id ? String(r.event_id) : null,
+      label: String(r.label ?? ''),
+      match_id: r.match_id ? String(r.match_id) : null,
+      clip_title: r.clip_title ? String(r.clip_title) : null,
+      source_kind: (String(r.source_kind || 'custom') as ReelDraftItemRecord['source_kind']),
+    }));
+
+    return {
+      id: String(row.id),
+      title: String(row.title),
+      scope,
+      mix,
+      updated_at: String(row.updated_at),
+      items,
+    };
+  }
+
+  listReelDrafts(limit = 20): ReelDraftRecord[] {
+    const rows = this.db
+      .prepare('SELECT id FROM reel_drafts ORDER BY updated_at DESC LIMIT ?')
+      .all(Math.min(50, Math.max(1, limit))) as Array<{ id: string }>;
+    return rows
+      .map((r) => this.getReelDraft(r.id))
+      .filter((d): d is ReelDraftRecord => Boolean(d));
+  }
+
+  deleteReelDraft(id: string): boolean {
+    const res = this.db.prepare('DELETE FROM reel_drafts WHERE id = ?').run(id);
+    return Number(res.changes ?? 0) > 0;
+  }
+
+  // ---- v7.0 Online SQLite Snapshot Backup (safe while WAL DB is live) ----
+
+  async createOnlineBackup(
+    destPath: string,
+    appVersion = '7.0.0',
+  ): Promise<StorageBackupRecord> {
+    fs.mkdirSync(path.dirname(destPath), { recursive: true });
+    const tmpPath = `${destPath}.tmp`;
+    if (fs.existsSync(tmpPath)) {
+      fs.unlinkSync(tmpPath);
+    }
+    const sqliteMod = (await import('node:sqlite')) as unknown as {
+      backup?: (db: DatabaseSync, destination: string) => Promise<number>;
+    };
+    if (typeof sqliteMod.backup === 'function') {
+      await sqliteMod.backup(this.db, tmpPath);
+    } else {
+      // Fallback: VACUUM INTO creates a clean transactional online snapshot in SQLite >= 3.27
+      const escaped = tmpPath.replace(/'/g, "''");
+      this.db.exec(`VACUUM INTO '${escaped}'`);
+    }
+    fs.renameSync(tmpPath, destPath);
+
+    const hash = crypto.createHash('sha256').update(fs.readFileSync(destPath)).digest('hex');
+    const counts = {
+      matches: Number((this.db.prepare('SELECT COUNT(*) AS c FROM matches').get() as { c?: number })?.c ?? 0),
+      clips: Number((this.db.prepare('SELECT COUNT(*) AS c FROM clips').get() as { c?: number })?.c ?? 0),
+      favorites: Number((this.db.prepare('SELECT COUNT(*) AS c FROM favorites').get() as { c?: number })?.c ?? 0),
+      markers: Number((this.db.prepare('SELECT COUNT(*) AS c FROM markers').get() as { c?: number })?.c ?? 0),
+    };
+    const id = makeId('bkp');
+    const nowIso = new Date().toISOString();
+    this.db
+      .prepare(
+        `INSERT INTO backup_manifest (id, schema_version, app_version, path, sha256, created_at, verified_at, counts_json)
+         VALUES (?, 7, ?, ?, ?, ?, ?, ?)`,
+      )
+      .run(id, appVersion, destPath, hash, nowIso, nowIso, JSON.stringify(counts));
+
+    return {
+      id,
+      schema_version: 7,
+      app_version: appVersion,
+      path: destPath,
+      sha256: hash,
+      created_at: nowIso,
+      verified_at: nowIso,
+      counts_json: JSON.stringify(counts),
+    };
+  }
+
+  listBackups(limit = 20): StorageBackupRecord[] {
+    const rows = this.db
+      .prepare('SELECT * FROM backup_manifest ORDER BY created_at DESC LIMIT ?')
+      .all(Math.min(100, Math.max(1, limit))) as Array<Record<string, unknown>>;
+    return rows.map((r) => ({
+      id: String(r.id),
+      schema_version: Number(r.schema_version ?? 7),
+      app_version: String(r.app_version ?? '7.0.0'),
+      path: String(r.path),
+      sha256: String(r.sha256),
+      created_at: String(r.created_at),
+      verified_at: r.verified_at ? String(r.verified_at) : null,
+      counts_json: String(r.counts_json ?? '{}'),
+    }));
   }
 }

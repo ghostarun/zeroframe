@@ -9,6 +9,8 @@ import {
   FolderOpen,
   Play,
   RefreshCw,
+  Save,
+  Star,
   X,
 } from 'lucide-react';
 import { api } from '../api';
@@ -16,21 +18,27 @@ import { applyMediaVolumeBoost } from '../utils/audioBoost';
 import type {
   AudioMixConfig,
   ExportRecord,
+  GameId,
   MarkerKind,
   MatchSummary,
   MontagePlan,
   MontagePreset,
+  ReelCandidateSource,
   ReelMomentCandidate,
+  ReelScope,
 } from '../types';
 
 interface ReelBuilderViewProps {
   active?: boolean;
   matches: MatchSummary[];
   initialMatchId: string | null;
+  initialScope?: ReelScope | null;
   explicitScopeNonce?: number;
   audioMix: AudioMixConfig;
   volumePct?: number;
   muted?: boolean;
+  onDraftCountChange?: (count: number) => void;
+  onBackToSessions?: () => void;
   onNotify: (msg: string, tone?: 'accent' | 'mint') => void;
   onRevealFile: (filePath: string) => void;
 }
@@ -40,7 +48,7 @@ interface EditableMoment extends ReelMomentCandidate {
 }
 
 const KIND_BADGE: Record<MarkerKind, { glyph: string; label: string; color: string }> = {
-  potg: { glyph: '★', label: 'POTG', color: 'var(--pin-potg)' },
+  potg: { glyph: '🏆', label: 'POTG', color: 'var(--pin-potg)' },
   ace: { glyph: '♛', label: 'Ace', color: 'var(--pin-ace)' },
   clutch: { glyph: '❖', label: 'Clutch', color: 'var(--pin-clutch)' },
   victory: { glyph: '▲', label: 'Win', color: 'var(--pin-victory)' },
@@ -65,29 +73,34 @@ export function ReelBuilderView({
   active = true,
   matches,
   initialMatchId,
+  initialScope = null,
   explicitScopeNonce = 0,
   audioMix,
   volumePct = 150,
   muted = false,
+  onDraftCountChange,
+  onBackToSessions,
   onNotify,
   onRevealFile,
 }: ReelBuilderViewProps) {
-  const resolveSmartInitialScope = useCallback(
-    (targetId: string | null) => {
-      if (!targetId) return 'all';
-      const found = matches.find((m) => m.id === targetId);
-      // Auto-default scope to 'all' when the selected match has 0 highlights so user never lands on an empty screen
-      if (found && found.highlight_count === 0) return 'all';
-      return targetId;
-    },
-    [matches],
+  const [scopeMatchId, setScopeMatchId] = useState<string>(() =>
+    initialScope?.matchIds?.[0] ?? initialMatchId ?? 'all',
   );
-
-  const [scopeMatchId, setScopeMatchId] = useState<string>(() => resolveSmartInitialScope(initialMatchId));
+  const [scopeGame, setScopeGame] = useState<'all' | GameId>(() => initialScope?.game ?? 'all');
+  const [scopeFromUtc, setScopeFromUtc] = useState<string | undefined>(() => initialScope?.fromUtc);
+  const [scopeToUtc, setScopeToUtc] = useState<string | undefined>(() => initialScope?.toUtc);
+  const [scopeDayLabel, setScopeDayLabel] = useState<string | undefined>(() => initialScope?.dayLabel);
+  const [sources, setSources] = useState<ReelCandidateSource[]>(() =>
+    initialScope?.sources && initialScope.sources.length > 0
+      ? initialScope.sources
+      : ['favorites', 'suggested', 'custom'],
+  );
   const [selectedKinds, setSelectedKinds] = useState<MarkerKind[]>([]);
   const [includeDeaths, setIncludeDeaths] = useState(false);
   const [moments, setMoments] = useState<EditableMoment[]>([]);
   const [loading, setLoading] = useState(false);
+  const [savingDraft, setSavingDraft] = useState(false);
+  const [activeDraftId, setActiveDraftId] = useState<string | undefined>(undefined);
   const [preset, setPreset] = useState<MontagePreset>('discord_10mb');
   const [crossfade, setCrossfade] = useState(true);
   const [plan, setPlan] = useState<MontagePlan | null>(null);
@@ -102,7 +115,6 @@ export function ReelBuilderView({
   const previewVideoRef = useRef<HTMLVideoElement | null>(null);
   const reqSeqRef = useRef(0);
   const lastExplicitNonceRef = useRef(explicitScopeNonce);
-  const initializedFromMatchesRef = useRef(false);
 
   // Pause preview playback cleanly when switching away from the Reel Builder tab (while preserving all state!)
   useEffect(() => {
@@ -111,27 +123,31 @@ export function ReelBuilderView({
     }
   }, [active]);
 
-  // Only override scopeMatchId when the user explicitly clicks "Build match reel" on a match card
+  // Apply explicit scope when user launches "Build Reel ▾" from Sessions (NEVER widens empty scopes!)
   useEffect(() => {
     if (explicitScopeNonce !== lastExplicitNonceRef.current) {
       lastExplicitNonceRef.current = explicitScopeNonce;
-      if (initialMatchId) {
+      if (initialScope) {
+        setScopeMatchId(initialScope.matchIds?.[0] ?? 'all');
+        setScopeGame(initialScope.game ?? 'all');
+        setScopeFromUtc(initialScope.fromUtc);
+        setScopeToUtc(initialScope.toUtc);
+        setScopeDayLabel(initialScope.dayLabel);
+        setSources(
+          initialScope.sources.length > 0 ? initialScope.sources : ['favorites', 'suggested', 'custom'],
+        );
+        setSelectedKinds(initialScope.kinds ?? []);
+        setActiveDraftId(undefined);
+      } else if (initialMatchId) {
         setScopeMatchId(initialMatchId);
+        setScopeGame('all');
+        setScopeFromUtc(undefined);
+        setScopeToUtc(undefined);
+        setScopeDayLabel(undefined);
+        setSources(['favorites', 'suggested', 'custom']);
       }
     }
-  }, [explicitScopeNonce, initialMatchId]);
-
-  // On first match list hydration, auto-default to 'all' if initial scope has 0 highlights
-  useEffect(() => {
-    if (initializedFromMatchesRef.current || matches.length === 0) return;
-    initializedFromMatchesRef.current = true;
-    if (scopeMatchId !== 'all') {
-      const m = matches.find((x) => x.id === scopeMatchId);
-      if (m && m.highlight_count === 0) {
-        setScopeMatchId('all');
-      }
-    }
-  }, [matches, scopeMatchId]);
+  }, [explicitScopeNonce, initialMatchId, initialScope]);
 
   const loadCandidates = useCallback(async () => {
     const seq = ++reqSeqRef.current;
@@ -139,16 +155,40 @@ export function ReelBuilderView({
     try {
       const res = await api.getReelCandidates({
         matchId: scopeMatchId === 'all' ? undefined : scopeMatchId,
+        game: scopeGame === 'all' ? undefined : scopeGame,
+        fromUtc: scopeFromUtc,
+        toUtc: scopeToUtc,
+        sources,
         kinds: selectedKinds.length > 0 ? selectedKinds : undefined,
         includeDeaths: includeDeaths || selectedKinds.includes('death'),
       });
       if (seq !== reqSeqRef.current) return;
-      const list: EditableMoment[] = res.candidates.map((c, idx) => ({
-        ...c,
-        included: idx < 8,
-      }));
-      setMoments(list);
-      setPreviewMoment(list[0] ?? null);
+      // Preserve user's existing selections & custom trim tweaks across reloads instead of clobbering!
+      setMoments((prev) => {
+        const prevById = new Map(prev.map((p) => [p.momentId, p]));
+        const hasPrev = prev.length > 0;
+        const nextList: EditableMoment[] = res.candidates.map((c, idx) => {
+          const existing = prevById.get(c.momentId);
+          if (existing) {
+            return {
+              ...c,
+              startSec: existing.startSec,
+              endSec: existing.endSec,
+              durationSec: existing.durationSec,
+              included: existing.included,
+            };
+          }
+          // Default-include all ★ Favorites plus up to 6 top suggested items on fresh scope load
+          const defaultInclude = hasPrev
+            ? c.sourceKind === 'favorite'
+            : c.sourceKind === 'favorite' || idx < 6;
+          return { ...c, included: defaultInclude };
+        });
+        setPreviewMoment((cur) =>
+          cur && nextList.some((x) => x.momentId === cur.momentId) ? cur : (nextList[0] ?? null),
+        );
+        return nextList;
+      });
     } catch (err) {
       if (seq === reqSeqRef.current) {
         onNotify(err instanceof Error ? err.message : 'Failed to load reel moments');
@@ -156,13 +196,68 @@ export function ReelBuilderView({
     } finally {
       if (seq === reqSeqRef.current) setLoading(false);
     }
-  }, [scopeMatchId, selectedKinds, includeDeaths, onNotify]);
+  }, [scopeMatchId, scopeGame, scopeFromUtc, scopeToUtc, sources, selectedKinds, includeDeaths, onNotify]);
 
   useEffect(() => {
     void loadCandidates();
   }, [loadCandidates]);
 
   const includedMoments = useMemo(() => moments.filter((m) => m.included), [moments]);
+
+  useEffect(() => {
+    onDraftCountChange?.(includedMoments.length);
+  }, [includedMoments.length, onDraftCountChange]);
+
+  const toggleSource = (src: ReelCandidateSource) => {
+    setSources((prev) => {
+      const has = prev.includes(src);
+      const next = has ? prev.filter((s) => s !== src) : [...prev, src];
+      return next.length > 0 ? next : [src];
+    });
+  };
+
+  const handleSaveDraft = async () => {
+    if (includedMoments.length === 0) return;
+    setSavingDraft(true);
+    try {
+      const scopeMatch = matches.find((m) => m.id === scopeMatchId);
+      const title = scopeMatch?.map_name
+        ? `${scopeMatch.map_name} Reel`
+        : scopeDayLabel
+          ? `${scopeDayLabel} Reel`
+          : scopeGame !== 'all'
+            ? `${scopeGame.toUpperCase()} Reel`
+            : 'ZeroFrame Reel Draft';
+      const res = await api.saveReelDraft({
+        id: activeDraftId,
+        title,
+        scope: {
+          matchIds: scopeMatchId === 'all' ? undefined : [scopeMatchId],
+          game: scopeGame === 'all' ? undefined : scopeGame,
+          fromUtc: scopeFromUtc,
+          toUtc: scopeToUtc,
+          dayLabel: scopeDayLabel,
+          sources,
+        },
+        mix: audioMix,
+        items: includedMoments.map((m) => ({
+          clipId: m.clipId,
+          startSec: m.startSec,
+          endSec: m.endSec,
+          favorite_id: m.favoriteId ?? null,
+          event_id: m.markerIds[0] ?? null,
+          label: m.label,
+          source_kind: m.sourceKind ?? 'suggested',
+        })),
+      });
+      setActiveDraftId(res.draft.id);
+      onNotify(`Saved reel draft (${res.draft.items.length} moments) — source clips protected!`, 'mint');
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'Could not save draft');
+    } finally {
+      setSavingDraft(false);
+    }
+  };
 
   // Live plan estimation whenever included segments / preset / crossfade change
   useEffect(() => {
@@ -399,15 +494,22 @@ export function ReelBuilderView({
       {/* Left: Scope, Filter Chips, and Ordered Moment List */}
       <div className="zf-reel-left">
         <div className="zf-reel-bar">
-          <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
             <h2 style={{ fontSize: 17, letterSpacing: '-0.35px' }}>Reel Builder</h2>
             <select
               className="zf-select"
-              style={{ flex: 1, minWidth: 180 }}
+              style={{ flex: 1, minWidth: 165 }}
               value={scopeMatchId}
-              onChange={(e) => setScopeMatchId(e.target.value)}
+              onChange={(e) => {
+                setScopeMatchId(e.target.value);
+                if (e.target.value !== 'all') {
+                  setScopeFromUtc(undefined);
+                  setScopeToUtc(undefined);
+                  setScopeDayLabel(undefined);
+                }
+              }}
             >
-              <option value="all">All recent matches ({matches.length})</option>
+              <option value="all">All matches in scope ({matches.length})</option>
               {matches.map((m) => (
                 <option key={m.id} value={m.id}>
                   {m.map_name ||
@@ -416,39 +518,100 @@ export function ReelBuilderView({
                       : m.game === 'the_finals'
                         ? 'THE FINALS Match'
                         : 'Overwatch 2 Match')}{' '}
-                  ·{' '}
-                  {fmtMmSs(m.duration_sec)} ({m.highlight_count} highlights)
+                  · {fmtMmSs(m.duration_sec)}
+                  {m.favorite_count > 0 ? ` · ★${m.favorite_count}` : ''}
+                  {m.suggested_count > 0 ? ` · ✦${m.suggested_count}` : ''}
                 </option>
               ))}
             </select>
+            <select
+              className="zf-select"
+              aria-label="Filter reel by game"
+              value={scopeGame}
+              onChange={(e) => {
+                setScopeGame(e.target.value as 'all' | GameId);
+                setScopeMatchId('all');
+              }}
+            >
+              <option value="all">All Games</option>
+              <option value="the_finals">THE FINALS</option>
+              <option value="overwatch2">Overwatch 2</option>
+              <option value="valorant">Valorant</option>
+            </select>
+            {scopeDayLabel && (
+              <button
+                type="button"
+                className="zf-filter-chip active"
+                title="Clear day filter"
+                onClick={() => {
+                  setScopeFromUtc(undefined);
+                  setScopeToUtc(undefined);
+                  setScopeDayLabel(undefined);
+                }}
+              >
+                Day: {scopeDayLabel} ×
+              </button>
+            )}
+            <button
+              type="button"
+              className="zf-btn"
+              disabled={includedMoments.length === 0 || savingDraft}
+              onClick={() => void handleSaveDraft()}
+              title="Save this ordered reel draft in SQLite (protects source VODs from quota)"
+            >
+              <Save size={12} />
+              {savingDraft ? 'Saving…' : 'Save Draft'}
+            </button>
             <button type="button" className="zf-btn" onClick={() => void loadCandidates()} disabled={loading}>
               <RefreshCw size={12} />
-              Refresh
             </button>
           </div>
 
-          <div className="zf-filter-row">
+          <div className="zf-filter-row" style={{ alignItems: 'center' }}>
+            <span style={{ fontSize: 11, color: 'var(--ink-dim)', marginRight: 2 }}>Sources:</span>
+            <button
+              type="button"
+              className={`zf-filter-chip ${sources.includes('favorites') ? 'active' : ''}`}
+              style={
+                sources.includes('favorites')
+                  ? { borderColor: 'rgba(250, 204, 21, 0.55)', color: '#facc15' }
+                  : undefined
+              }
+              onClick={() => toggleSource('favorites')}
+            >
+              ★ Favorites
+            </button>
+            <button
+              type="button"
+              className={`zf-filter-chip ${sources.includes('suggested') ? 'active' : ''}`}
+              style={
+                sources.includes('suggested')
+                  ? { borderColor: 'rgba(34, 211, 238, 0.45)', color: '#22d3ee' }
+                  : undefined
+              }
+              onClick={() => toggleSource('suggested')}
+            >
+              ✦ Suggested
+            </button>
+            <button
+              type="button"
+              className={`zf-filter-chip ${sources.includes('custom') ? 'active' : ''}`}
+              onClick={() => toggleSource('custom')}
+            >
+              ⚑ Manual F10
+            </button>
+
+            <span style={{ width: 1, height: 14, background: 'var(--border)', margin: '0 4px' }} />
+
             <button
               type="button"
               className={`zf-filter-chip ${selectedKinds.length === 0 ? 'active' : ''}`}
               onClick={() => setSelectedKinds([])}
             >
-              All Moments
+              All Kinds
             </button>
             {(
-              [
-                'potg',
-                'ace',
-                'clutch',
-                'multikill',
-                'kill',
-                'victory',
-                'defeat',
-                'laugh',
-                'rage',
-                'hype',
-                'bookmark',
-              ] as MarkerKind[]
+              ['potg', 'ace', 'clutch', 'multikill', 'kill', 'victory', 'defeat', 'bookmark'] as MarkerKind[]
             ).map((k) => (
               <button
                 key={k}
@@ -472,18 +635,49 @@ export function ReelBuilderView({
 
         <div className="zf-reel-list">
           {loading ? (
-            <div style={{ padding: 20, color: 'var(--ink-muted)' }}>Finding merged highlight moments…</div>
+            <div style={{ padding: 20, color: 'var(--ink-muted)' }}>Loading moments for this scope…</div>
           ) : moments.length === 0 ? (
             <div style={{ padding: 24, color: 'var(--ink-muted)', lineHeight: 1.6 }}>
-              <b>No highlight moments found in this scope yet.</b>
-              <p style={{ marginTop: 6 }}>
-                Go to <b>Sessions</b>, select a match, and click <b>Scan Laugh / Rage</b> or <b>Scan Kills</b> —
-                ZeroFrame will automatically merge overlapping laughs, rages, kills, and F10 bookmarks into
-                ready-to-compile moments here.
+              <b>No moments in this scope yet.</b>
+              <p style={{ marginTop: 6, fontSize: 12.5 }}>
+                Star a clip or moment with <b style={{ color: '#facc15' }}>★ Favorite</b> in Sessions,
+                or expand the scope below. ZeroFrame never silently mixes in unrelated matches.
               </p>
+              <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginTop: 12 }}>
+                {onBackToSessions && (
+                  <button type="button" className="zf-btn" onClick={onBackToSessions}>
+                    <Star size={12} />
+                    Star Moments in Sessions
+                  </button>
+                )}
+                {scopeMatchId !== 'all' && (
+                  <button
+                    type="button"
+                    className="zf-btn"
+                    onClick={() => {
+                      setScopeMatchId('all');
+                      setScopeFromUtc(undefined);
+                      setScopeToUtc(undefined);
+                      setScopeDayLabel(undefined);
+                    }}
+                  >
+                    Expand to All Matches
+                  </button>
+                )}
+                {!sources.includes('suggested') && (
+                  <button
+                    type="button"
+                    className="zf-btn"
+                    onClick={() => setSources(['favorites', 'suggested', 'custom'])}
+                  >
+                    Include Suggested Highlights
+                  </button>
+                )}
+              </div>
             </div>
           ) : (
             moments.map((m, idx) => {
+              const isFav = m.sourceKind === 'favorite';
               const primary = KIND_BADGE[m.primaryKind] ?? KIND_BADGE.bookmark;
               const isPreview = previewMoment?.momentId === m.momentId && !finishedStreamUrl;
               return (
@@ -514,9 +708,13 @@ export function ReelBuilderView({
                   </div>
                   <div className="zf-moment-info">
                     <div className="zf-moment-title">
-                      <span style={{ color: primary.color, marginRight: 6 }}>
-                        {m.kinds.map((k) => KIND_BADGE[k]?.glyph ?? '').join(' ')}
-                      </span>
+                      {isFav ? (
+                        <span style={{ color: '#facc15', marginRight: 6, fontWeight: 700 }}>★</span>
+                      ) : (
+                        <span style={{ color: primary.color, marginRight: 6 }}>
+                          {m.kinds.map((k) => KIND_BADGE[k]?.glyph ?? '').join(' ')}
+                        </span>
+                      )}
                       {m.label}
                     </div>
                     <div className="zf-moment-sub">
