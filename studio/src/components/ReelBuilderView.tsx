@@ -12,6 +12,7 @@ import {
   X,
 } from 'lucide-react';
 import { api } from '../api';
+import { applyMediaVolumeBoost } from '../utils/audioBoost';
 import type {
   AudioMixConfig,
   ExportRecord,
@@ -28,6 +29,8 @@ interface ReelBuilderViewProps {
   initialMatchId: string | null;
   explicitScopeNonce?: number;
   audioMix: AudioMixConfig;
+  volumePct?: number;
+  muted?: boolean;
   onNotify: (msg: string, tone?: 'accent' | 'mint') => void;
   onRevealFile: (filePath: string) => void;
 }
@@ -64,6 +67,8 @@ export function ReelBuilderView({
   initialMatchId,
   explicitScopeNonce = 0,
   audioMix,
+  volumePct = 150,
+  muted = false,
   onNotify,
   onRevealFile,
 }: ReelBuilderViewProps) {
@@ -654,6 +659,7 @@ export function ReelBuilderView({
                 e.currentTarget.currentTime = previewMoment.startSec;
               }}
               onPlay={(e) => {
+                applyMediaVolumeBoost(e.currentTarget, volumePct, muted);
                 if (e.currentTarget.currentTime >= previewMoment.endSec - 0.1) {
                   e.currentTarget.currentTime = previewMoment.startSec;
                 }

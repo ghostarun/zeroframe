@@ -415,6 +415,11 @@ export const api = {
       `/api/clips/${encodeURIComponent(id)}${deleteFile ? '?deleteFile=true' : ''}`,
       { method: 'DELETE' },
     ),
+  renameClip: (id: string, title: string) =>
+    request<{ clip: ClipRecord }>(`/api/clips/${encodeURIComponent(id)}`, {
+      method: 'PATCH',
+      body: JSON.stringify({ title }),
+    }),
   togglePinClip: (id: string, pinned?: boolean) =>
     request<{ clip: ClipRecord }>(`/api/clips/${encodeURIComponent(id)}/pin`, {
       method: 'PATCH',

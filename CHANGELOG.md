@@ -14,6 +14,33 @@ This project follows [Semantic Versioning](https://semver.org/) (`MAJOR.MINOR.PA
 
 ---
 
+## [6.5.2] — 2026-12-14
+
+**Patch log:** [`docs/patches/v6.5.2-oled-themes-volume-boost-and-decluttered-sidebar.md`](./docs/patches/v6.5.2-oled-themes-volume-boost-and-decluttered-sidebar.md) · **Git tag:** `zeroframe` `v6.5.2`
+
+### Added
+- **OLED Pitch Black & Theme Color Profiles (`studio/src/styles/studio.css`, `App.tsx`):**
+  - Added 4 selectable hardware themes in the Studio header (persisted in `localStorage`), defaulting to true **`OLED Pitch Black`** (`#000000` surround & video stage, `#050507` rail, `#08080a` panels, `#ff8c5a` coral accent), plus **`OLED Crimson`** (`#ff4655`), **`OLED Ember Gold`** (`#f2b84b`), and classic **`Astra Charcoal`**.
+  - Replaced hardcoded dark-gray surface hexes across Sessions, Timeline, Reel Builder, and Capture tabs with semantic CSS tokens so OLED themes stay pure pitch black end-to-end.
+- **Transport Master Volume & 300% Web Audio Boost (`studio/src/utils/audioBoost.ts`, `App.tsx`, `ReelBuilderView.tsx`):**
+  - Added Mute button (`M` hotkey), `0–300%` volume/boost slider, and quick `100% / 200%` toggle right inside the 45px Transport Bar (default `150%`, persisted in `localStorage`).
+  - Backed by a Studio-only Web Audio `GainNode` + transparent brickwall `DynamicsCompressorNode` (`-2 dBFS` threshold) solving low OBS headroom without clipping — works on both main `<video>` playback, Reel Builder preview, and 4-track Audition stems with zero live gameplay FPS tax.
+- **Clip Rename & Sidebar Clip Delete (`controller/src/routes/media.ts`, `studio/src/api.ts`, `MatchSidebar.tsx`, `App.tsx`):**
+  - Added `PATCH /api/clips/:id` to rename clips cleanly (with SSE `clip.updated` broadcast and empty-title validation).
+  - Added inline **Rename** (`Edit3`) and **Delete** (`Trash2`) buttons directly on every clip card inside the Focused Match sidebar and inline Rename in the player topbar.
+- **Brand Logo Renders:** Generated 4 minimalist OLED pitch-black logo renders saved in `research/brand-logos/`.
+
+### Changed
+- **Decluttered 2-Line Sessions Sidebar (`studio/src/components/MatchSidebar.tsx`):**
+  - Collapsed the stacked game + filter chips into a single clean header row (`All Games / OW2 / Valorant` selector beside `Sessions`), simplified match cards to calm 2-line rows (Thumbnail + duration; Line 1 = Map Name + optional `WIN`/`LOSS`/`DRAW`; Line 2 = `Mode · Time · Clip Count · Highlights`), and removed the noisy 30-row marker dump from Focused Match View so it focuses exclusively on that match's clips.
+
+### Verification
+- `controller`: `tsc` clean + **`51/51` unit tests PASS** (`0` failures, including `PATCH /api/clips/:id` rename & validation).
+- `studio`: `tsc --noEmit && vite build` clean (`0` errors).
+- Live screenshot visual verification of OLED Pitch Black, All Sessions 2-line sidebar, Focused Match clip Rename/Delete, and Transport 300% Volume Boost bar.
+
+---
+
 ## [6.5.1] — 2026-12-14
 
 **Patch log:** [`docs/patches/v6.5.1-uniform-sidebar-focus-and-proxy-fallback.md`](./docs/patches/v6.5.1-uniform-sidebar-focus-and-proxy-fallback.md) · **Git tag:** `zeroframe` `v6.5.1`

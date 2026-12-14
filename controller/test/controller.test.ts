@@ -3364,5 +3364,22 @@ describe('ZeroFrame Controller Daemon', () => {
     assert.equal(jobsRes.status, 200);
     assert.equal(typeof jobsRes.body.scheduler.canRunNow, 'boolean');
     assert.ok(Array.isArray(jobsRes.body.jobs));
+
+    // Verify PATCH /api/clips/:id renames a clip cleanly and rejects empty titles
+    const renameRes = await api<{ clip: { id: string; title: string } }>(
+      baseUrl,
+      'PATCH',
+      `/api/clips/${clip.id}`,
+      { title: 'Haven Ace Clutch' },
+    );
+    assert.equal(renameRes.status, 200);
+    assert.equal(renameRes.body.clip.title, 'Haven Ace Clutch');
+    const emptyRename = await api<{ error: string }>(
+      baseUrl,
+      'PATCH',
+      `/api/clips/${clip.id}`,
+      { title: '   ' },
+    );
+    assert.equal(emptyRename.status, 400);
   });
 });

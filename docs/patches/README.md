@@ -6,6 +6,7 @@ This directory stores detailed per-version engineering patch logs for every Zero
 
 | Version | Date | Scope | Git Tags (`zeroframe` / `desktop-apps`) | Patch Log |
 | :---: | :---: | :--- | :--- | :--- |
+| **v6.5.2** | 2026-12-14 | OLED Pitch Black Theme Profiles, 300% Transport Volume Boost, Clip Rename/Delete & Decluttered 2-Line Sidebar | `v6.5.2` / `zeroframe-v6.5.0` | [v6.5.2-oled-themes-volume-boost-and-decluttered-sidebar.md](./v6.5.2-oled-themes-volume-boost-and-decluttered-sidebar.md) |
 | **v6.5.1** | 2026-12-14 | Uniform 3-Row Match Sidebar, Focused Match Drill-Down View, `Multi` Label Fix & H.264 Proxy Fallback | `v6.5.1` / `zeroframe-v6.5.0` | [v6.5.1-uniform-sidebar-focus-and-proxy-fallback.md](./v6.5.1-uniform-sidebar-focus-and-proxy-fallback.md) |
 | **v6.5.0** | 2026-12-14 | Smart Event Clips (OW2 Kills/Deaths/POTG/Win-Loss + Valorant Offline Scanner), Idle Analysis Scheduler & Studio Review Controls | `v6.5.0` / `zeroframe-v6.5.0` | [v6.5.0-smart-event-clips-and-idle-scheduler.md](./v6.5.0-smart-event-clips-and-idle-scheduler.md) |
 | **v6.4.0** | 2026-12-14 | Full Valorant WGC Parity, Studio v6 UX Polish, Config Audit & SemVer Governance | `v6.4.0` / `zeroframe-v6.4.0` | [v6.4.0-valorant-parity-and-studio-v6.md](./v6.4.0-valorant-parity-and-studio-v6.md) |

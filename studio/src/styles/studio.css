@@ -1,10 +1,135 @@
 /* ============================================================================
-   ZeroFrame Studio v6 — Astra Fluid Studio Matte Charcoal Broadcast Console
-   Exact palette & structural proportions from zeroframe-fluid-v2-mockup.html
+   ZeroFrame Studio v6.5 — OLED Pitch Black & Astra Hardware Theme Profiles
+   Themes: oled-pitch (default), oled-crimson, oled-ember, astra-charcoal
    Zero basic blue · Zero neon glows · Crisp 1px hardware hairlines
    ============================================================================ */
 
-:root {
+:root,
+[data-theme="oled-pitch"] {
+  --bg-surround: #000000;
+  --bg-stage: #000000;
+  --bg-rail: #050507;
+  --bg-paper: #08080a;
+  --bg-timeline: #040406;
+  --bg-panel-alt: #08080b;
+  --bg-live: #070709;
+  --bg-card: #0c0d10;
+  --bg-card-hover: #14151a;
+  --bg-selected: #17181f;
+  --bg-hover: #14151a;
+  --bg-btn: #14151a;
+  --bg-btn-hover: #1f2129;
+  --bg-input: #08090c;
+  --bg-quality-active: #261914;
+  --bg-muted-pill: #4d261d;
+
+  --ink: #f4f4f2;
+  --ink-muted: #9ea1aa;
+  --ink-dim: #6f727c;
+  --ink-on-accent: #1b110d;
+
+  --line: #20222a;
+  --line-btn: #2c2f3a;
+  --line-sep: #14151a;
+  --line-muted-pill: #874736;
+
+  --accent: #ff8c5a;
+  --accent-rec: #ff5e4d;
+  --mint: #7ad9a4;
+  --mint-bg: #132820;
+  --muted-pill-ink: #ffb290;
+
+  /* Muted Studio Event Pin Colors */
+  --pin-death: #ed908e;
+  --pin-kill: #94c5fd;
+  --pin-multikill: #ffb378;
+  --pin-potg: #ffd166;
+  --pin-victory: #7ad9a4;
+  --pin-defeat: #df7d7d;
+  --pin-ace: #ff8c5a;
+  --pin-clutch: #e8b878;
+  --pin-spike: #e0917a;
+  --pin-round: #858994;
+  --pin-hype: #c4a8ed;
+  --pin-laugh: #f2d48a;
+  --pin-rage: #ff8570;
+  --pin-bookmark: #ededed;
+
+  --font-ui: "Segoe UI Variable Text", "Segoe UI", -apple-system, BlinkMacSystemFont, sans-serif;
+  --font-mono: Consolas, "Cascadia Mono", ui-monospace, monospace;
+}
+
+[data-theme="oled-crimson"] {
+  --bg-surround: #000000;
+  --bg-stage: #000000;
+  --bg-rail: #050507;
+  --bg-paper: #08080a;
+  --bg-timeline: #040406;
+  --bg-panel-alt: #08080b;
+  --bg-live: #070709;
+  --bg-card: #0c0d11;
+  --bg-card-hover: #14151b;
+  --bg-selected: #1a1518;
+  --bg-hover: #15161c;
+  --bg-btn: #14151a;
+  --bg-btn-hover: #21222b;
+  --bg-input: #08090c;
+  --bg-quality-active: #2b1116;
+  --bg-muted-pill: #521d24;
+
+  --ink: #f5f5f4;
+  --ink-muted: #9fa2ab;
+  --ink-dim: #6f727d;
+  --ink-on-accent: #ffffff;
+
+  --line: #21222a;
+  --line-btn: #2e303b;
+  --line-sep: #14151b;
+  --line-muted-pill: #8f3541;
+
+  --accent: #ff4655;
+  --accent-rec: #ff3b4b;
+  --mint: #6fe3b5;
+  --mint-bg: #112821;
+  --muted-pill-ink: #ff9ba4;
+}
+
+[data-theme="oled-ember"] {
+  --bg-surround: #000000;
+  --bg-stage: #000000;
+  --bg-rail: #050506;
+  --bg-paper: #09090a;
+  --bg-timeline: #040405;
+  --bg-panel-alt: #08080a;
+  --bg-live: #070708;
+  --bg-card: #0d0d10;
+  --bg-card-hover: #16161a;
+  --bg-selected: #1c1913;
+  --bg-hover: #16161b;
+  --bg-btn: #151519;
+  --bg-btn-hover: #222228;
+  --bg-input: #08080a;
+  --bg-quality-active: #29200e;
+  --bg-muted-pill: #4f3a18;
+
+  --ink: #f5f4f0;
+  --ink-muted: #a2a09a;
+  --ink-dim: #73716c;
+  --ink-on-accent: #1a1306;
+
+  --line: #222227;
+  --line-btn: #303038;
+  --line-sep: #151518;
+  --line-muted-pill: #8c6b2d;
+
+  --accent: #f2b84b;
+  --accent-rec: #ff6b52;
+  --mint: #7cd4a6;
+  --mint-bg: #13261f;
+  --muted-pill-ink: #f6d590;
+}
+
+[data-theme="astra-charcoal"] {
   --bg-surround: #101113;
   --bg-stage: #111214;
   --bg-rail: #1b1c1f;
@@ -12,10 +137,13 @@
   --bg-timeline: #1b1c1e;
   --bg-panel-alt: #1a1b1e;
   --bg-live: #191a1c;
+  --bg-card: #1f2024;
+  --bg-card-hover: #27292f;
   --bg-selected: #333438;
   --bg-hover: #2c2e33;
   --bg-btn: #343539;
   --bg-btn-hover: #404247;
+  --bg-input: #141518;
   --bg-quality-active: #392c27;
   --bg-muted-pill: #64392e;
 
@@ -34,25 +162,6 @@
   --mint: #89cfaa;
   --mint-bg: #253831;
   --muted-pill-ink: #ffb290;
-
-  /* Muted Studio Event Pin Colors */
-  --pin-death: #ed908e;
-  --pin-kill: #94c5fd;
-  --pin-multikill: #ffb378;
-  --pin-potg: #ffd166;
-  --pin-victory: #89cfaa;
-  --pin-defeat: #d98282;
-  --pin-ace: #ff9261;
-  --pin-clutch: #e8b878;
-  --pin-spike: #e0917a;
-  --pin-round: #8b8f99;
-  --pin-hype: #c4a8ed;
-  --pin-laugh: #f2d48a;
-  --pin-rage: #ff8f7a;
-  --pin-bookmark: #e6e6e6;
-
-  --font-ui: "Segoe UI Variable Text", "Segoe UI", -apple-system, BlinkMacSystemFont, sans-serif;
-  --font-mono: Consolas, "Cascadia Mono", ui-monospace, monospace;
 }
 
 * {
@@ -224,7 +333,39 @@ kbd {
   margin-left: auto;
   display: flex;
   align-items: center;
-  gap: 14px;
+  gap: 12px;
+}
+
+.zf-theme-picker {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  background: var(--bg-card);
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  padding: 3px 6px;
+}
+
+.zf-theme-dot {
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  border: 1.5px solid var(--line-btn);
+  padding: 0;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transition: transform 0.12s ease, border-color 0.12s ease;
+}
+
+.zf-theme-dot:hover {
+  transform: scale(1.12);
+}
+
+.zf-theme-dot.active {
+  border-color: var(--ink);
+  box-shadow: 0 0 0 1px var(--bg-surround), 0 0 0 2px var(--accent);
 }
 
 .zf-status-pill {
@@ -396,7 +537,7 @@ kbd {
 }
 
 .zf-input {
-  background: #141518;
+  background: var(--bg-input);
   border: 1px solid var(--line);
   color: var(--ink);
   border-radius: 4px;
@@ -475,8 +616,8 @@ kbd {
 }
 
 .zf-filter-chip {
-  background: #242529;
-  border: 1px solid #33353a;
+  background: var(--bg-card);
+  border: 1px solid var(--line);
   color: var(--ink-muted);
   border-radius: 4px;
   padding: 3px 7px;
@@ -486,7 +627,7 @@ kbd {
 
 .zf-filter-chip:hover {
   color: var(--ink);
-  border-color: #4b4e54;
+  border-color: var(--line-btn);
 }
 
 .zf-filter-chip.active {
@@ -516,20 +657,20 @@ kbd {
 .zf-match-card {
   border-radius: 6px;
   margin: 4px 0;
-  background: #1f2024;
-  border: 1px solid #2a2c31;
+  background: var(--bg-card);
+  border: 1px solid var(--line);
   transition: background 0.12s ease, border-color 0.12s ease;
   overflow: hidden;
 }
 
 .zf-match-card:hover {
-  background: #25272c;
-  border-color: #393b42;
+  background: var(--bg-card-hover);
+  border-color: var(--line-btn);
 }
 
 .zf-match-card.selected {
-  background: #2b2d33;
-  border-color: #464952;
+  background: var(--bg-selected);
+  border-color: var(--line-btn);
   box-shadow: inset 2.5px 0 var(--accent);
 }
 
@@ -731,8 +872,8 @@ kbd {
 /* ---- Focused Match Drill-Down View ---- */
 .zf-focus-head {
   padding: 10px 12px;
-  border-bottom: 1px solid #26282c;
-  background: #18191c;
+  border-bottom: 1px solid var(--line);
+  background: var(--bg-rail);
   display: flex;
   flex-direction: column;
   gap: 8px;
@@ -761,12 +902,12 @@ kbd {
 }
 
 .zf-focus-back:hover {
-  background: #282a30;
+  background: var(--bg-hover);
 }
 
 .zf-focus-summary {
-  background: #202226;
-  border: 1px solid #30333a;
+  background: var(--bg-card);
+  border: 1px solid var(--line);
   border-radius: 6px;
   padding: 10px;
   display: flex;
@@ -815,20 +956,20 @@ kbd {
   gap: 8px;
   padding: 8px 9px;
   border-radius: 5px;
-  background: #1f2125;
-  border: 1px solid #2c2e34;
+  background: var(--bg-card);
+  border: 1px solid var(--line);
   cursor: pointer;
   transition: background 0.12s ease, border-color 0.12s ease;
 }
 
 .zf-focus-clip-card:hover {
-  background: #27292f;
-  border-color: #3c3f47;
+  background: var(--bg-card-hover);
+  border-color: var(--line-btn);
 }
 
 .zf-focus-clip-card.active {
-  background: #2d3037;
-  border-color: #494c56;
+  background: var(--bg-selected);
+  border-color: var(--line-btn);
   box-shadow: inset 2.5px 0 var(--accent);
 }
 
@@ -859,7 +1000,7 @@ kbd {
 
 .zf-focus-marker-list {
   margin-top: 8px;
-  border-top: 1px solid #26282c;
+  border-top: 1px solid var(--line);
   padding-top: 8px;
   display: flex;
   flex-direction: column;
@@ -872,7 +1013,7 @@ kbd {
   gap: 6px;
   padding: 5px 7px;
   border-radius: 4px;
-  background: #1a1b1f;
+  background: var(--bg-card);
   border: 1px solid transparent;
   cursor: pointer;
   font-size: 11px;
@@ -880,8 +1021,8 @@ kbd {
 }
 
 .zf-focus-marker-row:hover {
-  background: #25272d;
-  border-color: #353840;
+  background: var(--bg-card-hover);
+  border-color: var(--line-btn);
   color: var(--ink);
 }
 
@@ -905,11 +1046,11 @@ kbd {
 
 /* Inline Map/Mode Editor inside Match card */
 .zf-map-editor {
-  margin: 4px 8px 6px;
+  margin: 4px 0 2px;
   padding: 8px;
-  background: #141518;
+  background: var(--bg-input);
   border: 1px solid var(--line);
-  border-radius: 4px;
+  border-radius: 5px;
   display: flex;
   flex-direction: column;
   gap: 6px;
@@ -987,10 +1128,47 @@ kbd {
 
 .zf-sidebar-footer {
   padding: 10px 12px;
-  border-top: 1px solid #26282c;
-  background: #17181b;
+  border-top: 1px solid var(--line);
+  background: var(--bg-rail);
   font-size: 11px;
   color: var(--ink-muted);
+}
+
+.zf-clip-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  opacity: 0.45;
+  transition: opacity 0.12s ease;
+  flex: none;
+}
+
+.zf-focus-clip-card:hover .zf-clip-actions,
+.zf-focus-clip-card.active .zf-clip-actions {
+  opacity: 1;
+}
+
+.zf-clip-icon-btn {
+  background: transparent;
+  border: none;
+  color: var(--ink-muted);
+  width: 22px;
+  height: 22px;
+  border-radius: 4px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+
+.zf-clip-icon-btn:hover {
+  background: var(--bg-btn-hover);
+  color: var(--ink);
+}
+
+.zf-clip-icon-btn.danger:hover {
+  background: var(--bg-muted-pill);
+  color: var(--muted-pill-ink);
 }
 
 .zf-quota-bar {
@@ -1066,8 +1244,8 @@ kbd {
   display: flex;
   align-items: center;
   justify-content: center;
-  background: #0b0c0e;
-  border: 1px solid #1f2125;
+  background: #000000;
+  border: 1px solid var(--line);
   border-radius: 4px;
   overflow: hidden;
   position: relative;
@@ -1079,7 +1257,7 @@ kbd {
   max-height: 100%;
   object-fit: contain;
   display: block;
-  background: #000;
+  background: #000000;
 }
 
 .zf-video-empty {
@@ -1092,11 +1270,100 @@ kbd {
 .zf-transport {
   height: 45px;
   flex: none;
-  display: flex;
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
+  align-items: center;
+  gap: 12px;
+  padding: 0 2px;
+}
+
+.zf-transport-center {
+  display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 18px;
-  padding: 0 2px;
+  gap: 14px;
+}
+
+.zf-transport-right {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 10px;
+}
+
+.zf-vol-control {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  background: var(--bg-card);
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  padding: 3px 9px 3px 5px;
+}
+
+.zf-vol-btn {
+  background: transparent;
+  border: none;
+  color: var(--ink-muted);
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+
+.zf-vol-btn:hover {
+  background: var(--bg-hover);
+  color: var(--ink);
+}
+
+.zf-vol-btn.boosted {
+  color: var(--accent);
+}
+
+.zf-vol-slider {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 82px;
+  height: 4px;
+  border-radius: 999px;
+  background: var(--line-btn);
+  outline: none;
+  cursor: pointer;
+}
+
+.zf-vol-slider::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 11px;
+  height: 11px;
+  border-radius: 50%;
+  background: var(--ink);
+  border: 1.5px solid var(--bg-surround);
+  cursor: pointer;
+}
+
+.zf-vol-slider.boosted::-webkit-slider-thumb {
+  background: var(--accent);
+}
+
+.zf-vol-pct {
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  min-width: 34px;
+  text-align: right;
+  color: var(--ink-muted);
+  background: transparent;
+  border: none;
+  padding: 0;
+  cursor: pointer;
+}
+
+.zf-vol-pct.boosted {
+  color: var(--accent);
+  font-weight: 650;
 }
 
 .zf-timecode {
@@ -1107,12 +1374,10 @@ kbd {
 
 .zf-timecode.accent {
   color: var(--accent);
-  margin-right: auto;
 }
 
 .zf-timecode.total {
   color: var(--ink-muted);
-  margin-left: auto;
 }
 
 .zf-transport-btn {
@@ -1600,13 +1865,13 @@ kbd {
   gap: 10px;
   padding: 9px 10px;
   border-radius: 5px;
-  background: #232529;
-  border: 1px solid #32343a;
+  background: var(--bg-card);
+  border: 1px solid var(--line);
 }
 
 .zf-moment-row.included {
-  border-color: #4b4e56;
-  background: #282a30;
+  border-color: var(--line-btn);
+  background: var(--bg-selected);
 }
 
 .zf-moment-row.previewing {
@@ -1679,7 +1944,7 @@ kbd {
 }
 
 .zf-reel-preview-box {
-  background: #0b0c0e;
+  background: #000000;
   border: 1px solid var(--line);
   border-radius: 5px;
   aspect-ratio: 16 / 9;
@@ -1799,8 +2064,8 @@ kbd {
 
 .zf-quality-card {
   flex: 1;
-  background: #27292d;
-  border: 1px solid #41444a;
+  background: var(--bg-card);
+  border: 1px solid var(--line-btn);
   color: var(--ink);
   padding: 10px 6px;
   border-radius: 6px;
@@ -1898,8 +2163,8 @@ kbd {
   gap: 6px;
   padding: 5px 10px;
   border-radius: 14px;
-  background: #323337;
-  color: #d9d9db;
+  background: var(--bg-btn);
+  color: var(--ink);
   font-size: 12px;
 }
 

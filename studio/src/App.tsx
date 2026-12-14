@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  Check,
   CheckCircle2,
   Clipboard,
+  Edit3,
   ExternalLink,
   FolderOpen,
   Pause,
@@ -10,6 +12,10 @@ import {
   SkipBack,
   SkipForward,
   Trash2,
+  Volume1,
+  Volume2,
+  VolumeX,
+  X,
 } from 'lucide-react';
 import { api, subscribeEvents } from './api';
 import { AudioRack } from './components/AudioRack';
@@ -17,6 +23,7 @@ import { CaptureGuardView } from './components/CaptureGuardView';
 import { MatchSidebar } from './components/MatchSidebar';
 import { PrecisionTimeline } from './components/PrecisionTimeline';
 import { ReelBuilderView } from './components/ReelBuilderView';
+import { applyMediaVolumeBoost, resumeAudioBooster } from './utils/audioBoost';
 import type {
   AudioMixConfig,
   CaptureMode,
@@ -73,7 +80,58 @@ const DEFAULT_AUDIO_MIX: AudioMixConfig = {
   },
 };
 
+type ThemeProfileId = 'oled-pitch' | 'oled-crimson' | 'oled-ember' | 'astra-charcoal';
+
+const THEME_PROFILES: Array<{ id: ThemeProfileId; label: string; swatch: string; ring: string }> = [
+  { id: 'oled-pitch', label: 'OLED Pitch Black', swatch: '#000000', ring: '#ff8c5a' },
+  { id: 'oled-crimson', label: 'OLED Crimson', swatch: '#000000', ring: '#ff4655' },
+  { id: 'oled-ember', label: 'OLED Ember Gold', swatch: '#000000', ring: '#f2b84b' },
+  { id: 'astra-charcoal', label: 'Astra Charcoal', swatch: '#1b1c1f', ring: '#ff9261' },
+];
+
 export function App() {
+  const [theme, setTheme] = useState<ThemeProfileId>(() => {
+    try {
+      const saved = window.localStorage.getItem('zf_theme') as ThemeProfileId | null;
+      if (saved && THEME_PROFILES.some((t) => t.id === saved)) return saved;
+    } catch {
+      // ignore storage errors
+    }
+    return 'oled-pitch';
+  });
+
+  useEffect(() => {
+    document.documentElement.dataset.theme = theme;
+    try {
+      window.localStorage.setItem('zf_theme', theme);
+    } catch {
+      // ignore
+    }
+  }, [theme]);
+
+  // Playback master volume (0..300% Web Audio Gain + Limiter boost!)
+  const [volumePct, setVolumePct] = useState<number>(() => {
+    try {
+      const stored = window.localStorage.getItem('zf_volume_pct');
+      if (stored !== null && stored.trim() !== '') {
+        const raw = Number(stored);
+        if (Number.isFinite(raw) && raw > 0 && raw <= 300) return raw;
+      }
+    } catch {
+      // ignore
+    }
+    return 150;
+  });
+  const [muted, setMuted] = useState(false);
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem('zf_volume_pct', String(volumePct));
+    } catch {
+      // ignore
+    }
+  }, [volumePct]);
+
   const [tab, setTab] = useState<StudioTab>('sessions');
   const [matches, setMatches] = useState<MatchSummary[]>([]);
   const [mapCatalog, setMapCatalog] = useState<Ow2MapEntry[]>([]);
@@ -120,6 +178,8 @@ export function App() {
   const [waveformPeaks, setWaveformPeaks] = useState<number[]>([]);
   const [filmstripUrl, setFilmstripUrl] = useState<string | null>(null);
   const [videoProxyClipId, setVideoProxyClipId] = useState<string | null>(null);
+  const [renamingActiveClip, setRenamingActiveClip] = useState(false);
+  const [draftActiveClipTitle, setDraftActiveClipTitle] = useState('');
 
   // Audio Rack & Export state
   const [audioMix, setAudioMix] = useState<AudioMixConfig>(DEFAULT_AUDIO_MIX);
@@ -332,6 +392,7 @@ export function App() {
     setFilmstripUrl(null);
     setWaveformPeaks([]);
     setVideoProxyClipId(null);
+    setRenamingActiveClip(false);
 
     if (!selectedClip) return;
     const dur = Math.max(1, selectedClip.duration_sec || 30);
@@ -412,13 +473,24 @@ export function App() {
   const togglePlay = useCallback(() => {
     const v = videoRef.current;
     if (!v) return;
+    resumeAudioBooster();
+    if (!auditioning) {
+      applyMediaVolumeBoost(v, volumePct, muted);
+    }
     if (v.paused) {
       void v.play().catch(() => {});
     } else {
       v.pause();
       setAuditioning(false);
     }
-  }, []);
+  }, [auditioning, volumePct, muted]);
+
+  // Apply master volume/boost live to main video player whenever slider or mute changes
+  useEffect(() => {
+    if (!auditioning && videoRef.current) {
+      applyMediaVolumeBoost(videoRef.current, volumePct, muted);
+    }
+  }, [volumePct, muted, auditioning, selectedClip?.id, videoProxyClipId]);
 
   // Keyboard shortcuts in Sessions tab
   useEffect(() => {
@@ -429,6 +501,9 @@ export function App() {
       if (e.code === 'Space') {
         e.preventDefault();
         togglePlay();
+      } else if (e.key === 'm' || e.key === 'M') {
+        e.preventDefault();
+        setMuted((v) => !v);
       } else if (e.key === 'i' || e.key === 'I') {
         e.preventDefault();
         const s = Math.max(0, Math.min(playheadSec, trimEnd - 1));
@@ -464,7 +539,7 @@ export function App() {
     }
   }, []);
 
-  // Update live stem volumes instantaneously when user moves Audio Rack faders during audition!
+  // Update live stem volumes + master boost instantaneously when Audio Rack or master volume moves!
   useEffect(() => {
     if (!auditioning || !audioMix.tracks) return;
     const refs = stemAudioRefs.current;
@@ -472,10 +547,11 @@ export function App() {
       const a = refs[k];
       const cfg = audioMix.tracks[k];
       if (a && cfg) {
-        a.volume = cfg.enabled ? Math.min(1, Math.max(0, cfg.gain)) : 0;
+        const effPct = cfg.enabled ? cfg.gain * volumePct : 0;
+        applyMediaVolumeBoost(a, effPct, muted);
       }
     }
-  }, [auditioning, audioMix]);
+  }, [auditioning, audioMix, volumePct, muted]);
 
   // Clean up stem audio on clip change or unmount
   useEffect(() => {
@@ -514,7 +590,7 @@ export function App() {
         const cfg = audioMix.tracks[s.key];
         const a = new Audio(`/api/clips/${encodeURIComponent(selectedClip.id)}/audio/${s.track}`);
         a.preload = 'auto';
-        a.volume = cfg.enabled ? Math.min(1, Math.max(0, cfg.gain)) : 0;
+        applyMediaVolumeBoost(a, cfg.enabled ? cfg.gain * volumePct : 0, muted);
         a.currentTime = trimStart;
         stemAudioRefs.current[s.key] = a;
         anyReady = true;
@@ -533,7 +609,7 @@ export function App() {
       }
     }
 
-    v.muted = false;
+    applyMediaVolumeBoost(v, volumePct, muted);
     setAuditioning(true);
     void v.play().catch(() => setAuditioning(false));
   };
@@ -696,17 +772,32 @@ export function App() {
     }
   };
 
-  const handleDeleteClip = async () => {
-    if (!selectedClip) return;
-    if (!window.confirm(`Delete "${selectedClip.title}" from library and disk?`)) return;
+  const handleDeleteClip = async (targetClip?: ClipRecord) => {
+    const clipToDelete = targetClip ?? selectedClip;
+    if (!clipToDelete) return;
+    if (!window.confirm(`Delete "${clipToDelete.title}" from library and disk?`)) return;
     try {
-      await api.deleteClip(selectedClip.id, true);
-      setSelectedClipId(null);
+      await api.deleteClip(clipToDelete.id, true);
+      if (selectedClip?.id === clipToDelete.id) {
+        setSelectedClipId(null);
+      }
       await refreshMatches();
       await refreshSystem();
       notify('Clip deleted');
     } catch (err) {
       notify(err instanceof Error ? err.message : 'Delete failed');
+    }
+  };
+
+  const handleRenameClip = async (targetClip: ClipRecord, newTitle: string) => {
+    const cleaned = newTitle.trim();
+    if (!cleaned || cleaned === targetClip.title) return;
+    try {
+      await api.renameClip(targetClip.id, cleaned);
+      await refreshMatches();
+      notify(`Renamed clip to "${cleaned}"`, 'mint');
+    } catch (err) {
+      notify(err instanceof Error ? err.message : 'Rename failed');
     }
   };
 
@@ -783,6 +874,24 @@ export function App() {
         </nav>
 
         <div className="zf-header-right">
+          <div className="zf-theme-picker" role="group" aria-label="Theme color profile">
+            {THEME_PROFILES.map((tp) => (
+              <button
+                key={tp.id}
+                type="button"
+                className={`zf-theme-dot ${theme === tp.id ? 'active' : ''}`}
+                title={`Theme: ${tp.label}`}
+                style={{
+                  background: `radial-gradient(circle at 68% 32%, ${tp.ring} 0%, ${tp.ring} 34%, ${tp.swatch} 38%, ${tp.swatch} 100%)`,
+                }}
+                onClick={() => {
+                  setTheme(tp.id);
+                  notify(`Theme: ${tp.label}`, 'mint');
+                }}
+              />
+            ))}
+          </div>
+
           <div
             className={`zf-status-pill ${isRecording ? 'recording' : obsConnected ? '' : 'offline'}`}
           >
@@ -825,7 +934,8 @@ export function App() {
               setSelectedMatchId(match.id);
               setSelectedClipId(clip.id);
             }}
-            onSelectMarker={handleSelectMarker}
+            onRenameClip={handleRenameClip}
+            onDeleteClip={(clip) => handleDeleteClip(clip)}
             onSaveMatchMeta={async (matchId, mapName, gameMode, result) => {
               await api.updateMatch(matchId, {
                 map_name: mapName,
@@ -853,9 +963,68 @@ export function App() {
               {/* Video Player Stage (#111214) */}
               <div className="zf-player-stage">
                 <div className="zf-player-topbar">
-                  <span className="zf-player-title">
-                    {selectedMatch?.map_name || (selectedClip ? selectedClip.title : 'No clip selected')}
-                  </span>
+                  {renamingActiveClip && selectedClip ? (
+                    <div style={{ display: 'inline-flex', alignItems: 'center', gap: 5, minWidth: 0, flex: '0 1 320px' }}>
+                      <input
+                        type="text"
+                        className="zf-input"
+                        style={{ flex: 1, padding: '3px 8px', fontSize: 12.5 }}
+                        value={draftActiveClipTitle}
+                        autoFocus
+                        onChange={(e) => setDraftActiveClipTitle(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter') {
+                            void handleRenameClip(selectedClip, draftActiveClipTitle).then(() =>
+                              setRenamingActiveClip(false),
+                            );
+                          }
+                          if (e.key === 'Escape') setRenamingActiveClip(false);
+                        }}
+                      />
+                      <button
+                        type="button"
+                        className="zf-btn zf-btn-ghost"
+                        title="Save clip title"
+                        onClick={() =>
+                          void handleRenameClip(selectedClip, draftActiveClipTitle).then(() =>
+                            setRenamingActiveClip(false),
+                          )
+                        }
+                      >
+                        <Check size={13} />
+                      </button>
+                      <button
+                        type="button"
+                        className="zf-btn zf-btn-ghost"
+                        title="Cancel"
+                        onClick={() => setRenamingActiveClip(false)}
+                      >
+                        <X size={13} />
+                      </button>
+                    </div>
+                  ) : (
+                    <>
+                      <span className="zf-player-title">
+                        {selectedClip
+                          ? selectedClip.title
+                          : selectedMatch?.map_name || 'No clip selected'}
+                      </span>
+                      {selectedClip && (
+                        <button
+                          type="button"
+                          className="zf-btn zf-btn-ghost"
+                          style={{ padding: '2px 5px' }}
+                          title="Rename clip"
+                          onClick={() => {
+                            setDraftActiveClipTitle(selectedClip.title);
+                            setRenamingActiveClip(true);
+                          }}
+                        >
+                          <Edit3 size={11} />
+                        </button>
+                      )}
+                    </>
+                  )}
                   {selectedMatch?.game_mode && (
                     <span className="zf-mode-tag">{selectedMatch.game_mode}</span>
                   )}
@@ -945,7 +1114,12 @@ export function App() {
                           setTrimEnd((prev) => Math.min(d, prev > 0 ? prev : Math.min(d, 15)));
                         }
                       }}
-                      onPlay={() => setIsPlaying(true)}
+                      onPlay={(e) => {
+                        setIsPlaying(true);
+                        if (!auditioning) {
+                          applyMediaVolumeBoost(e.currentTarget, volumePct, muted);
+                        }
+                      }}
                       onPause={() => {
                         setIsPlaying(false);
                         stopStemAudition();
@@ -971,37 +1145,87 @@ export function App() {
                   )}
                 </div>
 
-                {/* Custom 45px Astra Transport Bar */}
+                {/* Custom 45px Astra Transport Bar with 300% Web Audio Boost */}
                 <div className="zf-transport">
                   <span className="zf-timecode accent">{formatTimecodeMs(playheadSec)}</span>
-                  <button
-                    type="button"
-                    className="zf-transport-btn"
-                    title="Jump to trim In"
-                    disabled={!selectedClip}
-                    onClick={() => seekTo(trimStart)}
-                  >
-                    <SkipBack size={15} />
-                  </button>
-                  <button
-                    type="button"
-                    className="zf-transport-btn zf-transport-play"
-                    title="Play / Pause (Space)"
-                    disabled={!selectedClip}
-                    onClick={togglePlay}
-                  >
-                    {isPlaying ? <Pause size={17} /> : <Play size={17} />}
-                  </button>
-                  <button
-                    type="button"
-                    className="zf-transport-btn"
-                    title="Jump to trim Out"
-                    disabled={!selectedClip}
-                    onClick={() => seekTo(trimEnd)}
-                  >
-                    <SkipForward size={15} />
-                  </button>
-                  <span className="zf-timecode total">{formatTimecodeMs(videoDuration)}</span>
+
+                  <div className="zf-transport-center">
+                    <button
+                      type="button"
+                      className="zf-transport-btn"
+                      title="Jump to trim In"
+                      disabled={!selectedClip}
+                      onClick={() => seekTo(trimStart)}
+                    >
+                      <SkipBack size={15} />
+                    </button>
+                    <button
+                      type="button"
+                      className="zf-transport-btn zf-transport-play"
+                      title="Play / Pause (Space)"
+                      disabled={!selectedClip}
+                      onClick={togglePlay}
+                    >
+                      {isPlaying ? <Pause size={17} /> : <Play size={17} />}
+                    </button>
+                    <button
+                      type="button"
+                      className="zf-transport-btn"
+                      title="Jump to trim Out"
+                      disabled={!selectedClip}
+                      onClick={() => seekTo(trimEnd)}
+                    >
+                      <SkipForward size={15} />
+                    </button>
+                  </div>
+
+                  <div className="zf-transport-right">
+                    <div
+                      className="zf-vol-control"
+                      title="Master playback volume & boost (up to 300% with safety limiter; M to mute)"
+                    >
+                      <button
+                        type="button"
+                        className={`zf-vol-btn ${!muted && volumePct > 100 ? 'boosted' : ''}`}
+                        aria-label={muted ? 'Unmute' : 'Mute'}
+                        onClick={() => setMuted((m) => !m)}
+                      >
+                        {muted || volumePct === 0 ? (
+                          <VolumeX size={13} />
+                        ) : volumePct < 80 ? (
+                          <Volume1 size={13} />
+                        ) : (
+                          <Volume2 size={13} />
+                        )}
+                      </button>
+                      <input
+                        type="range"
+                        min={0}
+                        max={300}
+                        step={5}
+                        aria-label="Playback volume and boost"
+                        className={`zf-vol-slider ${!muted && volumePct > 100 ? 'boosted' : ''}`}
+                        value={muted ? 0 : volumePct}
+                        onChange={(e) => {
+                          const v = Number(e.target.value);
+                          setVolumePct(v);
+                          if (v > 0 && muted) setMuted(false);
+                        }}
+                      />
+                      <button
+                        type="button"
+                        className={`zf-vol-pct ${!muted && volumePct > 100 ? 'boosted' : ''}`}
+                        title="Click to toggle 100% / 200% boost"
+                        onClick={() => {
+                          setMuted(false);
+                          setVolumePct((v) => (v === 100 ? 200 : 100));
+                        }}
+                      >
+                        {muted ? '0%' : `${volumePct}%`}
+                      </button>
+                    </div>
+                    <span className="zf-timecode total">{formatTimecodeMs(videoDuration)}</span>
+                  </div>
                 </div>
               </div>
 
@@ -1088,6 +1312,8 @@ export function App() {
           initialMatchId={reelScopeMatchId ?? selectedMatch?.id ?? null}
           explicitScopeNonce={reelScopeNonce}
           audioMix={audioMix}
+          volumePct={volumePct}
+          muted={muted}
           onNotify={notify}
           onRevealFile={handleRevealFile}
         />

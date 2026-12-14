@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react';
 import {
   ArrowLeft,
+  Check,
   ChevronLeft,
   ChevronRight,
   Edit3,
@@ -9,13 +10,13 @@ import {
   Pin,
   RefreshCw,
   Search,
+  Trash2,
   Wand2,
+  X,
 } from 'lucide-react';
 import type {
   ClipRecord,
   GameId,
-  MarkerKind,
-  MarkerRecord,
   MatchFilterKey,
   MatchSortKey,
   MatchSummary,
@@ -43,7 +44,8 @@ interface MatchSidebarProps {
   onSearchChange: (q: string) => void;
   onSelectMatch: (match: MatchSummary) => void;
   onSelectClip: (match: MatchSummary, clip: ClipRecord) => void;
-  onSelectMarker?: (marker: MarkerRecord) => void;
+  onRenameClip?: (clip: ClipRecord, newTitle: string) => Promise<void>;
+  onDeleteClip?: (clip: ClipRecord) => Promise<void>;
   onSaveMatchMeta: (
     matchId: string,
     mapName: string | null,
@@ -55,23 +57,6 @@ interface MatchSidebarProps {
   onScanFolder: () => void;
   onOpenFolder: () => void;
 }
-
-const MARKER_GLYPH: Record<MarkerKind, { glyph: string; label: string; color: string }> = {
-  potg: { glyph: '★', label: 'POTG', color: 'var(--pin-potg)' },
-  ace: { glyph: '♛', label: 'ACE', color: 'var(--pin-ace)' },
-  clutch: { glyph: '❖', label: 'Clutch', color: 'var(--pin-clutch)' },
-  victory: { glyph: '▲', label: 'Win', color: 'var(--pin-victory)' },
-  defeat: { glyph: '▼', label: 'Loss', color: 'var(--pin-defeat)' },
-  multikill: { glyph: '✦', label: 'Multi', color: 'var(--pin-multikill)' },
-  kill: { glyph: '◆', label: 'Kill', color: 'var(--pin-kill)' },
-  death: { glyph: '×', label: 'Death', color: 'var(--pin-death)' },
-  spike_plant: { glyph: '◎', label: 'Spike', color: 'var(--pin-spike)' },
-  round_start: { glyph: '▸', label: 'Round', color: 'var(--pin-round)' },
-  hype: { glyph: '∿', label: 'Hype', color: 'var(--pin-hype)' },
-  laugh: { glyph: '☺', label: 'Laugh', color: 'var(--pin-laugh)' },
-  rage: { glyph: 'ϟ', label: 'Rage', color: 'var(--pin-rage)' },
-  bookmark: { glyph: '⚑', label: 'F10', color: 'var(--pin-bookmark)' },
-};
 
 function formatClockTime(iso: string): string {
   const d = new Date(iso);
@@ -107,7 +92,7 @@ function formatGameName(game: string): string {
   return 'PC Capture';
 }
 
-function formatGameBadge(game: string): string {
+function formatGameShort(game: string): string {
   if (game === 'overwatch2') return 'OW2';
   if (game === 'valorant') return 'VAL';
   if (game === 'marvel_rivals') return 'MR';
@@ -131,28 +116,32 @@ function formatUniformMatchTitle(match: MatchSummary): { text: string; unlabeled
   return { text: 'Unlabeled Match', unlabeled: true };
 }
 
-function formatResultBadge(match: MatchSummary): { label: string; cls: string } {
+function formatResultBadge(match: MatchSummary): { label: string; cls: string } | null {
   if (match.result === 'victory') return { label: 'WIN', cls: 'win' };
   if (match.result === 'defeat') return { label: 'LOSS', cls: 'loss' };
   if (match.result === 'draw') return { label: 'DRAW', cls: 'draw' };
-  if (isReplayOnlyMatch(match)) return { label: 'CLIPS', cls: 'clips' };
-  return { label: '—', cls: '' };
+  return null;
 }
 
-function formatModeBadge(match: MatchSummary): string {
-  if (match.game_mode && match.game_mode.trim()) {
-    return formatModeLabel(match.game_mode);
-  }
-  return isReplayOnlyMatch(match) ? 'Replays' : 'Full Match';
+function formatModeLabel(mode: string): string {
+  return mode
+    .split('_')
+    .map((w) => w.charAt(0).toUpperCase() + w.slice(1))
+    .join(' ');
 }
 
 function formatChildLabel(clip: ClipRecord, index: number, totalSegments: number): string {
+  // Show user's custom title directly if it isn't a raw timestamp filename
+  const t = clip.title?.trim() || '';
+  if (t && !/^OVERWATCH2 Match|^VALORANT Match|^\d{4}-\d{2}-\d{2}|^Replay \d{4}/i.test(t)) {
+    return t;
+  }
   if (clip.source_type === 'segment') {
     return totalSegments <= 1 ? 'Full Match Recording' : `Match Segment ${index + 1}`;
   }
-  if (/laugh/i.test(clip.title)) return 'Laugh Clip';
-  if (/rage/i.test(clip.title)) return 'Rage Clip';
-  if (/hype/i.test(clip.title)) return 'Hype Clip';
+  if (/laugh/i.test(t)) return 'Laugh Clip';
+  if (/rage/i.test(t)) return 'Rage Clip';
+  if (/hype/i.test(t)) return 'Hype Clip';
   return 'F8 Replay';
 }
 
@@ -168,13 +157,6 @@ const VALORANT_MODES = [
   'custom',
 ] as const;
 
-function formatModeLabel(mode: string): string {
-  return mode
-    .split('_')
-    .map((w) => w.charAt(0).toUpperCase() + w.slice(1))
-    .join(' ');
-}
-
 export function MatchSidebar(props: MatchSidebarProps) {
   const [focusedMatchId, setFocusedMatchId] = useState<string | null>(null);
   const [editingMeta, setEditingMeta] = useState(false);
@@ -182,6 +164,10 @@ export function MatchSidebar(props: MatchSidebarProps) {
   const [draftMode, setDraftMode] = useState('');
   const [draftResult, setDraftResult] = useState('');
   const [savingMeta, setSavingMeta] = useState(false);
+
+  // Inline clip rename inside Focused Match View
+  const [renamingClipId, setRenamingClipId] = useState<string | null>(null);
+  const [draftClipTitle, setDraftClipTitle] = useState('');
   const [failedThumbs, setFailedThumbs] = useState<Record<string, boolean>>({});
 
   const focusedIndex = useMemo(
@@ -197,7 +183,7 @@ export function MatchSidebar(props: MatchSidebarProps) {
     const out: Array<{ label: string | null; items: MatchSummary[] }> = [];
     const byKey = new Map<string, MatchSummary[]>();
     for (const m of props.matches) {
-      const key = `${formatDateBucket(m.started_at)}  /  ${formatGameName(m.game)}`;
+      const key = `${formatDateBucket(m.started_at)}  ·  ${formatGameName(m.game)}`;
       let list = byKey.get(key);
       if (!list) {
         list = [];
@@ -212,6 +198,7 @@ export function MatchSidebar(props: MatchSidebarProps) {
   const enterFocus = (match: MatchSummary) => {
     setFocusedMatchId(match.id);
     setEditingMeta(false);
+    setRenamingClipId(null);
     props.onSelectMatch(match);
   };
 
@@ -244,21 +231,34 @@ export function MatchSidebar(props: MatchSidebarProps) {
     }
   };
 
+  const handleCommitClipRename = async (clip: ClipRecord) => {
+    const cleaned = draftClipTitle.trim();
+    if (!cleaned || cleaned === clip.title) {
+      setRenamingClipId(null);
+      return;
+    }
+    if (props.onRenameClip) {
+      await props.onRenameClip(clip, cleaned);
+    }
+    setRenamingClipId(null);
+  };
+
   const quotaPct = props.storage ? Math.min(100, Math.round(props.storage.usagePercent)) : 0;
 
   // ============================================================================
-  // LEVEL 2: FOCUSED MATCH VIEW — Exclusively shows ONE match and its clips
+  // LEVEL 2: FOCUSED MATCH VIEW — Exclusively shows ONE match + its clips
   // ============================================================================
   if (focusedMatch) {
     const titleInfo = formatUniformMatchTitle(focusedMatch);
     const resBadge = formatResultBadge(focusedMatch);
-    const modeLabel = formatModeBadge(focusedMatch);
+    const modeLabel = focusedMatch.game_mode
+      ? formatModeLabel(focusedMatch.game_mode)
+      : isReplayOnlyMatch(focusedMatch)
+        ? 'Replays'
+        : 'Full Match';
     const totalSegments = focusedMatch.clips.filter((c) => c.source_type === 'segment').length;
     const activeClip =
       focusedMatch.clips.find((c) => c.id === props.selectedClipId) ?? focusedMatch.clips[0] ?? null;
-    const activeMarkers = (activeClip?.markers ?? [])
-      .filter((m) => !m.dismissed && m.review_state !== 'rejected')
-      .sort((a, b) => a.timestamp_sec - b.timestamp_sec);
 
     return (
       <aside className="zf-sidebar" aria-label="Focused Match">
@@ -270,6 +270,7 @@ export function MatchSidebar(props: MatchSidebarProps) {
               onClick={() => {
                 setFocusedMatchId(null);
                 setEditingMeta(false);
+                setRenamingClipId(null);
               }}
             >
               <ArrowLeft size={13} />
@@ -309,7 +310,7 @@ export function MatchSidebar(props: MatchSidebarProps) {
                 type="button"
                 className="zf-btn zf-btn-ghost"
                 style={{ padding: '2px 6px', fontSize: 11 }}
-                title="Edit map, mode, and match result"
+                title="Rename map, mode, or result"
                 onClick={() => (editingMeta ? setEditingMeta(false) : openEditor(focusedMatch))}
               >
                 <Edit3 size={11} />
@@ -318,8 +319,8 @@ export function MatchSidebar(props: MatchSidebarProps) {
             </div>
 
             <div className="zf-match-badges-row" style={{ flexWrap: 'wrap' }}>
-              <span className="zf-result-pill clips">{formatGameBadge(focusedMatch.game)}</span>
-              <span className={`zf-result-pill ${resBadge.cls}`}>{resBadge.label}</span>
+              <span className="zf-result-pill clips">{formatGameShort(focusedMatch.game)}</span>
+              {resBadge && <span className={`zf-result-pill ${resBadge.cls}`}>{resBadge.label}</span>}
               <span className="zf-mode-tag">{modeLabel}</span>
               <span className="zf-match-time mono">
                 {formatDuration(focusedMatch.duration_sec)} · {formatClockTime(focusedMatch.started_at)}
@@ -327,7 +328,7 @@ export function MatchSidebar(props: MatchSidebarProps) {
             </div>
 
             {editingMeta && (
-              <div className="zf-map-editor" style={{ margin: '2px 0 0' }}>
+              <div className="zf-map-editor">
                 <input
                   type="text"
                   list={focusedMatch.game === 'valorant' ? 'zf-valorant-map-list' : 'zf-ow2-map-list'}
@@ -381,11 +382,7 @@ export function MatchSidebar(props: MatchSidebarProps) {
                   </select>
                 </div>
                 <div className="zf-map-editor-row" style={{ justifyContent: 'flex-end' }}>
-                  <button
-                    type="button"
-                    className="zf-btn"
-                    onClick={() => setEditingMeta(false)}
-                  >
+                  <button type="button" className="zf-btn" onClick={() => setEditingMeta(false)}>
                     Cancel
                   </button>
                   <button
@@ -428,7 +425,7 @@ export function MatchSidebar(props: MatchSidebarProps) {
         </div>
 
         <div className="zf-focus-section-label">
-          Clips in this match ({focusedMatch.clips.length})
+          Clips ({focusedMatch.clips.length})
         </div>
 
         <div className="zf-focus-clip-list">
@@ -437,14 +434,8 @@ export function MatchSidebar(props: MatchSidebarProps) {
             const visibleMarkers = (clip.markers ?? []).filter(
               (m) => !m.dismissed && m.review_state !== 'rejected',
             );
-            const kills = visibleMarkers.filter(
-              (m) => m.kind === 'kill' || m.kind === 'multikill' || m.kind === 'ace' || m.kind === 'clutch',
-            ).length;
-            const deaths = visibleMarkers.filter((m) => m.kind === 'death').length;
-            const vocals = visibleMarkers.filter(
-              (m) => m.kind === 'laugh' || m.kind === 'rage' || m.kind === 'hype',
-            ).length;
-            const hasPotg = visibleMarkers.some((m) => m.kind === 'potg');
+            const displayLabel = formatChildLabel(clip, ci, totalSegments);
+            const isRenaming = renamingClipId === clip.id;
 
             return (
               <div
@@ -452,9 +443,11 @@ export function MatchSidebar(props: MatchSidebarProps) {
                 className={`zf-focus-clip-card ${childActive ? 'active' : ''}`}
                 role="button"
                 tabIndex={0}
-                onClick={() => props.onSelectClip(focusedMatch, clip)}
+                onClick={() => {
+                  if (!isRenaming) props.onSelectClip(focusedMatch, clip);
+                }}
                 onKeyDown={(e) => {
-                  if (e.key === 'Enter' || e.key === ' ') {
+                  if (!isRenaming && (e.key === 'Enter' || e.key === ' ')) {
                     e.preventDefault();
                     props.onSelectClip(focusedMatch, clip);
                   }
@@ -463,67 +456,91 @@ export function MatchSidebar(props: MatchSidebarProps) {
                 <span className="zf-clip-child-type">
                   {clip.source_type === 'segment' ? (totalSegments <= 1 ? 'FULL' : `S${ci + 1}`) : 'F8'}
                 </span>
+
                 <div className="zf-focus-clip-meta">
-                  <div className="zf-focus-clip-title" title={clip.title}>
-                    {formatChildLabel(clip, ci, totalSegments)}
-                  </div>
-                  <div className="zf-focus-clip-sub">
-                    <span className="mono">{formatDuration(clip.duration_sec)}</span>
-                    {hasPotg && <span style={{ color: 'var(--pin-potg)' }}>★ POTG</span>}
-                    {kills > 0 && <span style={{ color: 'var(--pin-kill)' }}>◆ {kills}</span>}
-                    {deaths > 0 && <span style={{ color: 'var(--pin-death)' }}>× {deaths}</span>}
-                    {vocals > 0 && <span style={{ color: 'var(--pin-laugh)' }}>☺ {vocals}</span>}
-                    {visibleMarkers.length === 0 && (
-                      <span style={{ color: 'var(--ink-dim)' }}>No markers</span>
+                  {isRenaming ? (
+                    <div
+                      style={{ display: 'flex', alignItems: 'center', gap: 4 }}
+                      onClick={(e) => e.stopPropagation()}
+                    >
+                      <input
+                        type="text"
+                        className="zf-input"
+                        style={{ flex: 1, padding: '2px 6px', fontSize: 11.5 }}
+                        value={draftClipTitle}
+                        autoFocus
+                        onChange={(e) => setDraftClipTitle(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter') void handleCommitClipRename(clip);
+                          if (e.key === 'Escape') setRenamingClipId(null);
+                        }}
+                      />
+                      <button
+                        type="button"
+                        className="zf-clip-icon-btn"
+                        title="Save name"
+                        onClick={() => void handleCommitClipRename(clip)}
+                      >
+                        <Check size={12} />
+                      </button>
+                      <button
+                        type="button"
+                        className="zf-clip-icon-btn"
+                        title="Cancel"
+                        onClick={() => setRenamingClipId(null)}
+                      >
+                        <X size={12} />
+                      </button>
+                    </div>
+                  ) : (
+                    <>
+                      <div className="zf-focus-clip-title" title={clip.title}>
+                        {displayLabel}
+                      </div>
+                      <div className="zf-focus-clip-sub">
+                        <span className="mono">{formatDuration(clip.duration_sec)}</span>
+                        <span>·</span>
+                        <span>
+                          {visibleMarkers.length > 0
+                            ? `${visibleMarkers.length} ${visibleMarkers.length === 1 ? 'moment' : 'moments'}`
+                            : 'No markers'}
+                        </span>
+                        {clip.pinned && <Pin size={10} style={{ color: 'var(--accent)' }} />}
+                      </div>
+                    </>
+                  )}
+                </div>
+
+                {!isRenaming && (
+                  <div className="zf-clip-actions" onClick={(e) => e.stopPropagation()}>
+                    {props.onRenameClip && (
+                      <button
+                        type="button"
+                        className="zf-clip-icon-btn"
+                        title="Rename clip"
+                        onClick={() => {
+                          setRenamingClipId(clip.id);
+                          setDraftClipTitle(displayLabel);
+                        }}
+                      >
+                        <Edit3 size={11} />
+                      </button>
+                    )}
+                    {props.onDeleteClip && (
+                      <button
+                        type="button"
+                        className="zf-clip-icon-btn danger"
+                        title="Delete clip from library and disk"
+                        onClick={() => void props.onDeleteClip?.(clip)}
+                      >
+                        <Trash2 size={11} />
+                      </button>
                     )}
                   </div>
-                </div>
-                {clip.pinned && <Pin size={11} style={{ color: 'var(--accent)', flex: 'none' }} />}
+                )}
               </div>
             );
           })}
-
-          {activeMarkers.length > 0 && (
-            <div className="zf-focus-marker-list">
-              <div
-                className="zf-focus-section-label"
-                style={{ padding: '2px 2px 4px' }}
-              >
-                Moments in active clip ({activeMarkers.length})
-              </div>
-              {activeMarkers.slice(0, 30).map((m) => {
-                const meta = MARKER_GLYPH[m.kind] ?? MARKER_GLYPH.bookmark;
-                return (
-                  <button
-                    key={m.id}
-                    type="button"
-                    className="zf-focus-marker-row"
-                    onClick={() => props.onSelectMarker?.(m)}
-                    title={m.label}
-                  >
-                    <span style={{ color: meta.color, fontWeight: 650, flex: 'none' }}>
-                      {meta.glyph} {meta.label}
-                    </span>
-                    <span
-                      style={{
-                        flex: 1,
-                        minWidth: 0,
-                        overflow: 'hidden',
-                        textOverflow: 'ellipsis',
-                        whiteSpace: 'nowrap',
-                        textAlign: 'left',
-                      }}
-                    >
-                      {m.label}
-                    </span>
-                    <span className="mono" style={{ fontSize: 10, color: 'var(--ink-dim)', flex: 'none' }}>
-                      {formatDuration(m.timestamp_sec)}
-                    </span>
-                  </button>
-                );
-              })}
-            </div>
-          )}
         </div>
 
         <datalist id="zf-ow2-map-list">
@@ -540,7 +557,7 @@ export function MatchSidebar(props: MatchSidebarProps) {
         {props.storage && (
           <div className="zf-sidebar-footer">
             <div style={{ display: 'flex', justifyContent: 'space-between' }}>
-              <span>Storage quota</span>
+              <span>Storage</span>
               <span className="mono">
                 {props.storage.usedGb.toFixed(1)} / {props.storage.maxStorageGb} GB
               </span>
@@ -558,7 +575,7 @@ export function MatchSidebar(props: MatchSidebarProps) {
   }
 
   // ============================================================================
-  // LEVEL 1: UNIFORM MATCH LIST — Consistent 3-row cards, click to Focus
+  // LEVEL 1: CLEAN 2-LINE MATCH LIST — Minimal, Uniform, Zero Clutter
   // ============================================================================
   return (
     <aside className="zf-sidebar" aria-label="Match Sessions">
@@ -566,6 +583,19 @@ export function MatchSidebar(props: MatchSidebarProps) {
         <div className="zf-sidebar-top">
           <h2>Sessions</h2>
           <div className="zf-sidebar-actions">
+            {props.onGameFilterChange && (
+              <select
+                className="zf-select"
+                aria-label="Filter by game"
+                style={{ padding: '2px 6px', fontSize: 11 }}
+                value={props.gameFilter ?? 'all'}
+                onChange={(e) => props.onGameFilterChange?.(e.target.value as 'all' | GameId)}
+              >
+                <option value="all">All Games</option>
+                <option value="overwatch2">OW2</option>
+                <option value="valorant">Valorant</option>
+              </select>
+            )}
             <button
               type="button"
               className="zf-btn zf-btn-ghost"
@@ -625,10 +655,10 @@ export function MatchSidebar(props: MatchSidebarProps) {
           {(
             [
               ['all', 'All'],
-              ['kill', '◆ Kill'],
-              ['laugh', '☺ Laugh'],
-              ['rage', 'ϟ Rage'],
-              ['pinned', '★ Pinned'],
+              ['kill', 'Kills'],
+              ['laugh', 'Laugh'],
+              ['rage', 'Rage'],
+              ['pinned', 'Pinned'],
             ] as Array<[MatchFilterKey, string]>
           ).map(([key, label]) => (
             <button
@@ -641,27 +671,6 @@ export function MatchSidebar(props: MatchSidebarProps) {
             </button>
           ))}
         </div>
-
-        {props.onGameFilterChange && (
-          <div className="zf-filter-row" role="group" aria-label="Filter by game">
-            {(
-              [
-                ['all', 'All Games'],
-                ['overwatch2', 'OW2'],
-                ['valorant', 'Valorant'],
-              ] as Array<['all' | GameId, string]>
-            ).map(([gKey, label]) => (
-              <button
-                key={gKey}
-                type="button"
-                className={`zf-filter-chip ${(props.gameFilter ?? 'all') === gKey ? 'active' : ''}`}
-                onClick={() => props.onGameFilterChange?.(gKey)}
-              >
-                {label}
-              </button>
-            ))}
-          </div>
-        )}
       </div>
 
       <div className="zf-match-list">
@@ -687,11 +696,10 @@ export function MatchSidebar(props: MatchSidebarProps) {
                     : null;
                 const titleInfo = formatUniformMatchTitle(match);
                 const resBadge = formatResultBadge(match);
-                const modeLabel = formatModeBadge(match);
-                const totalKills =
-                  (match.marker_counts.kill ?? 0) +
-                  (match.marker_counts.multikill ?? 0) +
-                  (match.marker_counts.ace ?? 0);
+                const subParts: string[] = [];
+                if (match.game_mode) subParts.push(formatModeLabel(match.game_mode));
+                subParts.push(formatClockTime(match.started_at));
+                subParts.push(`${match.clip_count} ${match.clip_count === 1 ? 'clip' : 'clips'}`);
 
                 return (
                   <div
@@ -711,7 +719,7 @@ export function MatchSidebar(props: MatchSidebarProps) {
                         }
                       }}
                     >
-                      <div className="zf-match-thumb">
+                      <div className="zf-match-thumb" style={{ width: 68, height: 40 }}>
                         {thumbUrl ? (
                           <img
                             src={thumbUrl}
@@ -722,73 +730,48 @@ export function MatchSidebar(props: MatchSidebarProps) {
                             }
                           />
                         ) : (
-                          <span className="zf-thumb-placeholder">{formatGameBadge(match.game)}</span>
+                          <span className="zf-thumb-placeholder">{formatGameShort(match.game)}</span>
                         )}
-                        <span className="zf-match-game-tag">{formatGameBadge(match.game)}</span>
                         <span className="zf-match-dur-tag">{formatDuration(match.duration_sec)}</span>
                       </div>
 
-                      <div className="zf-match-meta">
-                        {/* Row 1: Full-width Uniform Map / Match Identity */}
+                      <div className="zf-match-meta" style={{ gap: 4 }}>
+                        {/* Line 1: Clean Map / Match Title + optional crisp WIN/LOSS badge */}
                         <div className="zf-match-title-line">
                           <span className={`zf-match-title ${titleInfo.unlabeled ? 'unlabeled' : ''}`}>
                             {titleInfo.text}
                           </span>
-                          <ChevronRight size={13} style={{ color: 'var(--ink-dim)', flex: 'none' }} />
+                          {resBadge && (
+                            <span className={`zf-result-pill ${resBadge.cls}`}>{resBadge.label}</span>
+                          )}
                         </div>
 
-                        {/* Row 2: Uniform Result + Mode + Time Strip */}
-                        <div className="zf-match-badges-row">
-                          <span className={`zf-result-pill ${resBadge.cls}`}>{resBadge.label}</span>
-                          <span className="zf-mode-tag">{modeLabel}</span>
-                          <span className="zf-match-time">
-                            {props.sort !== 'newest' ? `${formatDateBucket(match.started_at)} · ` : ''}
-                            {formatClockTime(match.started_at)}
-                          </span>
-                        </div>
-
-                        {/* Row 3: Uniform Clip Count + Highlight Summary */}
+                        {/* Line 2: Clean unified meta line */}
                         <div className="zf-match-foot">
-                          <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
-                            {match.clip_count} {match.clip_count === 1 ? 'clip' : 'clips'}
-                            {match.has_pinned && <Pin size={10} style={{ color: 'var(--accent)' }} />}
+                          <span
+                            style={{
+                              overflow: 'hidden',
+                              textOverflow: 'ellipsis',
+                              whiteSpace: 'nowrap',
+                              minWidth: 0,
+                            }}
+                          >
+                            {subParts.join(' · ')}
                           </span>
-
-                          <div className="zf-match-counts">
-                            {(match.marker_counts.potg ?? 0) > 0 && (
-                              <span className="zf-count-dot" style={{ color: 'var(--pin-potg)' }}>
-                                ★ POTG
-                              </span>
-                            )}
-                            {(match.marker_counts.ace ?? 0) > 0 && (
-                              <span className="zf-count-dot" style={{ color: 'var(--pin-ace)' }}>
-                                ♛ {match.marker_counts.ace}
-                              </span>
-                            )}
-                            {totalKills > 0 && (
-                              <span className="zf-count-dot" style={{ color: 'var(--pin-kill)' }}>
-                                ◆ {totalKills}
-                              </span>
-                            )}
-                            {match.marker_counts.laugh > 0 && (
-                              <span className="zf-count-dot" style={{ color: 'var(--pin-laugh)' }}>
-                                ☺ {match.marker_counts.laugh}
-                              </span>
-                            )}
-                            {match.marker_counts.rage > 0 && (
-                              <span className="zf-count-dot" style={{ color: 'var(--pin-rage)' }}>
-                                ϟ {match.marker_counts.rage}
-                              </span>
-                            )}
-                            {match.marker_counts.hype > 0 && (
-                              <span className="zf-count-dot" style={{ color: 'var(--pin-hype)' }}>
-                                ∿ {match.marker_counts.hype}
-                              </span>
-                            )}
-                            {match.marker_counts.total === 0 && (
-                              <span style={{ color: 'var(--ink-dim)', fontSize: 10 }}>Unscanned</span>
-                            )}
-                          </div>
+                          <span
+                            className="mono"
+                            style={{
+                              flex: 'none',
+                              fontSize: 10.5,
+                              color: match.highlight_count > 0 ? 'var(--accent)' : 'var(--ink-dim)',
+                              display: 'inline-flex',
+                              alignItems: 'center',
+                              gap: 4,
+                            }}
+                          >
+                            {match.has_pinned && <Pin size={10} style={{ color: 'var(--accent)' }} />}
+                            {match.highlight_count > 0 ? `${match.highlight_count}★` : '—'}
+                          </span>
                         </div>
                       </div>
                     </div>
@@ -800,22 +783,10 @@ export function MatchSidebar(props: MatchSidebarProps) {
         )}
       </div>
 
-      <datalist id="zf-ow2-map-list">
-        {props.mapCatalog.map((m) => (
-          <option key={m.canonical} value={m.canonical} />
-        ))}
-      </datalist>
-
-      <datalist id="zf-valorant-map-list">
-        {(props.valorantMapCatalog ?? []).map((m) => (
-          <option key={m.canonical} value={m.canonical} />
-        ))}
-      </datalist>
-
       {props.storage && (
         <div className="zf-sidebar-footer">
           <div style={{ display: 'flex', justifyContent: 'space-between' }}>
-            <span>Storage quota</span>
+            <span>Storage</span>
             <span className="mono">
               {props.storage.usedGb.toFixed(1)} / {props.storage.maxStorageGb} GB
             </span>

@@ -766,6 +766,31 @@ export function createMediaRouter(ctx: ControllerContext): Router {
     res.json({ clip, markers: clip.markers ?? [], exports: exportsList });
   });
 
+  router.patch('/clips/:id', (req, res) => {
+    const clip = ctx.db.getClip(req.params.id, false);
+    if (!clip) {
+      res.status(404).json({ error: `Clip not found: ${req.params.id}` });
+      return;
+    }
+    const body = (req.body ?? {}) as { title?: unknown; pinned?: unknown; reviewed?: unknown };
+    const patch: { title?: string; pinned?: boolean; reviewed?: boolean } = {};
+    if (typeof body.title === 'string') {
+      const cleaned = body.title.trim().slice(0, 120);
+      if (!cleaned) {
+        res.status(400).json({ error: 'title cannot be empty.' });
+        return;
+      }
+      patch.title = cleaned;
+    }
+    if (body.pinned !== undefined) patch.pinned = Boolean(body.pinned);
+    if (body.reviewed !== undefined) patch.reviewed = Boolean(body.reviewed);
+    const updated = ctx.db.updateClip(clip.id, patch);
+    if (updated) {
+      ctx.sse.broadcast('clip.updated', { clip: updated });
+    }
+    res.json({ clip: updated ?? clip });
+  });
+
   router.delete('/clips/:id', (req, res) => {
     const clip = ctx.db.getClip(req.params.id, false);
     if (!clip) {
