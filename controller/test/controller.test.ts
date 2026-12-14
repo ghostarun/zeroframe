@@ -3397,5 +3397,17 @@ describe('ZeroFrame Controller Daemon', () => {
     assert.equal(offGameHype.body.action, 'ignored_not_recording');
     assert.equal(db.listClips({ limit: 500 }).length, beforeClips);
     await backend.setMode('competitive_replay');
+
+    // Verify DELETE /api/matches/:id deletes entire match + child clips & markers cleanly
+    const delMatchRes = await api<{ deleted: boolean; id: string; clipsDeleted: number }>(
+      baseUrl,
+      'DELETE',
+      `/api/matches/${match.id}?deleteFiles=false`,
+    );
+    assert.equal(delMatchRes.status, 200);
+    assert.equal(delMatchRes.body.deleted, true);
+    assert.equal(delMatchRes.body.clipsDeleted, 1);
+    assert.equal(db.getMatch(match.id), null);
+    assert.equal(db.getClip(clip.id, false), null);
   });
 });

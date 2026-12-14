@@ -46,6 +46,7 @@ interface MatchSidebarProps {
   onSelectClip: (match: MatchSummary, clip: ClipRecord) => void;
   onRenameClip?: (clip: ClipRecord, newTitle: string) => Promise<void>;
   onDeleteClip?: (clip: ClipRecord) => Promise<void>;
+  onDeleteMatch?: (match: MatchSummary) => Promise<void>;
   onSaveMatchMeta: (
     matchId: string,
     mapName: string | null,
@@ -306,16 +307,34 @@ export function MatchSidebar(props: MatchSidebarProps) {
               <span className="zf-focus-title" title={titleInfo.text}>
                 {titleInfo.text}
               </span>
-              <button
-                type="button"
-                className="zf-btn zf-btn-ghost"
-                style={{ padding: '2px 6px', fontSize: 11 }}
-                title="Rename map, mode, or result"
-                onClick={() => (editingMeta ? setEditingMeta(false) : openEditor(focusedMatch))}
-              >
-                <Edit3 size={11} />
-                Edit
-              </button>
+              <div style={{ display: 'inline-flex', alignItems: 'center', gap: 2, flex: 'none' }}>
+                <button
+                  type="button"
+                  className="zf-btn zf-btn-ghost"
+                  style={{ padding: '2px 6px', fontSize: 11 }}
+                  title="Rename map, mode, or result"
+                  onClick={() => (editingMeta ? setEditingMeta(false) : openEditor(focusedMatch))}
+                >
+                  <Edit3 size={11} />
+                  Edit
+                </button>
+                {props.onDeleteMatch && (
+                  <button
+                    type="button"
+                    className="zf-clip-icon-btn danger"
+                    title={
+                      focusedMatch.clip_count <= 1
+                        ? 'Delete clip from library and disk'
+                        : `Delete match and all ${focusedMatch.clip_count} clips from library and disk`
+                    }
+                    onClick={() =>
+                      void props.onDeleteMatch?.(focusedMatch).then(() => setFocusedMatchId(null))
+                    }
+                  >
+                    <Trash2 size={12} />
+                  </button>
+                )}
+              </div>
             </div>
 
             <div className="zf-match-badges-row" style={{ flexWrap: 'wrap' }}>
@@ -774,6 +793,25 @@ export function MatchSidebar(props: MatchSidebarProps) {
                           </span>
                         </div>
                       </div>
+
+                      {props.onDeleteMatch && (
+                        <button
+                          type="button"
+                          className="zf-match-del-btn"
+                          title={
+                            match.clip_count <= 1
+                              ? `Delete "${titleInfo.text}" from library and disk`
+                              : `Delete "${titleInfo.text}" and all ${match.clip_count} clips from library and disk`
+                          }
+                          aria-label={`Delete ${titleInfo.text}`}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            void props.onDeleteMatch?.(match);
+                          }}
+                        >
+                          <Trash2 size={12} />
+                        </button>
+                      )}
                     </div>
                   </div>
                 );

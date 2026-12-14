@@ -383,6 +383,44 @@ export function createMediaRouter(ctx: ControllerContext): Router {
     res.json({ match: updated });
   });
 
+  router.delete('/matches/:id', (req, res) => {
+    const match = ctx.db.getMatchSummary(req.params.id);
+    if (!match) {
+      res.status(404).json({ error: `Match not found: ${req.params.id}` });
+      return;
+    }
+    const deleteFiles =
+      String(req.query.deleteFiles ?? req.query.deleteFile ?? '') === 'true';
+    let filesDeleted = 0;
+    if (deleteFiles) {
+      const clipsDir = path.resolve(ctx.db.getSettings().clipsDir);
+      for (const clip of match.clips) {
+        if (!clip.file_path) continue;
+        try {
+          const resolved = path.resolve(clip.file_path);
+          if (
+            isPathInsideRoot(clipsDir, resolved) &&
+            fs.existsSync(resolved) &&
+            fs.statSync(resolved).isFile()
+          ) {
+            fs.unlinkSync(resolved);
+            filesDeleted += 1;
+          }
+        } catch {
+          // Ignore individual file delete errors
+        }
+      }
+    }
+    const result = ctx.db.deleteMatch(match.id);
+    ctx.sse.broadcast('clip.deleted', { matchId: match.id, clipIds: result.clipIds });
+    res.json({
+      deleted: result.deleted,
+      id: match.id,
+      clipsDeleted: result.clipIds.length,
+      filesDeleted,
+    });
+  });
+
   router.post('/matches/:id/merge', (req, res) => {
     const sourceMatchId = typeof req.body?.sourceMatchId === 'string' ? req.body.sourceMatchId.trim() : '';
     if (!sourceMatchId) {

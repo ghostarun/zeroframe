@@ -23,7 +23,7 @@ export function createSystemRouter(ctx: ControllerContext): Router {
     res.json({
       ok: true,
       service: 'zeroframe-controller',
-      version: '6.5.3',
+      version: '6.5.4',
       uptimeSec: Number(process.uptime().toFixed(2)),
       memoryRssMb: rssMb,
       timestamp: new Date().toISOString(),

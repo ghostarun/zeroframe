@@ -789,6 +789,31 @@ export function App() {
     }
   };
 
+  const handleDeleteMatch = async (match: MatchSummary) => {
+    const label = match.map_name || (match.clip_count <= 1 ? match.clips[0]?.title || 'this clip' : `${match.clip_count} clips`);
+    const prompt =
+      match.clip_count <= 1
+        ? `Delete "${label}" from library and disk?`
+        : `Delete "${label}" and all ${match.clip_count} child clips from library and disk?`;
+    if (!window.confirm(prompt)) return;
+    try {
+      const res = await api.deleteMatch(match.id, true);
+      if (selectedMatch?.id === match.id) {
+        setSelectedMatchId(null);
+        setSelectedClipId(null);
+      }
+      await refreshMatches();
+      await refreshSystem();
+      notify(
+        res.clipsDeleted <= 1
+          ? 'Clip deleted'
+          : `Deleted match and ${res.clipsDeleted} clips`,
+      );
+    } catch (err) {
+      notify(err instanceof Error ? err.message : 'Delete failed');
+    }
+  };
+
   const handleRenameClip = async (targetClip: ClipRecord, newTitle: string) => {
     const cleaned = newTitle.trim();
     if (!cleaned || cleaned === targetClip.title) return;
@@ -841,9 +866,7 @@ export function App() {
       {/* 55px Astra Broadcast Header */}
       <header className="zf-header">
         <div className="zf-brand">
-          <svg className="zf-logo" viewBox="0 0 24 24" aria-hidden="true">
-            <path fill="currentColor" d="M1 3h22L11 17H5L14 7H1zM1 21l2-3h20v3z" />
-          </svg>
+          <img src="/logo.png" alt="ZeroFrame" className="zf-logo" />
           <strong>ZeroFrame</strong>
         </div>
 
@@ -936,6 +959,7 @@ export function App() {
             }}
             onRenameClip={handleRenameClip}
             onDeleteClip={(clip) => handleDeleteClip(clip)}
+            onDeleteMatch={handleDeleteMatch}
             onSaveMatchMeta={async (matchId, mapName, gameMode, result) => {
               await api.updateMatch(matchId, {
                 map_name: mapName,

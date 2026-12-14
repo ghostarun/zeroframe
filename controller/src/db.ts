@@ -712,9 +712,42 @@ export class ZeroFrameDB {
       this.refreshSessionAggregates(clip.session_id);
     }
     if (clip.match_id) {
-      this.refreshMatchAggregates(clip.match_id);
+      const rem = this.db
+        .prepare('SELECT COUNT(*) AS cnt FROM clips WHERE match_id = ?')
+        .get(clip.match_id) as { cnt?: number } | undefined;
+      const parent = this.getMatch(clip.match_id);
+      if (Number(rem?.cnt ?? 0) === 0 && parent && parent.status !== 'recording') {
+        this.db.prepare('DELETE FROM analysis_jobs WHERE match_id = ?').run(clip.match_id);
+        this.db.prepare('DELETE FROM markers WHERE match_id = ?').run(clip.match_id);
+        this.db.prepare('DELETE FROM matches WHERE id = ?').run(clip.match_id);
+      } else {
+        this.refreshMatchAggregates(clip.match_id);
+      }
     }
     return true;
+  }
+
+  deleteMatch(id: string): { deleted: boolean; clipIds: string[] } {
+    const match = this.getMatch(id);
+    if (!match) return { deleted: false, clipIds: [] };
+    const clipRows = this.db
+      .prepare('SELECT id, session_id FROM clips WHERE match_id = ?')
+      .all(id) as Array<{ id: string; session_id: string | null }>;
+    const clipIds = clipRows.map((r) => r.id);
+    const sessionIds = new Set<string>(
+      clipRows.map((r) => r.session_id).filter((s): s is string => Boolean(s)),
+    );
+    if (match.session_id) sessionIds.add(match.session_id);
+
+    this.db.prepare('DELETE FROM analysis_jobs WHERE match_id = ?').run(id);
+    this.db.prepare('DELETE FROM markers WHERE match_id = ?').run(id);
+    this.db.prepare('DELETE FROM clips WHERE match_id = ?').run(id);
+    this.db.prepare('DELETE FROM matches WHERE id = ?').run(id);
+
+    for (const sid of sessionIds) {
+      this.refreshSessionAggregates(sid);
+    }
+    return { deleted: true, clipIds };
   }
 
   listPurgeableSegments(): Array<ClipRecord & { session_scan_status: string | null }> {

@@ -14,6 +14,26 @@ This project follows [Semantic Versioning](https://semver.org/) (`MAJOR.MINOR.PA
 
 ---
 
+## [6.5.4] — 2026-12-14
+
+**Patch log:** [`docs/patches/v6.5.4-crimson-aperture-brand-logo.md`](./docs/patches/v6.5.4-crimson-aperture-brand-logo.md) · **Git tags:** `zeroframe` `v6.5.4` / `desktop-apps` `zeroframe-v6.5.4`
+
+### Added
+- **Layer-1 Match & Standalone Clip Delete (`controller/src/db.ts`, `routes/media.ts`, `studio/src/components/MatchSidebar.tsx`, `App.tsx`):**
+  - Added `DELETE /api/matches/:id?deleteFiles=true` to delete an entire match (or standalone replay clip) together with all child clips, markers, analysis jobs, and contained media files (`isPathInsideRoot` ZF-09 safety check), plus automatic empty-match pruning when deleting the final clip.
+  - Added direct hover **Delete (`🗑`)** button on every Layer-1 sidebar card (and in Layer-2 Focus header) so standalone clips and entire matches can be deleted in 1 click without drilling into Layer 2.
+
+### Changed
+- **New ZeroFrame Brand Emblem (Logo 2 — Crimson Aperture):**
+  - Integrated the tightly-framed Crimson Aperture mark across Studio header (`studio/public/logo.png`, `App.tsx`, `studio.css`), browser favicon (`studio/public/images/icon-64.png`, `index.html`, `#000000` theme-color), and native Windows desktop icon (`desktop-apps/ZeroFrameDesktop/ZeroFrame.ico`, `<ApplicationIcon>`, tray & window icons).
+
+### Verification
+- `controller`: `tsc` clean + **`51/51` unit tests PASS** (`0` failures, including `DELETE /api/matches/:id` cascade verification).
+- `studio`: `tsc --noEmit && vite build` clean (`0` errors).
+- `ZeroFrameDesktop`: `dotnet publish` clean → `release/ZeroFrame/ZeroFrame.exe` (`6.5.4.0`, embedded multi-size ICO).
+
+---
+
 ## [6.5.3] — 2026-12-14
 
 **Patch log:** [`docs/patches/v6.5.3-block-offgame-hype-clips.md`](./docs/patches/v6.5.3-block-offgame-hype-clips.md) · **Git tags:** `zeroframe` `v6.5.3` / `desktop-apps` `zeroframe-v6.5.3`

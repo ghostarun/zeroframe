@@ -245,6 +245,11 @@ export const api = {
     request<{ matchesCreated: number; clipsLinked: number; totalMatches: number }>('/api/matches/backfill', {
       method: 'POST',
     }),
+  deleteMatch: (id: string, deleteFiles = true) =>
+    request<{ deleted: boolean; id: string; clipsDeleted: number; filesDeleted: number }>(
+      `/api/matches/${encodeURIComponent(id)}${deleteFiles ? '?deleteFiles=true' : ''}`,
+      { method: 'DELETE' },
+    ),
   dismissMarker: (markerId: string, dismissed = true) =>
     request<{ marker: MarkerRecord }>(`/api/markers/${encodeURIComponent(markerId)}/dismiss`, {
       method: 'PATCH',

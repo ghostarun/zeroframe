@@ -273,9 +273,13 @@ kbd {
 }
 
 .zf-logo {
-  width: 22px;
-  height: 22px;
-  color: var(--accent);
+  width: 26px;
+  height: 26px;
+  border-radius: 5px;
+  object-fit: cover;
+  display: block;
+  border: 1px solid var(--line);
+  background: #000000;
   flex: none;
 }
 
@@ -1167,6 +1171,34 @@ kbd {
 }
 
 .zf-clip-icon-btn.danger:hover {
+  background: var(--bg-muted-pill);
+  color: var(--muted-pill-ink);
+}
+
+.zf-match-del-btn {
+  background: transparent;
+  border: none;
+  color: var(--ink-dim);
+  width: 24px;
+  height: 24px;
+  border-radius: 4px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  flex: none;
+  opacity: 0;
+  transition: opacity 0.12s ease, background 0.12s ease, color 0.12s ease;
+}
+
+.zf-match-card:hover .zf-match-del-btn,
+.zf-match-card.selected .zf-match-del-btn,
+.zf-match-del-btn:focus-visible {
+  opacity: 0.85;
+}
+
+.zf-match-del-btn:hover {
+  opacity: 1;
   background: var(--bg-muted-pill);
   color: var(--muted-pill-ink);
 }
