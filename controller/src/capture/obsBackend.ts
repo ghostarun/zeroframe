@@ -177,6 +177,7 @@ export class ObsWebsocketBackend implements CaptureBackend {
   private readonly silentSinceMs = new Map<2 | 3 | 4, number>();
   private readonly lastWasapiBounceMs = new Map<2 | 3 | 4, number>();
   private lastMeterEvalMs = 0;
+  private lastWindowRebindAtMs = 0;
 
   constructor(opts: ObsBackendOptions) {
     this.obs = (opts.obsClient ?? (new OBSWebSocket() as unknown as ObsSocketLike));
@@ -757,7 +758,26 @@ export class ObsWebsocketBackend implements CaptureBackend {
       })) as { imageData?: string };
       if (!shot?.imageData) return null;
       const b64 = shot.imageData.replace(/^data:image\/\w+;base64,/, '');
-      return Buffer.from(b64, 'base64');
+      const buf = Buffer.from(b64, 'base64');
+      // If THE FINALS or Valorant WGC returns a tiny blank/splash frame (<8.5 KB), lazily re-bind to live game window (max once/15s)
+      if (buf.length < 8500 && (this.policy.game === 'the_finals' || this.policy.game === 'valorant')) {
+        const nowMs = Date.now();
+        if (nowMs - this.lastWindowRebindAtMs >= 15_000) {
+          this.lastWindowRebindAtMs = nowMs;
+          if (this.policy.game === 'the_finals') {
+            void this.autoBindLiveObsWindow(
+              ['THE FINALS WGC Capture', 'Audio - THE FINALS Game'],
+              /Discovery(?:-[a-z0-9]+)?\.exe|THE\s*FINALS/i,
+            );
+          } else {
+            void this.autoBindLiveObsWindow(
+              ['Valorant WGC Capture', 'Audio - Valorant Game'],
+              /VALORANT-Win64-Shipping\.exe/i,
+            );
+          }
+        }
+      }
+      return buf;
     } catch {
       // Graceful fallback: capture the active OBS program scene if the named input is missing or renamed
       try {
@@ -1087,15 +1107,35 @@ export class ObsWebsocketBackend implements CaptureBackend {
       try {
         const { inputs } = await this.obs.call('GetInputList');
         const inputList = Array.isArray(inputs) ? inputs : [];
-        const inputNames = inputList.map((i: Record<string, unknown>) => ({
-          name: String(i.inputName ?? ''),
-          lower: String(i.inputName ?? '').toLowerCase(),
-          kind: String(i.inputKind ?? ''),
-        }));
+        const inputNames = inputList
+          .map((i: Record<string, unknown>) => ({
+            name: String(i.inputName ?? ''),
+            lower: String(i.inputName ?? '').toLowerCase(),
+            kind: String(i.inputKind ?? '').toLowerCase(),
+          }))
+          .filter(
+            (i) =>
+              i.kind === '' ||
+              i.kind.includes('wasapi') ||
+              i.kind.includes('audio') ||
+              i.kind.includes('pulse') ||
+              (!i.kind.includes('capture') && !i.kind.includes('source')),
+          );
+
+        const preferredGameAudioLower =
+          this.policy.game === 'valorant'
+            ? 'audio - valorant game'
+            : this.policy.game === 'the_finals'
+              ? 'audio - the finals game'
+              : 'audio - ow2 game';
 
         for (const spec of EXPECTED_AUDIO_SOURCES) {
           const entry = this.trackHealth.get(spec.track)!;
-          const matched = inputNames.find((i) => spec.keywords.some((kw) => i.lower.includes(kw)));
+          const matched =
+            (spec.track === 2
+              ? inputNames.find((i) => i.lower === preferredGameAudioLower)
+              : undefined) ??
+            inputNames.find((i) => spec.keywords.some((kw) => i.lower.includes(kw)));
           if (!matched) {
             entry.status = 'error';
             entry.warnings = [
@@ -1574,14 +1614,20 @@ export class ObsWebsocketBackend implements CaptureBackend {
           propertyName: 'window',
         })) as { propertyItems?: Array<{ itemName?: string; itemValue?: unknown; itemEnabled?: boolean }> };
         const items = Array.isArray(props?.propertyItems) ? props.propertyItems : [];
+        const isNotSplash = (p: { itemName?: string; itemValue?: unknown }) =>
+          !/EMBARKGAMEBOOT/i.test(String(p.itemValue ?? '')) &&
+          !/:\s*\(null\)\s*$/i.test(String(p.itemName ?? ''));
         const matched =
           items.find(
             (p) =>
               p.itemEnabled !== false &&
+              isNotSplash(p) &&
               (pattern.test(String(p.itemValue ?? '')) || pattern.test(String(p.itemName ?? ''))),
           ) ??
           items.find(
-            (p) => pattern.test(String(p.itemValue ?? '')) || pattern.test(String(p.itemName ?? '')),
+            (p) =>
+              isNotSplash(p) &&
+              (pattern.test(String(p.itemValue ?? '')) || pattern.test(String(p.itemName ?? ''))),
           );
         const liveValue = typeof matched?.itemValue === 'string' ? matched.itemValue : '';
         if (!liveValue) continue;

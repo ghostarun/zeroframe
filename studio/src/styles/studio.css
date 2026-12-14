@@ -273,13 +273,12 @@ kbd {
 }
 
 .zf-logo {
-  width: 26px;
-  height: 26px;
-  border-radius: 5px;
-  object-fit: cover;
+  width: 28px;
+  height: 28px;
+  object-fit: contain;
   display: block;
-  border: 1px solid var(--line);
-  background: #000000;
+  background: transparent;
+  border: none;
   flex: none;
 }
 

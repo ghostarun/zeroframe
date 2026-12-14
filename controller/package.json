@@ -1,6 +1,6 @@
 {
   "name": "zeroframe-controller",
-  "version": "6.9.0",
+  "version": "6.9.1",
   "description": "ZeroFrame headless capture controller daemon, SQLite store, and FFmpeg smart exporter",
   "type": "module",
   "main": "dist/src/index.js",

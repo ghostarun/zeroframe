@@ -967,7 +967,7 @@ export class MatchDetectorService {
           this.pendingReqId = null;
           resolve({ lines: [], ocrMs: Date.now() - t0 });
         }
-      }, 2500);
+      }, 4500);
 
       this.pendingResolve = (res) => {
         clearTimeout(timeout);
@@ -1095,7 +1095,12 @@ export class MatchDetectorService {
       this.consecutiveNotInMatch = 0;
       this.noHudSinceMs = null;
       const isStrongMatchSignal =
-        classification === 'match_start' || reason.includes('HP bar') || reason.includes('ult meter');
+        classification === 'match_start' ||
+        reason.includes('HP bar') ||
+        reason.includes('ult meter') ||
+        reason.includes('weapon HUD') ||
+        reason.includes('ammo HUD') ||
+        reason.includes('round HUD');
       this.consecutiveInMatch += isStrongMatchSignal ? 2 : 1;
 
       if (!this.recordingTriggered && this.consecutiveInMatch >= 2) {

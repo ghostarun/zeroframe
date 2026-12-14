@@ -14,6 +14,21 @@ This project follows [Semantic Versioning](https://semver.org/) (`MAJOR.MINOR.PA
 
 ---
 
+## [6.9.1] — 2026-12-15
+
+**Patch log:** [`docs/patches/v6.9.1-transparent-logo-and-the-finals-live-polish.md`](./docs/patches/v6.9.1-transparent-logo-and-the-finals-live-polish.md) · **Git tags:** `zeroframe` `v6.9.1` / `desktop-apps` `zeroframe-v6.9.1`
+
+### Changed
+- **Transparent Symbol-Only Brand Logo (`studio/public/logo.png`, `icon-64/192/512.png`, `studio.css`, `ZeroFrame.ico`):** Removed solid black background and header border box completely using un-premultiplied alpha anti-aliasing so only the Crimson Aperture symbol floats cleanly across Studio, taskbar, tray, and desktop shortcuts.
+
+### Fixed
+- **THE FINALS Live Boot Re-Bind & Audio Track Matching (`obsBackend.ts`, `matchDetector.ts`):**
+  - `autoBindLiveObsWindow()` skips Embark's `EMBARKGAMEBOOT` splash window and lazily re-binds on `<8.5 KB` splash frames once `Discovery-d.exe` / `Discovery-e.exe` opens its randomized-class UE5 window.
+  - `refreshAudioInputsFromObs()` filters out video capture sources so Track 2 accurately resolves `Audio - THE FINALS Game` / `Audio - Valorant Game` / `Audio - OW2 Game`.
+  - Treats `weapon HUD` / `ammo HUD` / `round HUD` as instant strong match signals and raises OCR worker timeout (`2500ms` → `4500ms`) for UE5 shader-compile resilience.
+
+---
+
 ## [6.9.0] — 2026-12-15
 
 **Patch log:** [`docs/patches/v6.9.0-the-finals-and-obs-live-provisioning.md`](./docs/patches/v6.9.0-the-finals-and-obs-live-provisioning.md) · **Git tags:** `zeroframe` `v6.9.0` / `desktop-apps` `zeroframe-v6.9.0`

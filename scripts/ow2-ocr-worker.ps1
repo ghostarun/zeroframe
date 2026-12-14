@@ -145,7 +145,7 @@ while ($true) {
             if ($srcH -le 0) { $srcH = 450 }
 
             # In-match modes ("match" / "full1x") run strictly at 1x native resolution (no 2x CPU upscale!).
-            # Pre-match ("pre" / "full") upscales <1280px 2x so 9px OW2 HUD numbers read cleanly.
+            # Pre-match ("pre" / "full") upscales <1280px 2x so 9px OW2/Valorant/THE FINALS HUD numbers read cleanly.
             $scale = if ($mode -eq 'match' -or $mode -eq 'full1x') { 1 } elseif ($srcW -lt 1280) { 2 } else { 1 }
             $scaledW = [uint32]($srcW * $scale)
             $scaledH = [uint32]($srcH * $scale)

@@ -301,7 +301,7 @@ export async function runPreflightChecks(
   ctx: ControllerContext,
   opts?: { forceRefresh?: boolean; skipHostProbe?: boolean },
 ): Promise<PreflightReport> {
-  const version = process.env.ZEROFRAME_APP_VERSION || '6.9.0';
+  const version = process.env.ZEROFRAME_APP_VERSION || '6.9.1';
   const settings = ctx.db.getSettings();
   const backendStatus = await ctx.backend.getStatus();
   const gameActive = ctx.gameWatcher.isGameActive();
@@ -492,7 +492,7 @@ export async function exportRedactedDiagnosticsZip(
 
     const summary = {
       generatedAt: now.toISOString(),
-      appVersion: process.env.ZEROFRAME_APP_VERSION || '6.9.0',
+      appVersion: process.env.ZEROFRAME_APP_VERSION || '6.9.1',
       nodeVersion: process.version,
       system: {
         platform: process.platform,
