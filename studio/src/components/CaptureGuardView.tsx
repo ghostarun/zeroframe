@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react';
 import {
   Activity,
+  Bell,
   CheckCircle2,
   Download,
   FolderOpen,
@@ -59,6 +60,13 @@ interface CaptureGuardViewProps {
   onRefreshPreflight?: () => void;
   onExportDiagnostics?: () => Promise<void> | void;
   exportingDiagnostics?: boolean;
+  onUpdateAlertSettings?: (patch: Partial<ZeroFrameSettings>) => Promise<void> | void;
+  onTestQueueAlert?: (opts: {
+    channel: 'local' | 'ntfy' | 'discord' | 'all';
+    ntfyUrl?: string;
+    ntfyToken?: string;
+    discordWebhookUrl?: string;
+  }) => Promise<void> | void;
 }
 
 const LED_COUNT = 48;
@@ -93,6 +101,10 @@ const QUALITY_SPECS: Record<
 
 export function CaptureGuardView(props: CaptureGuardViewProps) {
   const [busyAction, setBusyAction] = useState(false);
+  const [ntfyUrlDraft, setNtfyUrlDraft] = useState('');
+  const [ntfyTokenDraft, setNtfyTokenDraft] = useState('');
+  const [discordWebhookDraft, setDiscordWebhookDraft] = useState('');
+  const [testingChannel, setTestingChannel] = useState<string | null>(null);
 
   const backend = props.status?.backend;
   const isRecording = Boolean(backend?.recordingActive);
@@ -680,6 +692,286 @@ export function CaptureGuardView(props: CaptureGuardViewProps) {
                     );
                   })}
                 </div>
+              </div>
+            </div>
+          )}
+
+          {/* 100% Read-Only Match Found & Queue Alerts (OW2 + Valorant) */}
+          {props.settings && props.onUpdateAlertSettings && (
+            <div style={{ marginTop: 26, paddingTop: 18, borderTop: '1px solid var(--line)' }}>
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, marginBottom: 8 }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                  <Bell size={15} style={{ color: 'var(--accent)' }} />
+                  <h2 style={{ margin: 0 }}>Match Found &amp; Queue Alerts</h2>
+                </div>
+                <span
+                  className="mono"
+                  style={{
+                    fontSize: 10,
+                    padding: '2px 6px',
+                    borderRadius: 999,
+                    background: 'rgba(56, 211, 159, 0.1)',
+                    border: '1px solid rgba(56, 211, 159, 0.3)',
+                    color: 'var(--mint)',
+                  }}
+                >
+                  Read-Only OCR · 0 Injection
+                </span>
+              </div>
+
+              <div className="zf-setting-row">
+                <span>Enable Match Found &amp; Queue Alerts</span>
+                <button
+                  type="button"
+                  className={`zf-switch ${props.settings.queueAlertsEnabled ? '' : 'off'}`}
+                  aria-pressed={Boolean(props.settings.queueAlertsEnabled)}
+                  onClick={() =>
+                    void props.onUpdateAlertSettings?.({
+                      queueAlertsEnabled: !props.settings?.queueAlertsEnabled,
+                    })
+                  }
+                />
+              </div>
+
+              <div className="zf-setting-row">
+                <span>Local Windows chime (plays even if game muted)</span>
+                <button
+                  type="button"
+                  className={`zf-switch ${(props.settings.queueAlertLocalChime ?? true) ? '' : 'off'}`}
+                  aria-pressed={Boolean(props.settings.queueAlertLocalChime ?? true)}
+                  onClick={() =>
+                    void props.onUpdateAlertSettings?.({
+                      queueAlertLocalChime: !(props.settings?.queueAlertLocalChime ?? true),
+                    })
+                  }
+                />
+              </div>
+
+              <div className="zf-setting-row">
+                <span>Auto-focus game window when alt-tabbed (opt-in)</span>
+                <button
+                  type="button"
+                  className={`zf-switch ${props.settings.queueAlertAutoFocus ? '' : 'off'}`}
+                  aria-pressed={Boolean(props.settings.queueAlertAutoFocus)}
+                  title="Brings Overwatch 2 or Valorant to foreground on Match Found via standard Win32 SetForegroundWindow (zero key/mouse injection)"
+                  onClick={() =>
+                    void props.onUpdateAlertSettings?.({
+                      queueAlertAutoFocus: !props.settings?.queueAlertAutoFocus,
+                    })
+                  }
+                />
+              </div>
+
+              <div className="zf-setting-row">
+                <span>OW2 inactivity warning (live kickout countdown)</span>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                  <select
+                    className="zf-select"
+                    aria-label="Default inactivity countdown fallback seconds"
+                    value={String(props.settings.queueAlertInactivityDefaultSec ?? 45)}
+                    onChange={(e) =>
+                      void props.onUpdateAlertSettings?.({
+                        queueAlertInactivityDefaultSec: Number(e.target.value),
+                      })
+                    }
+                  >
+                    <option value="10">10s fallback</option>
+                    <option value="30">30s fallback</option>
+                    <option value="45">45s fallback</option>
+                  </select>
+                  <button
+                    type="button"
+                    className={`zf-switch ${(props.settings.queueAlertInactivityEnabled ?? true) ? '' : 'off'}`}
+                    aria-pressed={Boolean(props.settings.queueAlertInactivityEnabled ?? true)}
+                    title="Fires urgent ntfy push + live Discord <t:epoch:R> kickout countdown if OW2 OCR spots inactivity banner"
+                    onClick={() =>
+                      void props.onUpdateAlertSettings?.({
+                        queueAlertInactivityEnabled: !(props.settings?.queueAlertInactivityEnabled ?? true),
+                      })
+                    }
+                  />
+                </div>
+              </div>
+
+              <div className="zf-setting-row">
+                <span>Post Match Summary to Discord on match end</span>
+                <button
+                  type="button"
+                  className={`zf-switch ${props.settings.queueAlertDiscordMatchSummary ? '' : 'off'}`}
+                  aria-pressed={Boolean(props.settings.queueAlertDiscordMatchSummary)}
+                  onClick={() =>
+                    void props.onUpdateAlertSettings?.({
+                      queueAlertDiscordMatchSummary: !props.settings?.queueAlertDiscordMatchSummary,
+                    })
+                  }
+                />
+              </div>
+
+              {/* ntfy.sh Phone Push */}
+              <div style={{ marginTop: 10, padding: '9px 10px', borderRadius: 8, background: 'rgba(255,255,255,0.025)', border: '1px solid var(--border)' }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6, fontSize: 12 }}>
+                  <span>ntfy.sh Phone Push</span>
+                  <span className="mono" style={{ fontSize: 10.5, color: props.settings.queueAlertNtfyUrlSet ? 'var(--mint)' : 'var(--ink-muted)' }}>
+                    {props.settings.queueAlertNtfyUrlSet ? '● Configured (hidden)' : 'Not set'}
+                  </span>
+                </div>
+                <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                  <input
+                    type="password"
+                    className="zf-input"
+                    style={{ flex: '1 1 160px', fontSize: 12, padding: '5px 8px' }}
+                    placeholder={props.settings.queueAlertNtfyUrlSet ? 'Saved (paste new topic/URL to replace)' : 'https://ntfy.sh/your-secret-topic'}
+                    value={ntfyUrlDraft}
+                    onChange={(e) => setNtfyUrlDraft(e.target.value)}
+                  />
+                  <input
+                    type="password"
+                    className="zf-input"
+                    style={{ flex: '1 1 120px', fontSize: 12, padding: '5px 8px' }}
+                    placeholder={props.settings.queueAlertNtfyTokenSet ? 'Token saved' : 'Bearer token (optional)'}
+                    value={ntfyTokenDraft}
+                    onChange={(e) => setNtfyTokenDraft(e.target.value)}
+                  />
+                </div>
+                <div style={{ display: 'flex', gap: 6, marginTop: 6, flexWrap: 'wrap' }}>
+                  <button
+                    type="button"
+                    className="zf-btn"
+                    style={{ fontSize: 11.5, padding: '4px 9px' }}
+                    disabled={!ntfyUrlDraft.trim() && !ntfyTokenDraft.trim()}
+                    onClick={async () => {
+                      const patch: Partial<ZeroFrameSettings> = {};
+                      if (ntfyUrlDraft.trim()) patch.queueAlertNtfyUrl = ntfyUrlDraft.trim();
+                      if (ntfyTokenDraft.trim()) patch.queueAlertNtfyToken = ntfyTokenDraft.trim();
+                      await props.onUpdateAlertSettings?.(patch);
+                      setNtfyUrlDraft('');
+                      setNtfyTokenDraft('');
+                    }}
+                  >
+                    Save ntfy
+                  </button>
+                  <button
+                    type="button"
+                    className="zf-btn"
+                    style={{ fontSize: 11.5, padding: '4px 9px' }}
+                    disabled={testingChannel !== null}
+                    onClick={async () => {
+                      setTestingChannel('ntfy');
+                      try {
+                        await props.onTestQueueAlert?.({
+                          channel: 'ntfy',
+                          ...(ntfyUrlDraft.trim() ? { ntfyUrl: ntfyUrlDraft.trim() } : {}),
+                          ...(ntfyTokenDraft.trim() ? { ntfyToken: ntfyTokenDraft.trim() } : {}),
+                        });
+                      } finally {
+                        setTestingChannel(null);
+                      }
+                    }}
+                  >
+                    {testingChannel === 'ntfy' ? 'Sending…' : 'Test ntfy Alert'}
+                  </button>
+                  {props.settings.queueAlertNtfyUrlSet && (
+                    <button
+                      type="button"
+                      className="zf-btn zf-btn-ghost"
+                      style={{ fontSize: 11, padding: '4px 8px' }}
+                      onClick={() =>
+                        void props.onUpdateAlertSettings?.({
+                          queueAlertNtfyUrl: '',
+                          queueAlertNtfyToken: '',
+                        })
+                      }
+                    >
+                      Clear
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              {/* Discord Webhook */}
+              <div style={{ marginTop: 8, padding: '9px 10px', borderRadius: 8, background: 'rgba(255,255,255,0.025)', border: '1px solid var(--border)' }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6, fontSize: 12 }}>
+                  <span>Discord Webhook (Match Found + Live Countdown)</span>
+                  <span className="mono" style={{ fontSize: 10.5, color: props.settings.queueAlertDiscordWebhookSet ? 'var(--mint)' : 'var(--ink-muted)' }}>
+                    {props.settings.queueAlertDiscordWebhookSet ? '● Configured (hidden)' : 'Not set'}
+                  </span>
+                </div>
+                <input
+                  type="password"
+                  className="zf-input"
+                  style={{ width: '100%', fontSize: 12, padding: '5px 8px', boxSizing: 'border-box' }}
+                  placeholder={props.settings.queueAlertDiscordWebhookSet ? 'Webhook saved (paste new URL to replace)' : 'https://discord.com/api/webhooks/...'}
+                  value={discordWebhookDraft}
+                  onChange={(e) => setDiscordWebhookDraft(e.target.value)}
+                />
+                <div style={{ display: 'flex', gap: 6, marginTop: 6, flexWrap: 'wrap' }}>
+                  <button
+                    type="button"
+                    className="zf-btn"
+                    style={{ fontSize: 11.5, padding: '4px 9px' }}
+                    disabled={!discordWebhookDraft.trim()}
+                    onClick={async () => {
+                      await props.onUpdateAlertSettings?.({
+                        queueAlertDiscordWebhookUrl: discordWebhookDraft.trim(),
+                      });
+                      setDiscordWebhookDraft('');
+                    }}
+                  >
+                    Save Webhook
+                  </button>
+                  <button
+                    type="button"
+                    className="zf-btn"
+                    style={{ fontSize: 11.5, padding: '4px 9px' }}
+                    disabled={testingChannel !== null}
+                    onClick={async () => {
+                      setTestingChannel('discord');
+                      try {
+                        await props.onTestQueueAlert?.({
+                          channel: 'discord',
+                          ...(discordWebhookDraft.trim() ? { discordWebhookUrl: discordWebhookDraft.trim() } : {}),
+                        });
+                      } finally {
+                        setTestingChannel(null);
+                      }
+                    }}
+                  >
+                    {testingChannel === 'discord' ? 'Posting…' : 'Test Webhook'}
+                  </button>
+                  <button
+                    type="button"
+                    className="zf-btn"
+                    style={{ fontSize: 11.5, padding: '4px 9px' }}
+                    disabled={testingChannel !== null}
+                    onClick={async () => {
+                      setTestingChannel('local');
+                      try {
+                        await props.onTestQueueAlert?.({ channel: 'local' });
+                      } finally {
+                        setTestingChannel(null);
+                      }
+                    }}
+                  >
+                    Test Chime
+                  </button>
+                  {props.settings.queueAlertDiscordWebhookSet && (
+                    <button
+                      type="button"
+                      className="zf-btn zf-btn-ghost"
+                      style={{ fontSize: 11, padding: '4px 8px' }}
+                      onClick={() =>
+                        void props.onUpdateAlertSettings?.({
+                          queueAlertDiscordWebhookUrl: '',
+                        })
+                      }
+                    >
+                      Clear
+                    </button>
+                  )}
+                </div>
+              </div>
+              <div style={{ fontSize: 11, color: 'var(--ink-muted)', marginTop: 6 }}>
+                Tokens and webhook URLs stay local in SQLite and are automatically stripped from logs &amp; Diagnostics ZIPs.
               </div>
             </div>
           )}

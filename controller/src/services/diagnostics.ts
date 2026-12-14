@@ -109,13 +109,17 @@ export function redactSensitiveText(input: string, extraTokens: string[] = []): 
 
   // 2. Redact secret JSON fields
   out = out.replace(
-    /("(?:obsWsPassword|password|secret|token|apiKey|api_key|webhookUrl|authorization)"\s*:\s*)"[^"]*"/gi,
+    /("(?:obsWsPassword|password|secret|token|apiKey|api_key|webhookUrl|authorization|queueAlertNtfyUrl|queueAlertNtfyToken|queueAlertDiscordWebhookUrl)"\s*:\s*)"[^"]*"/gi,
     '$1"<REDACTED>"',
   );
-  // Redact Discord webhook URLs if ever present in logs
+  // Redact Discord webhook URLs & ntfy.sh topic URLs if ever present in logs
   out = out.replace(
-    /https:\/\/(?:ptb\.|canary\.)?discord(?:app)?\.com\/api\/webhooks\/[^\s"'<>]+/gi,
+    /https:\/\/(?:ptb\.|canary\.)?discord(?:app)?\.com\/api(?:\/v\d+)?\/webhooks\/[^\s"'<>]+/gi,
     'https://discord.com/api/webhooks/<REDACTED>',
+  );
+  out = out.replace(
+    /https?:\/\/ntfy\.sh\/[^\s"'<>]+/gi,
+    'https://ntfy.sh/<REDACTED>',
   );
 
   // 3. Redact any explicit caller-provided secret strings (e.g. live obsWsPassword)
@@ -271,7 +275,7 @@ export async function runPreflightChecks(
   ctx: ControllerContext,
   opts?: { forceRefresh?: boolean; skipHostProbe?: boolean },
 ): Promise<PreflightReport> {
-  const version = process.env.ZEROFRAME_APP_VERSION || '6.6.0';
+  const version = process.env.ZEROFRAME_APP_VERSION || '6.7.0';
   const settings = ctx.db.getSettings();
   const backendStatus = await ctx.backend.getStatus();
   const gameActive = ctx.gameWatcher.isGameActive();
@@ -427,9 +431,12 @@ export async function exportRedactedDiagnosticsZip(
   const includedFiles: string[] = [];
 
   const rawSettings = ctx.db.getSettings();
-  const secretsToRedact = [rawSettings.obsWsPassword].filter(
-    (s): s is string => typeof s === 'string' && s.trim().length >= 3,
-  );
+  const secretsToRedact = [
+    rawSettings.obsWsPassword,
+    rawSettings.queueAlertNtfyUrl,
+    rawSettings.queueAlertNtfyToken,
+    rawSettings.queueAlertDiscordWebhookUrl,
+  ].filter((s): s is string => typeof s === 'string' && s.trim().length >= 3);
   const redact = (txt: string) => redactSensitiveText(txt, secretsToRedact);
 
   try {
@@ -443,7 +450,7 @@ export async function exportRedactedDiagnosticsZip(
 
     const summary = {
       generatedAt: now.toISOString(),
-      appVersion: process.env.ZEROFRAME_APP_VERSION || '6.6.0',
+      appVersion: process.env.ZEROFRAME_APP_VERSION || '6.7.0',
       nodeVersion: process.version,
       system: {
         platform: process.platform,

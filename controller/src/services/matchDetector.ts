@@ -102,6 +102,60 @@ const MATCH_START_PATTERNS = [
   /\bMATCH\s+FOUND\b/i,
 ];
 
+const OW2_INACTIVITY_PATTERNS = [
+  /\bREMOVED\s+FROM\s+(?:THE\s+)?MATCH\b/i,
+  /\bREMAIN\s+INACTIVE\b/i,
+  /\bKICKED\s+FOR\s+INACTIVITY\b/i,
+  /\bINACTIVE\s+FOR\s+TOO\s+LONG\b/i,
+];
+
+/**
+ * Pure, 100% read-only OCR detector for Overwatch 2's inactivity kick warning banner.
+ * Extracts any remaining countdown seconds if present in OCR text (1..90s).
+ * Never injects inputs or inspects game memory — only reads OCR text already extracted from OBS WGC frames.
+ */
+export function detectOw2InactivityBanner(lines: OcrHudLine[]): {
+  detected: boolean;
+  matchedText: string | null;
+  remainingSec: number | null;
+  isFinalCountdown: boolean;
+} {
+  if (!lines || lines.length === 0) {
+    return { detected: false, matchedText: null, remainingSec: null, isFinalCountdown: false };
+  }
+  const fullText = lines.map((l) => l.text).join(' ');
+  for (const re of OW2_INACTIVITY_PATTERNS) {
+    const match = re.exec(fullText);
+    if (match) {
+      let remainingSec: number | null = null;
+      const explicitPatterns = [
+        /(?:in|countdown|remaining|:)\s*(\d{1,2})\s*(?:s|sec|secs|seconds?)?\b/i,
+        /\b(\d{1,2})\s*(?:s|sec|secs|seconds)\b/i,
+      ];
+      for (const numRe of explicitPatterns) {
+        const m = numRe.exec(fullText);
+        if (m) {
+          const val = Number.parseInt(m[1]!, 10);
+          if (Number.isFinite(val) && val >= 1 && val <= 90) {
+            remainingSec = val;
+            break;
+          }
+        }
+      }
+      const isFinalCountdown =
+        (remainingSec !== null && remainingSec <= 15) ||
+        /\b(?:ABOUT\s+TO\s+BE\s+REMOVED|REMOVED\s+IN\s+\d)\b/i.test(fullText);
+      return {
+        detected: true,
+        matchedText: match[0],
+        remainingSec,
+        isFinalCountdown,
+      };
+    }
+  }
+  return { detected: false, matchedText: null, remainingSec: null, isFinalCountdown: false };
+}
+
 const MATCH_END_PATTERNS = [
   /\bVICTORY\b/i,
   /\bDEFEAT\b/i,
@@ -253,7 +307,6 @@ const VALORANT_MATCH_END_PATTERNS = [
 const VALORANT_MENU_QUEUE_PATTERNS = [
   /\bFIND\s+MATCH\b/i,
   /\bIN\s+QUEUE\b/i,
-  /\bMATCH\s+FOUND\b/i,
   /\bBATTLEPASS\b/i,
   /\bNIGHT\.?\s*MARKET\b/i,
   /\bCOLLECTION\b/i,
@@ -263,6 +316,7 @@ const VALORANT_MENU_QUEUE_PATTERNS = [
 ];
 
 const VALORANT_MATCH_START_PATTERNS = [
+  /\bMATCH\s+FOUND\b/i,
   /\bSELECT\s+AGENT\b/i,
   /\bLOCK\s+IN\b/i,
   /\bWAITING\s+FOR\s+PLAYERS\b/i,
@@ -404,6 +458,13 @@ export interface MatchDetectorOptions {
   isEligibleToPoll: () => boolean;
   getActiveGame?: () => GameId | null;
   onMatchStarted: (reason: string, meta?: ExtractedOw2Meta) => Promise<void>;
+  onMatchFound?: (reason: string, meta?: ExtractedOw2Meta) => Promise<void> | void;
+  onInactivityWarning?: (info: {
+    matchedText: string;
+    remainingSec: number | null;
+    isFinalCountdown: boolean;
+  }) => Promise<void> | void;
+  onInactivityCleared?: () => void;
   onMatchMetaDetected?: (meta: ExtractedOw2Meta) => Promise<void> | void;
   onMatchEnded: (reason: string, meta?: ExtractedOw2Meta) => Promise<void>;
 }
@@ -442,6 +503,8 @@ export class MatchDetectorService {
 
   private consecutiveInMatch = 0;
   private consecutiveNotInMatch = 0;
+  private matchFoundAlertSent = false;
+  private inactivityBannerActive = false;
   private noHudSinceMs: number | null = null;
   private inMatchTickCount = 0;
   private preMatchTickCount = 0;
@@ -564,6 +627,11 @@ export class MatchDetectorService {
     this.recordingTriggered = false;
     this.consecutiveInMatch = 0;
     this.consecutiveNotInMatch = 0;
+    this.matchFoundAlertSent = false;
+    if (this.inactivityBannerActive) {
+      this.inactivityBannerActive = false;
+      this.opts.onInactivityCleared?.();
+    }
     this.noHudSinceMs = null;
     this.inMatchTickCount = 0;
     this.preMatchTickCount = 0;
@@ -835,6 +903,24 @@ export class MatchDetectorService {
       const meta = extractMatchMetaForGame(currentGame, lines);
       const metaChanged = this.ingestMeta(meta);
 
+      // Read-only OW2 inactivity warning banner check (runs on already-extracted OCR lines, 0 extra cost)
+      if (currentGame === 'overwatch2' && this.opts.onInactivityWarning) {
+        const inactivity = detectOw2InactivityBanner(lines);
+        if (inactivity.detected && inactivity.matchedText) {
+          this.inactivityBannerActive = true;
+          void Promise.resolve(
+            this.opts.onInactivityWarning({
+              matchedText: inactivity.matchedText,
+              remainingSec: inactivity.remainingSec,
+              isFinalCountdown: inactivity.isFinalCountdown,
+            }),
+          ).catch(() => {});
+        } else if (this.inactivityBannerActive) {
+          this.inactivityBannerActive = false;
+          this.opts.onInactivityCleared?.();
+        }
+      }
+
       this.lastClassification = classification;
       this.reason = reason;
       this.lastCheckedAt = new Date().toISOString();
@@ -866,6 +952,12 @@ export class MatchDetectorService {
         this.state = 'in_match';
         this.recordingTriggered = true;
         this.inMatchTickCount = 0;
+        if (!this.matchFoundAlertSent) {
+          this.matchFoundAlertSent = true;
+          if (this.opts.onMatchFound) {
+            void Promise.resolve(this.opts.onMatchFound(reason, this.currentMeta())).catch(() => {});
+          }
+        }
         await this.opts.onMatchStarted(reason, this.currentMeta());
       } else if (this.recordingTriggered) {
         this.state = 'in_match';
@@ -886,6 +978,7 @@ export class MatchDetectorService {
           this.potgTimer = null;
           if (!this.recordingTriggered) return;
           this.recordingTriggered = false;
+          this.matchFoundAlertSent = false;
           this.state = 'menu_or_queue';
           this.reason = 'Match finished (POTG grace complete)';
           const finalMeta = { ...endingMeta, ...this.currentMeta() };
@@ -904,6 +997,7 @@ export class MatchDetectorService {
         if (this.consecutiveNotInMatch >= 2) {
           this.clearPotgTimer();
           this.recordingTriggered = false;
+          this.matchFoundAlertSent = false;
           this.state = classification;
           const finalMeta = this.currentMeta();
           this.clearMatchMeta();
@@ -911,6 +1005,9 @@ export class MatchDetectorService {
         }
       } else {
         this.state = classification;
+        if (classification === 'menu_or_queue' && this.consecutiveNotInMatch >= 2) {
+          this.matchFoundAlertSent = false;
+        }
         if (classification === 'menu_or_queue' && this.consecutiveNotInMatch >= 3) {
           this.clearMatchMeta();
         }
@@ -926,6 +1023,7 @@ export class MatchDetectorService {
         } else if (nowMs - this.noHudSinceMs >= this.noHudTimeoutMs) {
           this.clearPotgTimer();
           this.recordingTriggered = false;
+          this.matchFoundAlertSent = false;
           this.noHudSinceMs = null;
           this.state = 'menu_or_queue';
           this.reason = 'No match HUD detected for 3 min — recording auto-stopped';

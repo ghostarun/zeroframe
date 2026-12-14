@@ -91,6 +91,15 @@ export function getDefaultSettings(): ZeroFrameSettings {
     maxFpsSuspendOcrInMatch: false,
     playerName: '',
     scannerHighlightMode: 'all',
+    queueAlertsEnabled: false,
+    queueAlertLocalChime: true,
+    queueAlertAutoFocus: false,
+    queueAlertInactivityEnabled: true,
+    queueAlertInactivityDefaultSec: 45,
+    queueAlertNtfyUrl: '',
+    queueAlertNtfyToken: '',
+    queueAlertDiscordWebhookUrl: '',
+    queueAlertDiscordMatchSummary: false,
   };
 }
 
@@ -357,10 +366,32 @@ export class ZeroFrameDB {
       streamKitSyncEnabled: bool('streamKitSyncEnabled', defaults.streamKitSyncEnabled),
       gameWatcherEnabled: bool('gameWatcherEnabled', defaults.gameWatcherEnabled ?? true),
       autoScanOnExit: bool('autoScanOnExit', defaults.autoScanOnExit ?? true),
+      maxFpsSuspendOcrInMatch: bool('maxFpsSuspendOcrInMatch', defaults.maxFpsSuspendOcrInMatch ?? false),
       playerName: str('playerName', defaults.playerName ?? ''),
       scannerHighlightMode:
         (str('scannerHighlightMode', defaults.scannerHighlightMode ?? 'all') as ScannerHighlightMode) ||
         'all',
+      queueAlertsEnabled: bool('queueAlertsEnabled', defaults.queueAlertsEnabled ?? false),
+      queueAlertLocalChime: bool('queueAlertLocalChime', defaults.queueAlertLocalChime ?? true),
+      queueAlertAutoFocus: bool('queueAlertAutoFocus', defaults.queueAlertAutoFocus ?? false),
+      queueAlertInactivityEnabled: bool(
+        'queueAlertInactivityEnabled',
+        defaults.queueAlertInactivityEnabled ?? true,
+      ),
+      queueAlertInactivityDefaultSec: num(
+        'queueAlertInactivityDefaultSec',
+        defaults.queueAlertInactivityDefaultSec ?? 45,
+      ),
+      queueAlertNtfyUrl: str('queueAlertNtfyUrl', defaults.queueAlertNtfyUrl ?? ''),
+      queueAlertNtfyToken: str('queueAlertNtfyToken', defaults.queueAlertNtfyToken ?? ''),
+      queueAlertDiscordWebhookUrl: str(
+        'queueAlertDiscordWebhookUrl',
+        defaults.queueAlertDiscordWebhookUrl ?? '',
+      ),
+      queueAlertDiscordMatchSummary: bool(
+        'queueAlertDiscordMatchSummary',
+        defaults.queueAlertDiscordMatchSummary ?? false,
+      ),
     };
   }
 

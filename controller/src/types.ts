@@ -356,6 +356,18 @@ export interface ZeroFrameSettings {
   maxFpsSuspendOcrInMatch?: boolean;
   playerName?: string;
   scannerHighlightMode?: ScannerHighlightMode;
+  queueAlertsEnabled?: boolean;
+  queueAlertLocalChime?: boolean;
+  queueAlertAutoFocus?: boolean;
+  queueAlertInactivityEnabled?: boolean;
+  queueAlertInactivityDefaultSec?: number;
+  queueAlertNtfyUrl?: string;
+  queueAlertNtfyUrlSet?: boolean;
+  queueAlertNtfyToken?: string;
+  queueAlertNtfyTokenSet?: boolean;
+  queueAlertDiscordWebhookUrl?: string;
+  queueAlertDiscordWebhookSet?: boolean;
+  queueAlertDiscordMatchSummary?: boolean;
 }
 
 export type GameWatcherLifecycleState = 'IDLE' | 'GAME_ACTIVE' | 'POST_MATCH_COOLDOWN';

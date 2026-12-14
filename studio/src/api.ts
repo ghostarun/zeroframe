@@ -38,6 +38,7 @@ import type {
   PreflightReport,
   PresentMonHealthStatus,
   ProxyArtifactMeta,
+  QueueAlertTestResponse,
   ReelMomentCandidate,
   ResolvedMontageSegment,
   ScanClipResult,
@@ -645,6 +646,17 @@ export const api = {
       method: 'POST',
       body: JSON.stringify({}),
     }),
+  testQueueAlert: (body: {
+    channel?: 'all' | 'local' | 'ntfy' | 'discord';
+    ntfyUrl?: string;
+    ntfyToken?: string;
+    discordWebhookUrl?: string;
+    playChime?: boolean;
+  }) =>
+    request<QueueAlertTestResponse>('/api/alerts/test', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
 };
 
 export const SSE_EVENT_TYPES = [
@@ -693,6 +705,8 @@ export const SSE_EVENT_TYPES = [
   'clip.updated',
   'clip.deleted',
   'clips.scanned',
+  'queue.alert',
+  'queue.inactivity_cleared',
 ] as const;
 
 export type SseEventName = (typeof SSE_EVENT_TYPES)[number];

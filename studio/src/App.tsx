@@ -25,6 +25,7 @@ import { PrecisionTimeline } from './components/PrecisionTimeline';
 import { ReelBuilderView } from './components/ReelBuilderView';
 import { applyMediaVolumeBoost, resumeAudioBooster } from './utils/audioBoost';
 import type {
+  ActiveInactivityCountdown,
   AudioMixConfig,
   CaptureMode,
   ClipRecord,
@@ -162,6 +163,8 @@ export function App() {
   const [setup, setSetup] = useState<SetupCheckResponse | null>(null);
   const [preflight, setPreflight] = useState<PreflightReport | null>(null);
   const [exportingDiagnostics, setExportingDiagnostics] = useState(false);
+  const [inactivityCountdown, setInactivityCountdown] = useState<ActiveInactivityCountdown | null>(null);
+  const [inactivityNowSec, setInactivityNowSec] = useState<number>(() => Math.floor(Date.now() / 1000));
   const [configAudit, setConfigAudit] = useState<GameConfigAuditResponse | null>(null);
   const [matchDetector, setMatchDetector] = useState<MatchDetectorStatus | null>(null);
   const [fpsGuard, setFpsGuard] = useState<FpsGuardReport | null>(null);
@@ -278,6 +281,7 @@ export function App() {
       setFpsSessions(fpsSess.sessions);
       if (perf?.summary) setPerfLogs(perf.summary);
       if (pf?.preflight) setPreflight(pf.preflight);
+      setInactivityCountdown(st.inactivityCountdown ?? null);
     } catch {
       // ignore
     }
@@ -285,6 +289,20 @@ export function App() {
 
   const refreshSystemRef = useRef(refreshSystem);
   refreshSystemRef.current = refreshSystem;
+
+  // Live 1s ticking timer ONLY while an OW2 inactivity kickout countdown is active (0 timers when idle)
+  useEffect(() => {
+    if (!inactivityCountdown?.active) return;
+    setInactivityNowSec(Math.floor(Date.now() / 1000));
+    const id = window.setInterval(() => {
+      const nowS = Math.floor(Date.now() / 1000);
+      setInactivityNowSec(nowS);
+      if (nowS > inactivityCountdown.kickEpoch + 1) {
+        setInactivityCountdown(null);
+      }
+    }, 1000);
+    return () => window.clearInterval(id);
+  }, [inactivityCountdown]);
 
   // Refresh matches when sort/filter/search change
   useEffect(() => {
@@ -385,6 +403,23 @@ export function App() {
         ) {
           void refreshMatchesRef.current();
           void refreshSystemRef.current();
+        } else if (eventName === 'queue.alert' && payload) {
+          const ev = payload as { kind?: string; title?: string; game?: GameId; kickEpoch?: number | null; kickAtIso?: string | null; remainingSec?: number | null };
+          if (ev.kind === 'inactivity_warning' && typeof ev.kickEpoch === 'number') {
+            setInactivityCountdown({
+              active: true,
+              game: ev.game ?? 'overwatch2',
+              remainingSec: ev.remainingSec ?? 10,
+              kickEpoch: ev.kickEpoch,
+              kickAtIso: ev.kickAtIso ?? new Date(ev.kickEpoch * 1000).toISOString(),
+              detectedAt: new Date().toISOString(),
+            });
+            notify(ev.title || 'INACTIVITY WARNING — Move in-game now!');
+          } else if (ev.kind === 'match_found') {
+            notify(ev.title || 'Match Found!', 'mint');
+          }
+        } else if (eventName === 'queue.inactivity_cleared') {
+          setInactivityCountdown(null);
         } else if (eventName === 'status.changed') {
           void refreshSystemRef.current();
         }
@@ -994,6 +1029,23 @@ export function App() {
         </nav>
 
         <div className="zf-header-right">
+          {inactivityCountdown?.active && inactivityCountdown.kickEpoch > inactivityNowSec && (
+            <span
+              className="mono"
+              style={{
+                fontSize: 11.5,
+                fontWeight: 700,
+                padding: '3px 9px',
+                borderRadius: 999,
+                background: 'rgba(255, 70, 85, 0.22)',
+                border: '1px solid rgba(255, 70, 85, 0.65)',
+                color: '#ff6b78',
+              }}
+              title="Read-only OW2 inactivity banner countdown"
+            >
+              ⚠ KICKOUT IN {Math.max(0, inactivityCountdown.kickEpoch - inactivityNowSec)}s
+            </span>
+          )}
           <div className="zf-theme-picker" role="group" aria-label="Theme color profile">
             {THEME_PROFILES.map((tp) => (
               <button
@@ -1623,6 +1675,39 @@ export function App() {
               notify(err instanceof Error ? err.message : 'Diagnostics export failed');
             } finally {
               setExportingDiagnostics(false);
+            }
+          }}
+          onUpdateAlertSettings={async (patch) => {
+            try {
+              const res = await api.updateSettings(patch);
+              setSettings(res.settings);
+              notify('Queue alert settings saved', 'mint');
+            } catch (err) {
+              notify(err instanceof Error ? err.message : 'Failed to save alert settings');
+            }
+          }}
+          onTestQueueAlert={async (opts) => {
+            try {
+              const res = await api.testQueueAlert(opts);
+              if (opts.channel === 'local') {
+                notify('Local chime test triggered!', 'mint');
+              } else if (opts.channel === 'ntfy') {
+                notify(
+                  res.ntfy.sent
+                    ? `ntfy push delivered (${res.ntfy.latencyMs} ms)`
+                    : res.ntfy.error || 'ntfy delivery failed',
+                  res.ntfy.sent ? 'mint' : 'accent',
+                );
+              } else if (opts.channel === 'discord') {
+                notify(
+                  res.discord.sent
+                    ? `Discord webhook delivered (${res.discord.latencyMs} ms)`
+                    : res.discord.error || 'Discord webhook failed',
+                  res.discord.sent ? 'mint' : 'accent',
+                );
+              }
+            } catch (err) {
+              notify(err instanceof Error ? err.message : 'Alert test failed');
             }
           }}
         />

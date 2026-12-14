@@ -18,7 +18,10 @@ import {
   classifyHudLinesForGame,
   classifyOw2HudLines,
   classifyValorantHudLines,
+  detectOw2InactivityBanner,
 } from '../src/services/matchDetector.js';
+import { QueueAlertService } from '../src/services/queueAlerts.js';
+import { validateDiscordWebhookUrl, validateNtfyUrl } from '../src/services/security.js';
 import {
   buildReelCandidates,
   clusterOrphanClips,
@@ -3586,5 +3589,141 @@ describe('ZeroFrame Controller Daemon', () => {
     } finally {
       fs.rmSync(tmpDiagDir, { recursive: true, force: true });
     }
+  });
+
+  it('v6.7.0: read-only OW2 inactivity OCR countdown extraction, Valorant MATCH FOUND, and URL validators', () => {
+    const finalBanner = detectOw2InactivityBanner([
+      { text: 'You will be removed from the match if you remain inactive: 10s', xPct: 50, yPct: 45 },
+    ]);
+    assert.equal(finalBanner.detected, true);
+    assert.equal(finalBanner.remainingSec, 10);
+    assert.equal(finalBanner.isFinalCountdown, true);
+
+    const initialBanner = detectOw2InactivityBanner([
+      { text: 'You will be removed from the match if you remain inactive', xPct: 50, yPct: 45 },
+    ]);
+    assert.equal(initialBanner.detected, true);
+    assert.equal(initialBanner.remainingSec, null);
+    assert.equal(initialBanner.isFinalCountdown, false);
+
+    const valMatchFound = classifyValorantHudLines([{ text: 'MATCH FOUND', xPct: 50, yPct: 30 }]);
+    assert.equal(valMatchFound.classification, 'match_start');
+
+    assert.equal(validateNtfyUrl('my-zeroframe-alerts').ok, true);
+    assert.equal(validateNtfyUrl('http://evil.example.com/topic').ok, false);
+    assert.equal(validateDiscordWebhookUrl('https://discord.com/api/webhooks/123456789/abcdef_token').ok, true);
+    assert.equal(validateDiscordWebhookUrl('https://evil.example.com/api/webhooks/1/2').ok, false);
+
+    const redacted = redactSensitiveText(
+      '{"queueAlertNtfyUrl":"https://ntfy.sh/super-secret-topic","queueAlertNtfyToken":"tk_abc123"}',
+      ['https://ntfy.sh/super-secret-topic', 'tk_abc123'],
+    );
+    assert.ok(!redacted.includes('super-secret-topic'));
+    assert.ok(!redacted.includes('tk_abc123'));
+  });
+
+  it('v6.7.0: QueueAlertService sends ntfy urgent + Discord live <t:epoch:R> countdown, masks secrets on /api/settings, and handles cooldown/clear', async () => {
+    const calls: Array<{ url: string; headers: Record<string, string>; body: string }> = [];
+    const mockFetch: typeof fetch = async (input, init) => {
+      calls.push({
+        url: String(input),
+        headers: (init?.headers ?? {}) as Record<string, string>,
+        body: String(init?.body ?? ''),
+      });
+      return new Response('ok', { status: 200 });
+    };
+
+    const qa = new QueueAlertService({ db, sse: ctx.sse, fetchFn: mockFetch });
+
+    // Save masked secrets via API and verify GET /api/settings hides raw values
+    const putRes = await api<{ settings: Record<string, unknown> }>(baseUrl, 'PUT', '/api/settings', {
+      queueAlertsEnabled: true,
+      queueAlertLocalChime: true,
+      queueAlertAutoFocus: true,
+      queueAlertInactivityEnabled: true,
+      queueAlertInactivityDefaultSec: 45,
+      queueAlertNtfyUrl: 'zeroframe-test-topic-xyz',
+      queueAlertNtfyToken: 'tk_secret_bearer_999',
+      queueAlertDiscordWebhookUrl: 'https://discord.com/api/webhooks/987654321/SecretHookTokenXYZ',
+      queueAlertDiscordMatchSummary: true,
+    });
+    assert.equal(putRes.status, 200);
+    assert.equal(putRes.body.settings.queueAlertNtfyUrlSet, true);
+    assert.equal(putRes.body.settings.queueAlertNtfyTokenSet, true);
+    assert.equal(putRes.body.settings.queueAlertDiscordWebhookSet, true);
+    assert.notEqual(putRes.body.settings.queueAlertNtfyUrl, 'https://ntfy.sh/zeroframe-test-topic-xyz');
+    assert.notEqual(putRes.body.settings.queueAlertNtfyToken, 'tk_secret_bearer_999');
+    assert.notEqual(
+      putRes.body.settings.queueAlertDiscordWebhookUrl,
+      'https://discord.com/api/webhooks/987654321/SecretHookTokenXYZ',
+    );
+
+    // 1. Trigger Match Found
+    qa.notifyMatchFound({ game: 'overwatch2', mapName: "King's Row", gameMode: 'Hybrid' });
+    await new Promise((r) => setTimeout(r, 25));
+    assert.equal(calls.length, 2);
+    assert.equal(calls[0]?.url, 'https://ntfy.sh/zeroframe-test-topic-xyz');
+    assert.equal(calls[0]?.headers.Priority, 'high');
+    assert.equal(calls[0]?.headers.Authorization, 'Bearer tk_secret_bearer_999');
+    assert.ok(calls[1]?.url.includes('discord.com/api/webhooks/987654321'));
+
+    // 2. Trigger OW2 Inactivity Warning with 10s countdown -> both ntfy (urgent) & Discord (<t:epoch:R> + <t:epoch:T>)
+    calls.length = 0;
+    const warn1 = qa.notifyInactivityWarning({
+      game: 'overwatch2',
+      matchedText: 'removed from the match',
+      remainingSec: 10,
+      isFinalCountdown: true,
+    });
+    assert.equal(warn1.sent, true);
+    assert.equal(warn1.remainingSec, 10);
+    assert.ok(typeof warn1.kickEpoch === 'number' && warn1.kickEpoch > 0);
+    await new Promise((r) => setTimeout(r, 25));
+
+    assert.equal(calls.length, 2);
+    assert.equal(calls[0]?.headers.Priority, 'urgent');
+    assert.ok(calls[0]?.body.includes('Kickout in ~10s'));
+    assert.ok(calls[1]?.body.includes(`<t:${warn1.kickEpoch}:R>`));
+    assert.ok(calls[1]?.body.includes(`<t:${warn1.kickEpoch}:T>`));
+
+    // Cooldown suppresses immediate repeat while banner stays on screen
+    const warnDup = qa.notifyInactivityWarning({
+      game: 'overwatch2',
+      matchedText: 'remain inactive',
+      remainingSec: 8,
+      isFinalCountdown: true,
+    });
+    assert.equal(warnDup.sent, false);
+
+    // Clearing banner resets cooldown & clears live widget/studio countdown
+    qa.clearInactivityBanner();
+    assert.equal(qa.getActiveInactivity(), null);
+    const warnAfterClear = qa.notifyInactivityWarning({
+      game: 'overwatch2',
+      matchedText: 'remain inactive',
+      remainingSec: 10,
+      isFinalCountdown: true,
+    });
+    assert.equal(warnAfterClear.sent, true);
+
+    // 3. Test endpoint (local chime channel)
+    const testRes = await api<{ ok: boolean; event: { kind: string; playChime: boolean } }>(
+      baseUrl,
+      'POST',
+      '/api/alerts/test',
+      { channel: 'local' },
+    );
+    assert.equal(testRes.status, 200);
+    assert.equal(testRes.body.ok, true);
+    assert.equal(testRes.body.event.kind, 'test');
+    assert.equal(testRes.body.event.playChime, true);
+
+    // Clean up test alert settings back to defaults
+    await api(baseUrl, 'PUT', '/api/settings', {
+      queueAlertsEnabled: false,
+      queueAlertNtfyUrl: '',
+      queueAlertNtfyToken: '',
+      queueAlertDiscordWebhookUrl: '',
+    });
   });
 });

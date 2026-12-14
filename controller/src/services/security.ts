@@ -243,13 +243,119 @@ export function isPathInsideRoot(rootDir: string, candidatePath: string): boolea
   return rel !== '' && !rel.startsWith('..') && !path.isAbsolute(rel);
 }
 
+export function normalizeNtfyUrl(raw: string): string {
+  const trimmed = String(raw ?? '').trim();
+  if (!trimmed) return '';
+  if (/^https?:\/\//i.test(trimmed)) return trimmed;
+  // Bare topic name -> default ntfy.sh server
+  return `https://ntfy.sh/${trimmed.replace(/^\/+/, '')}`;
+}
+
+/**
+ * Validates an ntfy.sh topic slug or full server/topic URL.
+ * Allows https:// public or self-hosted ntfy, or http:// strictly on loopback/private LAN/Tailscale.
+ * Blocks embedded credentials and cloud metadata IPs.
+ */
+export function validateNtfyUrl(
+  rawUrl: string,
+): { ok: true; url: string } | { ok: false; error: string } {
+  const trimmed = String(rawUrl ?? '').trim();
+  if (!trimmed) return { ok: true, url: '' };
+
+  if (!/^https?:\/\//i.test(trimmed)) {
+    if (!/^[A-Za-z0-9._-]{3,80}$/.test(trimmed)) {
+      return {
+        ok: false,
+        error: 'ntfy topic must be 3–80 alphanumeric/hyphen/underscore characters or a full https:// URL.',
+      };
+    }
+    return { ok: true, url: normalizeNtfyUrl(trimmed) };
+  }
+
+  let parsed: URL;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    return { ok: false, error: 'Invalid ntfy URL format.' };
+  }
+  if (parsed.username || parsed.password) {
+    return { ok: false, error: 'Put ntfy credentials in the Bearer Token field instead of the URL.' };
+  }
+  if (parsed.protocol === 'http:' && !isAllowedLocalLanOrTailscaleHost(parsed.hostname)) {
+    return { ok: false, error: 'ntfy URL must use https:// (http:// is allowed only for local LAN/Tailscale servers).' };
+  }
+  if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
+    return { ok: false, error: 'ntfy URL must use https:// or http://.' };
+  }
+  if (parsed.hostname === '169.254.169.254' || parsed.hostname === 'metadata.google.internal') {
+    return { ok: false, error: 'Metadata host is blocked.' };
+  }
+  if (!parsed.pathname || parsed.pathname === '/') {
+    return { ok: false, error: 'ntfy URL must include a topic path (e.g. https://ntfy.sh/my-topic).' };
+  }
+  return { ok: true, url: parsed.toString() };
+}
+
+/**
+ * Strictly validates a Discord Webhook URL (`https://[ptb.|canary.]discord[app].com/api/webhooks/<id>/<token>`).
+ */
+export function validateDiscordWebhookUrl(
+  rawUrl: string,
+): { ok: true; url: string } | { ok: false; error: string } {
+  const trimmed = String(rawUrl ?? '').trim();
+  if (!trimmed) return { ok: true, url: '' };
+
+  let parsed: URL;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    return { ok: false, error: 'Invalid Discord Webhook URL.' };
+  }
+  if (parsed.protocol !== 'https:') {
+    return { ok: false, error: 'Discord Webhook URL must use https://.' };
+  }
+  const host = parsed.hostname.toLowerCase();
+  const allowedHosts = new Set([
+    'discord.com',
+    'discordapp.com',
+    'ptb.discord.com',
+    'canary.discord.com',
+  ]);
+  if (!allowedHosts.has(host)) {
+    return { ok: false, error: 'Discord Webhook URL must point to discord.com or discordapp.com.' };
+  }
+  if (!/^\/api(?:\/v\d+)?\/webhooks\/\d+\/[A-Za-z0-9._-]+\/?$/.test(parsed.pathname)) {
+    return {
+      ok: false,
+      error: 'Discord Webhook URL must match https://discord.com/api/webhooks/<id>/<token>.',
+    };
+  }
+  return { ok: true, url: parsed.toString() };
+}
+
 export function sanitizeSettingsForApi(
   settings: ZeroFrameSettings,
-): ZeroFrameSettings & { obsWsPasswordSet: boolean } {
+): ZeroFrameSettings & {
+  obsWsPasswordSet: boolean;
+  queueAlertNtfyUrlSet: boolean;
+  queueAlertNtfyTokenSet: boolean;
+  queueAlertDiscordWebhookSet: boolean;
+} {
   const obsWsPasswordSet = Boolean(settings.obsWsPassword && settings.obsWsPassword.length > 0);
+  const queueAlertNtfyUrlSet = Boolean(settings.queueAlertNtfyUrl && settings.queueAlertNtfyUrl.length > 0);
+  const queueAlertNtfyTokenSet = Boolean(settings.queueAlertNtfyToken && settings.queueAlertNtfyToken.length > 0);
+  const queueAlertDiscordWebhookSet = Boolean(
+    settings.queueAlertDiscordWebhookUrl && settings.queueAlertDiscordWebhookUrl.length > 0,
+  );
   return {
     ...settings,
     obsWsPassword: obsWsPasswordSet ? OBS_PASSWORD_MASK : '',
     obsWsPasswordSet,
+    queueAlertNtfyUrl: queueAlertNtfyUrlSet ? OBS_PASSWORD_MASK : '',
+    queueAlertNtfyUrlSet,
+    queueAlertNtfyToken: queueAlertNtfyTokenSet ? OBS_PASSWORD_MASK : '',
+    queueAlertNtfyTokenSet,
+    queueAlertDiscordWebhookUrl: queueAlertDiscordWebhookSet ? OBS_PASSWORD_MASK : '',
+    queueAlertDiscordWebhookSet,
   };
 }

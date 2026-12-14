@@ -554,6 +554,30 @@ export interface GameConfigAuditResponse {
   findings: GameConfigAuditFinding[];
 }
 
+export interface ActiveInactivityCountdown {
+  active: boolean;
+  game: GameId;
+  remainingSec: number;
+  kickEpoch: number;
+  kickAtIso: string;
+  detectedAt: string;
+}
+
+export interface QueueAlertChannelResult {
+  sent: boolean;
+  skipped?: boolean;
+  statusCode: number | null;
+  latencyMs: number;
+  error?: string;
+}
+
+export interface QueueAlertTestResponse {
+  ok: boolean;
+  ntfy: QueueAlertChannelResult;
+  discord: QueueAlertChannelResult;
+  error?: string;
+}
+
 export interface SystemStatusResponse {
   backend: CaptureStatus;
   audioHealth: AudioHealthReport;
@@ -566,6 +590,7 @@ export interface SystemStatusResponse {
   liveHealth?: PresentMonHealthStatus;
   matchDetector?: MatchDetectorStatus;
   fpsGuard?: FpsGuardReport;
+  inactivityCountdown?: ActiveInactivityCountdown | null;
 }
 
 export interface SessionRecord {
@@ -822,6 +847,18 @@ export interface ZeroFrameSettings {
   maxFpsSuspendOcrInMatch?: boolean;
   playerName?: string;
   scannerHighlightMode?: ScannerHighlightMode;
+  queueAlertsEnabled?: boolean;
+  queueAlertLocalChime?: boolean;
+  queueAlertAutoFocus?: boolean;
+  queueAlertInactivityEnabled?: boolean;
+  queueAlertInactivityDefaultSec?: number;
+  queueAlertNtfyUrl?: string;
+  queueAlertNtfyUrlSet?: boolean;
+  queueAlertNtfyToken?: string;
+  queueAlertNtfyTokenSet?: boolean;
+  queueAlertDiscordWebhookUrl?: string;
+  queueAlertDiscordWebhookSet?: boolean;
+  queueAlertDiscordMatchSummary?: boolean;
 }
 
 export interface ScanClipResult {

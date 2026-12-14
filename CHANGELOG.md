@@ -8,9 +8,28 @@ This project follows [Semantic Versioning](https://semver.org/) (`MAJOR.MINOR.PA
 
 ## [Unreleased]
 
-- **v6.7 (Planned — Match Intelligence & VOD Review):** Evidence-based recorded scoreboard OCR (`match_stats`), fight/round navigator, frame stepping & A–B looping, vector telestrator, and optional Riot Production API provider interface.
-- **v6.8 (Planned — Sharing, Team Review & `ZeroFrame Stream` Phase 2):** Opt-in lazy-loaded Stream Kit module, pluggable `StorageProvider` (Local/NAS, S3/R2, Google Drive), explicit Discord webhook sharing, and portable team review bundles.
+- **v6.8 (Planned — Match Intelligence & VOD Review):** Evidence-based recorded scoreboard OCR (`match_stats`), fight/round navigator, frame stepping & A–B looping, vector telestrator, and optional Riot Production API provider interface.
+- **v6.9 (Planned — Sharing, Team Review & `ZeroFrame Stream` Phase 2):** Opt-in lazy-loaded Stream Kit module, pluggable `StorageProvider` (Local/NAS, S3/R2, Google Drive), explicit clip sharing, and portable team review bundles.
 - Controlled 60s PresentMon `REC OFF` vs `REC ON` A/B FPS benchmark on Overwatch 2 and Valorant.
+
+---
+
+## [6.7.0] — 2026-12-14
+
+**Patch log:** [`docs/patches/v6.7.0-read-only-match-found-and-queue-alerts.md`](./docs/patches/v6.7.0-read-only-match-found-and-queue-alerts.md) · **Git tags:** `zeroframe` `v6.7.0` / `desktop-apps` `zeroframe-v6.7.0`
+
+### Added
+- **100% Read-Only Match Found & Queue Alerts (OW2 + Valorant — `controller/src/services/queueAlerts.ts`, `matchDetector.ts`, `routes/system.ts`, `studio/src/components/CaptureGuardView.tsx`):**
+  - Fires once per match on Menu/Queue → Hero Select / Agent Select / Live Match transitions (including Valorant `MATCH FOUND` banner) with **zero game/input injection**.
+  - **OW2 Read-Only Inactivity Warning + Live Kickout Countdown:** Extracts remaining seconds from OW2 inactivity warning OCR banners (`removed from the match` / `remain inactive`) with configurable fallback (`10s` final / `45s` initial), firing **both** `ntfy.sh` (`Priority: urgent`, `Kickout in ~Xs (by HH:MM:SS)`) and **Discord Webhook** urgent red embeds with native live ticking `<t:epoch:R>` + `<t:epoch:T>` countdowns (22s cooldown, auto-reset when banner clears).
+  - **Configurable Channels & Test API (`POST /api/alerts/test`):** Local Windows audio chime (works when game is muted), opt-in Win32 Auto-Focus game window, `ntfy.sh` push + optional Bearer token, Discord Webhook + optional Match Summary embed on match end.
+  - **Live Countdown Chip:** Displays live ticking `⚠ KICKOUT IN Xs` badge in Studio header and 2nd-monitor widget while an inactivity banner is active.
+  - **Strict Secret Protection & Zero-FPS-Impact:** 3s non-blocking async HTTP timeout; `ntfy` URL/token and Discord Webhook URL masked on `/api/settings` and stripped from logs & Diagnostics ZIPs.
+
+### Verification
+- `controller`: `tsc` clean + **`56/56` unit tests PASS**.
+- `studio`: `tsc --noEmit && vite build` clean.
+- `ZeroFrameDesktop`: `v6.7.0.0` built, published, and live-verified.
 
 ---
 

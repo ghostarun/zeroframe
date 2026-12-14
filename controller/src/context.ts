@@ -15,6 +15,7 @@ import {
   PresentMonSidecarService,
   type PresentMonSidecarOptions,
 } from './services/presentMonSidecar.js';
+import { QueueAlertService, type AlertFetchFn } from './services/queueAlerts.js';
 import { StorageQuotaService } from './services/quota.js';
 import { ScannerBridgeService } from './services/scannerBridge.js';
 import { SseHub } from './services/sse.js';
@@ -37,6 +38,7 @@ export interface ControllerContextOptions {
   >;
   thumbnailerOptions?: Partial<Omit<ThumbnailerOptions, 'db' | 'sse' | 'isGameActive'>>;
   presentMonOptions?: Partial<Omit<PresentMonSidecarOptions, 'sse'>>;
+  alertFetchFn?: AlertFetchFn;
 }
 
 export class ControllerContext {
@@ -55,6 +57,7 @@ export class ControllerContext {
   public readonly audioScanner: AudioEmotionScannerService;
   public readonly analysisScheduler: AnalysisSchedulerService;
   public readonly streamKit: StreamKitBridgeService;
+  public readonly queueAlerts: QueueAlertService;
   public readonly matchDetector: MatchDetectorService;
   public readonly fpsGuard: FpsGuardService;
   public readonly benchDir?: string;
@@ -85,6 +88,11 @@ export class ControllerContext {
     this.sse = new SseHub();
     this.mediaProbe = opts.mediaProbe ?? new MediaProbeService();
     this.streamKit = new StreamKitBridgeService(this.db, this.sse);
+    this.queueAlerts = new QueueAlertService({
+      db: this.db,
+      sse: this.sse,
+      fetchFn: opts.alertFetchFn,
+    });
     this.quota = new StorageQuotaService(this.db, this.sse);
     this.exporter = new ExportService(this.db, this.sse);
     this.montage = new MontageService(this.db, this.sse, this.exporter);
@@ -265,11 +273,36 @@ export class ControllerContext {
       },
       isEligibleToPoll: () => {
         const settings = this.db.getSettings();
-        if (settings.mode !== 'full_match') return false;
+        if (settings.mode !== 'full_match' && !settings.queueAlertsEnabled) return false;
         const gw = this.gameWatcher.getStatus();
         return gw.activeGame === 'overwatch2' || gw.activeGame === 'valorant';
       },
+      onMatchFound: (reason, meta) => {
+        const activeGame: GameId = this.gameWatcher.getStatus().activeGame ?? 'overwatch2';
+        this.queueAlerts.notifyMatchFound({
+          game: activeGame,
+          mapName: meta?.mapName ?? null,
+          gameMode: meta?.gameMode ?? null,
+          reason,
+        });
+      },
+      onInactivityWarning: (info) => {
+        const activeGame: GameId = this.gameWatcher.getStatus().activeGame ?? 'overwatch2';
+        this.queueAlerts.notifyInactivityWarning({
+          game: activeGame,
+          matchedText: info.matchedText,
+          remainingSec: info.remainingSec,
+          isFinalCountdown: info.isFinalCountdown,
+        });
+      },
+      onInactivityCleared: () => {
+        this.queueAlerts.clearInactivityBanner();
+      },
       onMatchStarted: async (_reason, meta) => {
+        const settings = this.db.getSettings();
+        if (settings.mode !== 'full_match') {
+          return;
+        }
         const activeGame: GameId = this.gameWatcher.getStatus().activeGame ?? 'overwatch2';
         await this.backend.setMode('full_match');
         const session = await this.ensureActiveSession({ game: activeGame, mode: 'full_match' });
@@ -316,8 +349,24 @@ export class ControllerContext {
             status: 'finalizing',
           });
           this.beginMatchFinalizing(finishedId, finishedStartedMs, finishedSessionId);
+          const matchSummary = this.db.getMatchSummary(finishedId);
+          const durSec =
+            finishedStartedMs && Number.isFinite(finishedStartedMs)
+              ? Math.max(0, (Date.now() - finishedStartedMs) / 1000)
+              : null;
+          this.queueAlerts.notifyMatchSummary({
+            game: (matchSummary?.game as GameId) ?? this.gameWatcher.getStatus().activeGame ?? 'overwatch2',
+            mapName: meta?.mapName ?? matchSummary?.map_name ?? null,
+            gameMode: meta?.gameMode ?? matchSummary?.game_mode ?? null,
+            result: meta?.result ?? matchSummary?.result ?? null,
+            clipCount: matchSummary?.clips.length ?? 0,
+            durationSec: durSec,
+          });
           this.activeMatchId = null;
           this.activeMatchStartedMs = null;
+        }
+        if (this.db.getSettings().mode !== 'full_match') {
+          return;
         }
         // Drop OBS straight to true 0%-GPU idle standby (NEVER re-arm Replay Buffer in full_match mode!)
         const standby = this.backend as unknown as { enterIdleStandby?: () => Promise<void> };

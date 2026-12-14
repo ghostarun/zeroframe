@@ -1,0 +1,501 @@
+import type { ZeroFrameDB } from '../db.js';
+import type { GameId } from '../types.js';
+import {
+  normalizeNtfyUrl,
+  validateDiscordWebhookUrl,
+  validateNtfyUrl,
+} from './security.js';
+import type { SseHub } from './sse.js';
+
+export type QueueAlertKind = 'match_found' | 'inactivity_warning' | 'match_summary' | 'test';
+
+export interface DesktopQueueAlertEvent {
+  seq: number;
+  kind: QueueAlertKind;
+  game: GameId | null;
+  activeProcess: string | null;
+  title: string;
+  body: string;
+  playChime: boolean;
+  urgentChime: boolean;
+  autoFocus: boolean;
+  remainingSec?: number | null;
+  kickEpoch?: number | null;
+  kickAtIso?: string | null;
+  createdAt: string;
+}
+
+export interface ActiveInactivityCountdown {
+  active: boolean;
+  game: GameId;
+  remainingSec: number;
+  kickEpoch: number;
+  kickAtIso: string;
+  detectedAt: string;
+}
+
+export interface ChannelDeliveryResult {
+  sent: boolean;
+  skipped?: boolean;
+  statusCode: number | null;
+  latencyMs: number;
+  error?: string;
+}
+
+export interface QueueAlertDispatchResult {
+  event: DesktopQueueAlertEvent;
+  ntfy: ChannelDeliveryResult;
+  discord: ChannelDeliveryResult;
+}
+
+export type AlertFetchFn = typeof fetch;
+
+export const QUEUE_ALERT_HTTP_TIMEOUT_MS = 3000;
+
+function gameDisplayName(game: GameId | null): string {
+  if (game === 'valorant') return 'Valorant';
+  if (game === 'overwatch2') return 'Overwatch 2';
+  return 'Game';
+}
+
+function gameProcessName(game: GameId | null): string | null {
+  if (game === 'valorant') return 'VALORANT-Win64-Shipping.exe';
+  if (game === 'overwatch2') return 'Overwatch.exe';
+  return null;
+}
+
+/**
+ * 100% Read-Only Match Found, OW2 Inactivity Warning & Match Summary Alert Service.
+ * - Zero game memory hooks, zero keyboard/mouse input injection.
+ * - All external pushes (ntfy.sh / Discord Webhook) run asynchronously with a strict 3s timeout
+ *   and never throw or block OCR / OBS capture loops.
+ * - Never logs raw ntfy tokens, topic URLs, or Discord webhook URLs.
+ */
+export class QueueAlertService {
+  private readonly db: ZeroFrameDB;
+  private readonly sse: SseHub;
+  private readonly fetchFn: AlertFetchFn;
+  private seq = 0;
+  private lastDesktopAlert: DesktopQueueAlertEvent | null = null;
+  private activeInactivity: ActiveInactivityCountdown | null = null;
+  private lastInactivitySentMs = 0;
+
+  constructor(opts: { db: ZeroFrameDB; sse: SseHub; fetchFn?: AlertFetchFn }) {
+    this.db = opts.db;
+    this.sse = opts.sse;
+    this.fetchFn = opts.fetchFn ?? globalThis.fetch.bind(globalThis);
+  }
+
+  public getLatestDesktopAlert(): DesktopQueueAlertEvent | null {
+    return this.lastDesktopAlert ? { ...this.lastDesktopAlert } : null;
+  }
+
+  public getActiveInactivity(): ActiveInactivityCountdown | null {
+    if (!this.activeInactivity) return null;
+    const nowSec = Math.floor(Date.now() / 1000);
+    if (nowSec > this.activeInactivity.kickEpoch + 2) {
+      this.activeInactivity = null;
+      return null;
+    }
+    return {
+      ...this.activeInactivity,
+      remainingSec: Math.max(0, this.activeInactivity.kickEpoch - nowSec),
+    };
+  }
+
+  public clearInactivityBanner(): void {
+    const hadActive = this.activeInactivity !== null;
+    this.activeInactivity = null;
+    this.lastInactivitySentMs = 0;
+    if (hadActive) {
+      this.sse.broadcast('queue.inactivity_cleared', { clearedAt: new Date().toISOString() });
+    }
+  }
+
+  public notifyMatchFound(input: {
+    game: GameId;
+    mapName?: string | null;
+    gameMode?: string | null;
+    reason?: string;
+  }): void {
+    const settings = this.db.getSettings();
+    if (!settings.queueAlertsEnabled) return;
+
+    const gameLabel = gameDisplayName(input.game);
+    const mapPart = input.mapName ? ` · ${input.mapName}` : '';
+    const modePart = input.gameMode ? ` (${input.gameMode})` : '';
+    const title = `Match Found — ${gameLabel}${mapPart}`;
+    const body = `Queue popped${modePart}! Time to lock in.`;
+
+    const event = this.recordDesktopEvent({
+      kind: 'match_found',
+      game: input.game,
+      activeProcess: gameProcessName(input.game),
+      title,
+      body,
+      playChime: Boolean(settings.queueAlertLocalChime ?? true),
+      urgentChime: false,
+      autoFocus: Boolean(settings.queueAlertAutoFocus ?? false),
+    });
+
+    // Fire-and-forget async webhooks (strict 3s timeout, zero blocking on OCR loop)
+    if (settings.queueAlertNtfyUrl) {
+      void this.postNtfy({
+        rawUrl: settings.queueAlertNtfyUrl,
+        token: settings.queueAlertNtfyToken,
+        title,
+        message: body,
+        priority: 'high',
+        tags: 'video_game,bell',
+      }).catch(() => {});
+    }
+
+    if (settings.queueAlertDiscordWebhookUrl) {
+      void this.postDiscordEmbed({
+        webhookUrl: settings.queueAlertDiscordWebhookUrl,
+        title,
+        description: body,
+        color: 0xff8c5a,
+        fields: [
+          { name: 'Game', value: gameLabel, inline: true },
+          ...(input.mapName ? [{ name: 'Map', value: input.mapName, inline: true }] : []),
+          ...(input.gameMode ? [{ name: 'Mode', value: input.gameMode, inline: true }] : []),
+        ],
+      }).catch(() => {});
+    }
+
+    void event;
+  }
+
+  public notifyInactivityWarning(input: {
+    game: GameId;
+    matchedText?: string | null;
+    remainingSec?: number | null;
+    isFinalCountdown?: boolean;
+  }): { sent: boolean; kickEpoch: number | null; remainingSec: number | null } {
+    const settings = this.db.getSettings();
+    if (!settings.queueAlertsEnabled || !(settings.queueAlertInactivityEnabled ?? true)) {
+      return { sent: false, kickEpoch: null, remainingSec: null };
+    }
+
+    const defaultSec =
+      typeof settings.queueAlertInactivityDefaultSec === 'number' &&
+      Number.isFinite(settings.queueAlertInactivityDefaultSec) &&
+      settings.queueAlertInactivityDefaultSec >= 5 &&
+      settings.queueAlertInactivityDefaultSec <= 90
+        ? Math.round(settings.queueAlertInactivityDefaultSec)
+        : 45;
+    const effectiveSec =
+      typeof input.remainingSec === 'number' &&
+      Number.isFinite(input.remainingSec) &&
+      input.remainingSec >= 1 &&
+      input.remainingSec <= 90
+        ? Math.round(input.remainingSec)
+        : input.isFinalCountdown
+          ? 10
+          : defaultSec;
+
+    const nowMs = Date.now();
+    const kickEpoch = Math.floor(nowMs / 1000) + effectiveSec;
+    const kickDate = new Date(kickEpoch * 1000);
+    const kickAtIso = kickDate.toISOString();
+    const clockStr = [
+      String(kickDate.getHours()).padStart(2, '0'),
+      String(kickDate.getMinutes()).padStart(2, '0'),
+      String(kickDate.getSeconds()).padStart(2, '0'),
+    ].join(':');
+
+    // Always keep live countdown state fresh for Studio & 2nd-monitor widget
+    this.activeInactivity = {
+      active: true,
+      game: input.game,
+      remainingSec: effectiveSec,
+      kickEpoch,
+      kickAtIso,
+      detectedAt: new Date(nowMs).toISOString(),
+    };
+
+    // 22s cooldown (reset immediately when banner clears) so it doesn't spam every OCR tick
+    if (nowMs - this.lastInactivitySentMs < 22_000) {
+      return { sent: false, kickEpoch, remainingSec: effectiveSec };
+    }
+    this.lastInactivitySentMs = nowMs;
+
+    const gameLabel = gameDisplayName(input.game);
+    const title = `INACTIVITY WARNING — ${gameLabel}`;
+    const ntfyBody = `Move in-game now! Kickout in ~${effectiveSec}s (by ${clockStr}). Read-only OCR alert.`;
+    const discordDesc = `Move in-game now! Kickout **<t:${kickEpoch}:R>** (by <t:${kickEpoch}:T>).\n*100% read-only OCR alert — zero input injection.*`;
+
+    this.recordDesktopEvent({
+      kind: 'inactivity_warning',
+      game: input.game,
+      activeProcess: gameProcessName(input.game),
+      title,
+      body: ntfyBody,
+      playChime: Boolean(settings.queueAlertLocalChime ?? true),
+      urgentChime: true,
+      autoFocus: Boolean(settings.queueAlertAutoFocus ?? false),
+      remainingSec: effectiveSec,
+      kickEpoch,
+      kickAtIso,
+    });
+
+    if (settings.queueAlertNtfyUrl) {
+      void this.postNtfy({
+        rawUrl: settings.queueAlertNtfyUrl,
+        token: settings.queueAlertNtfyToken,
+        title,
+        message: ntfyBody,
+        priority: 'urgent',
+        tags: 'rotating_light,warning',
+      }).catch(() => {});
+    }
+
+    if (settings.queueAlertDiscordWebhookUrl) {
+      void this.postDiscordEmbed({
+        webhookUrl: settings.queueAlertDiscordWebhookUrl,
+        title,
+        description: discordDesc,
+        color: 0xff4655,
+        fields: [
+          { name: 'Game', value: gameLabel, inline: true },
+          { name: 'Kickout Countdown', value: `<t:${kickEpoch}:R>`, inline: true },
+          { name: 'Kickout Time', value: `<t:${kickEpoch}:T>`, inline: true },
+        ],
+      }).catch(() => {});
+    }
+
+    return { sent: true, kickEpoch, remainingSec: effectiveSec };
+  }
+
+  public notifyMatchSummary(input: {
+    game: GameId;
+    mapName?: string | null;
+    gameMode?: string | null;
+    result?: string | null;
+    clipCount: number;
+    durationSec?: number | null;
+  }): void {
+    const settings = this.db.getSettings();
+    if (
+      !settings.queueAlertsEnabled ||
+      !settings.queueAlertDiscordMatchSummary ||
+      !settings.queueAlertDiscordWebhookUrl
+    ) {
+      return;
+    }
+
+    const gameLabel = gameDisplayName(input.game);
+    const mapLabel = input.mapName || 'Match';
+    const resultLabel = input.result ? input.result.toUpperCase() : 'COMPLETED';
+    const mins =
+      typeof input.durationSec === 'number' && input.durationSec > 0
+        ? `${Math.floor(input.durationSec / 60)}m ${Math.round(input.durationSec % 60)}s`
+        : null;
+    const color =
+      input.result === 'victory' ? 0x38d39f : input.result === 'defeat' ? 0xff4655 : 0xff8c5a;
+
+    void this.postDiscordEmbed({
+      webhookUrl: settings.queueAlertDiscordWebhookUrl,
+      title: `Match Summary — ${gameLabel} · ${mapLabel}`,
+      description: `Match finished (**${resultLabel}**) — ready to review in ZeroFrame Studio.`,
+      color,
+      fields: [
+        { name: 'Result', value: resultLabel, inline: true },
+        { name: 'Clips Saved', value: String(input.clipCount), inline: true },
+        ...(mins ? [{ name: 'Duration', value: mins, inline: true }] : []),
+        ...(input.gameMode ? [{ name: 'Mode', value: input.gameMode, inline: true }] : []),
+      ],
+    }).catch(() => {});
+  }
+
+  public async sendTestAlert(opts?: {
+    channel?: 'all' | 'local' | 'ntfy' | 'discord';
+    ntfyUrl?: string;
+    ntfyToken?: string;
+    discordWebhookUrl?: string;
+    playChime?: boolean;
+    autoFocus?: boolean;
+  }): Promise<QueueAlertDispatchResult> {
+    const settings = this.db.getSettings();
+    const channel = opts?.channel ?? 'all';
+    const title = 'ZeroFrame Test Alert — Match Found!';
+    const body = 'Read-only Match Found & Queue Alerts are configured and working.';
+
+    const event = this.recordDesktopEvent({
+      kind: 'test',
+      game: 'overwatch2',
+      activeProcess: null,
+      title,
+      body,
+      playChime:
+        channel === 'local' || channel === 'all'
+          ? (opts?.playChime ?? settings.queueAlertLocalChime ?? true)
+          : false,
+      urgentChime: false,
+      autoFocus: false, // Never steal focus during a test button click inside Studio
+    });
+
+    const ntfyTarget =
+      opts?.ntfyUrl !== undefined ? opts.ntfyUrl : (settings.queueAlertNtfyUrl ?? '');
+    const ntfyToken =
+      opts?.ntfyToken !== undefined ? opts.ntfyToken : (settings.queueAlertNtfyToken ?? '');
+    const discordTarget =
+      opts?.discordWebhookUrl !== undefined
+        ? opts.discordWebhookUrl
+        : (settings.queueAlertDiscordWebhookUrl ?? '');
+
+    const ntfy: ChannelDeliveryResult =
+      channel === 'ntfy' || channel === 'all'
+        ? ntfyTarget.trim()
+          ? await this.postNtfy({
+              rawUrl: ntfyTarget,
+              token: ntfyToken,
+              title,
+              message: body,
+              priority: 'high',
+              tags: 'video_game,white_check_mark',
+            })
+          : { sent: false, skipped: true, statusCode: null, latencyMs: 0, error: 'No ntfy topic URL configured.' }
+        : { sent: false, skipped: true, statusCode: null, latencyMs: 0 };
+
+    const discord: ChannelDeliveryResult =
+      channel === 'discord' || channel === 'all'
+        ? discordTarget.trim()
+          ? await this.postDiscordEmbed({
+              webhookUrl: discordTarget,
+              title,
+              description: body,
+              color: 0x38d39f,
+              fields: [
+                { name: 'Mode', value: '100% Read-Only OCR', inline: true },
+                { name: 'Status', value: 'Connected', inline: true },
+              ],
+            })
+          : {
+              sent: false,
+              skipped: true,
+              statusCode: null,
+              latencyMs: 0,
+              error: 'No Discord Webhook URL configured.',
+            }
+        : { sent: false, skipped: true, statusCode: null, latencyMs: 0 };
+
+    return { event, ntfy, discord };
+  }
+
+  private recordDesktopEvent(
+    payload: Omit<DesktopQueueAlertEvent, 'seq' | 'createdAt'>,
+  ): DesktopQueueAlertEvent {
+    this.seq += 1;
+    const ev: DesktopQueueAlertEvent = {
+      ...payload,
+      seq: this.seq,
+      createdAt: new Date().toISOString(),
+    };
+    this.lastDesktopAlert = ev;
+    this.sse.broadcast('queue.alert', ev);
+    return ev;
+  }
+
+  private async postNtfy(params: {
+    rawUrl: string;
+    token?: string;
+    title: string;
+    message: string;
+    priority: 'default' | 'high' | 'urgent';
+    tags: string;
+  }): Promise<ChannelDeliveryResult> {
+    const check = validateNtfyUrl(params.rawUrl);
+    if (!check.ok) {
+      return { sent: false, statusCode: null, latencyMs: 0, error: check.error };
+    }
+    const targetUrl = normalizeNtfyUrl(check.url);
+    const t0 = Date.now();
+    try {
+      const headers: Record<string, string> = {
+        Title: params.title,
+        Priority: params.priority,
+        Tags: params.tags,
+        'Content-Type': 'text/plain; charset=utf-8',
+      };
+      if (params.token && params.token.trim()) {
+        headers.Authorization = `Bearer ${params.token.trim()}`;
+      }
+      const res = await this.fetchFn(targetUrl, {
+        method: 'POST',
+        headers,
+        body: params.message,
+        signal: AbortSignal.timeout(QUEUE_ALERT_HTTP_TIMEOUT_MS),
+      });
+      const latencyMs = Date.now() - t0;
+      if (!res.ok) {
+        return {
+          sent: false,
+          statusCode: res.status,
+          latencyMs,
+          error: `ntfy server responded with HTTP ${res.status}`,
+        };
+      }
+      return { sent: true, statusCode: res.status, latencyMs };
+    } catch (err) {
+      return {
+        sent: false,
+        statusCode: null,
+        latencyMs: Date.now() - t0,
+        error: err instanceof Error ? err.message : 'ntfy request failed',
+      };
+    }
+  }
+
+  private async postDiscordEmbed(params: {
+    webhookUrl: string;
+    title: string;
+    description: string;
+    color: number;
+    fields?: Array<{ name: string; value: string; inline?: boolean }>;
+  }): Promise<ChannelDeliveryResult> {
+    const check = validateDiscordWebhookUrl(params.webhookUrl);
+    if (!check.ok) {
+      return { sent: false, statusCode: null, latencyMs: 0, error: check.error };
+    }
+    const t0 = Date.now();
+    try {
+      const res = await this.fetchFn(check.url, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          username: 'ZeroFrame',
+          embeds: [
+            {
+              title: params.title,
+              description: params.description,
+              color: params.color,
+              fields: params.fields ?? [],
+              footer: { text: 'ZeroFrame · Read-Only Queue Alert' },
+              timestamp: new Date().toISOString(),
+            },
+          ],
+        }),
+        signal: AbortSignal.timeout(QUEUE_ALERT_HTTP_TIMEOUT_MS),
+      });
+      const latencyMs = Date.now() - t0;
+      if (!res.ok) {
+        return {
+          sent: false,
+          statusCode: res.status,
+          latencyMs,
+          error: `Discord webhook responded with HTTP ${res.status}`,
+        };
+      }
+      return { sent: true, statusCode: res.status, latencyMs };
+    } catch (err) {
+      return {
+        sent: false,
+        statusCode: null,
+        latencyMs: Date.now() - t0,
+        error: err instanceof Error ? err.message : 'Discord webhook request failed',
+      };
+    }
+  }
+}

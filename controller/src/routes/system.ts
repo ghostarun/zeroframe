@@ -13,6 +13,8 @@ import {
 import {
   OBS_PASSWORD_MASK,
   sanitizeSettingsForApi,
+  validateDiscordWebhookUrl,
+  validateNtfyUrl,
   validateObsWsUrl,
   validateSrtHost,
   validateStreamKitUrl,
@@ -28,7 +30,7 @@ export function createSystemRouter(ctx: ControllerContext): Router {
     res.json({
       ok: true,
       service: 'zeroframe-controller',
-      version: '6.6.0',
+      version: '6.7.0',
       uptimeSec: Number(process.uptime().toFixed(2)),
       memoryRssMb: rssMb,
       timestamp: new Date().toISOString(),
@@ -125,6 +127,8 @@ export function createSystemRouter(ctx: ControllerContext): Router {
           maxStorageGb: cachedWidgetMeta.storage.maxStorageGb,
         },
         sessionSummary: cachedWidgetMeta.sessionSummary,
+        queueAlert: ctx.queueAlerts.getLatestDesktopAlert(),
+        inactivityCountdown: ctx.queueAlerts.getActiveInactivity(),
       });
     } catch (err) {
       res.status(500).json({ error: err instanceof Error ? err.message : String(err) });
@@ -164,6 +168,7 @@ export function createSystemRouter(ctx: ControllerContext): Router {
         liveHealth,
         matchDetector,
         fpsGuard,
+        inactivityCountdown: ctx.queueAlerts.getActiveInactivity(),
         sessionSummary: {
           totalClips: recentClips.length,
           sessionClips,
@@ -247,10 +252,40 @@ export function createSystemRouter(ctx: ControllerContext): Router {
     };
     const patch: Partial<ZeroFrameSettings> = { ...rawPatch };
 
-    // Never persist the synthetic read-only indicator or masked placeholder over real secret
+    // Never persist synthetic read-only indicators or masked placeholders over real secrets
     delete patch.obsWsPasswordSet;
+    delete patch.queueAlertNtfyUrlSet;
+    delete patch.queueAlertNtfyTokenSet;
+    delete patch.queueAlertDiscordWebhookSet;
     if (patch.obsWsPassword === OBS_PASSWORD_MASK) {
       delete patch.obsWsPassword;
+    }
+    if (patch.queueAlertNtfyUrl === OBS_PASSWORD_MASK) {
+      delete patch.queueAlertNtfyUrl;
+    }
+    if (patch.queueAlertNtfyToken === OBS_PASSWORD_MASK) {
+      delete patch.queueAlertNtfyToken;
+    }
+    if (patch.queueAlertDiscordWebhookUrl === OBS_PASSWORD_MASK) {
+      delete patch.queueAlertDiscordWebhookUrl;
+    }
+
+    if (patch.queueAlertNtfyUrl !== undefined) {
+      const check = validateNtfyUrl(String(patch.queueAlertNtfyUrl));
+      if (!check.ok) {
+        res.status(400).json({ error: check.error });
+        return;
+      }
+      patch.queueAlertNtfyUrl = check.url;
+    }
+
+    if (patch.queueAlertDiscordWebhookUrl !== undefined) {
+      const check = validateDiscordWebhookUrl(String(patch.queueAlertDiscordWebhookUrl));
+      if (!check.ok) {
+        res.status(400).json({ error: check.error });
+        return;
+      }
+      patch.queueAlertDiscordWebhookUrl = check.url;
     }
 
     if (patch.streamKitUrl !== undefined) {
@@ -995,6 +1030,63 @@ export function createSystemRouter(ctx: ControllerContext): Router {
       res.json({ prefs: next });
     } catch (err) {
       res.status(500).json({ error: err instanceof Error ? err.message : String(err) });
+    }
+  });
+
+  // ---- 100% Read-Only Match Found & Queue Alerts Test Endpoint ----
+  router.post('/alerts/test', async (req, res) => {
+    try {
+      const body = (req.body ?? {}) as {
+        channel?: 'all' | 'local' | 'ntfy' | 'discord';
+        ntfyUrl?: string;
+        ntfyToken?: string;
+        discordWebhookUrl?: string;
+        playChime?: boolean;
+      };
+      const channel =
+        body.channel === 'local' || body.channel === 'ntfy' || body.channel === 'discord'
+          ? body.channel
+          : 'all';
+
+      const ntfyUrl =
+        typeof body.ntfyUrl === 'string' && body.ntfyUrl !== OBS_PASSWORD_MASK
+          ? body.ntfyUrl
+          : undefined;
+      const ntfyToken =
+        typeof body.ntfyToken === 'string' && body.ntfyToken !== OBS_PASSWORD_MASK
+          ? body.ntfyToken
+          : undefined;
+      const discordWebhookUrl =
+        typeof body.discordWebhookUrl === 'string' &&
+        body.discordWebhookUrl !== OBS_PASSWORD_MASK
+          ? body.discordWebhookUrl
+          : undefined;
+
+      if (ntfyUrl !== undefined && ntfyUrl.trim()) {
+        const chk = validateNtfyUrl(ntfyUrl);
+        if (!chk.ok) {
+          res.status(400).json({ ok: false, error: chk.error });
+          return;
+        }
+      }
+      if (discordWebhookUrl !== undefined && discordWebhookUrl.trim()) {
+        const chk = validateDiscordWebhookUrl(discordWebhookUrl);
+        if (!chk.ok) {
+          res.status(400).json({ ok: false, error: chk.error });
+          return;
+        }
+      }
+
+      const result = await ctx.queueAlerts.sendTestAlert({
+        channel,
+        ntfyUrl,
+        ntfyToken,
+        discordWebhookUrl,
+        playChime: body.playChime,
+      });
+      res.json({ ok: true, ...result });
+    } catch (err) {
+      res.status(500).json({ ok: false, error: err instanceof Error ? err.message : String(err) });
     }
   });
 
