@@ -675,7 +675,9 @@ export class MatchDetectorService {
     this.opts = opts;
     this.pollIntervalMs = Math.max(1500, opts.pollIntervalMs ?? 3000);
     this.potgGraceMs = Math.max(3000, opts.potgGraceMs ?? 12_000);
-    this.noHudTimeoutMs = Math.max(30_000, opts.noHudTimeoutMs ?? 180_000);
+    // Long 10-minute failsafe paired with 2x HUD confirmation probes so stylized HUDs (THE FINALS / Valorant)
+    // NEVER get falsely chopped mid-match at 3m45s while the game is still active!
+    this.noHudTimeoutMs = Math.max(30_000, opts.noHudTimeoutMs ?? 600_000);
     this.suspendInMatch = Boolean(opts.suspendInMatch);
     this.tempImagePath = path.join(os.tmpdir(), `zeroframe_match_probe_${process.pid}.jpg`);
   }
@@ -991,9 +993,18 @@ export class MatchDetectorService {
   private chooseOcrMode(): OcrProbeMode {
     if (this.recordingTriggered) {
       this.inMatchTickCount += 1;
-      // Use 1x full-frame safety net on every 4th tick (or first 2 ticks when map name is still unknown)
-      if ((!this.detectedMapName && this.inMatchTickCount <= 2) || this.inMatchTickCount % 4 === 0) {
+      // When no HUD was seen on a previous in-match tick (e.g. THE FINALS / Valorant stylized HUD unreadable at 1x),
+      // periodically run a 2x cropped 'pre' probe (top + left + bottom weapon/HP HUD) so live matches stay locked
+      // and NEVER trip the anti-stuck failsafe mid-game!
+      if (this.noHudSinceMs !== null && this.inMatchTickCount % 2 === 0) {
+        return 'pre';
+      }
+      // Every 4th tick (~56s) run 2x 'pre' to verify HP/ammo HUD & map meta; first 2 ticks if map unknown use 'full1x'
+      if (!this.detectedMapName && this.inMatchTickCount <= 2) {
         return 'full1x';
+      }
+      if (this.inMatchTickCount % 4 === 0) {
+        return 'pre';
       }
       return 'match';
     }
@@ -1168,20 +1179,24 @@ export class MatchDetectorService {
         }
       }
     } else {
-      // Never chop a live match during killcams, bright skies, or alt-tabs!
-      // Only fire anti-stuck failsafe after true elapsed monotonic duration (default 3 minutes) of zero readable HUD.
+      // Never chop a live match during killcams, bright skies, alt-tabs, or 1x-unreadable stylized HUDs!
+      // Only fire anti-stuck failsafe after true elapsed monotonic duration (default 10 minutes) of zero readable HUD
+      // AND only on a high-res 'pre'/'full' confirmation tick (never on a low-res 1x 'match' tick!).
       this.consecutiveInMatch = 0;
       if (this.recordingTriggered) {
         const nowMs = Date.now();
         if (this.noHudSinceMs === null) {
           this.noHudSinceMs = nowMs;
-        } else if (nowMs - this.noHudSinceMs >= this.noHudTimeoutMs) {
+        } else if (
+          nowMs - this.noHudSinceMs >= this.noHudTimeoutMs &&
+          (this.lastOcrMode === 'pre' || this.lastOcrMode === 'full')
+        ) {
           this.clearPotgTimer();
           this.recordingTriggered = false;
           this.matchFoundAlertSent = false;
           this.noHudSinceMs = null;
           this.state = 'menu_or_queue';
-          this.reason = 'No match HUD detected for 3 min — recording auto-stopped';
+          this.reason = 'No match HUD detected for 10 min — recording auto-stopped';
           const finalMeta = this.currentMeta();
           this.clearMatchMeta();
           await this.opts.onMatchEnded(this.reason, finalMeta);

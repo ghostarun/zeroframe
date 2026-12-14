@@ -6,6 +6,7 @@ This directory stores detailed per-version engineering patch logs for every Zero
 
 | Version | Date | Scope | Git Tags (`zeroframe` / `desktop-apps`) | Patch Log |
 | :---: | :---: | :--- | :--- | :--- |
+| **v6.9.2** | 2026-12-15 | Fix 3m45s Mid-Match False Recording Stop & Premature Discord "Match Finished" Alerts in THE FINALS / Valorant | `v6.9.2` / `zeroframe-v6.9.1` | [v6.9.2-fix-mid-match-false-timeout.md](./v6.9.2-fix-mid-match-false-timeout.md) |
 | **v6.9.1** | 2026-12-15 | Transparent Symbol-Only Crimson Aperture Icons + THE FINALS `EMBARKGAMEBOOT` Auto-Rebind, Track 2 Audio Fix & Faster OCR Lock-In | `v6.9.1` / `zeroframe-v6.9.1` | [v6.9.1-transparent-logo-and-the-finals-live-polish.md](./v6.9.1-transparent-logo-and-the-finals-live-polish.md) |
 | **v6.9.0** | 2026-12-15 | Full THE FINALS Support (EAC-Safe WGC, OCR Classifier, 11-Arena Catalog, Tail Events) + Zero-Restart OBS Live Scene Provisioning & Valorant Window Auto-Bind | `v6.9.0` / `zeroframe-v6.9.0` | [v6.9.0-the-finals-and-obs-live-provisioning.md](./v6.9.0-the-finals-and-obs-live-provisioning.md) |
 | **v6.8.0** | 2026-12-14 | Deterministic Auto PC FPS Optimizer (Multi-GPU OBS + Rollback), Guided OBS & RTSS Setup Wizard & SHA-256 Auto-Updater | `v6.8.0` / `zeroframe-v6.8.0` | [v6.8.0-auto-fps-optimizer-guided-obs-rtss-updater.md](./v6.8.0-auto-fps-optimizer-guided-obs-rtss-updater.md) |

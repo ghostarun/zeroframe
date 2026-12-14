@@ -14,6 +14,17 @@ This project follows [Semantic Versioning](https://semver.org/) (`MAJOR.MINOR.PA
 
 ---
 
+## [6.9.2] — 2026-12-15
+
+**Patch log:** [`docs/patches/v6.9.2-fix-mid-match-false-timeout.md`](./docs/patches/v6.9.2-fix-mid-match-false-timeout.md) · **Git tag:** `zeroframe` `v6.9.2`
+
+### Fixed
+- **3m 45s Mid-Match False Recording Stop & Discord "Match Finished" Spam (`matchDetector.ts`, `context.ts`):**
+  - Kept in-match probe screenshots at `800×450` (~4 ms) instead of shrinking to `640×360`, and escalated in-match OCR to 2× `'pre'` (with bottom weapon/HP HUD) every 2nd tick whenever `noHudSinceMs` is active (and every 4th tick steady-state).
+  - Increased `noHudTimeoutMs` from `3 min` → `10 min` and gated the failsafe strictly on high-res `'pre'`/`'full'` confirmation ticks so stylized HUDs (THE FINALS / Valorant) never get falsely chopped mid-match.
+
+---
+
 ## [6.9.1] — 2026-12-15
 
 **Patch log:** [`docs/patches/v6.9.1-transparent-logo-and-the-finals-live-polish.md`](./docs/patches/v6.9.1-transparent-logo-and-the-finals-live-polish.md) · **Git tags:** `zeroframe` `v6.9.1` / `desktop-apps` `zeroframe-v6.9.1`

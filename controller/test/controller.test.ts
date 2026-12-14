@@ -20,6 +20,7 @@ import {
   classifyTheFinalsHudLines,
   classifyValorantHudLines,
   detectOw2InactivityBanner,
+  MatchDetectorService,
 } from '../src/services/matchDetector.js';
 import { formatDiscordMention, QueueAlertService } from '../src/services/queueAlerts.js';
 import {
@@ -4116,5 +4117,54 @@ describe('ZeroFrame Controller Daemon', () => {
     assert.ok((catRes.body.theFinalsMaps ?? []).some((m) => m.canonical === 'Monaco'));
 
     await obs.disconnect();
+  });
+
+  it('v6.9.2: prevents 3m45s mid-match false stops by escalating in-match OCR to 2x pre probe and requiring pre/full confirmation before failsafe', async () => {
+    let endedCount = 0;
+    const detector = new MatchDetectorService({
+      sse: new SseHub(),
+      workerScriptPath: path.join(tmpDir, 'nonexistent_ocr.ps1'),
+      noHudTimeoutMs: 30_000,
+      captureScreenshot: async () => null,
+      isEligibleToPoll: () => true,
+      getActiveGame: () => 'the_finals',
+      onMatchStarted: async () => {},
+      onMatchEnded: async () => {
+        endedCount += 1;
+      },
+    });
+    const internal = detector as unknown as {
+      recordingTriggered: boolean;
+      state: string;
+      noHudSinceMs: number | null;
+      lastOcrMode: string | null;
+      inMatchTickCount: number;
+      chooseOcrMode: () => string;
+      applyStateTransition: (c: string, r: string) => Promise<void>;
+    };
+
+    // 1. Strong THE FINALS weapon HUD immediately locks in_match on a single tick
+    await internal.applyStateTransition('in_match', 'Active THE FINALS weapon HUD visible');
+    assert.equal(internal.recordingTriggered, true);
+    assert.equal(internal.state, 'in_match');
+
+    // 2. Low-res 1x 'match' tick with 'unknown' past timeout MUST NOT chop the match
+    internal.lastOcrMode = 'match';
+    internal.noHudSinceMs = Date.now() - 45_000;
+    await internal.applyStateTransition('unknown', 'No OCR text on frame');
+    assert.equal(endedCount, 0, 'Must never fire anti-stuck failsafe on a low-res 1x match tick');
+    assert.equal(internal.recordingTriggered, true);
+
+    // 3. When noHudSinceMs is active, chooseOcrMode() escalates to 2x 'pre' to verify bottom weapon/HP HUD
+    const modes = [internal.chooseOcrMode(), internal.chooseOcrMode(), internal.chooseOcrMode()];
+    assert.ok(modes.includes('pre'), 'Must escalate to 2x pre probe while noHudSinceMs is active');
+
+    // 4. Only a high-res 'pre' tick past timeout stops a genuinely stuck recording
+    internal.lastOcrMode = 'pre';
+    internal.noHudSinceMs = Date.now() - 45_000;
+    await internal.applyStateTransition('unknown', 'No OCR text on frame');
+    assert.equal(endedCount, 1);
+    assert.equal(internal.recordingTriggered, false);
+    detector.dispose();
   });
 });

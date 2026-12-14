@@ -263,7 +263,6 @@ export class ControllerContext {
           captureSourceScreenshot?: (s?: string, small?: boolean) => Promise<Buffer | null>;
         };
         if (typeof cap.captureSourceScreenshot === 'function') {
-          const inMatch = this.matchDetector.getStatus().recordingTriggered;
           const activeGame = this.gameWatcher.getStatus().activeGame;
           const sourceName =
             activeGame === 'valorant'
@@ -271,7 +270,8 @@ export class ControllerContext {
               : activeGame === 'the_finals'
                 ? 'THE FINALS WGC Capture'
                 : 'OW2 Game Capture';
-          return cap.captureSourceScreenshot(sourceName, inMatch);
+          // Always capture 800x450 (~4ms) so stylized HUDs (THE FINALS / Valorant) remain readable during matches
+          return cap.captureSourceScreenshot(sourceName, false);
         }
         return null;
       },
