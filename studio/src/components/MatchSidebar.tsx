@@ -2,6 +2,7 @@ import { useMemo, useState } from 'react';
 import {
   ArrowLeft,
   Check,
+  CheckSquare,
   ChevronLeft,
   ChevronRight,
   Edit3,
@@ -10,6 +11,7 @@ import {
   Pin,
   RefreshCw,
   Search,
+  Sparkles,
   Trash2,
   Wand2,
   X,
@@ -47,6 +49,14 @@ interface MatchSidebarProps {
   onRenameClip?: (clip: ClipRecord, newTitle: string) => Promise<void>;
   onDeleteClip?: (clip: ClipRecord) => Promise<void>;
   onDeleteMatch?: (match: MatchSummary) => Promise<void>;
+  onBulkDeleteMatches?: (matchIds: string[]) => Promise<void>;
+  onBulkDeleteClips?: (clipIds: string[]) => Promise<void>;
+  onBulkAutoRename?: (opts: {
+    clipIds?: string[];
+    matchIds?: string[];
+    pattern: 'smart' | 'numbered';
+    prefix?: string;
+  }) => Promise<void>;
   onSaveMatchMeta: (
     matchId: string,
     mapName: string | null,
@@ -171,6 +181,36 @@ export function MatchSidebar(props: MatchSidebarProps) {
   const [draftClipTitle, setDraftClipTitle] = useState('');
   const [failedThumbs, setFailedThumbs] = useState<Record<string, boolean>>({});
 
+  // Multi-select state for BOTH Layer 1 (matches) and Layer 2 (clips)
+  const [matchSelectMode, setMatchSelectMode] = useState(false);
+  const [selectedMatchIds, setSelectedMatchIds] = useState<Set<string>>(() => new Set());
+  const [clipSelectMode, setClipSelectMode] = useState(false);
+  const [selectedClipIds, setSelectedClipIds] = useState<Set<string>>(() => new Set());
+
+  // Bulk Auto-Rename popover state
+  const [bulkRenameOpen, setBulkRenameOpen] = useState(false);
+  const [bulkRenamePattern, setBulkRenamePattern] = useState<'smart' | 'numbered'>('smart');
+  const [bulkRenamePrefix, setBulkRenamePrefix] = useState('');
+  const [bulkBusy, setBulkBusy] = useState(false);
+
+  const toggleMatchSelection = (matchId: string) => {
+    setSelectedMatchIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(matchId)) next.delete(matchId);
+      else next.add(matchId);
+      return next;
+    });
+  };
+
+  const toggleClipSelection = (clipId: string) => {
+    setSelectedClipIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(clipId)) next.delete(clipId);
+      else next.add(clipId);
+      return next;
+    });
+  };
+
   const focusedIndex = useMemo(
     () => (focusedMatchId ? props.matches.findIndex((m) => m.id === focusedMatchId) : -1),
     [props.matches, focusedMatchId],
@@ -200,6 +240,9 @@ export function MatchSidebar(props: MatchSidebarProps) {
     setFocusedMatchId(match.id);
     setEditingMeta(false);
     setRenamingClipId(null);
+    setClipSelectMode(false);
+    setSelectedClipIds(new Set());
+    setBulkRenameOpen(false);
     props.onSelectMatch(match);
   };
 
@@ -443,9 +486,147 @@ export function MatchSidebar(props: MatchSidebarProps) {
           </div>
         </div>
 
-        <div className="zf-focus-section-label">
-          Clips ({focusedMatch.clips.length})
+        <div
+          className="zf-focus-section-label"
+          style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}
+        >
+          <span>Clips ({focusedMatch.clips.length})</span>
+          <button
+            type="button"
+            className={`zf-filter-chip ${clipSelectMode ? 'active' : ''}`}
+            style={{ padding: '1px 6px', fontSize: 10.5 }}
+            onClick={() => {
+              setClipSelectMode((v) => !v);
+              setSelectedClipIds(new Set());
+              setBulkRenameOpen(false);
+            }}
+          >
+            {clipSelectMode ? 'Done' : 'Select'}
+          </button>
         </div>
+
+        {clipSelectMode && (
+          <div className="zf-bulk-bar">
+            <div className="zf-bulk-bar-top">
+              <span>
+                <b style={{ color: 'var(--ink)' }}>{selectedClipIds.size}</b> selected
+              </span>
+              <span style={{ display: 'inline-flex', gap: 6 }}>
+                <button
+                  type="button"
+                  className="zf-btn zf-btn-ghost"
+                  style={{ padding: '1px 4px', fontSize: 10.5 }}
+                  onClick={() => setSelectedClipIds(new Set(focusedMatch.clips.map((c) => c.id)))}
+                >
+                  All
+                </button>
+                <button
+                  type="button"
+                  className="zf-btn zf-btn-ghost"
+                  style={{ padding: '1px 4px', fontSize: 10.5 }}
+                  onClick={() => setSelectedClipIds(new Set())}
+                >
+                  None
+                </button>
+              </span>
+            </div>
+            <div className="zf-bulk-actions">
+              {props.onBulkAutoRename && (
+                <button
+                  type="button"
+                  className="zf-btn"
+                  style={{ flex: 1, padding: '4px 7px', fontSize: 11 }}
+                  disabled={selectedClipIds.size === 0 || bulkBusy}
+                  onClick={() => setBulkRenameOpen((v) => !v)}
+                >
+                  <Sparkles size={11} />
+                  Auto-Name
+                </button>
+              )}
+              {props.onBulkDeleteClips && (
+                <button
+                  type="button"
+                  className="zf-btn zf-btn-danger"
+                  style={{ flex: 1, padding: '4px 7px', fontSize: 11 }}
+                  disabled={selectedClipIds.size === 0 || bulkBusy}
+                  onClick={async () => {
+                    setBulkBusy(true);
+                    try {
+                      const ids = Array.from(selectedClipIds);
+                      await props.onBulkDeleteClips?.(ids);
+                      setSelectedClipIds(new Set());
+                      if (ids.length >= focusedMatch.clips.length) {
+                        setFocusedMatchId(null);
+                      }
+                    } finally {
+                      setBulkBusy(false);
+                    }
+                  }}
+                >
+                  <Trash2 size={11} />
+                  Delete ({selectedClipIds.size})
+                </button>
+              )}
+            </div>
+            {bulkRenameOpen && (
+              <div className="zf-bulk-rename-box">
+                <div className="zf-filter-row">
+                  <button
+                    type="button"
+                    className={`zf-filter-chip ${bulkRenamePattern === 'smart' ? 'active' : ''}`}
+                    onClick={() => setBulkRenamePattern('smart')}
+                  >
+                    Smart (Map · Event)
+                  </button>
+                  <button
+                    type="button"
+                    className={`zf-filter-chip ${bulkRenamePattern === 'numbered' ? 'active' : ''}`}
+                    onClick={() => setBulkRenamePattern('numbered')}
+                  >
+                    Numbered (#01)
+                  </button>
+                </div>
+                <div style={{ display: 'flex', gap: 5 }}>
+                  <input
+                    type="text"
+                    className="zf-input"
+                    style={{ flex: 1, fontSize: 11, padding: '3px 6px' }}
+                    placeholder={
+                      bulkRenamePattern === 'numbered'
+                        ? 'Custom prefix (optional)...'
+                        : 'Optional prefix override...'
+                    }
+                    value={bulkRenamePrefix}
+                    onChange={(e) => setBulkRenamePrefix(e.target.value)}
+                  />
+                  <button
+                    type="button"
+                    className="zf-cta zf-cta-sm"
+                    style={{ padding: '3px 9px', fontSize: 11 }}
+                    disabled={bulkBusy || selectedClipIds.size === 0}
+                    onClick={async () => {
+                      setBulkBusy(true);
+                      try {
+                        await props.onBulkAutoRename?.({
+                          clipIds: Array.from(selectedClipIds),
+                          pattern: bulkRenamePattern,
+                          prefix: bulkRenamePrefix.trim() || undefined,
+                        });
+                        setBulkRenameOpen(false);
+                        setClipSelectMode(false);
+                        setSelectedClipIds(new Set());
+                      } finally {
+                        setBulkBusy(false);
+                      }
+                    }}
+                  >
+                    Apply
+                  </button>
+                </div>
+              </div>
+            )}
+          </div>
+        )}
 
         <div className="zf-focus-clip-list">
           {focusedMatch.clips.map((clip, ci) => {
@@ -455,6 +636,7 @@ export function MatchSidebar(props: MatchSidebarProps) {
             );
             const displayLabel = formatChildLabel(clip, ci, totalSegments);
             const isRenaming = renamingClipId === clip.id;
+            const isChecked = selectedClipIds.has(clip.id);
 
             return (
               <div
@@ -463,15 +645,30 @@ export function MatchSidebar(props: MatchSidebarProps) {
                 role="button"
                 tabIndex={0}
                 onClick={() => {
+                  if (clipSelectMode) {
+                    toggleClipSelection(clip.id);
+                    return;
+                  }
                   if (!isRenaming) props.onSelectClip(focusedMatch, clip);
                 }}
                 onKeyDown={(e) => {
                   if (!isRenaming && (e.key === 'Enter' || e.key === ' ')) {
                     e.preventDefault();
-                    props.onSelectClip(focusedMatch, clip);
+                    if (clipSelectMode) toggleClipSelection(clip.id);
+                    else props.onSelectClip(focusedMatch, clip);
                   }
                 }}
               >
+                {clipSelectMode && (
+                  <input
+                    type="checkbox"
+                    className="zf-bulk-check"
+                    checked={isChecked}
+                    onClick={(e) => e.stopPropagation()}
+                    onChange={() => toggleClipSelection(clip.id)}
+                    aria-label={`Select ${displayLabel}`}
+                  />
+                )}
                 <span className="zf-clip-child-type">
                   {clip.source_type === 'segment' ? (totalSegments <= 1 ? 'FULL' : `S${ci + 1}`) : 'F8'}
                 </span>
@@ -617,6 +814,19 @@ export function MatchSidebar(props: MatchSidebarProps) {
             )}
             <button
               type="button"
+              className={`zf-btn zf-btn-ghost ${matchSelectMode ? 'active' : ''}`}
+              style={matchSelectMode ? { color: 'var(--accent)' } : undefined}
+              title={matchSelectMode ? 'Exit multi-select' : 'Select multiple matches / clips for bulk delete or auto-rename'}
+              onClick={() => {
+                setMatchSelectMode((v) => !v);
+                setSelectedMatchIds(new Set());
+                setBulkRenameOpen(false);
+              }}
+            >
+              <CheckSquare size={13} />
+            </button>
+            <button
+              type="button"
               className="zf-btn zf-btn-ghost"
               title="Scan clips folder"
               onClick={props.onScanFolder}
@@ -692,6 +902,126 @@ export function MatchSidebar(props: MatchSidebarProps) {
         </div>
       </div>
 
+      {matchSelectMode && (
+        <div className="zf-bulk-bar">
+          <div className="zf-bulk-bar-top">
+            <span>
+              <b style={{ color: 'var(--ink)' }}>{selectedMatchIds.size}</b> selected
+            </span>
+            <span style={{ display: 'inline-flex', gap: 6 }}>
+              <button
+                type="button"
+                className="zf-btn zf-btn-ghost"
+                style={{ padding: '1px 4px', fontSize: 10.5 }}
+                onClick={() => setSelectedMatchIds(new Set(props.matches.map((m) => m.id)))}
+              >
+                All ({props.matches.length})
+              </button>
+              <button
+                type="button"
+                className="zf-btn zf-btn-ghost"
+                style={{ padding: '1px 4px', fontSize: 10.5 }}
+                onClick={() => setSelectedMatchIds(new Set())}
+              >
+                None
+              </button>
+            </span>
+          </div>
+          <div className="zf-bulk-actions">
+            {props.onBulkAutoRename && (
+              <button
+                type="button"
+                className="zf-btn"
+                style={{ flex: 1, padding: '4px 7px', fontSize: 11 }}
+                disabled={selectedMatchIds.size === 0 || bulkBusy}
+                onClick={() => setBulkRenameOpen((v) => !v)}
+              >
+                <Sparkles size={11} />
+                Auto-Name
+              </button>
+            )}
+            {props.onBulkDeleteMatches && (
+              <button
+                type="button"
+                className="zf-btn zf-btn-danger"
+                style={{ flex: 1, padding: '4px 7px', fontSize: 11 }}
+                disabled={selectedMatchIds.size === 0 || bulkBusy}
+                onClick={async () => {
+                  setBulkBusy(true);
+                  try {
+                    await props.onBulkDeleteMatches?.(Array.from(selectedMatchIds));
+                    setSelectedMatchIds(new Set());
+                    setMatchSelectMode(false);
+                  } finally {
+                    setBulkBusy(false);
+                  }
+                }}
+              >
+                <Trash2 size={11} />
+                Delete ({selectedMatchIds.size})
+              </button>
+            )}
+          </div>
+          {bulkRenameOpen && (
+            <div className="zf-bulk-rename-box">
+              <div className="zf-filter-row">
+                <button
+                  type="button"
+                  className={`zf-filter-chip ${bulkRenamePattern === 'smart' ? 'active' : ''}`}
+                  onClick={() => setBulkRenamePattern('smart')}
+                >
+                  Smart (Map · Event)
+                </button>
+                <button
+                  type="button"
+                  className={`zf-filter-chip ${bulkRenamePattern === 'numbered' ? 'active' : ''}`}
+                  onClick={() => setBulkRenamePattern('numbered')}
+                >
+                  Numbered (#01)
+                </button>
+              </div>
+              <div style={{ display: 'flex', gap: 5 }}>
+                <input
+                  type="text"
+                  className="zf-input"
+                  style={{ flex: 1, fontSize: 11, padding: '3px 6px' }}
+                  placeholder={
+                    bulkRenamePattern === 'numbered'
+                      ? 'Custom prefix (optional)...'
+                      : 'Optional prefix override...'
+                  }
+                  value={bulkRenamePrefix}
+                  onChange={(e) => setBulkRenamePrefix(e.target.value)}
+                />
+                <button
+                  type="button"
+                  className="zf-cta zf-cta-sm"
+                  style={{ padding: '3px 9px', fontSize: 11 }}
+                  disabled={bulkBusy || selectedMatchIds.size === 0}
+                  onClick={async () => {
+                    setBulkBusy(true);
+                    try {
+                      await props.onBulkAutoRename?.({
+                        matchIds: Array.from(selectedMatchIds),
+                        pattern: bulkRenamePattern,
+                        prefix: bulkRenamePrefix.trim() || undefined,
+                      });
+                      setBulkRenameOpen(false);
+                      setMatchSelectMode(false);
+                      setSelectedMatchIds(new Set());
+                    } finally {
+                      setBulkBusy(false);
+                    }
+                  }}
+                >
+                  Apply
+                </button>
+              </div>
+            </div>
+          )}
+        </div>
+      )}
+
       <div className="zf-match-list">
         {props.matches.length === 0 ? (
           <div style={{ padding: '22px 10px', color: 'var(--ink-muted)', fontSize: 12, lineHeight: 1.5 }}>
@@ -729,15 +1059,33 @@ export function MatchSidebar(props: MatchSidebarProps) {
                       className="zf-match-row"
                       role="button"
                       tabIndex={0}
-                      title="Click to focus on this match's clips"
-                      onClick={() => enterFocus(match)}
+                      title={
+                        matchSelectMode
+                          ? 'Click to toggle selection'
+                          : "Click to focus on this match's clips"
+                      }
+                      onClick={() => {
+                        if (matchSelectMode) toggleMatchSelection(match.id);
+                        else enterFocus(match);
+                      }}
                       onKeyDown={(e) => {
                         if (e.key === 'Enter' || e.key === ' ') {
                           e.preventDefault();
-                          enterFocus(match);
+                          if (matchSelectMode) toggleMatchSelection(match.id);
+                          else enterFocus(match);
                         }
                       }}
                     >
+                      {matchSelectMode && (
+                        <input
+                          type="checkbox"
+                          className="zf-bulk-check"
+                          checked={selectedMatchIds.has(match.id)}
+                          onClick={(e) => e.stopPropagation()}
+                          onChange={() => toggleMatchSelection(match.id)}
+                          aria-label={`Select ${titleInfo.text}`}
+                        />
+                      )}
                       <div className="zf-match-thumb" style={{ width: 68, height: 40 }}>
                         {thumbUrl ? (
                           <img

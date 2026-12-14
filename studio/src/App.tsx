@@ -45,6 +45,7 @@ import type {
   StudioTab,
   SystemStatusResponse,
   ValorantMapEntry,
+  WidgetPrefs,
   ZeroFrameSettings,
 } from './types';
 
@@ -165,6 +166,7 @@ export function App() {
   const [perfLogs, setPerfLogs] = useState<PerfLogSummary | null>(null);
   const [videoSettings, setVideoSettings] = useState({ outputWidth: 1920, outputHeight: 1080, fps: 60 });
   const [qualityPreset, setQualityPreset] = useState<'compact' | 'balanced' | 'high'>('balanced');
+  const [widgetPrefs, setWidgetPrefs] = useState<WidgetPrefs | null>(null);
 
   // Player, Isolated Stem Audition & Timeline state
   const videoRef = useRef<HTMLVideoElement | null>(null);
@@ -297,6 +299,10 @@ export function App() {
     void api
       .getGameConfigAudit()
       .then((audit) => setConfigAudit(audit))
+      .catch(() => {});
+    void api
+      .getWidgetPrefs()
+      .then((r) => setWidgetPrefs(r.prefs))
       .catch(() => {});
     void api
       .getVideoSettings()
@@ -814,6 +820,92 @@ export function App() {
     }
   };
 
+  const handleBulkDeleteMatches = async (matchIds: string[]) => {
+    if (matchIds.length === 0) return;
+    if (
+      !window.confirm(
+        `Delete ${matchIds.length} selected ${matchIds.length === 1 ? 'session' : 'sessions'} and all their clips from library and disk?`,
+      )
+    ) {
+      return;
+    }
+    try {
+      const res = await api.bulkDeleteMatches(matchIds, true);
+      if (selectedMatch && matchIds.includes(selectedMatch.id)) {
+        setSelectedMatchId(null);
+        setSelectedClipId(null);
+      }
+      await refreshMatches();
+      await refreshSystem();
+      notify(`Deleted ${res.matchesDeleted} sessions (${res.clipsDeleted} clips)`, 'mint');
+    } catch (err) {
+      notify(err instanceof Error ? err.message : 'Bulk delete failed');
+    }
+  };
+
+  const handleBulkDeleteClips = async (clipIds: string[]) => {
+    if (clipIds.length === 0) return;
+    if (
+      !window.confirm(
+        `Delete ${clipIds.length} selected ${clipIds.length === 1 ? 'clip' : 'clips'} from library and disk?`,
+      )
+    ) {
+      return;
+    }
+    try {
+      const res = await api.bulkDeleteClips(clipIds, true);
+      if (selectedClip && clipIds.includes(selectedClip.id)) {
+        setSelectedClipId(null);
+      }
+      await refreshMatches();
+      await refreshSystem();
+      notify(`Deleted ${res.clipsDeleted} clips`, 'mint');
+    } catch (err) {
+      notify(err instanceof Error ? err.message : 'Bulk clip delete failed');
+    }
+  };
+
+  const handleBulkAutoRename = async (opts: {
+    clipIds?: string[];
+    matchIds?: string[];
+    pattern: 'smart' | 'numbered';
+    prefix?: string;
+  }) => {
+    try {
+      const res = await api.bulkAutoRenameClips(opts);
+      await refreshMatches();
+      notify(`Auto-renamed ${res.renamed} ${res.renamed === 1 ? 'clip' : 'clips'}`, 'mint');
+    } catch (err) {
+      notify(err instanceof Error ? err.message : 'Bulk auto-rename failed');
+    }
+  };
+
+  const handleUpdateWidgetPrefs = async (patch: Partial<WidgetPrefs>) => {
+    try {
+      const res = await api.updateWidgetPrefs(patch);
+      setWidgetPrefs(res.prefs);
+      postNativeMessage({ type: 'widgetPrefsUpdated' });
+      if (patch.TelemetryMode) {
+        const label =
+          patch.TelemetryMode === 'zero_impact'
+            ? 'Zero Impact (Widget Off · No Logs)'
+            : patch.TelemetryMode === 'live_metrics'
+              ? 'Live Metrics Only (No Storage)'
+              : 'Monitor & Store (Post-Game Analysis)';
+        notify(`Telemetry mode: ${label}`, 'mint');
+      } else if (patch.OnlyShowInGame !== undefined) {
+        notify(
+          patch.OnlyShowInGame
+            ? 'Widget set to auto-show ONLY while a game is active'
+            : 'Widget pinned available on desktop',
+          'mint',
+        );
+      }
+    } catch (err) {
+      notify(err instanceof Error ? err.message : 'Widget preferences update failed');
+    }
+  };
+
   const handleRenameClip = async (targetClip: ClipRecord, newTitle: string) => {
     const cleaned = newTitle.trim();
     if (!cleaned || cleaned === targetClip.title) return;
@@ -960,6 +1052,9 @@ export function App() {
             onRenameClip={handleRenameClip}
             onDeleteClip={(clip) => handleDeleteClip(clip)}
             onDeleteMatch={handleDeleteMatch}
+            onBulkDeleteMatches={handleBulkDeleteMatches}
+            onBulkDeleteClips={handleBulkDeleteClips}
+            onBulkAutoRename={handleBulkAutoRename}
             onSaveMatchMeta={async (matchId, mapName, gameMode, result) => {
               await api.updateMatch(matchId, {
                 map_name: mapName,
@@ -1492,6 +1587,8 @@ export function App() {
               notify(err instanceof Error ? err.message : 'Setting update failed');
             }
           }}
+          widgetPrefs={widgetPrefs}
+          onUpdateWidgetPrefs={(patch) => void handleUpdateWidgetPrefs(patch)}
         />
       )}
 

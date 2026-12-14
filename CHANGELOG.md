@@ -14,6 +14,30 @@ This project follows [Semantic Versioning](https://semver.org/) (`MAJOR.MINOR.PA
 
 ---
 
+## [6.5.5] — 2026-12-14
+
+**Patch log:** [`docs/patches/v6.5.5-ingame-widget-config-and-bulk-actions.md`](./docs/patches/v6.5.5-ingame-widget-config-and-bulk-actions.md) · **Git tags:** `zeroframe` `v6.5.5` / `desktop-apps` `zeroframe-v6.5.5`
+
+### Added
+- **In-Game-Only Widget & 3-Tier Telemetry Impact Config (`controller/src/routes/system.ts`, `studio/src/components/CaptureGuardView.tsx`, `desktop-apps/ZeroFrameDesktop`):**
+  - Added `GET /api/system/widget-prefs` & `PUT /api/system/widget-prefs` backed by `%LOCALAPPDATA%\ZeroFrame\widget-prefs.json` with instant WebView2 bridge sync (`widgetPrefsUpdated`).
+  - Widget defaults to **`OnlyShowInGame: true`** — automatically stays hidden on desktop and appears only while Overwatch 2 or Valorant is actively running.
+  - Added 3 selectable impact profiles right inside **Capture → 2nd-Monitor Widget & Telemetry** (and widget right-click menu):
+    - **`Zero Impact`:** Widget hidden, RTSS reader paused, PerfLogger paused (zero disk logging/storage).
+    - **`Live Metrics`:** Live 2nd-monitor widget only, no disk logging or post-game FPS storage.
+    - **`Monitor & Store`:** Live widget + PerfLogger drop/focus-steal autopsy & per-match post-game FPS session storage.
+  - Exposed switches for Enable Widget, Only Run While Game Is Active, Compact Mode, Always on Top, and all 5 modular widget sections (`FPS Graph`, `Capture Stats`, `Audio Meters`, `Session & Quota`, `Quick Actions`).
+- **Multi-Select Bulk Delete & Bulk Auto-Rename (`controller/src/routes/media.ts`, `studio/src/components/MatchSidebar.tsx`, `App.tsx`):**
+  - Added `POST /api/matches/bulk-delete`, `POST /api/clips/bulk-delete`, and `POST /api/clips/bulk-auto-rename` (`smart` Map/Event naming with collision deduplication, or `numbered` `#01` with optional custom prefix).
+  - Added **Select** mode on both Layer 1 (`All Sessions` — bulk select matches & standalone clips) and Layer 2 (`Focused Match View` — bulk select clips inside a match) with sticky **Auto-Name** & **Delete (N)** action bar.
+
+### Verification
+- `controller`: `tsc` clean + **`52/52` unit tests PASS** (`0` failures).
+- `studio`: `tsc --noEmit && vite build` clean (`0` errors).
+- `ZeroFrameDesktop`: `dotnet publish` clean → `release/ZeroFrame/ZeroFrame.exe` (`6.5.5.0`).
+
+---
+
 ## [6.5.4] — 2026-12-14
 
 **Patch log:** [`docs/patches/v6.5.4-crimson-aperture-brand-logo.md`](./docs/patches/v6.5.4-crimson-aperture-brand-logo.md) · **Git tags:** `zeroframe` `v6.5.4` / `desktop-apps` `zeroframe-v6.5.4`

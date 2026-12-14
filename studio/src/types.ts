@@ -838,6 +838,24 @@ export interface BenchmarkVerdictEntry {
   data: BenchmarkReportData;
 }
 
+export type TelemetryImpactMode = 'zero_impact' | 'live_metrics' | 'monitor_and_store';
+
+export interface WidgetPrefs {
+  Visible: boolean;
+  OnlyShowInGame: boolean;
+  TelemetryMode: TelemetryImpactMode;
+  AlwaysOnTop: boolean;
+  CompactMode: boolean;
+  Opacity: number;
+  X?: number | null;
+  Y?: number | null;
+  ShowFpsGraph: boolean;
+  ShowCaptureStats: boolean;
+  ShowAudioMeters: boolean;
+  ShowSessionStrip: boolean;
+  ShowQuickActions: boolean;
+}
+
 export interface ToastItem {
   id: string;
   kind: 'info' | 'success' | 'warning' | 'error';

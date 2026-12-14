@@ -338,6 +338,214 @@ export function createMediaRouter(ctx: ControllerContext): Router {
     res.json({ ...result, totalMatches: matches.length });
   });
 
+  // Bulk delete multiple matches + all child clips/files in 1 call (ZF-09 path-containment guarded)
+  router.post('/matches/bulk-delete', (req, res) => {
+    const matchIds: string[] = Array.isArray(req.body?.matchIds)
+      ? Array.from(new Set<string>((req.body.matchIds as unknown[]).map(String).filter(Boolean)))
+      : [];
+    if (matchIds.length === 0) {
+      res.status(400).json({ error: 'matchIds must be a non-empty array.' });
+      return;
+    }
+    const deleteFiles = req.body?.deleteFiles !== false;
+    const clipsDir = path.resolve(ctx.db.getSettings().clipsDir);
+    let matchesDeleted = 0;
+    let clipsDeleted = 0;
+    let filesDeleted = 0;
+    const deletedClipIds: string[] = [];
+
+    for (const id of matchIds) {
+      const match = ctx.db.getMatchSummary(id);
+      if (!match) continue;
+      if (deleteFiles) {
+        for (const clip of match.clips) {
+          if (!clip.file_path) continue;
+          try {
+            const resolved = path.resolve(clip.file_path);
+            if (
+              isPathInsideRoot(clipsDir, resolved) &&
+              fs.existsSync(resolved) &&
+              fs.statSync(resolved).isFile()
+            ) {
+              fs.unlinkSync(resolved);
+              filesDeleted += 1;
+            }
+          } catch {
+            // ignore individual unlink errors
+          }
+        }
+      }
+      const r = ctx.db.deleteMatch(match.id);
+      if (r.deleted) {
+        matchesDeleted += 1;
+        clipsDeleted += r.clipIds.length;
+        deletedClipIds.push(...r.clipIds);
+      }
+    }
+
+    ctx.sse.broadcast('clip.deleted', { matchIds, clipIds: deletedClipIds });
+    res.json({ deleted: true, matchesDeleted, clipsDeleted, filesDeleted });
+  });
+
+  // Bulk delete multiple individual clips (auto-prunes emptied match shells)
+  router.post('/clips/bulk-delete', (req, res) => {
+    const clipIds: string[] = Array.isArray(req.body?.clipIds)
+      ? Array.from(new Set<string>((req.body.clipIds as unknown[]).map(String).filter(Boolean)))
+      : [];
+    if (clipIds.length === 0) {
+      res.status(400).json({ error: 'clipIds must be a non-empty array.' });
+      return;
+    }
+    const deleteFiles = req.body?.deleteFiles !== false;
+    const clipsDir = path.resolve(ctx.db.getSettings().clipsDir);
+    let clipsDeleted = 0;
+    let filesDeleted = 0;
+
+    for (const id of clipIds) {
+      const clip = ctx.db.getClip(id, false);
+      if (!clip) continue;
+      if (deleteFiles && clip.file_path) {
+        try {
+          const resolved = path.resolve(clip.file_path);
+          if (
+            isPathInsideRoot(clipsDir, resolved) &&
+            fs.existsSync(resolved) &&
+            fs.statSync(resolved).isFile()
+          ) {
+            fs.unlinkSync(resolved);
+            filesDeleted += 1;
+          }
+        } catch {
+          // ignore
+        }
+      }
+      if (ctx.db.deleteClip(clip.id)) {
+        clipsDeleted += 1;
+      }
+    }
+
+    ctx.sse.broadcast('clip.deleted', { clipIds });
+    res.json({ deleted: true, clipsDeleted, filesDeleted });
+  });
+
+  // Bulk Auto-Rename clips (Smart metadata/event naming OR custom numbered prefix)
+  router.post('/clips/bulk-auto-rename', (req, res) => {
+    const rawClipIds = Array.isArray(req.body?.clipIds)
+      ? req.body.clipIds.map(String).filter(Boolean)
+      : [];
+    const rawMatchIds = Array.isArray(req.body?.matchIds)
+      ? req.body.matchIds.map(String).filter(Boolean)
+      : [];
+    const pattern = req.body?.pattern === 'numbered' ? 'numbered' : 'smart';
+    const customPrefix =
+      typeof req.body?.prefix === 'string' ? req.body.prefix.trim().slice(0, 64) : '';
+
+    const targetClipIds = new Set<string>(rawClipIds);
+    for (const mid of rawMatchIds) {
+      const m = ctx.db.getMatchSummary(mid);
+      if (m) {
+        for (const c of m.clips) targetClipIds.add(c.id);
+      }
+    }
+
+    if (targetClipIds.size === 0) {
+      res.status(400).json({ error: 'Provide clipIds or matchIds to auto-rename.' });
+      return;
+    }
+
+    const EVENT_PRIORITY: Record<string, { rank: number; tag: string }> = {
+      potg: { rank: 100, tag: 'POTG' },
+      ace: { rank: 98, tag: 'Ace' },
+      clutch: { rank: 92, tag: 'Clutch' },
+      multikill: { rank: 86, tag: 'Multi' },
+      victory: { rank: 78, tag: 'Win' },
+      defeat: { rank: 74, tag: 'Loss' },
+      kill: { rank: 70, tag: 'Elims' },
+      rage: { rank: 64, tag: 'Rage' },
+      laugh: { rank: 62, tag: 'Laugh' },
+      hype: { rank: 56, tag: 'Hype' },
+      spike_plant: { rank: 52, tag: 'Spike' },
+      bookmark: { rank: 50, tag: 'Bookmark' },
+    };
+
+    const formatGameTag = (g: GameId): string =>
+      g === 'overwatch2' ? 'OW2' : g === 'valorant' ? 'VAL' : g === 'marvel_rivals' ? 'MR' : 'Clip';
+
+    const usedTitles = new Map<string, number>();
+    const updatedClips = [];
+    let seq = 0;
+
+    for (const cid of targetClipIds) {
+      const clip = ctx.db.getClip(cid, true);
+      if (!clip) continue;
+      seq += 1;
+      const match = clip.match_id ? ctx.db.getMatch(clip.match_id) : null;
+      const gameTag = formatGameTag(clip.game);
+      const mapTag = match?.map_name?.trim() || null;
+
+      let baseTitle: string;
+      if (pattern === 'numbered') {
+        const prefix = customPrefix || mapTag || `${gameTag} Highlight`;
+        baseTitle = `${prefix} #${String(seq).padStart(2, '0')}`;
+      } else {
+        const activeMarkers = (clip.markers ?? []).filter(
+          (m) => !m.dismissed && m.review_state !== 'rejected' && m.kind !== 'death' && m.kind !== 'round_start',
+        );
+        const uniqueTags: Array<{ rank: number; tag: string }> = [];
+        const seenKind = new Set<string>();
+        for (const m of activeMarkers) {
+          if (seenKind.has(m.kind)) continue;
+          seenKind.add(m.kind);
+          const info = EVENT_PRIORITY[m.kind];
+          if (info) uniqueTags.push(info);
+        }
+        uniqueTags.sort((a, b) => b.rank - a.rank);
+
+        const parts: string[] = [];
+        if (customPrefix) {
+          parts.push(customPrefix);
+        } else {
+          parts.push(mapTag ? `${gameTag} · ${mapTag}` : gameTag);
+        }
+
+        if (clip.source_type === 'segment') {
+          if (match?.game_mode) {
+            parts.push(match.game_mode.replace(/_/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase()));
+          }
+          if (match?.result === 'victory') parts.push('WIN');
+          else if (match?.result === 'defeat') parts.push('LOSS');
+          else if (match?.result === 'draw') parts.push('DRAW');
+          if (uniqueTags.length > 0 && parts.length < 3) {
+            parts.push(uniqueTags.slice(0, 2).map((t) => t.tag).join(' + '));
+          }
+          if (parts.length === 1) parts.push('Full Match');
+        } else {
+          if (uniqueTags.length > 0) {
+            parts.push(uniqueTags.slice(0, 2).map((t) => t.tag).join(' + '));
+          } else {
+            const d = new Date(clip.created_at);
+            const stamp = Number.isFinite(d.getTime())
+              ? `${String(d.getHours()).padStart(2, '0')}-${String(d.getMinutes()).padStart(2, '0')}`
+              : 'Clip';
+            parts.push(`Clip ${stamp}`);
+          }
+        }
+        baseTitle = parts.join(' · ').slice(0, 110);
+      }
+
+      const key = baseTitle.toLowerCase();
+      const prevCount = usedTitles.get(key) ?? 0;
+      usedTitles.set(key, prevCount + 1);
+      const finalTitle = prevCount === 0 ? baseTitle : `${baseTitle} (${prevCount + 1})`;
+
+      const updated = ctx.db.updateClip(clip.id, { title: finalTitle });
+      if (updated) updatedClips.push(updated);
+    }
+
+    ctx.sse.broadcast('clip.updated', { bulkRenamed: updatedClips.length });
+    res.json({ renamed: updatedClips.length, clips: updatedClips });
+  });
+
   router.get('/matches/:id', (req, res) => {
     const match = ctx.db.getMatchSummary(req.params.id);
     if (!match) {

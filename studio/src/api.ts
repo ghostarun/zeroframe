@@ -47,6 +47,7 @@ import type {
   StreamTarget,
   SystemStatusResponse,
   ValorantMapEntry,
+  WidgetPrefs,
   ZeroFrameSettings,
 } from './types';
 
@@ -250,6 +251,32 @@ export const api = {
       `/api/matches/${encodeURIComponent(id)}${deleteFiles ? '?deleteFiles=true' : ''}`,
       { method: 'DELETE' },
     ),
+  bulkDeleteMatches: (matchIds: string[], deleteFiles = true) =>
+    request<{ deleted: boolean; matchesDeleted: number; clipsDeleted: number; filesDeleted: number }>(
+      '/api/matches/bulk-delete',
+      {
+        method: 'POST',
+        body: JSON.stringify({ matchIds, deleteFiles }),
+      },
+    ),
+  bulkDeleteClips: (clipIds: string[], deleteFiles = true) =>
+    request<{ deleted: boolean; clipsDeleted: number; filesDeleted: number }>(
+      '/api/clips/bulk-delete',
+      {
+        method: 'POST',
+        body: JSON.stringify({ clipIds, deleteFiles }),
+      },
+    ),
+  bulkAutoRenameClips: (body: {
+    clipIds?: string[];
+    matchIds?: string[];
+    pattern?: 'smart' | 'numbered';
+    prefix?: string;
+  }) =>
+    request<{ renamed: number; clips: ClipRecord[] }>('/api/clips/bulk-auto-rename', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
   dismissMarker: (markerId: string, dismissed = true) =>
     request<{ marker: MarkerRecord }>(`/api/markers/${encodeURIComponent(markerId)}/dismiss`, {
       method: 'PATCH',
@@ -386,6 +413,12 @@ export const api = {
   getPerfLogs: () =>
     request<{ available: boolean; summary: PerfLogSummary }>('/api/system/perf-logs'),
   getGameConfigAudit: () => request<GameConfigAuditResponse>('/api/system/game-config-audit'),
+  getWidgetPrefs: () => request<{ prefs: WidgetPrefs }>('/api/system/widget-prefs'),
+  updateWidgetPrefs: (patch: Partial<WidgetPrefs>) =>
+    request<{ prefs: WidgetPrefs }>('/api/system/widget-prefs', {
+      method: 'PUT',
+      body: JSON.stringify(patch),
+    }),
 
   // Sessions, clips, markers, scanner
   getSessions: (params?: { game?: GameId; limit?: number }) => {

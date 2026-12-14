@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { Activity, FolderOpen, RefreshCw, ShieldCheck, Wrench } from 'lucide-react';
+import { Activity, FolderOpen, Monitor, RefreshCw, ShieldCheck, Wrench } from 'lucide-react';
 import type {
   CaptureMode,
   FpsGuardReport,
@@ -10,6 +10,8 @@ import type {
   PerfLogSummary,
   SetupCheckResponse,
   SystemStatusResponse,
+  TelemetryImpactMode,
+  WidgetPrefs,
   ZeroFrameSettings,
 } from '../types';
 
@@ -41,6 +43,8 @@ interface CaptureGuardViewProps {
   onPickClipsFolder: () => void;
   onOpenPerfLogs: (dir: string) => void;
   onUpdateThresholdDb: (db: number) => void;
+  widgetPrefs?: WidgetPrefs | null;
+  onUpdateWidgetPrefs?: (patch: Partial<WidgetPrefs>) => void;
 }
 
 const LED_COUNT = 48;
@@ -356,6 +360,134 @@ export function CaptureGuardView(props: CaptureGuardViewProps) {
               </div>
             );
           })}
+
+          {/* 2nd-Monitor Widget & Telemetry Impact Configuration */}
+          {props.widgetPrefs && props.onUpdateWidgetPrefs && (
+            <div style={{ marginTop: 26, paddingTop: 18, borderTop: '1px solid var(--line)' }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 10 }}>
+                <Monitor size={15} style={{ color: 'var(--accent)' }} />
+                <h2 style={{ margin: 0 }}>2nd-Monitor Widget &amp; Telemetry</h2>
+              </div>
+
+              <div className="zf-quality-grid" role="group" aria-label="Telemetry impact mode">
+                {(
+                  [
+                    {
+                      id: 'zero_impact' as TelemetryImpactMode,
+                      label: 'Zero Impact',
+                      est: 'Widget off · No logs',
+                    },
+                    {
+                      id: 'live_metrics' as TelemetryImpactMode,
+                      label: 'Live Metrics',
+                      est: 'Widget · No storage',
+                    },
+                    {
+                      id: 'monitor_and_store' as TelemetryImpactMode,
+                      label: 'Monitor & Store',
+                      est: 'Post-game FPS logs',
+                    },
+                  ] as const
+                ).map((m) => (
+                  <button
+                    key={m.id}
+                    type="button"
+                    className="zf-quality-card"
+                    aria-pressed={props.widgetPrefs?.TelemetryMode === m.id}
+                    onClick={() => props.onUpdateWidgetPrefs?.({ TelemetryMode: m.id })}
+                  >
+                    {m.label}
+                    <small>{m.est}</small>
+                  </button>
+                ))}
+              </div>
+
+              <div style={{ fontSize: 11.5, color: 'var(--ink-muted)', marginBottom: 10 }}>
+                {props.widgetPrefs.TelemetryMode === 'zero_impact'
+                  ? 'Maximum FPS: hides the widget, pauses RTSS reads and stops all performance logging.'
+                  : props.widgetPrefs.TelemetryMode === 'live_metrics'
+                    ? 'Shows live FPS & OBS status on your 2nd monitor without writing perf logs to disk.'
+                    : 'Shows live metrics and records FPS drops, 1% lows & focus-steal events for post-game review.'}
+              </div>
+
+              <div className="zf-setting-row">
+                <span>Enable 2nd-monitor widget</span>
+                <button
+                  type="button"
+                  className={`zf-switch ${props.widgetPrefs.Visible && props.widgetPrefs.TelemetryMode !== 'zero_impact' ? '' : 'off'}`}
+                  aria-pressed={props.widgetPrefs.Visible}
+                  disabled={props.widgetPrefs.TelemetryMode === 'zero_impact'}
+                  onClick={() => props.onUpdateWidgetPrefs?.({ Visible: !props.widgetPrefs!.Visible })}
+                />
+              </div>
+
+              <div className="zf-setting-row">
+                <span>Only run while game is active</span>
+                <button
+                  type="button"
+                  className={`zf-switch ${props.widgetPrefs.OnlyShowInGame ? '' : 'off'}`}
+                  aria-pressed={props.widgetPrefs.OnlyShowInGame}
+                  title="Automatically hides widget on desktop and shows it only when OW2 or Valorant is running"
+                  onClick={() =>
+                    props.onUpdateWidgetPrefs?.({ OnlyShowInGame: !props.widgetPrefs!.OnlyShowInGame })
+                  }
+                />
+              </div>
+
+              <div className="zf-setting-row">
+                <span>Compact mode</span>
+                <button
+                  type="button"
+                  className={`zf-switch ${props.widgetPrefs.CompactMode ? '' : 'off'}`}
+                  aria-pressed={props.widgetPrefs.CompactMode}
+                  onClick={() =>
+                    props.onUpdateWidgetPrefs?.({ CompactMode: !props.widgetPrefs!.CompactMode })
+                  }
+                />
+              </div>
+
+              <div className="zf-setting-row">
+                <span>Always on top</span>
+                <button
+                  type="button"
+                  className={`zf-switch ${props.widgetPrefs.AlwaysOnTop ? '' : 'off'}`}
+                  aria-pressed={props.widgetPrefs.AlwaysOnTop}
+                  onClick={() =>
+                    props.onUpdateWidgetPrefs?.({ AlwaysOnTop: !props.widgetPrefs!.AlwaysOnTop })
+                  }
+                />
+              </div>
+
+              <div style={{ marginTop: 10 }}>
+                <div style={{ fontSize: 11.5, color: 'var(--ink-muted)', marginBottom: 6 }}>
+                  What to show on widget
+                </div>
+                <div className="zf-filter-row">
+                  {(
+                    [
+                      ['ShowFpsGraph', 'FPS Graph'],
+                      ['ShowCaptureStats', 'Capture Stats'],
+                      ['ShowAudioMeters', 'Audio Meters'],
+                      ['ShowSessionStrip', 'Session & Quota'],
+                      ['ShowQuickActions', 'Quick Actions'],
+                    ] as Array<[keyof WidgetPrefs, string]>
+                  ).map(([key, label]) => {
+                    const active = Boolean(props.widgetPrefs?.[key]);
+                    return (
+                      <button
+                        key={key}
+                        type="button"
+                        className={`zf-filter-chip ${active ? 'active' : ''}`}
+                        onClick={() => props.onUpdateWidgetPrefs?.({ [key]: !active })}
+                      >
+                        {label}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            </div>
+          )}
         </article>
 
         {/* Right Column (#1A1B1E): FPS Guard + Real Match FPS History + Collapsible Setup */}

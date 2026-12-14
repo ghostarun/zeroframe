@@ -6,6 +6,7 @@ This directory stores detailed per-version engineering patch logs for every Zero
 
 | Version | Date | Scope | Git Tags (`zeroframe` / `desktop-apps`) | Patch Log |
 | :---: | :---: | :--- | :--- | :--- |
+| **v6.5.5** | 2026-12-14 | In-Game-Only Widget, 3-Tier Telemetry Impact Config & Multi-Select Bulk Delete / Auto-Rename | `v6.5.5` / `zeroframe-v6.5.5` | [v6.5.5-ingame-widget-config-and-bulk-actions.md](./v6.5.5-ingame-widget-config-and-bulk-actions.md) |
 | **v6.5.4** | 2026-12-14 | Crimson Aperture Brand Logo (Studio + Native `.ico`) & Layer-1 Direct Match/Clip Delete | `v6.5.4` / `zeroframe-v6.5.4` | [v6.5.4-crimson-aperture-brand-logo.md](./v6.5.4-crimson-aperture-brand-logo.md) |
 | **v6.5.3** | 2026-12-14 | Block Off-Game Mic-Hype Clipping (3-Layer Controller + Desktop Guard) | `v6.5.3` / `zeroframe-v6.5.3` | [v6.5.3-block-offgame-hype-clips.md](./v6.5.3-block-offgame-hype-clips.md) |
 | **v6.5.2** | 2026-12-14 | OLED Pitch Black Theme Profiles, 300% Transport Volume Boost, Clip Rename/Delete & Decluttered 2-Line Sidebar | `v6.5.2` / `zeroframe-v6.5.0` | [v6.5.2-oled-themes-volume-boost-and-decluttered-sidebar.md](./v6.5.2-oled-themes-volume-boost-and-decluttered-sidebar.md) |

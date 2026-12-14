@@ -3410,4 +3410,124 @@ describe('ZeroFrame Controller Daemon', () => {
     assert.equal(db.getMatch(match.id), null);
     assert.equal(db.getClip(clip.id, false), null);
   });
+
+  it('supports widget-prefs API, bulk auto-rename (smart & numbered), and bulk delete for clips and matches', async () => {
+    const prevWidgetEnv = process.env.ZEROFRAME_WIDGET_PREFS_PATH;
+    process.env.ZEROFRAME_WIDGET_PREFS_PATH = path.join(tmpDir, 'widget-prefs-test.json');
+    try {
+      // 1. Widget prefs default & update
+      const wp0 = await api<{
+        prefs: { OnlyShowInGame: boolean; TelemetryMode: string; ShowFpsGraph: boolean };
+      }>(baseUrl, 'GET', '/api/system/widget-prefs');
+      assert.equal(wp0.status, 200);
+      assert.equal(wp0.body.prefs.OnlyShowInGame, true);
+      assert.equal(wp0.body.prefs.TelemetryMode, 'monitor_and_store');
+
+      const wp1 = await api<{
+        prefs: { OnlyShowInGame: boolean; TelemetryMode: string; ShowFpsGraph: boolean };
+      }>(baseUrl, 'PUT', '/api/system/widget-prefs', {
+        TelemetryMode: 'zero_impact',
+        ShowFpsGraph: false,
+      });
+      assert.equal(wp1.status, 200);
+      assert.equal(wp1.body.prefs.TelemetryMode, 'zero_impact');
+      assert.equal(wp1.body.prefs.ShowFpsGraph, false);
+      assert.equal(wp1.body.prefs.OnlyShowInGame, true);
+
+      // 2. Bulk Auto-Rename (Smart & Numbered)
+      const m1 = db.createMatch({
+        session_id: null,
+        game: 'overwatch2',
+        map_name: "King's Row",
+        game_mode: 'hybrid',
+        result: 'victory',
+        started_at: new Date().toISOString(),
+        status: 'completed',
+        label_source: 'user',
+      });
+      const cA = db.createClip({
+        session_id: null,
+        match_id: m1.id,
+        title: 'raw_clip_1',
+        game: 'overwatch2',
+        source_type: 'replay',
+        file_path: path.join(tmpDir, 'bulk_a.mp4'),
+        duration_sec: 45,
+        size_bytes: 1024,
+      });
+      const cB = db.createClip({
+        session_id: null,
+        match_id: m1.id,
+        title: 'raw_clip_2',
+        game: 'overwatch2',
+        source_type: 'replay',
+        file_path: path.join(tmpDir, 'bulk_b.mp4'),
+        duration_sec: 45,
+        size_bytes: 1024,
+      });
+      db.createMarker({
+        clip_id: cA.id,
+        match_id: m1.id,
+        timestamp_sec: 10,
+        kind: 'potg',
+        label: 'POTG',
+        confidence: 0.95,
+        source: 'ow2_event_ocr',
+      });
+      db.createMarker({
+        clip_id: cB.id,
+        match_id: m1.id,
+        timestamp_sec: 12,
+        kind: 'potg',
+        label: 'POTG',
+        confidence: 0.92,
+        source: 'ow2_event_ocr',
+      });
+
+      const smartRes = await api<{ renamed: number; clips: Array<{ id: string; title: string }> }>(
+        baseUrl,
+        'POST',
+        '/api/clips/bulk-auto-rename',
+        { clipIds: [cA.id, cB.id], pattern: 'smart' },
+      );
+      assert.equal(smartRes.status, 200);
+      assert.equal(smartRes.body.renamed, 2);
+      assert.equal(smartRes.body.clips[0]?.title, "OW2 · King's Row · POTG");
+      assert.equal(smartRes.body.clips[1]?.title, "OW2 · King's Row · POTG (2)");
+
+      const numRes = await api<{ renamed: number; clips: Array<{ title: string }> }>(
+        baseUrl,
+        'POST',
+        '/api/clips/bulk-auto-rename',
+        { matchIds: [m1.id], pattern: 'numbered', prefix: 'Ranked Set' },
+      );
+      assert.equal(numRes.status, 200);
+      assert.equal(numRes.body.clips[0]?.title, 'Ranked Set #01');
+      assert.equal(numRes.body.clips[1]?.title, 'Ranked Set #02');
+
+      // 3. Bulk clip delete + Bulk match delete
+      const bulkClipDel = await api<{ clipsDeleted: number }>(
+        baseUrl,
+        'POST',
+        '/api/clips/bulk-delete',
+        { clipIds: [cA.id], deleteFiles: false },
+      );
+      assert.equal(bulkClipDel.status, 200);
+      assert.equal(bulkClipDel.body.clipsDeleted, 1);
+
+      const bulkMatchDel = await api<{ matchesDeleted: number; clipsDeleted: number }>(
+        baseUrl,
+        'POST',
+        '/api/matches/bulk-delete',
+        { matchIds: [m1.id], deleteFiles: false },
+      );
+      assert.equal(bulkMatchDel.status, 200);
+      assert.equal(bulkMatchDel.body.matchesDeleted, 1);
+      assert.equal(bulkMatchDel.body.clipsDeleted, 1);
+      assert.equal(db.getMatch(m1.id), null);
+    } finally {
+      if (prevWidgetEnv === undefined) delete process.env.ZEROFRAME_WIDGET_PREFS_PATH;
+      else process.env.ZEROFRAME_WIDGET_PREFS_PATH = prevWidgetEnv;
+    }
+  });
 });

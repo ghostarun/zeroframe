@@ -23,7 +23,7 @@ export function createSystemRouter(ctx: ControllerContext): Router {
     res.json({
       ok: true,
       service: 'zeroframe-controller',
-      version: '6.5.4',
+      version: '6.5.5',
       uptimeSec: Number(process.uptime().toFixed(2)),
       memoryRssMb: rssMb,
       timestamp: new Date().toISOString(),
@@ -888,6 +888,119 @@ export function createSystemRouter(ctx: ControllerContext): Router {
       },
       findings,
     });
+  });
+
+  // ---- 2nd-Monitor Telemetry Widget & Impact Mode Preferences (%LOCALAPPDATA%\ZeroFrame\widget-prefs.json) ----
+  const widgetPrefsPath = () =>
+    process.env.ZEROFRAME_WIDGET_PREFS_PATH ||
+    path.join(process.env.LOCALAPPDATA || os.tmpdir(), 'ZeroFrame', 'widget-prefs.json');
+
+  const VALID_TELEMETRY_MODES = new Set(['zero_impact', 'live_metrics', 'monitor_and_store']);
+
+  const readWidgetPrefs = () => {
+    const defaults = {
+      Visible: true,
+      OnlyShowInGame: true,
+      TelemetryMode: 'monitor_and_store' as 'zero_impact' | 'live_metrics' | 'monitor_and_store',
+      AlwaysOnTop: true,
+      CompactMode: false,
+      Opacity: 1.0,
+      X: null as number | null,
+      Y: null as number | null,
+      ShowFpsGraph: true,
+      ShowCaptureStats: true,
+      ShowAudioMeters: true,
+      ShowSessionStrip: true,
+      ShowQuickActions: true,
+    };
+    const file = widgetPrefsPath();
+    if (!fs.existsSync(file)) return defaults;
+    try {
+      const parsed = JSON.parse(fs.readFileSync(file, 'utf-8')) as Record<string, unknown>;
+      return {
+        Visible: parsed.Visible !== undefined ? Boolean(parsed.Visible) : defaults.Visible,
+        OnlyShowInGame:
+          parsed.OnlyShowInGame !== undefined ? Boolean(parsed.OnlyShowInGame) : defaults.OnlyShowInGame,
+        TelemetryMode:
+          typeof parsed.TelemetryMode === 'string' && VALID_TELEMETRY_MODES.has(parsed.TelemetryMode)
+            ? (parsed.TelemetryMode as 'zero_impact' | 'live_metrics' | 'monitor_and_store')
+            : defaults.TelemetryMode,
+        AlwaysOnTop:
+          parsed.AlwaysOnTop !== undefined ? Boolean(parsed.AlwaysOnTop) : defaults.AlwaysOnTop,
+        CompactMode:
+          parsed.CompactMode !== undefined ? Boolean(parsed.CompactMode) : defaults.CompactMode,
+        Opacity:
+          typeof parsed.Opacity === 'number' && Number.isFinite(parsed.Opacity)
+            ? Math.min(1, Math.max(0.5, parsed.Opacity))
+            : defaults.Opacity,
+        X: typeof parsed.X === 'number' && Number.isFinite(parsed.X) ? parsed.X : null,
+        Y: typeof parsed.Y === 'number' && Number.isFinite(parsed.Y) ? parsed.Y : null,
+        ShowFpsGraph:
+          parsed.ShowFpsGraph !== undefined ? Boolean(parsed.ShowFpsGraph) : defaults.ShowFpsGraph,
+        ShowCaptureStats:
+          parsed.ShowCaptureStats !== undefined
+            ? Boolean(parsed.ShowCaptureStats)
+            : defaults.ShowCaptureStats,
+        ShowAudioMeters:
+          parsed.ShowAudioMeters !== undefined
+            ? Boolean(parsed.ShowAudioMeters)
+            : defaults.ShowAudioMeters,
+        ShowSessionStrip:
+          parsed.ShowSessionStrip !== undefined
+            ? Boolean(parsed.ShowSessionStrip)
+            : defaults.ShowSessionStrip,
+        ShowQuickActions:
+          parsed.ShowQuickActions !== undefined
+            ? Boolean(parsed.ShowQuickActions)
+            : defaults.ShowQuickActions,
+      };
+    } catch {
+      return defaults;
+    }
+  };
+
+  router.get('/system/widget-prefs', (_req, res) => {
+    res.json({ prefs: readWidgetPrefs() });
+  });
+
+  router.put('/system/widget-prefs', (req, res) => {
+    try {
+      const current = readWidgetPrefs();
+      const body = (req.body ?? {}) as Record<string, unknown>;
+      const next = {
+        ...current,
+        ...(body.Visible !== undefined ? { Visible: Boolean(body.Visible) } : {}),
+        ...(body.OnlyShowInGame !== undefined ? { OnlyShowInGame: Boolean(body.OnlyShowInGame) } : {}),
+        ...(typeof body.TelemetryMode === 'string' && VALID_TELEMETRY_MODES.has(body.TelemetryMode)
+          ? { TelemetryMode: body.TelemetryMode as 'zero_impact' | 'live_metrics' | 'monitor_and_store' }
+          : {}),
+        ...(body.AlwaysOnTop !== undefined ? { AlwaysOnTop: Boolean(body.AlwaysOnTop) } : {}),
+        ...(body.CompactMode !== undefined ? { CompactMode: Boolean(body.CompactMode) } : {}),
+        ...(typeof body.Opacity === 'number' && Number.isFinite(body.Opacity)
+          ? { Opacity: Math.min(1, Math.max(0.5, body.Opacity)) }
+          : {}),
+        ...(body.ShowFpsGraph !== undefined ? { ShowFpsGraph: Boolean(body.ShowFpsGraph) } : {}),
+        ...(body.ShowCaptureStats !== undefined
+          ? { ShowCaptureStats: Boolean(body.ShowCaptureStats) }
+          : {}),
+        ...(body.ShowAudioMeters !== undefined
+          ? { ShowAudioMeters: Boolean(body.ShowAudioMeters) }
+          : {}),
+        ...(body.ShowSessionStrip !== undefined
+          ? { ShowSessionStrip: Boolean(body.ShowSessionStrip) }
+          : {}),
+        ...(body.ShowQuickActions !== undefined
+          ? { ShowQuickActions: Boolean(body.ShowQuickActions) }
+          : {}),
+      };
+      const file = widgetPrefsPath();
+      fs.mkdirSync(path.dirname(file), { recursive: true });
+      fs.writeFileSync(file, JSON.stringify(next, null, 2), 'utf-8');
+      ctx.sse.broadcast('settings.updated', { widgetPrefs: next });
+      res.json({ prefs: next });
+    } catch (err) {
+      res.status(500).json({ error: err instanceof Error ? err.message : String(err) });
+    }
   });
 
   return router;

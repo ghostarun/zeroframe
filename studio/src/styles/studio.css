@@ -1203,6 +1203,47 @@ kbd {
   color: var(--muted-pill-ink);
 }
 
+.zf-bulk-bar {
+  padding: 8px 10px;
+  background: var(--bg-card);
+  border-bottom: 1px solid var(--line);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  flex: none;
+}
+
+.zf-bulk-bar-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  font-size: 11px;
+  color: var(--ink-muted);
+}
+
+.zf-bulk-actions {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.zf-bulk-check {
+  accent-color: var(--accent);
+  width: 14px;
+  height: 14px;
+  cursor: pointer;
+  flex: none;
+}
+
+.zf-bulk-rename-box {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding-top: 5px;
+  border-top: 1px solid var(--line);
+}
+
 .zf-quota-bar {
   height: 4px;
   background: #2b2d32;
