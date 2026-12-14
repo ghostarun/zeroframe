@@ -1,0 +1,14 @@
+{
+  "rate_control": "CBR",
+  "bitrate": 10000,
+  "keyint_sec": 2,
+  "preset2": "p4",
+  "preset": "p4",
+  "tune": "hq",
+  "multipass": "disabled",
+  "profile": "high",
+  "lookahead": false,
+  "psycho_aq": false,
+  "adaptive_quantization": false,
+  "bf": 2
+}

@@ -1,0 +1,16 @@
+{
+  "rate_control": "VBR",
+  "bitrate": 6500,
+  "max_bitrate": 9000,
+  "keyint_sec": 2,
+  "preset2": "p1",
+  "preset": "p1",
+  "tune": "hq",
+  "multipass": "disabled",
+  "profile": "main",
+  "lookahead": false,
+  "psycho_aq": false,
+  "adaptive_quantization": false,
+  "bf": 0,
+  "repeat_headers": false
+}

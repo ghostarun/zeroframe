@@ -1,0 +1,530 @@
+export type CaptureMode = 'competitive_replay' | 'full_match';
+
+export type GameId = 'overwatch2' | 'valorant' | 'marvel_rivals' | 'aaa_generic';
+
+export type CaptureMethod = 'game_capture' | 'wgc' | 'desktop_duplication';
+
+export type BackendType = 'obs' | 'mock';
+
+export type SessionStatus = 'active' | 'completed' | 'aborted';
+
+export type ScanStatus =
+  | 'idle'
+  | 'queued'
+  | 'running'
+  | 'completed'
+  | 'deferred_game_active'
+  | 'failed';
+
+export type ClipSourceType = 'replay' | 'segment' | 'export';
+
+export type VocalEmotionKind = 'hype' | 'laugh' | 'rage';
+
+export type MarkerKind = 'kill' | 'multikill' | 'death' | 'hype' | 'laugh' | 'rage' | 'bookmark';
+
+export type MarkerSource = 'manual' | 'hype_audio' | 'ow2_scanner';
+
+export type ExportPreset =
+  | 'fast_trim'
+  | 'exact_trim'
+  | 'discord_10mb'
+  | 'discord_25mb'
+  | 'discord_50mb'
+  | 'shorts_9x16'
+  | 'youtube_1080p60';
+
+export type MontagePreset = 'discord_10mb' | 'discord_25mb' | 'shorts_9x16' | 'youtube_1080p60';
+
+export type ExportStatus = 'queued' | 'running' | 'completed' | 'failed' | 'ffmpeg_missing';
+
+export type StreamTarget = 'twitch' | 'youtube' | 'lan_srt';
+
+export interface AudioTrackMeta {
+  track: 1 | 2 | 3 | 4;
+  name: string;
+  channels: number;
+  sampleRate: number;
+  bitrateKbps: number;
+}
+
+export interface AudioTrackHealth {
+  track: 1 | 2 | 3 | 4;
+  name: string;
+  sourceName: string;
+  status: 'ok' | 'warning' | 'error';
+  muted: boolean;
+  peakDb: number | null;
+  lastActiveAt: string | null;
+  warnings: string[];
+}
+
+export interface AudioHealthReport {
+  sampleRateHz: number;
+  overallStatus: 'healthy' | 'degraded' | 'error';
+  tracks: AudioTrackHealth[];
+  warnings: string[];
+}
+
+export interface GameProfilePolicy {
+  game: GameId;
+  displayName: string;
+  defaultCaptureMethod: CaptureMethod;
+  allowedCaptureMethods: CaptureMethod[];
+  activeCaptureMethod: CaptureMethod;
+  obsProfile: string;
+  obsSceneCollection?: string;
+  obsScene: string;
+  alternateScenes?: string[];
+  processName: string;
+  antiCheatNote: string;
+}
+
+export interface ObsTelemetryStats {
+  activeFps: number;
+  averageFrameTimeMs: number;
+  renderSkippedFrames: number;
+  renderTotalFrames: number;
+  outputSkippedFrames: number;
+  outputTotalFrames: number;
+  renderLagPct: number;
+  encodeLagPct: number;
+  memoryUsageMb: number;
+  cpuUsagePct: number;
+  lagWarning: boolean;
+  updatedAt: string;
+}
+
+export interface CaptureStatus {
+  backendType: BackendType;
+  connected: boolean;
+  mode: CaptureMode;
+  game: GameId;
+  captureMethod: CaptureMethod;
+  obsProfile: string;
+  replayBufferActive: boolean;
+  replaySeconds: number;
+  recordingActive: boolean;
+  streamingActive: boolean;
+  streamTarget: StreamTarget | null;
+  lastSaveDurationMs: number | null;
+  activeSessionId: string | null;
+  lastError: string | null;
+  reconnecting?: boolean;
+  reconnectAttempt?: number;
+  obsStats?: ObsTelemetryStats | null;
+}
+
+export interface SavedReplayResult {
+  filePath: string;
+  saveDurationMs: number;
+  durationSec: number;
+  sizeBytes: number;
+  width: number;
+  height: number;
+  fps: number;
+  codec: string;
+  createdAt: string;
+  audioTracks?: AudioTrackMeta[];
+  probed?: boolean;
+  trimmed?: boolean;
+}
+
+export interface StreamStartOptions {
+  target?: StreamTarget;
+  sharedEncoder?: boolean;
+  bitrateKbps?: number;
+  srtHost?: string;
+  srtPort?: number;
+  allowExternalSrt?: boolean;
+}
+
+export interface SessionRecord {
+  id: string;
+  game: GameId;
+  mode: CaptureMode;
+  started_at: string;
+  ended_at: string | null;
+  status: SessionStatus;
+  obs_profile: string;
+  segment_count: number;
+  total_bytes: number;
+  scan_status: ScanStatus;
+}
+
+export type MatchStatus = 'recording' | 'finalizing' | 'completed';
+export type MatchLabelSource = 'inferred' | 'ocr' | 'user';
+export type MatchSortKey = 'newest' | 'longest' | 'highlights' | 'largest';
+export type MatchFilterKey = 'all' | 'laugh' | 'rage' | 'hype' | 'kill' | 'pinned';
+
+export interface MatchRecord {
+  id: string;
+  session_id: string | null;
+  game: GameId;
+  map_name: string | null;
+  game_mode: string | null;
+  queue_type: string | null;
+  result: string | null;
+  started_at: string;
+  ended_at: string | null;
+  duration_sec: number;
+  status: MatchStatus;
+  label_source: MatchLabelSource;
+  notes: string | null;
+}
+
+export interface MatchMarkerCounts {
+  kill: number;
+  multikill: number;
+  death: number;
+  laugh: number;
+  rage: number;
+  hype: number;
+  bookmark: number;
+  total: number;
+}
+
+export interface MatchSummary extends MatchRecord {
+  clip_count: number;
+  total_size_bytes: number;
+  has_pinned: boolean;
+  highlight_count: number;
+  marker_counts: MatchMarkerCounts;
+  hero_clip_id: string | null;
+  hero_thumb_sec: number;
+  clips: ClipRecord[];
+}
+
+export interface ClipRecord {
+  id: string;
+  session_id: string | null;
+  match_id?: string | null;
+  match_offset_sec?: number | null;
+  tracks_probed?: boolean;
+  title: string;
+  game: GameId;
+  source_type: ClipSourceType;
+  file_path: string;
+  duration_sec: number;
+  width: number;
+  height: number;
+  fps: number;
+  codec: string;
+  audio_tracks: AudioTrackMeta[];
+  size_bytes: number;
+  pinned: boolean;
+  reviewed: boolean;
+  tags: string[];
+  created_at: string;
+  media_available?: boolean;
+  markers?: MarkerRecord[];
+}
+
+export interface MarkerRecord {
+  id: string;
+  clip_id: string | null;
+  session_id: string | null;
+  match_id?: string | null;
+  occurred_at?: string | null;
+  dismissed?: boolean;
+  timestamp_sec: number;
+  kind: MarkerKind;
+  label: string;
+  confidence: number;
+  source: MarkerSource;
+  created_at: string;
+}
+
+export interface AudioMixTrackConfig {
+  enabled: boolean;
+  gain: number; // 0.0 .. 2.0
+}
+
+export interface AudioMixConfig {
+  mode: 'passthrough_track1' | 'custom';
+  tracks?: {
+    game: AudioMixTrackConfig;
+    discord: AudioMixTrackConfig;
+    mic: AudioMixTrackConfig;
+  };
+}
+
+export interface ExportRecord {
+  id: string;
+  clip_id: string;
+  preset: ExportPreset;
+  output_path: string;
+  status: ExportStatus;
+  target_mb: number | null;
+  actual_mb: number | null;
+  video_kbps: number | null;
+  resolution: string | null;
+  fps: number | null;
+  audio_mix: AudioMixConfig;
+  created_at: string;
+  error: string | null;
+  ffmpeg_args?: string[];
+  ffmpeg_command?: string;
+}
+
+export type ScannerHighlightMode = 'all' | 'personal_only' | 'weighted';
+
+export interface ZeroFrameSettings {
+  mode: CaptureMode;
+  replaySeconds: number;
+  maxStorageGb: number;
+  obsWsUrl: string;
+  obsWsPassword: string;
+  obsWsPasswordSet?: boolean;
+  clipsDir: string;
+  hypeThresholdDb: number;
+  hypeBaselineSec: number;
+  hypeMinMs: number;
+  hypeCooldownSec: number;
+  hypeAftermathSec: number;
+  streamTarget: StreamTarget;
+  lanSrtHost: string;
+  lanSrtPort: number;
+  lanSrtBitrateKbps: number;
+  streamKitUrl: string;
+  streamKitSyncEnabled: boolean;
+  gameWatcherEnabled?: boolean;
+  autoScanOnExit?: boolean;
+  playerName?: string;
+  scannerHighlightMode?: ScannerHighlightMode;
+}
+
+export type GameWatcherLifecycleState = 'IDLE' | 'GAME_ACTIVE' | 'POST_MATCH_COOLDOWN';
+
+export interface GameWatcherStatus {
+  enabled: boolean;
+  polling: boolean;
+  pollIntervalMs: number;
+  cooldownMs: number;
+  autoScanOnExit: boolean;
+  state: GameWatcherLifecycleState;
+  activeGame: GameId | null;
+  activeProcess: string | null;
+  detectedProcesses: string[];
+  idleWorkersPaused: boolean;
+  lastTransitionAt: string | null;
+  lastPollAt: string | null;
+  transitionsCount: number;
+}
+
+export interface ProbedMediaInfo {
+  probed: boolean;
+  filePath: string;
+  durationSec: number;
+  width: number;
+  height: number;
+  fps: number;
+  codec: string;
+  sizeBytes: number;
+  audioTracks: AudioTrackMeta[];
+  containerFormat?: string;
+  error?: string;
+}
+
+export interface PresentMonLiveMetrics {
+  sampleCount: number;
+  avgFps: number;
+  low1PctFps: number;
+  low01PctFps: number;
+  p99FrameMs: number;
+  p999FrameMs: number;
+  dominantPresentMode: string;
+  independentFlipPct: number;
+  halfRefreshLockDetected: boolean;
+  stallCountOver20ms: number;
+  gpuBusyMs: number | null;
+  verdict:
+    | 'HEALTHY_320HZ'
+    | 'DEGRADED_COMPOSED_FLIP'
+    | 'HALF_REFRESH_LOCK'
+    | 'STALL_WARNING'
+    | 'NO_FRAMES';
+  isMock: boolean;
+}
+
+export interface PresentMonHealthStatus {
+  status: 'idle' | 'running' | 'completed' | 'unavailable' | 'failed';
+  available: boolean;
+  binaryPath: string | null;
+  overlayDisabled: boolean;
+  processName: string;
+  durationSec: number;
+  startedAt: string | null;
+  completedAt: string | null;
+  message: string;
+  metrics: PresentMonLiveMetrics | null;
+}
+
+export type StreamKitAlertType = 'boop' | 'clutch' | 'follower' | 'tilt' | 'horn' | 'custom';
+
+export type StreamKitSoundCue =
+  | 'boop'
+  | 'clutch'
+  | 'horn'
+  | 'tilt'
+  | 'follower'
+  | 'victory'
+  | 'defeat'
+  | 'airhorn';
+
+export interface StreamKitAlertPayload {
+  type: StreamKitAlertType;
+  title: string;
+  subtitle: string;
+  durationMs: number;
+  sound?: StreamKitSoundCue;
+}
+
+export type StreamKitZeroFrameEventType = 'replay_saved' | 'hype_detected' | 'multikill';
+
+export interface StreamKitEventPayload {
+  event: StreamKitZeroFrameEventType;
+  title: string;
+  game: string;
+  count: number;
+  eventId: string;
+}
+
+export interface StreamKitDeliveryResult {
+  ok: boolean;
+  delivered: boolean;
+  url: string;
+  statusCode: number | null;
+  latencyMs: number;
+  error: string | null;
+  payload: StreamKitEventPayload;
+}
+
+export interface StreamKitBridgeStatus {
+  enabled: boolean;
+  url: string;
+  timeoutMs: number;
+  deliveriesCount: number;
+  failuresCount: number;
+  lastAttemptAt: string | null;
+  lastSuccess: boolean | null;
+  lastStatusCode: number | null;
+  lastLatencyMs: number | null;
+  lastEventType: string | null;
+  lastError: string | null;
+}
+
+export interface SmartDiscordPlanInput {
+  durationSec: number;
+  targetMb: number;
+  audioKbps?: number;
+  sourceWidth?: number;
+  sourceHeight?: number;
+  sourceFps?: number;
+}
+
+export interface SmartDiscordPlan {
+  durationSec: number;
+  targetMb: number;
+  theoreticalTotalKbps: number;
+  containerOverheadPct: number;
+  usableTotalKbps: number;
+  audioKbps: number;
+  videoKbps: number;
+  recommendedWidth: number;
+  recommendedHeight: number;
+  recommendedFps: number;
+  bitsPerPixel: number;
+  estimatedFinalMb: number;
+  steppedDown: boolean;
+  qualityRating: 'ultra' | 'crisp' | 'acceptable' | 'tight';
+  rationale: string;
+}
+
+export interface StorageQuotaStatus {
+  clipsDir: string;
+  usedBytes: number;
+  usedGb: number;
+  maxStorageGb: number;
+  usagePercent: number;
+  pinnedCount: number;
+  segmentCount: number;
+  purgeableSegmentCount: number;
+}
+
+export interface PurgeResult {
+  purgedIds: string[];
+  freedBytes: number;
+  remainingBytes: number;
+}
+
+export interface HypeEventInput {
+  kind?: VocalEmotionKind;
+  peakDb: number;
+  baselineDb: number;
+  deltaDb: number;
+  durationMs: number;
+  burstCount?: number;
+  clipRatio?: number;
+  confidence?: number;
+  source?: string;
+  game?: GameId;
+  timestamp?: string;
+}
+
+export interface ScannerState {
+  running: boolean;
+  idleOnlyEnforced: boolean;
+  activeClipId: string | null;
+  lastStatus: string;
+  lastSummary: Record<string, unknown> | null;
+}
+
+export interface MontageSegmentInput {
+  clipId: string;
+  startSec: number;
+  endSec: number;
+  label?: string;
+}
+
+export interface ResolvedMontageSegment {
+  clipId: string;
+  clipTitle: string;
+  filePath: string;
+  game: GameId;
+  startSec: number;
+  endSec: number;
+  durationSec: number;
+  label: string;
+}
+
+export interface MontagePlan {
+  preset: MontagePreset;
+  segmentCount: number;
+  rawDurationSec: number;
+  totalDurationSec: number;
+  crossfade: boolean;
+  crossfadeDurationSec: number;
+  width: number;
+  height: number;
+  fps: number;
+  videoKbps: number;
+  audioKbps: number;
+  targetMb: number | null;
+  estimatedFinalMb: number;
+  steppedDown: boolean;
+  qualityRating: 'ultra' | 'crisp' | 'acceptable' | 'tight';
+  rationale: string;
+  smartDiscordPlan: SmartDiscordPlan | null;
+  ffmpegArgs: string[];
+  ffmpegCommand: string;
+}
+
+export interface CreateMontageRequest {
+  title?: string;
+  segments: MontageSegmentInput[];
+  preset: MontagePreset;
+  crossfade?: boolean;
+  crossfadeDurationSec?: number;
+  audioMix?: AudioMixConfig;
+  dryRun?: boolean;
+}

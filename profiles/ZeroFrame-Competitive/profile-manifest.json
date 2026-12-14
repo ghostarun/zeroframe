@@ -1,0 +1,60 @@
+{
+  "profile_name": "ZeroFrame-Competitive",
+  "spec_reference": "zeroframe-astra-review.md Section 5 - Competitive Replay Profile",
+  "video": {
+    "base_resolution": "1920x1080",
+    "output_resolution": "1920x1080",
+    "fps": 60,
+    "color_format": "NV12",
+    "color_space": "Rec. 709",
+    "color_range": "Limited"
+  },
+  "encoder": {
+    "obs_encoder_id": "obs_nvenc_hevc_tex",
+    "codec": "HEVC",
+    "rate_control": "CBR",
+    "bitrate_kbps": 20000,
+    "preset": "p3",
+    "tuning": "hq",
+    "multipass": "disabled",
+    "keyframe_interval_sec": 2,
+    "lookahead": false,
+    "adaptive_quantization_pvt": false,
+    "b_frames": 2,
+    "post_qualification_note": "After CBR qualification, compare CQP 20 and CQP 22 for local editing quality."
+  },
+  "replay_buffer": {
+    "enabled": true,
+    "duration_sec": 120,
+    "container": "mkv",
+    "estimated_ram_mb": 300,
+    "save_hotkey_owner": "zeroframe_win32_registerhotkey_f8",
+    "obs_internal_hotkey_disabled": true
+  },
+  "full_match_splitting": {
+    "split_file": true,
+    "split_file_type": "Time",
+    "split_file_time_min": 5
+  },
+  "audio": {
+    "codec": "AAC",
+    "sample_rate_hz": 48000,
+    "bitrate_kbps_per_track": 160,
+    "global_desktop_audio_disabled": true,
+    "tracks": {
+      "1": "Mix (Game + Discord + Microphone)",
+      "2": "Game Only",
+      "3": "Discord Only",
+      "4": "Microphone Only"
+    }
+  },
+  "competitive_safeguards": {
+    "obs_preview_disabled": true,
+    "game_capture_limit_framerate": true,
+    "third_party_overlay_capture": false,
+    "browser_sources": 0,
+    "source_filters": 0,
+    "obs_websocket_bind": "127.0.0.1",
+    "obs_websocket_port": 4455
+  }
+}

@@ -1,0 +1,464 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1"/>
+<title>ZeroFrame — 320 Hz PresentMon Benchmark Verdict</title>
+<style>
+  :root {
+    --bg: #070a0f;
+    --panel: #0d1117;
+    --panel-2: #111824;
+    --border: #1f2937;
+    --text: #e6edf3;
+    --muted: #8b949e;
+    --cyan: #38bdf8;
+    --emerald: #10b981;
+    --amber: #f59e0b;
+    --crimson: #f43f5e;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; padding: 28px;
+    background: radial-gradient(circle at top right, #0f172a 0%, var(--bg) 52%);
+    color: var(--text);
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, Roboto, sans-serif;
+    line-height: 1.5;
+  }
+  .wrap { max-width: 1200px; margin: 0 auto; }
+  header {
+    display: flex; flex-wrap: wrap; justify-content: space-between; align-items: flex-end;
+    gap: 16px; border-bottom: 1px solid var(--border); padding-bottom: 18px; margin-bottom: 22px;
+  }
+  h1 { margin: 0; font-size: 1.65rem; letter-spacing: -0.02em; }
+  .brand { color: var(--cyan); font-weight: 800; }
+  .meta { color: var(--muted); font-size: 0.88rem; }
+  .banner {
+    background: linear-gradient(90deg, rgba(16,185,129,0.12), rgba(56,189,248,0.08));
+    border: 1px solid rgba(56,189,248,0.28); border-radius: 12px;
+    padding: 14px 18px; margin-bottom: 22px; font-size: 0.96rem;
+  }
+  .kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 14px; margin-bottom: 24px; }
+  .kpi {
+    background: var(--panel); border: 1px solid var(--border); border-radius: 12px; padding: 14px 16px;
+  }
+  .kpi-label { color: var(--muted); font-size: 0.78rem; text-transform: uppercase; letter-spacing: 0.06em; }
+  .kpi-val { font-size: 1.35rem; font-weight: 700; margin-top: 4px; }
+  .card {
+    background: var(--panel); border: 1px solid var(--border); border-radius: 14px;
+    padding: 18px 20px; margin-bottom: 22px;
+  }
+  .card h2 { margin: 0 0 12px 0; font-size: 1.08rem; color: #f0f6fc; }
+  table { width: 100%; border-collapse: collapse; font-size: 0.87rem; }
+  th, td { padding: 10px 8px; border-bottom: 1px solid var(--border); text-align: left; vertical-align: top; }
+  th { color: var(--muted); font-weight: 600; font-size: 0.76rem; text-transform: uppercase; letter-spacing: 0.05em; }
+  td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
+  .sub { color: var(--muted); font-size: 0.76rem; margin-top: 2px; }
+  .badge {
+    display: inline-block; padding: 3px 9px; border-radius: 999px;
+    font-size: 0.72rem; font-weight: 700; letter-spacing: 0.05em;
+  }
+  .badge-pass { background: rgba(16,185,129,0.16); color: #34d399; border: 1px solid rgba(16,185,129,0.4); }
+  .badge-fail { background: rgba(244,63,94,0.16); color: #fb7185; border: 1px solid rgba(244,63,94,0.4); }
+  .badge-warn { background: rgba(245,158,11,0.16); color: #fbbf24; border: 1px solid rgba(245,158,11,0.4); }
+  .badge-base { background: rgba(56,189,248,0.14); color: #7dd3fc; border: 1px solid rgba(56,189,248,0.35); }
+  .pill {
+    display: inline-block; margin-top: 4px; padding: 1px 6px; border-radius: 4px;
+    font-size: 0.68rem; font-weight: 700; letter-spacing: 0.03em;
+  }
+  .pill-fail { background: rgba(244,63,94,0.2); color: #fda4af; }
+  .pill-warn { background: rgba(245,158,11,0.2); color: #fde68a; }
+  .good { color: #34d399; } .warn { color: #fbbf24; } .bad { color: #fb7185; } .muted { color: var(--muted); }
+  .chart-svg { width: 100%; height: auto; display: block; }
+  .alert {
+    border-radius: 10px; padding: 12px 15px; margin-bottom: 10px; font-size: 0.87rem;
+  }
+  .alert ul { margin: 6px 0 0 18px; padding: 0; }
+  .alert-fail { background: rgba(244,63,94,0.1); border: 1px solid rgba(244,63,94,0.35); }
+  .alert-warn { background: rgba(245,158,11,0.1); border: 1px solid rgba(245,158,11,0.35); }
+  footer { color: var(--muted); font-size: 0.8rem; text-align: center; margin-top: 26px; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div>
+      <h1><span class="brand">ZeroFrame</span> · 320 Hz PresentMon Benchmark Dashboard</h1>
+      <div class="meta">Astra Hybrid Option B Qualification · Paired Baseline: <strong>T1</strong> · Frame Budget: <strong>3.125 ms</strong></div>
+    </div>
+    <div class="meta">Generated 2026-12-12T12:03:44.930666+00:00</div>
+  </header>
+
+  <div class="banner"><span class="badge badge-pass">PHASE 0 EXIT MET</span> Recommended Winner: <strong>T6</strong> (OBS Game Capture + Replay)</div>
+
+  <div class="kpis">
+    <div class="kpi"><div class="kpi-label">Target Display</div><div class="kpi-val">320 Hz <span class="meta">(3.125 ms)</span></div></div>
+    <div class="kpi"><div class="kpi-label">Half-Refresh Trap</div><div class="kpi-val">160 Hz <span class="meta">(6.25 ms)</span></div></div>
+    <div class="kpi"><div class="kpi-label">Competitive Gate</div><div class="kpi-val">≤2% / ≤3% / ≤5%</div><div class="meta">Avg / 1% low / 0.1% low</div></div>
+    <div class="kpi"><div class="kpi-label">Streaming Gate</div><div class="kpi-val">≤5% / ≤5% / ≤8%</div><div class="meta">OBS lag &lt;0.1% · 0 audio drops</div></div>
+  </div>
+
+  <div class="card">
+    <h2>Qualification Matrix &amp; Pass/Fail Verdicts</h2>
+    <div style="overflow-x:auto;">
+      <table>
+        <thead>
+          <tr>
+            <th>Config</th>
+            <th>Verdict</th>
+            <th class="num">Avg FPS</th>
+            <th class="num">1% Low</th>
+            <th class="num">0.1% Low</th>
+            <th class="num">P99 / P99.9</th>
+            <th class="num">Indep. Flip</th>
+            <th class="num">PC Latency</th>
+            <th class="num">OBS Lag / Save</th>
+            <th class="num">Runs</th>
+          </tr>
+        </thead>
+        <tbody>
+          
+            <tr>
+              <td><strong>T0</strong><div class="sub">Game Only</div></td>
+              <td><span class="badge badge-base">BASELINE</span><div class="sub">baseline</div></td>
+              <td class="num">315.0<div class="sub"><span class="good">+0.00%</span></div></td>
+              <td class="num">263.0<div class="sub"><span class="good">+0.00%</span></div></td>
+              <td class="num">223.3<div class="sub"><span class="good">+0.00%</span></div></td>
+              <td class="num">3.80 / 4.48 ms</td>
+              <td class="num">100.0%</td>
+              <td class="num"><span class="muted" title="DisplayLatency is NOT click-to-photon PC latency">Unavailable</span></td>
+              <td class="num"><span class="muted">—</span><div class="sub">Save P95: <span class="muted">—</span></div></td>
+              <td class="num">3/3</td>
+            </tr>
+            
+            <tr>
+              <td><strong>T1</strong><div class="sub">Game + Discord Voice (Clips OFF)</div></td>
+              <td><span class="badge badge-base">BASELINE</span><div class="sub">baseline</div></td>
+              <td class="num">313.2<div class="sub"><span class="good">+0.00%</span></div></td>
+              <td class="num">259.2<div class="sub"><span class="good">+0.00%</span></div></td>
+              <td class="num">218.8<div class="sub"><span class="good">+0.00%</span></div></td>
+              <td class="num">3.86 / 4.57 ms</td>
+              <td class="num">100.0%</td>
+              <td class="num"><span class="muted" title="DisplayLatency is NOT click-to-photon PC latency">Unavailable</span></td>
+              <td class="num"><span class="muted">—</span><div class="sub">Save P95: <span class="muted">—</span></div></td>
+              <td class="num">3/3</td>
+            </tr>
+            
+            <tr>
+              <td><strong>T2</strong><div class="sub">Game + Discord Voice (Clips ON)</div><span class="pill pill-fail">HALF-REFRESH 6.25ms</span> <span class="pill pill-warn">COMPOSED SHIFT</span></td>
+              <td><span class="badge badge-fail">FAIL</span><div class="sub">competitive</div></td>
+              <td class="num">157.1<div class="sub"><span class="bad">+49.84%</span></div></td>
+              <td class="num">114.6<div class="sub"><span class="bad">+55.79%</span></div></td>
+              <td class="num">47.7<div class="sub"><span class="bad">+78.21%</span></div></td>
+              <td class="num">8.73 / 20.97 ms</td>
+              <td class="num">0.0%</td>
+              <td class="num"><span class="muted" title="DisplayLatency is NOT click-to-photon PC latency">Unavailable</span></td>
+              <td class="num"><span class="muted">—</span><div class="sub">Save P95: <span class="muted">—</span></div></td>
+              <td class="num">3/3</td>
+            </tr>
+            
+            <tr>
+              <td><strong>T3</strong><div class="sub">ShadowPlay Instant Replay</div></td>
+              <td><span class="badge badge-pass">PASS</span><div class="sub">competitive</div></td>
+              <td class="num">310.1<div class="sub"><span class="good">+0.98%</span></div></td>
+              <td class="num">255.2<div class="sub"><span class="warn">+1.54%</span></div></td>
+              <td class="num">214.2<div class="sub"><span class="warn">+2.11%</span></div></td>
+              <td class="num">3.92 / 4.67 ms</td>
+              <td class="num">100.0%</td>
+              <td class="num"><span class="muted" title="DisplayLatency is NOT click-to-photon PC latency">Unavailable</span></td>
+              <td class="num"><span class="muted">—</span><div class="sub">Save P95: <span class="muted">—</span></div></td>
+              <td class="num">3/3</td>
+            </tr>
+            
+            <tr>
+              <td><strong>T6</strong><div class="sub">OBS Game Capture + Replay</div></td>
+              <td><span class="badge badge-pass">PASS</span><div class="sub">competitive</div></td>
+              <td class="num">309.5<div class="sub"><span class="good">+1.16%</span></div></td>
+              <td class="num">254.7<div class="sub"><span class="warn">+1.76%</span></div></td>
+              <td class="num">211.6<div class="sub"><span class="warn">+3.31%</span></div></td>
+              <td class="num">3.93 / 4.73 ms</td>
+              <td class="num">100.0%</td>
+              <td class="num"><span class="muted" title="DisplayLatency is NOT click-to-photon PC latency">Unavailable</span></td>
+              <td class="num">R: 0.02% / E: 0.01%<div class="sub">Save P95: 1134 ms</div></td>
+              <td class="num">3/3</td>
+            </tr>
+            
+            <tr>
+              <td><strong>T7</strong><div class="sub">OBS WGC + Replay</div> <span class="pill pill-warn">COMPOSED SHIFT</span></td>
+              <td><span class="badge badge-warn">INVESTIGATE</span><div class="sub">competitive</div></td>
+              <td class="num">308.7<div class="sub"><span class="good">+1.42%</span></div></td>
+              <td class="num">252.3<div class="sub"><span class="warn">+2.65%</span></div></td>
+              <td class="num">210.9<div class="sub"><span class="warn">+3.61%</span></div></td>
+              <td class="num">3.96 / 4.74 ms</td>
+              <td class="num">68.9%</td>
+              <td class="num"><span class="muted" title="DisplayLatency is NOT click-to-photon PC latency">Unavailable</span></td>
+              <td class="num">R: 0.03% / E: 0.01%<div class="sub">Save P95: 1183 ms</div></td>
+              <td class="num">3/3</td>
+            </tr>
+            
+            <tr>
+              <td><strong>T9</strong><div class="sub">Winning Capture + 4-Track Audio</div></td>
+              <td><span class="badge badge-pass">PASS</span><div class="sub">competitive</div></td>
+              <td class="num">308.8<div class="sub"><span class="good">+1.40%</span></div></td>
+              <td class="num">253.2<div class="sub"><span class="warn">+2.32%</span></div></td>
+              <td class="num">210.0<div class="sub"><span class="bad">+4.02%</span></div></td>
+              <td class="num">3.95 / 4.76 ms</td>
+              <td class="num">100.0%</td>
+              <td class="num"><span class="muted" title="DisplayLatency is NOT click-to-photon PC latency">Unavailable</span></td>
+              <td class="num">R: 0.02% / E: 0.01%<div class="sub">Save P95: 1178 ms</div></td>
+              <td class="num">3/3</td>
+            </tr>
+            
+            <tr>
+              <td><strong>T11</strong><div class="sub">Winning Capture + Replay + Stream</div></td>
+              <td><span class="badge badge-pass">PASS</span><div class="sub">streaming</div></td>
+              <td class="num">302.6<div class="sub"><span class="warn">+3.37%</span></div></td>
+              <td class="num">250.3<div class="sub"><span class="warn">+3.42%</span></div></td>
+              <td class="num">204.4<div class="sub"><span class="bad">+6.60%</span></div></td>
+              <td class="num">3.99 / 4.89 ms</td>
+              <td class="num">100.0%</td>
+              <td class="num"><span class="muted" title="DisplayLatency is NOT click-to-photon PC latency">Unavailable</span></td>
+              <td class="num">R: 0.04% / E: 0.03%<div class="sub">Save P95: 1475 ms</div></td>
+              <td class="num">3/3</td>
+            </tr>
+            
+        </tbody>
+      </table>
+    </div>
+    <div class="sub" style="margin-top:10px;">
+      Definitions: <strong>1% Low</strong> = 1000 / P99(frame interval ms); <strong>0.1% Low</strong> = 1000 / P99.9(frame interval ms).
+      <code>DisplayLatency</code> / <code>MsUntilDisplayed</code> is strictly separated and NEVER reported as Click-to-Photon PC Latency.
+    </div>
+  </div>
+
+  <div class="card">
+    <h2>FPS Comparison (Average / 1% Low / 0.1% Low)</h2>
+    <svg viewBox="0 0 960 330" class="chart-svg" role="img" aria-label="FPS Comparison Chart">
+<rect x="0" y="0" width="100%" height="100%" rx="12" fill="#0d1117"/>
+<line x1="58" y1="268.0" x2="936" y2="268.0" stroke="#1f2937" stroke-width="1"/>
+<text x="50" y="272.0" text-anchor="end" fill="#8b949e" font-size="11">0</text>
+<line x1="58" y1="242.0" x2="936" y2="242.0" stroke="#1f2937" stroke-width="1"/>
+<text x="50" y="246.0" text-anchor="end" fill="#8b949e" font-size="11">40</text>
+<line x1="58" y1="216.0" x2="936" y2="216.0" stroke="#1f2937" stroke-width="1"/>
+<text x="50" y="220.0" text-anchor="end" fill="#8b949e" font-size="11">80</text>
+<line x1="58" y1="190.0" x2="936" y2="190.0" stroke="#1f2937" stroke-width="1"/>
+<text x="50" y="194.0" text-anchor="end" fill="#8b949e" font-size="11">120</text>
+<line x1="58" y1="164.0" x2="936" y2="164.0" stroke="#1f2937" stroke-width="1"/>
+<text x="50" y="168.0" text-anchor="end" fill="#8b949e" font-size="11">160</text>
+<line x1="58" y1="138.0" x2="936" y2="138.0" stroke="#1f2937" stroke-width="1"/>
+<text x="50" y="142.0" text-anchor="end" fill="#8b949e" font-size="11">200</text>
+<line x1="58" y1="112.0" x2="936" y2="112.0" stroke="#1f2937" stroke-width="1"/>
+<text x="50" y="116.0" text-anchor="end" fill="#8b949e" font-size="11">240</text>
+<line x1="58" y1="86.0" x2="936" y2="86.0" stroke="#1f2937" stroke-width="1"/>
+<text x="50" y="90.0" text-anchor="end" fill="#8b949e" font-size="11">280</text>
+<line x1="58" y1="60.0" x2="936" y2="60.0" stroke="#1f2937" stroke-width="1"/>
+<text x="50" y="64.0" text-anchor="end" fill="#8b949e" font-size="11">320</text>
+<line x1="58" y1="34.0" x2="936" y2="34.0" stroke="#1f2937" stroke-width="1"/>
+<text x="50" y="38.0" text-anchor="end" fill="#8b949e" font-size="11">360</text>
+<line x1="58" y1="60.0" x2="936" y2="60.0" stroke="#38bdf8" stroke-dasharray="5,4" stroke-width="1.2" opacity="0.8"/>
+<text x="932" y="55.0" text-anchor="end" fill="#38bdf8" font-size="10.5">320 Hz Target</text>
+<line x1="58" y1="164.0" x2="936" y2="164.0" stroke="#f43f5e" stroke-dasharray="4,4" stroke-width="1.2" opacity="0.85"/>
+<text x="932" y="159.0" text-anchor="end" fill="#fb7185" font-size="10.5">160 Hz Half-Refresh Ceiling</text>
+<rect x="76.9" y="63.3" width="22.0" height="204.7" rx="3" fill="#38bdf8" opacity="0.92"><title>T0: 315.0 FPS</title></rect>
+<text x="87.9" y="59.3" text-anchor="middle" fill="#c9d1d9" font-size="9">315</text>
+<rect x="101.9" y="97.1" width="22.0" height="170.9" rx="3" fill="#a78bfa" opacity="0.92"><title>T0: 263.0 FPS</title></rect>
+<text x="112.9" y="93.1" text-anchor="middle" fill="#c9d1d9" font-size="9">263</text>
+<rect x="126.9" y="122.8" width="22.0" height="145.2" rx="3" fill="#34d399" opacity="0.92"><title>T0: 223.3 FPS</title></rect>
+<text x="137.9" y="118.8" text-anchor="middle" fill="#c9d1d9" font-size="9">223</text>
+<text x="112.9" y="286.0" text-anchor="middle" fill="#e6edf3" font-weight="600" font-size="11.5">T0</text>
+<text x="112.9" y="301.0" text-anchor="middle" fill="#8b949e" font-size="9.5">Game Only</text>
+<rect x="186.6" y="64.4" width="22.0" height="203.6" rx="3" fill="#38bdf8" opacity="0.92"><title>T1: 313.2 FPS</title></rect>
+<text x="197.6" y="60.4" text-anchor="middle" fill="#c9d1d9" font-size="9">313</text>
+<rect x="211.6" y="99.5" width="22.0" height="168.5" rx="3" fill="#a78bfa" opacity="0.92"><title>T1: 259.2 FPS</title></rect>
+<text x="222.6" y="95.5" text-anchor="middle" fill="#c9d1d9" font-size="9">259</text>
+<rect x="236.6" y="125.8" width="22.0" height="142.2" rx="3" fill="#34d399" opacity="0.92"><title>T1: 218.8 FPS</title></rect>
+<text x="247.6" y="121.8" text-anchor="middle" fill="#c9d1d9" font-size="9">219</text>
+<text x="222.6" y="286.0" text-anchor="middle" fill="#e6edf3" font-weight="600" font-size="11.5">T1</text>
+<text x="222.6" y="301.0" text-anchor="middle" fill="#8b949e" font-size="9.5">Game + Discord…</text>
+<rect x="296.4" y="165.9" width="22.0" height="102.1" rx="3" fill="#f43f5e" opacity="0.92"><title>T2: 157.1 FPS</title></rect>
+<text x="307.4" y="161.9" text-anchor="middle" fill="#c9d1d9" font-size="9">157</text>
+<rect x="321.4" y="193.5" width="22.0" height="74.5" rx="3" fill="#a78bfa" opacity="0.92"><title>T2: 114.6 FPS</title></rect>
+<text x="332.4" y="189.5" text-anchor="middle" fill="#c9d1d9" font-size="9">115</text>
+<rect x="346.4" y="237.0" width="22.0" height="31.0" rx="3" fill="#34d399" opacity="0.92"><title>T2: 47.7 FPS</title></rect>
+<text x="357.4" y="233.0" text-anchor="middle" fill="#c9d1d9" font-size="9">48</text>
+<text x="332.4" y="286.0" text-anchor="middle" fill="#e6edf3" font-weight="600" font-size="11.5">T2</text>
+<text x="332.4" y="301.0" text-anchor="middle" fill="#8b949e" font-size="9.5">Game + Discord…</text>
+<rect x="406.1" y="66.4" width="22.0" height="201.6" rx="3" fill="#38bdf8" opacity="0.92"><title>T3: 310.1 FPS</title></rect>
+<text x="417.1" y="62.4" text-anchor="middle" fill="#c9d1d9" font-size="9">310</text>
+<rect x="431.1" y="102.1" width="22.0" height="165.9" rx="3" fill="#a78bfa" opacity="0.92"><title>T3: 255.2 FPS</title></rect>
+<text x="442.1" y="98.1" text-anchor="middle" fill="#c9d1d9" font-size="9">255</text>
+<rect x="456.1" y="128.8" width="22.0" height="139.2" rx="3" fill="#34d399" opacity="0.92"><title>T3: 214.2 FPS</title></rect>
+<text x="467.1" y="124.8" text-anchor="middle" fill="#c9d1d9" font-size="9">214</text>
+<text x="442.1" y="286.0" text-anchor="middle" fill="#e6edf3" font-weight="600" font-size="11.5">T3</text>
+<text x="442.1" y="301.0" text-anchor="middle" fill="#8b949e" font-size="9.5">ShadowPlay Ins…</text>
+<rect x="515.9" y="66.8" width="22.0" height="201.2" rx="3" fill="#38bdf8" opacity="0.92"><title>T6: 309.5 FPS</title></rect>
+<text x="526.9" y="62.8" text-anchor="middle" fill="#c9d1d9" font-size="9">310</text>
+<rect x="540.9" y="102.5" width="22.0" height="165.5" rx="3" fill="#a78bfa" opacity="0.92"><title>T6: 254.7 FPS</title></rect>
+<text x="551.9" y="98.5" text-anchor="middle" fill="#c9d1d9" font-size="9">255</text>
+<rect x="565.9" y="130.5" width="22.0" height="137.5" rx="3" fill="#34d399" opacity="0.92"><title>T6: 211.6 FPS</title></rect>
+<text x="576.9" y="126.5" text-anchor="middle" fill="#c9d1d9" font-size="9">212</text>
+<text x="551.9" y="286.0" text-anchor="middle" fill="#e6edf3" font-weight="600" font-size="11.5">T6</text>
+<text x="551.9" y="301.0" text-anchor="middle" fill="#8b949e" font-size="9.5">OBS Game Captu…</text>
+<rect x="625.6" y="67.3" width="22.0" height="200.7" rx="3" fill="#38bdf8" opacity="0.92"><title>T7: 308.7 FPS</title></rect>
+<text x="636.6" y="63.3" text-anchor="middle" fill="#c9d1d9" font-size="9">309</text>
+<rect x="650.6" y="104.0" width="22.0" height="164.0" rx="3" fill="#a78bfa" opacity="0.92"><title>T7: 252.3 FPS</title></rect>
+<text x="661.6" y="100.0" text-anchor="middle" fill="#c9d1d9" font-size="9">252</text>
+<rect x="675.6" y="130.9" width="22.0" height="137.1" rx="3" fill="#34d399" opacity="0.92"><title>T7: 210.9 FPS</title></rect>
+<text x="686.6" y="126.9" text-anchor="middle" fill="#c9d1d9" font-size="9">211</text>
+<text x="661.6" y="286.0" text-anchor="middle" fill="#e6edf3" font-weight="600" font-size="11.5">T7</text>
+<text x="661.6" y="301.0" text-anchor="middle" fill="#8b949e" font-size="9.5">OBS WGC + Repl…</text>
+<rect x="735.4" y="67.3" width="22.0" height="200.7" rx="3" fill="#38bdf8" opacity="0.92"><title>T9: 308.8 FPS</title></rect>
+<text x="746.4" y="63.3" text-anchor="middle" fill="#c9d1d9" font-size="9">309</text>
+<rect x="760.4" y="103.4" width="22.0" height="164.6" rx="3" fill="#a78bfa" opacity="0.92"><title>T9: 253.2 FPS</title></rect>
+<text x="771.4" y="99.4" text-anchor="middle" fill="#c9d1d9" font-size="9">253</text>
+<rect x="785.4" y="131.5" width="22.0" height="136.5" rx="3" fill="#34d399" opacity="0.92"><title>T9: 210.0 FPS</title></rect>
+<text x="796.4" y="127.5" text-anchor="middle" fill="#c9d1d9" font-size="9">210</text>
+<text x="771.4" y="286.0" text-anchor="middle" fill="#e6edf3" font-weight="600" font-size="11.5">T9</text>
+<text x="771.4" y="301.0" text-anchor="middle" fill="#8b949e" font-size="9.5">Winning Captur…</text>
+<rect x="845.1" y="71.3" width="22.0" height="196.7" rx="3" fill="#38bdf8" opacity="0.92"><title>T11: 302.6 FPS</title></rect>
+<text x="856.1" y="67.3" text-anchor="middle" fill="#c9d1d9" font-size="9">303</text>
+<rect x="870.1" y="105.3" width="22.0" height="162.7" rx="3" fill="#a78bfa" opacity="0.92"><title>T11: 250.3 FPS</title></rect>
+<text x="881.1" y="101.3" text-anchor="middle" fill="#c9d1d9" font-size="9">250</text>
+<rect x="895.1" y="135.1" width="22.0" height="132.9" rx="3" fill="#34d399" opacity="0.92"><title>T11: 204.4 FPS</title></rect>
+<text x="906.1" y="131.1" text-anchor="middle" fill="#c9d1d9" font-size="9">204</text>
+<text x="881.1" y="286.0" text-anchor="middle" fill="#e6edf3" font-weight="600" font-size="11.5">T11</text>
+<text x="881.1" y="301.0" text-anchor="middle" fill="#8b949e" font-size="9.5">Winning Captur…</text>
+<rect x="58" y="10" width="11" height="11" rx="2" fill="#38bdf8"/>
+<text x="74" y="19.5" fill="#c9d1d9" font-size="11">Avg FPS</text>
+<rect x="208" y="10" width="11" height="11" rx="2" fill="#a78bfa"/>
+<text x="224" y="19.5" fill="#c9d1d9" font-size="11">1% Low (1000/P99)</text>
+<rect x="358" y="10" width="11" height="11" rx="2" fill="#34d399"/>
+<text x="374" y="19.5" fill="#c9d1d9" font-size="11">0.1% Low (1000/P99.9)</text>
+</svg>
+  </div>
+
+  <div class="card">
+    <h2>Frame-Time Percentile Distribution (ms — Lower Is Better)</h2>
+    <svg viewBox="0 0 960 290" class="chart-svg" role="img" aria-label="Frame-Time Percentile Chart">
+<rect x="0" y="0" width="100%" height="100%" rx="12" fill="#0d1117"/>
+<line x1="58" y1="238.0" x2="936" y2="238.0" stroke="#1f2937" stroke-width="1"/>
+<text x="50" y="242.0" text-anchor="end" fill="#8b949e" font-size="11">0 ms</text>
+<line x1="58" y1="206.6" x2="936" y2="206.6" stroke="#1f2937" stroke-width="1"/>
+<text x="50" y="210.6" text-anchor="end" fill="#8b949e" font-size="11">4 ms</text>
+<line x1="58" y1="175.2" x2="936" y2="175.2" stroke="#1f2937" stroke-width="1"/>
+<text x="50" y="179.2" text-anchor="end" fill="#8b949e" font-size="11">8 ms</text>
+<line x1="58" y1="143.8" x2="936" y2="143.8" stroke="#1f2937" stroke-width="1"/>
+<text x="50" y="147.8" text-anchor="end" fill="#8b949e" font-size="11">12 ms</text>
+<line x1="58" y1="112.5" x2="936" y2="112.5" stroke="#1f2937" stroke-width="1"/>
+<text x="50" y="116.5" text-anchor="end" fill="#8b949e" font-size="11">16 ms</text>
+<line x1="58" y1="81.1" x2="936" y2="81.1" stroke="#1f2937" stroke-width="1"/>
+<text x="50" y="85.1" text-anchor="end" fill="#8b949e" font-size="11">20 ms</text>
+<line x1="58" y1="49.7" x2="936" y2="49.7" stroke="#1f2937" stroke-width="1"/>
+<text x="50" y="53.7" text-anchor="end" fill="#8b949e" font-size="11">24 ms</text>
+<line x1="58" y1="213.5" x2="936" y2="213.5" stroke="#38bdf8" stroke-dasharray="4,4" stroke-width="1.2" opacity="0.85"/>
+<text x="932" y="209.5" text-anchor="end" fill="#38bdf8" font-size="10">3.125 ms (320 Hz budget)</text>
+<line x1="58" y1="189.0" x2="936" y2="189.0" stroke="#f43f5e" stroke-dasharray="4,4" stroke-width="1.2" opacity="0.85"/>
+<text x="932" y="185.0" text-anchor="end" fill="#f43f5e" font-size="10">6.25 ms (Half-Refresh Sync)</text>
+<rect x="79.1" y="213.2" width="15.0" height="24.8" rx="2.5" fill="#34d399" opacity="0.9"><title>T0 P50: 3.16 ms</title></rect>
+<rect x="96.6" y="211.2" width="15.0" height="26.8" rx="2.5" fill="#38bdf8" opacity="0.9"><title>T0 P95: 3.41 ms</title></rect>
+<rect x="114.1" y="208.2" width="15.0" height="29.8" rx="2.5" fill="#f59e0b" opacity="0.9"><title>T0 P99: 3.80 ms</title></rect>
+<rect x="131.6" y="202.9" width="15.0" height="35.1" rx="2.5" fill="#f43f5e" opacity="0.9"><title>T0 P99.9: 4.48 ms</title></rect>
+<text x="112.9" y="256.0" text-anchor="middle" fill="#e6edf3" font-weight="600" font-size="11.5">T0</text>
+<rect x="188.9" y="213.0" width="15.0" height="25.0" rx="2.5" fill="#34d399" opacity="0.9"><title>T1 P50: 3.18 ms</title></rect>
+<rect x="206.4" y="211.0" width="15.0" height="27.0" rx="2.5" fill="#38bdf8" opacity="0.9"><title>T1 P95: 3.45 ms</title></rect>
+<rect x="223.9" y="207.7" width="15.0" height="30.3" rx="2.5" fill="#f59e0b" opacity="0.9"><title>T1 P99: 3.86 ms</title></rect>
+<rect x="241.4" y="202.1" width="15.0" height="35.9" rx="2.5" fill="#f43f5e" opacity="0.9"><title>T1 P99.9: 4.57 ms</title></rect>
+<text x="222.6" y="256.0" text-anchor="middle" fill="#e6edf3" font-weight="600" font-size="11.5">T1</text>
+<rect x="298.6" y="188.9" width="15.0" height="49.1" rx="2.5" fill="#34d399" opacity="0.9"><title>T2 P50: 6.25 ms</title></rect>
+<rect x="316.1" y="187.8" width="15.0" height="50.2" rx="2.5" fill="#38bdf8" opacity="0.9"><title>T2 P95: 6.40 ms</title></rect>
+<rect x="333.6" y="169.5" width="15.0" height="68.5" rx="2.5" fill="#f59e0b" opacity="0.9"><title>T2 P99: 8.73 ms</title></rect>
+<rect x="351.1" y="73.5" width="15.0" height="164.5" rx="2.5" fill="#f43f5e" opacity="0.9"><title>T2 P99.9: 20.97 ms</title></rect>
+<text x="332.4" y="256.0" text-anchor="middle" fill="#e6edf3" font-weight="600" font-size="11.5">T2</text>
+<rect x="408.4" y="212.8" width="15.0" height="25.2" rx="2.5" fill="#34d399" opacity="0.9"><title>T3 P50: 3.22 ms</title></rect>
+<rect x="425.9" y="210.7" width="15.0" height="27.3" rx="2.5" fill="#38bdf8" opacity="0.9"><title>T3 P95: 3.48 ms</title></rect>
+<rect x="443.4" y="207.3" width="15.0" height="30.7" rx="2.5" fill="#f59e0b" opacity="0.9"><title>T3 P99: 3.92 ms</title></rect>
+<rect x="460.9" y="201.4" width="15.0" height="36.6" rx="2.5" fill="#f43f5e" opacity="0.9"><title>T3 P99.9: 4.67 ms</title></rect>
+<text x="442.1" y="256.0" text-anchor="middle" fill="#e6edf3" font-weight="600" font-size="11.5">T3</text>
+<rect x="518.1" y="212.8" width="15.0" height="25.2" rx="2.5" fill="#34d399" opacity="0.9"><title>T6 P50: 3.22 ms</title></rect>
+<rect x="535.6" y="210.6" width="15.0" height="27.4" rx="2.5" fill="#38bdf8" opacity="0.9"><title>T6 P95: 3.50 ms</title></rect>
+<rect x="553.1" y="207.2" width="15.0" height="30.8" rx="2.5" fill="#f59e0b" opacity="0.9"><title>T6 P99: 3.93 ms</title></rect>
+<rect x="570.6" y="200.9" width="15.0" height="37.1" rx="2.5" fill="#f43f5e" opacity="0.9"><title>T6 P99.9: 4.73 ms</title></rect>
+<text x="551.9" y="256.0" text-anchor="middle" fill="#e6edf3" font-weight="600" font-size="11.5">T6</text>
+<rect x="627.9" y="212.7" width="15.0" height="25.3" rx="2.5" fill="#34d399" opacity="0.9"><title>T7 P50: 3.23 ms</title></rect>
+<rect x="645.4" y="210.5" width="15.0" height="27.5" rx="2.5" fill="#38bdf8" opacity="0.9"><title>T7 P95: 3.51 ms</title></rect>
+<rect x="662.9" y="206.9" width="15.0" height="31.1" rx="2.5" fill="#f59e0b" opacity="0.9"><title>T7 P99: 3.96 ms</title></rect>
+<rect x="680.4" y="200.8" width="15.0" height="37.2" rx="2.5" fill="#f43f5e" opacity="0.9"><title>T7 P99.9: 4.74 ms</title></rect>
+<text x="661.6" y="256.0" text-anchor="middle" fill="#e6edf3" font-weight="600" font-size="11.5">T7</text>
+<rect x="737.6" y="212.7" width="15.0" height="25.3" rx="2.5" fill="#34d399" opacity="0.9"><title>T9 P50: 3.23 ms</title></rect>
+<rect x="755.1" y="210.6" width="15.0" height="27.4" rx="2.5" fill="#38bdf8" opacity="0.9"><title>T9 P95: 3.50 ms</title></rect>
+<rect x="772.6" y="207.0" width="15.0" height="31.0" rx="2.5" fill="#f59e0b" opacity="0.9"><title>T9 P99: 3.95 ms</title></rect>
+<rect x="790.1" y="200.6" width="15.0" height="37.4" rx="2.5" fill="#f43f5e" opacity="0.9"><title>T9 P99.9: 4.76 ms</title></rect>
+<text x="771.4" y="256.0" text-anchor="middle" fill="#e6edf3" font-weight="600" font-size="11.5">T9</text>
+<rect x="847.4" y="212.2" width="15.0" height="25.8" rx="2.5" fill="#34d399" opacity="0.9"><title>T11 P50: 3.29 ms</title></rect>
+<rect x="864.9" y="209.9" width="15.0" height="28.1" rx="2.5" fill="#38bdf8" opacity="0.9"><title>T11 P95: 3.58 ms</title></rect>
+<rect x="882.4" y="206.7" width="15.0" height="31.3" rx="2.5" fill="#f59e0b" opacity="0.9"><title>T11 P99: 3.99 ms</title></rect>
+<rect x="899.9" y="199.6" width="15.0" height="38.4" rx="2.5" fill="#f43f5e" opacity="0.9"><title>T11 P99.9: 4.89 ms</title></rect>
+<text x="881.1" y="256.0" text-anchor="middle" fill="#e6edf3" font-weight="600" font-size="11.5">T11</text>
+<rect x="58" y="10" width="11" height="11" rx="2" fill="#34d399"/>
+<text x="74" y="19.5" fill="#c9d1d9" font-size="11">P50 (Median)</text>
+<rect x="188" y="10" width="11" height="11" rx="2" fill="#38bdf8"/>
+<text x="204" y="19.5" fill="#c9d1d9" font-size="11">P95</text>
+<rect x="318" y="10" width="11" height="11" rx="2" fill="#f59e0b"/>
+<text x="334" y="19.5" fill="#c9d1d9" font-size="11">P99 (1% Low)</text>
+<rect x="448" y="10" width="11" height="11" rx="2" fill="#f43f5e"/>
+<text x="464" y="19.5" fill="#c9d1d9" font-size="11">P99.9 (0.1% Low)</text>
+</svg>
+  </div>
+
+  <div class="card">
+    <h2>PresentMode Composition (Independent Flip vs Composed)</h2>
+    <svg viewBox="0 0 960 294" class="chart-svg" role="img" aria-label="PresentMode Composition Chart">
+<rect x="0" y="0" width="100%" height="100%" rx="12" fill="#0d1117"/>
+<rect x="110" y="10" width="11" height="11" rx="2" fill="#10b981"/>
+<text x="126" y="19.5" fill="#c9d1d9" font-size="11">HW Independent Flip</text>
+<rect x="285" y="10" width="11" height="11" rx="2" fill="#34d399"/>
+<text x="301" y="19.5" fill="#c9d1d9" font-size="11">HW Composed Indep. Flip</text>
+<rect x="460" y="10" width="11" height="11" rx="2" fill="#f59e0b"/>
+<text x="476" y="19.5" fill="#c9d1d9" font-size="11">Composed: Flip</text>
+<rect x="635" y="10" width="11" height="11" rx="2" fill="#f43f5e"/>
+<text x="651" y="19.5" fill="#c9d1d9" font-size="11">Composed: Copy</text>
+<text x="100" y="52" text-anchor="end" fill="#e6edf3" font-weight="600" font-size="11.5">T0</text>
+<rect x="110.0" y="40" width="815.6" height="18" fill="#10b981" opacity="0.92"><title>T0 — Hardware: Independent Flip: 99.2%</title></rect>
+<text x="517.8" y="52" text-anchor="middle" fill="#0b0f14" font-weight="700" font-size="9.5">99.2%</text>
+<rect x="925.6" y="40" width="6.4" height="18" fill="#34d399" opacity="0.92"><title>T0 — Hardware Composed: Independent Flip: 0.8%</title></rect>
+<text x="100" y="82" text-anchor="end" fill="#e6edf3" font-weight="600" font-size="11.5">T1</text>
+<rect x="110.0" y="70" width="812.9" height="18" fill="#10b981" opacity="0.92"><title>T1 — Hardware: Independent Flip: 98.9%</title></rect>
+<text x="516.4" y="82" text-anchor="middle" fill="#0b0f14" font-weight="700" font-size="9.5">98.9%</text>
+<rect x="922.9" y="70" width="9.1" height="18" fill="#34d399" opacity="0.92"><title>T1 — Hardware Composed: Independent Flip: 1.1%</title></rect>
+<text x="100" y="112" text-anchor="end" fill="#e6edf3" font-weight="600" font-size="11.5">T2</text>
+<rect x="110.0" y="100" width="769.1" height="18" fill="#f59e0b" opacity="0.92"><title>T2 — Composed: Flip: 93.6%</title></rect>
+<text x="494.5" y="112" text-anchor="middle" fill="#0b0f14" font-weight="700" font-size="9.5">93.6%</text>
+<rect x="879.1" y="100" width="52.9" height="18" fill="#f43f5e" opacity="0.92"><title>T2 — Composed: Copy with GPU GDI: 6.4%</title></rect>
+<text x="100" y="142" text-anchor="end" fill="#e6edf3" font-weight="600" font-size="11.5">T3</text>
+<rect x="110.0" y="130" width="802.4" height="18" fill="#10b981" opacity="0.92"><title>T3 — Hardware: Independent Flip: 97.6%</title></rect>
+<text x="511.2" y="142" text-anchor="middle" fill="#0b0f14" font-weight="700" font-size="9.5">97.6%</text>
+<rect x="912.4" y="130" width="19.6" height="18" fill="#34d399" opacity="0.92"><title>T3 — Hardware Composed: Independent Flip: 2.4%</title></rect>
+<text x="100" y="172" text-anchor="end" fill="#e6edf3" font-weight="600" font-size="11.5">T6</text>
+<rect x="110.0" y="160" width="811.1" height="18" fill="#10b981" opacity="0.92"><title>T6 — Hardware: Independent Flip: 98.7%</title></rect>
+<text x="515.5" y="172" text-anchor="middle" fill="#0b0f14" font-weight="700" font-size="9.5">98.7%</text>
+<rect x="921.1" y="160" width="10.9" height="18" fill="#34d399" opacity="0.92"><title>T6 — Hardware Composed: Independent Flip: 1.3%</title></rect>
+<text x="100" y="202" text-anchor="end" fill="#e6edf3" font-weight="600" font-size="11.5">T7</text>
+<rect x="110.0" y="190" width="566.7" height="18" fill="#10b981" opacity="0.92"><title>T7 — Hardware: Independent Flip: 68.9%</title></rect>
+<text x="393.3" y="202" text-anchor="middle" fill="#0b0f14" font-weight="700" font-size="9.5">68.9%</text>
+<rect x="676.7" y="190" width="255.3" height="18" fill="#f59e0b" opacity="0.92"><title>T7 — Composed: Flip: 31.1%</title></rect>
+<text x="804.3" y="202" text-anchor="middle" fill="#0b0f14" font-weight="700" font-size="9.5">31.1%</text>
+<text x="100" y="232" text-anchor="end" fill="#e6edf3" font-weight="600" font-size="11.5">T9</text>
+<rect x="110.0" y="220" width="808.3" height="18" fill="#10b981" opacity="0.92"><title>T9 — Hardware: Independent Flip: 98.3%</title></rect>
+<text x="514.1" y="232" text-anchor="middle" fill="#0b0f14" font-weight="700" font-size="9.5">98.3%</text>
+<rect x="918.3" y="220" width="13.7" height="18" fill="#34d399" opacity="0.92"><title>T9 — Hardware Composed: Independent Flip: 1.7%</title></rect>
+<text x="100" y="262" text-anchor="end" fill="#e6edf3" font-weight="600" font-size="11.5">T11</text>
+<rect x="110.0" y="250" width="796.4" height="18" fill="#10b981" opacity="0.92"><title>T11 — Hardware: Independent Flip: 96.9%</title></rect>
+<text x="508.2" y="262" text-anchor="middle" fill="#0b0f14" font-weight="700" font-size="9.5">96.9%</text>
+<rect x="906.4" y="250" width="25.6" height="18" fill="#34d399" opacity="0.92"><title>T11 — Hardware Composed: Independent Flip: 3.1%</title></rect>
+</svg>
+  </div>
+
+  <div class="card">
+    <h2>Diagnostics, Anomalies &amp; Investigation Flags</h2>
+    <div class="alert alert-fail"><strong>T2 — Game + Discord Voice (Clips ON) (FAIL)</strong><ul><li>Avg FPS loss 49.84% exceeds &lt;= 2.0% gate</li><li>1% low degradation 55.79% exceeds &lt;= 3.0% gate</li><li>0.1% low degradation 78.21% exceeds &lt;= 5.0% gate</li><li>Repeatable new &gt;20 ms stalls detected (3/3 runs)</li><li>Stable half-refresh lock detected: 97.1% of frames clustered around 6.25 ms (~160 FPS on 320 Hz display; median 6.25 ms, IQR 0.10 ms). Check presentation-path / V-Sync / overlay sync.</li><li>Presentation-mode shift: Independent Flip dropped from 100.0% to 0.0% (DWM composition overhead risk).</li></ul></div><div class="alert alert-warn"><strong>T7 — OBS WGC + Replay (INVESTIGATE)</strong><ul><li>Presentation-mode shift: Independent Flip dropped from 100.0% to 68.9% (DWM composition overhead risk).</li></ul></div>
+  </div>
+
+  <footer>ZeroFrame Phase 0 Analyzer v1.0.0 · Pure Python 3.12 · Zero-dependency standalone report</footer>
+</div>
+</body>
+</html>

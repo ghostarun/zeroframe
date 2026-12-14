@@ -1,0 +1,583 @@
+import { useMemo, useState } from 'react';
+import { Activity, FolderOpen, RefreshCw, ShieldCheck, Wrench } from 'lucide-react';
+import type {
+  CaptureMode,
+  FpsGuardReport,
+  FpsSessionRecord,
+  MatchDetectorStatus,
+  PerfLogSummary,
+  SetupCheckResponse,
+  SystemStatusResponse,
+  ZeroFrameSettings,
+} from '../types';
+
+interface CaptureGuardViewProps {
+  status: SystemStatusResponse | null;
+  settings: ZeroFrameSettings | null;
+  setup: SetupCheckResponse | null;
+  matchDetector: MatchDetectorStatus | null;
+  fpsGuard: FpsGuardReport | null;
+  fpsSessions: FpsSessionRecord[];
+  perfLogs: PerfLogSummary | null;
+  videoSettings: { outputWidth: number; outputHeight: number; fps: number };
+  qualityPreset: 'compact' | 'balanced' | 'high';
+  samplingFps: boolean;
+  optimizingFps: boolean;
+  onModeChange: (mode: CaptureMode) => void;
+  onToggleMatchDetector: (enabled: boolean) => void;
+  onToggleGameWatcher: (enabled: boolean) => void;
+  onVideoChange: (width: number, height: number, fps: number, quality: 'compact' | 'balanced' | 'high') => void;
+  onSaveReplay: () => void;
+  onMinimizeToTray: () => void;
+  onSampleFps: () => void;
+  onOptimizeFps: () => void;
+  onReconnectObs: () => void;
+  onInstallObsProfile: () => void;
+  onPickClipsFolder: () => void;
+  onOpenPerfLogs: (dir: string) => void;
+  onUpdateThresholdDb: (db: number) => void;
+}
+
+const LED_COUNT = 48;
+
+function dbToLitCount(peakDb: number | null, muted: boolean): number {
+  if (muted || peakDb === null || !Number.isFinite(peakDb)) return 0;
+  // Map -60 dBFS .. 0 dBFS to 0 .. 48 segments
+  const norm = Math.max(0, Math.min(1, (peakDb + 60) / 60));
+  return Math.round(norm * LED_COUNT);
+}
+
+const QUALITY_SPECS: Record<
+  'compact' | 'balanced' | 'high',
+  { label: string; est: string; detail: string }
+> = {
+  compact: {
+    label: 'Compact',
+    est: '~160 MB / 5m',
+    detail: 'NVENC HEVC VBR 4.2 Mbps · est. 160 MB / 5 min · next match',
+  },
+  balanced: {
+    label: 'Balanced',
+    est: '~245 MB / 5m',
+    detail: 'NVENC HEVC VBR 6.5 Mbps (9M cap) · est. 245 MB / 5 min · next match',
+  },
+  high: {
+    label: 'High',
+    est: '~450 MB / 5m',
+    detail: 'NVENC HEVC VBR 12 Mbps · est. 450 MB / 5 min · next match',
+  },
+};
+
+export function CaptureGuardView(props: CaptureGuardViewProps) {
+  const [busyAction, setBusyAction] = useState(false);
+
+  const backend = props.status?.backend;
+  const isRecording = Boolean(backend?.recordingActive);
+  const mode: CaptureMode = props.settings?.mode ?? backend?.mode ?? 'full_match';
+  const md = props.matchDetector ?? props.status?.matchDetector ?? null;
+  const mdEnabled = Boolean(md?.enabled);
+  const gwEnabled = Boolean(props.settings?.gameWatcherEnabled ?? true);
+
+  const liveGameName =
+    backend?.game === 'overwatch2'
+      ? 'Overwatch 2'
+      : backend?.game === 'valorant'
+        ? 'Valorant'
+        : 'PC Capture';
+  const liveMapLabel = md?.detectedMapName || (isRecording ? 'Live Match' : 'Standby (0% GPU)');
+
+  const audioTracks = props.status?.audioHealth?.tracks ?? [
+    { track: 1, name: 'Full mix', muted: false, peakDb: null },
+    { track: 2, name: 'Game', muted: false, peakDb: null },
+    { track: 3, name: 'Discord', muted: false, peakDb: null },
+    { track: 4, name: 'Mic', muted: false, peakDb: null },
+  ];
+
+  const guard = props.fpsGuard ?? props.status?.fpsGuard ?? null;
+  const grade = guard?.grade ?? 'A+';
+  const obsSm = guard?.latest?.obsSmPct ?? guard?.averages?.avgObsSmPct ?? 0;
+
+  // Build honest sparkline path from real FPS Guard samples (never fabricated!)
+  const sparklinePath = useMemo(() => {
+    const pts = guard?.history ?? [];
+    if (pts.length < 2) return null;
+    const maxY = Math.max(4, ...pts.map((p) => p.obsSmPct));
+    return pts
+      .map((p, idx) => {
+        const x = (idx / (pts.length - 1)) * 440;
+        const y = 110 - Math.min(1, p.obsSmPct / maxY) * 100;
+        return `${idx === 0 ? 'M' : 'L'}${x.toFixed(1)} ${y.toFixed(1)}`;
+      })
+      .join(' ');
+  }, [guard?.history]);
+
+  const resValue = `${props.videoSettings.outputWidth}x${props.videoSettings.outputHeight}`;
+
+  return (
+    <div className="zf-capture-view">
+      {/* Top Astra Live Band (#191A1C) */}
+      <div className="zf-live-band">
+        <div className={`zf-rec-dot ${isRecording ? '' : 'idle'}`} />
+        <div>
+          <h1>
+            {liveGameName} <span style={{ color: 'var(--ink-muted)' }}>/</span> {liveMapLabel}
+          </h1>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginTop: 6, flexWrap: 'wrap' }}>
+            <span className={`zf-auto-tag ${mdEnabled ? '' : 'paused'}`}>
+              ● Match Auto-Detect · {mdEnabled ? md?.state.replace(/_/g, ' ') || 'Armed' : 'Off'}
+            </span>
+            <span className="mono" style={{ fontSize: 12, color: 'var(--ink-muted)' }}>
+              {props.videoSettings.outputHeight}p{props.videoSettings.fps} · NVENC HEVC
+            </span>
+          </div>
+        </div>
+
+        <div style={{ marginLeft: 'auto', display: 'flex', alignItems: 'center', gap: 10 }}>
+          {backend?.replayBufferActive && (
+            <button type="button" className="zf-btn" onClick={props.onSaveReplay}>
+              Save Replay (F8)
+            </button>
+          )}
+          <button type="button" className="zf-cta" onClick={props.onMinimizeToTray}>
+            Minimize to tray ↘
+          </button>
+        </div>
+      </div>
+
+      {/* Astra 2-Column Split Panel */}
+      <div className="zf-panel-grid">
+        {/* Left Column: Match Capture + Recording Quality + 48-Segment LED Input Levels */}
+        <article className="zf-panel-col">
+          <h2>Match capture</h2>
+
+          <div className="zf-setting-row">
+            <span>Mode</span>
+            <div className="zf-choice" role="group" aria-label="Capture mode">
+              <button
+                type="button"
+                className={mode === 'full_match' ? 'active' : ''}
+                onClick={() => props.onModeChange('full_match')}
+              >
+                Full match
+              </button>
+              <button
+                type="button"
+                className={mode === 'competitive_replay' ? 'active' : ''}
+                onClick={() => props.onModeChange('competitive_replay')}
+              >
+                Replay buffer
+              </button>
+            </div>
+          </div>
+
+          <div className="zf-setting-row">
+            <span>Record live matches only</span>
+            <button
+              type="button"
+              className={`zf-switch ${mdEnabled ? '' : 'off'}`}
+              aria-pressed={mdEnabled}
+              onClick={() => props.onToggleMatchDetector(!mdEnabled)}
+            />
+          </div>
+
+          <div className="zf-setting-row">
+            <span>Skip</span>
+            <span style={{ color: 'var(--ink-muted)', fontSize: 12 }}>
+              Menus &nbsp;·&nbsp; Queue &nbsp;·&nbsp; Practice range
+            </span>
+          </div>
+
+          <div className="zf-setting-row">
+            <span>Next match</span>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+              <select
+                className="zf-select"
+                aria-label="Capture resolution"
+                value={resValue}
+                onChange={(e) => {
+                  const [w, h] = e.target.value.split('x').map(Number);
+                  props.onVideoChange(w, h, props.videoSettings.fps, props.qualityPreset);
+                }}
+              >
+                <option value="1920x1080">1080p</option>
+                <option value="1280x720">720p</option>
+              </select>
+              <select
+                className="zf-select"
+                aria-label="Capture FPS"
+                value={String(props.videoSettings.fps)}
+                onChange={(e) =>
+                  props.onVideoChange(
+                    props.videoSettings.outputWidth,
+                    props.videoSettings.outputHeight,
+                    Number(e.target.value),
+                    props.qualityPreset,
+                  )
+                }
+              >
+                <option value="60">60 fps</option>
+                <option value="30">30 fps</option>
+              </select>
+              <span style={{ fontSize: 11.5, color: 'var(--ink-muted)' }}>NVENC HEVC</span>
+            </div>
+          </div>
+
+          <div className="zf-setting-row">
+            <span>Auto-arm on game launch</span>
+            <button
+              type="button"
+              className={`zf-switch ${gwEnabled ? '' : 'off'}`}
+              aria-pressed={gwEnabled}
+              onClick={() => props.onToggleGameWatcher(!gwEnabled)}
+            />
+          </div>
+
+          <div className="zf-setting-row">
+            <span>Vocal trigger threshold (Laugh / Rage)</span>
+            <select
+              className="zf-select"
+              value={String(props.settings?.hypeThresholdDb ?? 12)}
+              onChange={(e) => props.onUpdateThresholdDb(Number(e.target.value))}
+            >
+              <option value="9">Sensitive (+9 dB)</option>
+              <option value="12">Balanced (+12 dB)</option>
+              <option value="15">Loud only (+15 dB)</option>
+            </select>
+          </div>
+
+          {/* 3-Card Recording Quality Selector */}
+          <div style={{ display: 'flex', justifyContent: 'space-between', marginTop: 18 }}>
+            <b>Recording quality</b>
+            <span style={{ fontSize: 12, color: 'var(--ink-muted)' }}>NVENC · VBR Cap</span>
+          </div>
+          <div className="zf-quality-grid">
+            {(['compact', 'balanced', 'high'] as const).map((q) => (
+              <button
+                key={q}
+                type="button"
+                className="zf-quality-card"
+                aria-pressed={props.qualityPreset === q}
+                onClick={() =>
+                  props.onVideoChange(
+                    props.videoSettings.outputWidth,
+                    props.videoSettings.outputHeight,
+                    props.videoSettings.fps,
+                    q,
+                  )
+                }
+              >
+                {QUALITY_SPECS[q].label}
+                <small>{QUALITY_SPECS[q].est}</small>
+              </button>
+            ))}
+          </div>
+          <div style={{ fontSize: 12, color: 'var(--ink-muted)' }}>
+            {QUALITY_SPECS[props.qualityPreset].detail}
+          </div>
+
+          {/* 48-Segment LED 4-Track Input Levels */}
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: 24, marginBottom: 8 }}>
+            <h2 style={{ margin: 0 }}>Input levels</h2>
+            <span style={{ fontSize: 12, color: 'var(--ink-muted)' }}>48 kHz &nbsp;/&nbsp; dBFS</span>
+          </div>
+
+          {audioTracks.slice(0, 4).map((t) => {
+            const lit = dbToLitCount(t.peakDb, t.muted);
+            const label =
+              t.track === 1
+                ? 'Full mix'
+                : t.track === 2
+                  ? 'Game'
+                  : t.track === 3
+                    ? 'Discord'
+                    : 'Mic';
+            const dbTxt =
+              t.muted
+                ? 'MUTE'
+                : t.peakDb !== null && Number.isFinite(t.peakDb)
+                  ? `${Math.round(t.peakDb)}`
+                  : '—';
+            return (
+              <div key={t.track} className="zf-meter-row">
+                <span className="zf-meter-name">{label}</span>
+                <div className="zf-meter-led" aria-label={`${label} level ${dbTxt} dBFS`}>
+                  {Array.from({ length: LED_COUNT }, (_, idx) => (
+                    <i
+                      key={idx}
+                      className={
+                        idx < lit ? (idx >= LED_COUNT - 6 ? 'lit hot' : 'lit') : ''
+                      }
+                    />
+                  ))}
+                </div>
+                <span className="zf-meter-val">{dbTxt}</span>
+              </div>
+            );
+          })}
+        </article>
+
+        {/* Right Column (#1A1B1E): FPS Guard + Real Match FPS History + Collapsible Setup */}
+        <article className="zf-panel-col alt">
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 8 }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+              <Activity size={17} style={{ color: 'var(--mint)' }} />
+              <h2 style={{ margin: 0 }}>FPS Guard</h2>
+            </div>
+            <div style={{ display: 'flex', gap: 6 }}>
+              <button
+                type="button"
+                className="zf-btn"
+                disabled={props.samplingFps}
+                onClick={props.onSampleFps}
+              >
+                <RefreshCw size={12} />
+                {props.samplingFps ? 'Sampling…' : 'Sample Now'}
+              </button>
+              <button
+                type="button"
+                className="zf-btn"
+                disabled={props.optimizingFps}
+                onClick={props.onOptimizeFps}
+              >
+                <ShieldCheck size={12} />
+                {props.optimizingFps ? 'Optimizing…' : 'Optimize'}
+              </button>
+            </div>
+          </div>
+
+          <div className="zf-grade-row">
+            <span className={`zf-grade ${grade === 'A+' ? '' : 'warn'}`}>{grade}</span>
+            <div>
+              <b>{obsSm.toFixed(1)}% OBS GPU 3D</b>
+              <div style={{ fontSize: 12, color: 'var(--ink-muted)', marginTop: 2 }}>
+                {guard?.gradeLabel || 'On-demand telemetry · zero polling while gaming'}
+              </div>
+            </div>
+          </div>
+
+          {sparklinePath ? (
+            <svg viewBox="0 0 480 126" style={{ width: '100%', height: 112, display: 'block', margin: '8px 0' }}>
+              <path d="M0 10H440" stroke="#424448" />
+              <text x="450" y="14" fill="#a6a8af" fontSize="11">4%</text>
+              <path d="M0 60H440" stroke="#424448" />
+              <text x="450" y="64" fill="#a6a8af" fontSize="11">2%</text>
+              <path d="M0 110H440" stroke="#424448" />
+              <text x="450" y="114" fill="#a6a8af" fontSize="11">0%</text>
+              <path d={sparklinePath} stroke="#89cfaa" strokeWidth="2" fill="none" />
+            </svg>
+          ) : (
+            <div
+              style={{
+                padding: '14px 12px',
+                border: '1px dashed var(--line)',
+                borderRadius: 6,
+                fontSize: 12,
+                color: 'var(--ink-muted)',
+                margin: '10px 0',
+              }}
+            >
+              No GPU samples captured this session yet. Click <b>Sample Now</b> to measure live OBS GPU 3D & NVENC cost.
+            </div>
+          )}
+
+          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginTop: 10 }}>
+            <span className="zf-tag">
+              OBS 3D <b className="mono">{obsSm.toFixed(1)}%</b>
+            </span>
+            <span className="zf-tag">
+              NVENC <b className="mono">{(guard?.latest?.obsEncPct ?? 0).toFixed(1)}%</b>
+            </span>
+            <span className="zf-tag">
+              Render skip <b className="mono">{(guard?.latest?.obsRenderLagPct ?? 0).toFixed(3)}%</b>
+            </span>
+          </div>
+
+          {/* Real Match FPS History Table (Recording ON vs OFF) */}
+          <div className="zf-bench-card">
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+              <h2 style={{ margin: 0, fontSize: 15 }}>Match FPS History (Rec ON vs OFF)</h2>
+              <span style={{ fontSize: 11.5, color: 'var(--ink-muted)' }}>
+                {props.fpsSessions.length > 0 ? `${props.fpsSessions.length} matches` : 'RTSS / OBS'}
+              </span>
+            </div>
+
+            {props.fpsSessions.length === 0 ? (
+              <p style={{ marginTop: 10, fontSize: 12, color: 'var(--ink-muted)', lineHeight: 1.5 }}>
+                No recorded FPS sessions yet. Play a match with the 2nd-monitor widget open and ZeroFrame will log real Recording ON vs OFF averages here.
+              </p>
+            ) : (
+              <table className="zf-bench-table">
+                <thead>
+                  <tr>
+                    <th>Match</th>
+                    <th>Rec OFF</th>
+                    <th className="mint-col">Rec ON</th>
+                    <th>1% Low</th>
+                    <th className="mint-col">Delta</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {props.fpsSessions.slice(0, 6).map((s) => (
+                    <tr key={s.id}>
+                      <td>
+                        {s.game === 'overwatch2' ? 'OW2' : s.game} ·{' '}
+                        <span style={{ color: 'var(--ink-muted)' }}>{s.source}</span>
+                      </td>
+                      <td className="mono">
+                        {s.recOffAvgFps !== null ? `${s.recOffAvgFps.toFixed(0)} fps` : '—'}
+                      </td>
+                      <td className="mono mint-col">{s.recOnAvgFps.toFixed(0)} fps</td>
+                      <td className="mono">{s.low1PctFps.toFixed(0)} fps</td>
+                      <td className="mono mint-col">
+                        {s.deltaPct !== null
+                          ? `${s.deltaPct >= 0 ? '+' : ''}${s.deltaPct.toFixed(1)}%`
+                          : '—'}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            )}
+          </div>
+
+          {/* Zero-FPS-Tax Native C# Background Match Performance Logger & Drop Autopsy */}
+          <div className="zf-bench-card">
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+              <h2 style={{ margin: 0, fontSize: 15 }}>Background FPS Logger (0% FPS Tax)</h2>
+              <button
+                type="button"
+                className="zf-btn"
+                style={{ padding: '3px 8px', fontSize: 11 }}
+                onClick={() => props.perfLogs?.LogDir && props.onOpenPerfLogs(props.perfLogs.LogDir)}
+              >
+                <FolderOpen size={11} />
+                Open Logs
+              </button>
+            </div>
+            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginTop: 8, fontSize: 11.5, color: 'var(--ink-muted)' }}>
+              <span className={`zf-auto-tag ${props.perfLogs?.Active ? '' : 'paused'}`}>
+                ● {props.perfLogs?.Active ? `Logging ${props.perfLogs.ActiveGame || 'Game'} · 1 Hz Native` : 'Armed · Sleeps when idle'}
+              </span>
+              <span className="mono">
+                {props.perfLogs?.SamplesLogged ?? 0} samples · {props.perfLogs?.DropCount ?? 0} drops ·{' '}
+                {props.perfLogs?.FocusStealCount ?? 0} focus steals
+              </span>
+              {props.perfLogs?.SysCpuPct ? (
+                <span className="mono">
+                  CPU {props.perfLogs.SysCpuPct.toFixed(0)}% · RAM {props.perfLogs.RamUsedPct.toFixed(0)}%
+                </span>
+              ) : null}
+            </div>
+
+            {props.perfLogs && props.perfLogs.RecentDrops.length > 0 ? (
+              <table className="zf-bench-table">
+                <thead>
+                  <tr>
+                    <th>Time</th>
+                    <th>FPS Drop</th>
+                    <th>Rec</th>
+                    <th>Top Culprit</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {props.perfLogs.RecentDrops.slice(0, 5).map((d, idx) => {
+                    const top = d.TopCulprits?.[0];
+                    const ts = new Date(d.Timestamp);
+                    const clock = Number.isFinite(ts.getTime())
+                      ? ts.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })
+                      : '';
+                    return (
+                      <tr key={`${d.Timestamp}_${idx}`}>
+                        <td className="mono">{clock}</td>
+                        <td className="mono" style={{ color: 'var(--accent)' }}>
+                          {d.BaselineFps.toFixed(0)}→{d.DropFps.toFixed(0)} ({d.FrameTimeMs.toFixed(0)}ms)
+                        </td>
+                        <td>{d.RecordingActive ? 'ON' : 'OFF'}</td>
+                        <td style={{ color: 'var(--ink)' }}>
+                          {top ? `${top.Name} (${top.CpuPct.toFixed(0)}% CPU)` : 'System / GPU'}
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            ) : (
+              <p style={{ marginTop: 8, fontSize: 12, color: 'var(--ink-muted)', lineHeight: 1.5 }}>
+                Native C# Win32 + RTSS logger automatically records 1 Hz frametimes and flags any ≥22% FPS drop with the exact culprit process — zero subprocesses, zero GPU hooks.
+              </p>
+            )}
+          </div>
+
+          {/* Collapsible Setup & Diagnostics Disclosure */}
+          <details className="zf-disclosure">
+            <summary>
+              <Wrench size={12} style={{ display: 'inline', marginRight: 6, verticalAlign: '-2px' }} />
+              Setup &amp; Diagnostics ({props.setup?.obsConnected ? 'OBS Connected' : 'OBS Offline'})
+            </summary>
+            <div className="zf-disclosure-body">
+              <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 12 }}>
+                <span style={{ color: 'var(--ink-muted)' }}>OBS WebSocket</span>
+                <span style={{ color: props.setup?.obsConnected ? 'var(--mint)' : 'var(--accent)' }}>
+                  {props.setup?.obsConnected ? 'Connected' : props.setup?.obsLastError || 'Disconnected'}
+                </span>
+              </div>
+              <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 12 }}>
+                <span style={{ color: 'var(--ink-muted)' }}>FFmpeg / FFprobe</span>
+                <span style={{ color: props.setup?.ffmpegPath ? 'var(--mint)' : 'var(--accent)' }}>
+                  {props.setup?.ffmpegPath ? 'Installed' : 'Missing'}
+                </span>
+              </div>
+              <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 12 }}>
+                <span style={{ color: 'var(--ink-muted)' }}>Clips folder</span>
+                <span className="mono" style={{ fontSize: 11, maxWidth: 230, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                  {props.setup?.clipsDir || props.settings?.clipsDir || '—'}
+                </span>
+              </div>
+              <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginTop: 4 }}>
+                <button
+                  type="button"
+                  className="zf-btn"
+                  disabled={busyAction}
+                  onClick={async () => {
+                    setBusyAction(true);
+                    try {
+                      await props.onReconnectObs();
+                    } finally {
+                      setBusyAction(false);
+                    }
+                  }}
+                >
+                  Reconnect OBS
+                </button>
+                <button type="button" className="zf-btn" onClick={props.onInstallObsProfile}>
+                  Install ZeroFrame OBS Profile
+                </button>
+                <button type="button" className="zf-btn" onClick={props.onPickClipsFolder}>
+                  <FolderOpen size={12} />
+                  Change Folder
+                </button>
+              </div>
+            </div>
+          </details>
+        </article>
+      </div>
+
+      {/* Hotkeys Footer (Astra Exact) */}
+      <footer className="zf-footer">
+        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+          <kbd>F8</kbd> <span className="zf-footer-meta">Save replay</span>
+        </span>
+        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+          <kbd>F9</kbd> <span className="zf-footer-meta">Toggle record</span>
+        </span>
+        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+          <kbd>F10</kbd> <span className="zf-footer-meta">Drop bookmark</span>
+        </span>
+        <span className="zf-footer-hint">
+          {props.setup?.obsConnected ? 'OBS connected' : 'OBS offline'} &nbsp;·&nbsp;{' '}
+          {props.status?.storage ? `${props.status.storage.usedGb.toFixed(1)} GB used` : ''}
+        </span>
+      </footer>
+    </div>
+  );
+}

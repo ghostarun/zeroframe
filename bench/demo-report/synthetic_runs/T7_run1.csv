@@ -1,0 +1,1801 @@
+Application,TimeInSeconds,PresentMode,Dropped,MsBetweenPresents,MsBetweenDisplayChange,MsInPresentAPI,MsUntilDisplayed,MsGPUBusy,MsCPUBusy
+Overwatch.exe,0.003279,Hardware: Independent Flip,0,3.2792,3.2625,0.1562,2.5442,2.4214,1.8079
+Overwatch.exe,0.006586,Composed: Flip,0,3.3065,3.2171,0.1343,2.5868,2.4008,1.9406
+Overwatch.exe,0.009600,Hardware: Independent Flip,0,3.0145,3.0617,0.1352,2.4794,2.5359,2.0289
+Overwatch.exe,0.012698,Hardware: Independent Flip,0,3.0981,3.0561,0.1869,2.1931,2.3586,1.9285
+Overwatch.exe,0.015726,Hardware: Independent Flip,0,3.0280,2.9465,0.1476,2.5846,2.5101,1.8270
+Overwatch.exe,0.018889,Composed: Flip,0,3.1627,3.1277,0.0892,2.5052,2.6300,1.8037
+Overwatch.exe,0.022072,Hardware: Independent Flip,0,3.1834,3.2597,0.0470,2.5024,2.6895,1.7887
+Overwatch.exe,0.025293,Hardware: Independent Flip,0,3.2211,3.2165,0.1026,2.6393,2.5442,1.8427
+Overwatch.exe,0.028529,Composed: Flip,0,3.2355,3.2375,0.1086,2.3318,2.4909,1.8980
+Overwatch.exe,0.031726,Hardware: Independent Flip,0,3.1976,3.2291,0.1228,2.5887,2.3843,1.8783
+Overwatch.exe,0.034986,Composed: Flip,0,3.2597,3.2222,0.0914,2.6795,2.5469,1.7756
+Overwatch.exe,0.038038,Hardware: Independent Flip,0,3.0517,2.9627,0.1301,2.2855,2.4672,1.8587
+Overwatch.exe,0.041268,Hardware: Independent Flip,0,3.2297,3.2153,0.0787,2.6174,2.5452,1.9367
+Overwatch.exe,0.044650,Hardware: Independent Flip,0,3.3822,3.3831,0.0719,2.6729,2.4499,1.9147
+Overwatch.exe,0.047882,Composed: Flip,0,3.2326,3.1481,0.1632,2.5336,2.2708,1.8151
+Overwatch.exe,0.050955,Hardware: Independent Flip,0,3.0726,3.0615,0.0725,2.2852,2.4403,1.8414
+Overwatch.exe,0.054243,Hardware: Independent Flip,0,3.2883,3.2705,0.0947,2.5723,2.6065,1.7943
+Overwatch.exe,0.057399,Hardware: Independent Flip,0,3.1552,3.1099,0.1572,2.4235,2.3914,1.8918
+Overwatch.exe,0.060644,Hardware: Independent Flip,0,3.2452,3.3083,0.1795,2.5339,2.5579,2.0021
+Overwatch.exe,0.064195,Hardware: Independent Flip,0,3.5512,3.5717,0.0835,2.7177,2.4957,1.8068
+Overwatch.exe,0.067745,Hardware: Independent Flip,0,3.5501,3.5307,0.1083,3.0160,2.6186,1.8113
+Overwatch.exe,0.070914,Hardware: Independent Flip,0,3.1686,3.1674,0.1591,2.2919,2.5993,1.8407
+Overwatch.exe,0.074469,Hardware: Independent Flip,0,3.5555,3.4773,0.1232,2.7388,2.4310,1.8719
+Overwatch.exe,0.077740,Hardware: Independent Flip,0,3.2709,3.3153,0.0824,2.6657,2.3754,1.9775
+Overwatch.exe,0.081034,Composed: Flip,0,3.2937,3.2601,0.1206,2.5632,2.4909,1.7554
+Overwatch.exe,0.084204,Hardware: Independent Flip,0,3.1703,3.1567,0.1182,2.3647,2.5990,1.8044
+Overwatch.exe,0.087293,Composed: Flip,0,3.0883,3.0767,0.0818,2.1887,2.7088,1.7312
+Overwatch.exe,0.090493,Hardware: Independent Flip,0,3.2006,3.0754,0.1009,2.3862,2.4969,1.8855
+Overwatch.exe,0.093871,Composed: Flip,0,3.3775,3.3350,0.1237,2.6288,2.5108,1.9404
+Overwatch.exe,0.097195,Composed: Flip,0,3.3248,3.2887,0.1161,2.5582,2.4958,1.9061
+Overwatch.exe,0.100196,Composed: Flip,0,3.0007,3.0533,0.1258,2.5248,2.5435,1.7824
+Overwatch.exe,0.103434,Hardware: Independent Flip,0,3.2384,3.2460,0.1368,2.3633,2.4931,1.8791
+Overwatch.exe,0.106588,Hardware: Independent Flip,0,3.1539,3.1389,0.1236,2.5811,2.5291,2.0078
+Overwatch.exe,0.109929,Hardware: Independent Flip,0,3.3403,3.3053,0.0795,2.5035,2.5013,1.8544
+Overwatch.exe,0.112990,Composed: Flip,0,3.0612,3.0516,0.1489,2.3882,2.4821,1.7851
+Overwatch.exe,0.116954,Hardware: Independent Flip,0,3.9640,3.9035,0.1124,2.9656,2.6120,1.9287
+Overwatch.exe,0.120024,Composed: Flip,0,3.0698,3.0620,0.1353,2.4796,2.6820,1.9583
+Overwatch.exe,0.123136,Composed: Flip,0,3.1127,3.0810,0.0586,2.7441,2.4960,1.9729
+Overwatch.exe,0.126349,Hardware: Independent Flip,0,3.2123,3.1291,0.1203,2.7016,2.5401,1.7976
+Overwatch.exe,0.129734,Composed: Flip,0,3.3854,3.3703,0.1009,2.6066,2.4073,1.8151
+Overwatch.exe,0.132948,Hardware: Independent Flip,0,3.2135,3.2272,0.1334,2.4646,2.4162,1.8246
+Overwatch.exe,0.136382,Hardware: Independent Flip,0,3.4347,3.3996,0.1321,2.4288,2.5184,1.8169
+Overwatch.exe,0.139934,Hardware: Independent Flip,0,3.5521,3.5979,0.1324,2.5650,2.5751,1.9210
+Overwatch.exe,0.143158,Composed: Flip,0,3.2238,3.1995,0.1095,2.4966,2.4104,1.8863
+Overwatch.exe,0.146733,Composed: Flip,0,3.5749,3.5084,0.0913,2.7600,2.6352,1.9068
+Overwatch.exe,0.150107,Hardware: Independent Flip,0,3.3736,3.3643,0.0733,2.5518,2.7255,1.9370
+Overwatch.exe,0.153430,Hardware: Independent Flip,0,3.3235,3.3257,0.0725,2.6473,2.4937,1.8444
+Overwatch.exe,0.156680,Composed: Flip,0,3.2499,3.2745,0.1066,2.5704,2.4539,1.9146
+Overwatch.exe,0.159930,Hardware: Independent Flip,0,3.2502,3.3137,0.1520,2.4642,2.4461,1.9319
+Overwatch.exe,0.163307,Composed: Flip,0,3.3772,3.3535,0.1394,2.5915,2.6359,1.9136
+Overwatch.exe,0.166537,Hardware: Independent Flip,0,3.2296,3.1834,0.1118,2.4957,2.5098,1.8249
+Overwatch.exe,0.169752,Hardware: Independent Flip,0,3.2154,3.2564,0.1117,2.3491,2.5270,2.0419
+Overwatch.exe,0.172706,Hardware: Independent Flip,0,2.9530,2.9381,0.1521,2.2295,2.5948,1.7081
+Overwatch.exe,0.175831,Composed: Flip,0,3.1256,3.1944,0.1098,2.5215,2.4957,1.8842
+Overwatch.exe,0.178999,Hardware: Independent Flip,0,3.1681,3.1444,0.1297,2.3879,2.3691,1.9810
+Overwatch.exe,0.182037,Composed: Flip,0,3.0376,3.0358,0.1522,2.4049,2.5933,1.9300
+Overwatch.exe,0.185403,Hardware: Independent Flip,0,3.3667,3.3778,0.1193,2.7947,2.4823,1.9518
+Overwatch.exe,0.188716,Hardware: Independent Flip,0,3.3121,3.4018,0.1315,2.5306,2.4121,1.9285
+Overwatch.exe,0.192011,Hardware: Independent Flip,0,3.2950,3.2875,0.1157,2.5888,2.4527,1.9193
+Overwatch.exe,0.195073,Composed: Flip,0,3.0619,3.0110,0.1612,2.4030,2.4879,1.9294
+Overwatch.exe,0.198370,Hardware: Independent Flip,0,3.2976,3.2775,0.1540,2.3763,2.6344,1.7763
+Overwatch.exe,0.201343,Hardware: Independent Flip,0,2.9732,2.9736,0.0936,2.3140,2.5725,1.6408
+Overwatch.exe,0.204408,Hardware: Independent Flip,0,3.0649,3.1213,0.1041,2.3638,2.5542,1.9909
+Overwatch.exe,0.207552,Hardware: Independent Flip,0,3.1433,3.1461,0.0602,2.6002,2.3629,1.7827
+Overwatch.exe,0.210676,Composed: Flip,0,3.1240,3.0969,0.0931,2.6111,2.6939,1.9566
+Overwatch.exe,0.213860,Hardware: Independent Flip,0,3.1843,3.2551,0.1389,2.5099,2.4090,1.9306
+Overwatch.exe,0.217149,Composed: Flip,0,3.2892,3.2593,0.0920,2.4807,2.4822,1.8044
+Overwatch.exe,0.220462,Composed: Flip,0,3.3133,3.3271,0.1188,2.6643,2.5266,1.8990
+Overwatch.exe,0.223692,Hardware: Independent Flip,0,3.2301,3.2576,0.1228,2.4912,2.4940,1.8205
+Overwatch.exe,0.227030,Hardware: Independent Flip,0,3.3375,3.2768,0.1167,2.3074,2.6105,1.8542
+Overwatch.exe,0.230549,Hardware: Independent Flip,0,3.5195,3.5190,0.0869,2.6385,2.5918,1.8855
+Overwatch.exe,0.233797,Hardware: Independent Flip,0,3.2477,3.2204,0.1038,2.5319,2.3637,1.8342
+Overwatch.exe,0.237136,Hardware: Independent Flip,0,3.3393,3.3279,0.1186,2.6159,2.5622,1.7970
+Overwatch.exe,0.240328,Hardware: Independent Flip,0,3.1912,3.1598,0.0949,2.3713,2.5625,2.0353
+Overwatch.exe,0.243457,Composed: Flip,0,3.1292,3.2367,0.1353,2.5572,2.5989,1.9323
+Overwatch.exe,0.246676,Hardware: Independent Flip,0,3.2187,3.1641,0.1570,2.5324,2.5169,1.9714
+Overwatch.exe,0.249953,Hardware: Independent Flip,0,3.2770,3.2977,0.0200,2.4583,2.5098,1.8304
+Overwatch.exe,0.253519,Hardware: Independent Flip,0,3.5664,3.5726,0.0936,2.6434,2.4718,1.9327
+Overwatch.exe,0.256820,Hardware: Independent Flip,0,3.3008,3.2902,0.0917,2.4815,2.4033,1.8239
+Overwatch.exe,0.260196,Composed: Flip,0,3.3761,3.4473,0.0701,2.7389,2.5503,1.8042
+Overwatch.exe,0.263274,Composed: Flip,0,3.0784,3.0998,0.1175,2.4845,2.4400,1.9397
+Overwatch.exe,0.266411,Composed: Flip,0,3.1367,3.1974,0.0899,2.4921,2.4979,2.0786
+Overwatch.exe,0.269760,Hardware: Independent Flip,0,3.3495,3.2755,0.1013,2.6144,2.3657,1.8878
+Overwatch.exe,0.273180,Hardware: Independent Flip,0,3.4197,3.4539,0.0864,2.5135,2.3981,1.9362
+Overwatch.exe,0.276335,Hardware: Independent Flip,0,3.1553,3.1985,0.1225,2.3697,2.5914,2.0405
+Overwatch.exe,0.279434,Hardware: Independent Flip,0,3.0985,3.1524,0.1578,2.3000,2.4415,1.8345
+Overwatch.exe,0.282553,Hardware: Independent Flip,0,3.1194,3.1949,0.0629,2.5309,2.5174,1.9262
+Overwatch.exe,0.285484,Composed: Flip,0,2.9305,2.9644,0.1691,2.3926,2.3366,1.8762
+Overwatch.exe,0.288747,Hardware: Independent Flip,0,3.2632,3.2848,0.1256,2.5023,2.3912,1.7483
+Overwatch.exe,0.292137,Hardware: Independent Flip,0,3.3896,3.3683,0.1081,2.4179,2.4912,1.8917
+Overwatch.exe,0.295394,Hardware: Independent Flip,0,3.2576,3.1207,0.1536,2.5800,2.6731,1.9171
+Overwatch.exe,0.298772,Composed: Flip,0,3.3776,3.3630,0.1108,2.5918,2.5495,1.8388
+Overwatch.exe,0.301928,Hardware: Independent Flip,0,3.1563,3.1134,0.0876,2.5599,2.2769,1.7346
+Overwatch.exe,0.305054,Composed: Flip,0,3.1259,3.0715,0.1225,2.5792,2.5736,1.9159
+Overwatch.exe,0.308168,Hardware: Independent Flip,0,3.1138,3.0816,0.1051,2.4056,2.4831,1.9690
+Overwatch.exe,0.311502,Composed: Flip,0,3.3340,3.3223,0.0953,2.6204,2.5358,1.8849
+Overwatch.exe,0.314751,Hardware: Independent Flip,0,3.2491,3.2800,0.1434,2.3491,2.3146,1.9836
+Overwatch.exe,0.317847,Composed: Flip,0,3.0965,3.1457,0.0836,2.3578,2.5549,1.8868
+Overwatch.exe,0.321092,Hardware: Independent Flip,0,3.2445,3.2475,0.1253,2.4278,2.5882,1.9349
+Overwatch.exe,0.324333,Hardware: Independent Flip,0,3.2411,3.1459,0.1050,2.3202,2.4022,1.8486
+Overwatch.exe,0.327539,Composed: Flip,0,3.2064,3.1602,0.1073,2.5302,2.5319,1.8303
+Overwatch.exe,0.330859,Composed: Flip,0,3.3199,3.3073,0.1602,2.4624,2.4509,1.9006
+Overwatch.exe,0.334084,Hardware: Independent Flip,0,3.2253,3.1201,0.1160,2.6353,2.3986,1.8329
+Overwatch.exe,0.337250,Composed: Flip,0,3.1656,3.1321,0.0708,2.4884,2.4320,1.8791
+Overwatch.exe,0.340420,Hardware: Independent Flip,0,3.1704,3.0818,0.0779,2.4175,2.3965,1.9728
+Overwatch.exe,0.343722,Hardware: Independent Flip,0,3.3013,3.2196,0.0739,2.6986,2.3787,1.8935
+Overwatch.exe,0.346953,Hardware: Independent Flip,0,3.2313,3.2156,0.0733,2.5468,2.5221,1.8387
+Overwatch.exe,0.350058,Hardware: Independent Flip,0,3.1053,3.0836,0.0967,2.3709,2.6871,1.9212
+Overwatch.exe,0.353337,Hardware: Independent Flip,0,3.2789,3.3584,0.2011,2.2308,2.5203,1.9129
+Overwatch.exe,0.356837,Hardware: Independent Flip,0,3.4999,3.4740,0.1230,2.6248,2.5115,1.9154
+Overwatch.exe,0.360046,Composed: Flip,0,3.2091,3.2258,0.1082,2.5125,2.3885,1.9138
+Overwatch.exe,0.363131,Hardware: Independent Flip,0,3.0846,3.1058,0.1387,2.3372,2.4709,1.9762
+Overwatch.exe,0.366400,Hardware: Independent Flip,0,3.2695,3.3161,0.1118,2.5433,2.5413,1.7643
+Overwatch.exe,0.369852,Hardware: Independent Flip,0,3.4518,3.4672,0.1075,2.6372,2.4484,1.9162
+Overwatch.exe,0.373075,Composed: Flip,0,3.2234,3.2260,0.1434,2.6045,2.4765,1.8821
+Overwatch.exe,0.376307,Hardware: Independent Flip,0,3.2311,3.2280,0.1536,2.6011,2.3727,1.9535
+Overwatch.exe,0.379538,Composed: Flip,0,3.2312,3.3393,0.1387,2.4517,2.5689,1.8784
+Overwatch.exe,0.382807,Composed: Flip,0,3.2688,3.3215,0.1525,2.2708,2.5089,1.8464
+Overwatch.exe,0.385948,Hardware: Independent Flip,0,3.1412,3.0614,0.1457,2.2569,2.4582,1.9106
+Overwatch.exe,0.389022,Hardware: Independent Flip,0,3.0745,3.1030,0.1416,2.3612,2.5351,1.9508
+Overwatch.exe,0.392448,Hardware: Independent Flip,0,3.4260,3.5021,0.1081,2.3537,2.5256,1.7794
+Overwatch.exe,0.395732,Hardware: Independent Flip,0,3.2841,3.3482,0.1537,2.5948,2.5247,1.8034
+Overwatch.exe,0.399054,Hardware: Independent Flip,0,3.3212,3.3536,0.1838,2.4872,2.6246,1.9866
+Overwatch.exe,0.402995,Composed: Flip,0,3.9410,3.9497,0.1269,2.8209,2.4509,1.8033
+Overwatch.exe,0.406343,Composed: Flip,0,3.3482,3.3700,0.1021,2.4088,2.5635,1.7206
+Overwatch.exe,0.409707,Composed: Flip,0,3.3640,3.3593,0.0996,2.7374,2.6446,1.8604
+Overwatch.exe,0.412888,Composed: Flip,0,3.1811,3.1387,0.0687,2.5353,2.5898,1.8520
+Overwatch.exe,0.415946,Hardware: Independent Flip,0,3.0586,3.1173,0.1196,2.2440,2.5608,1.8600
+Overwatch.exe,0.419116,Hardware: Independent Flip,0,3.1691,3.0764,0.1524,2.4392,2.4129,1.7768
+Overwatch.exe,0.422210,Hardware: Independent Flip,0,3.0942,3.0707,0.0995,2.3073,2.5944,1.7905
+Overwatch.exe,0.425348,Hardware: Independent Flip,0,3.1382,3.1838,0.0856,2.4740,2.4588,1.9312
+Overwatch.exe,0.428479,Hardware: Independent Flip,0,3.1308,3.2082,0.1325,2.4429,2.4283,1.9126
+Overwatch.exe,0.431615,Hardware: Independent Flip,0,3.1360,3.1321,0.1671,2.4533,2.5292,1.9565
+Overwatch.exe,0.434916,Hardware: Independent Flip,0,3.3017,3.3001,0.1022,2.5179,2.4446,1.8505
+Overwatch.exe,0.438232,Composed: Flip,0,3.3152,3.3564,0.1295,2.5437,2.5485,1.8189
+Overwatch.exe,0.441419,Hardware: Independent Flip,0,3.1877,3.2507,0.1243,2.4452,2.6026,1.9124
+Overwatch.exe,0.444683,Composed: Flip,0,3.2636,3.2825,0.1483,2.4417,2.4429,1.7945
+Overwatch.exe,0.447793,Hardware: Independent Flip,0,3.1103,3.0140,0.1081,2.4497,2.3218,1.9708
+Overwatch.exe,0.451215,Hardware: Independent Flip,0,3.4218,3.4675,0.0907,2.8053,2.6627,2.0440
+Overwatch.exe,0.454663,Hardware: Independent Flip,0,3.4481,3.4189,0.1057,2.5631,2.7382,1.8288
+Overwatch.exe,0.458179,Hardware: Independent Flip,0,3.5158,3.4907,0.1624,2.8490,2.4647,1.8783
+Overwatch.exe,0.461205,Hardware: Independent Flip,0,3.0263,3.0339,0.1117,2.2368,2.5245,1.8424
+Overwatch.exe,0.464558,Hardware: Independent Flip,0,3.3524,3.2896,0.0783,2.4050,2.4405,1.6775
+Overwatch.exe,0.467711,Composed: Flip,0,3.1533,3.0901,0.0608,2.4691,2.5196,1.8562
+Overwatch.exe,0.470979,Composed: Flip,0,3.2678,3.3131,0.1369,2.5820,2.4073,1.8522
+Overwatch.exe,0.474188,Hardware: Independent Flip,0,3.2097,3.2402,0.1274,2.5210,2.5372,1.9847
+Overwatch.exe,0.477508,Composed: Flip,0,3.3192,3.2895,0.0634,2.4207,2.4506,1.8073
+Overwatch.exe,0.480702,Composed: Flip,0,3.1949,3.2043,0.1191,2.4127,2.4168,1.9143
+Overwatch.exe,0.483972,Hardware: Independent Flip,0,3.2692,3.2496,0.0950,2.5203,2.4942,1.8715
+Overwatch.exe,0.487032,Hardware: Independent Flip,0,3.0601,3.1123,0.0803,2.3633,2.5986,1.9062
+Overwatch.exe,0.490245,Composed: Flip,0,3.2128,3.2053,0.1279,2.3635,2.5200,1.8735
+Overwatch.exe,0.493626,Hardware: Independent Flip,0,3.3815,3.3352,0.1161,2.5624,2.2883,1.7931
+Overwatch.exe,0.497290,Composed: Flip,0,3.6638,3.6184,0.1001,2.9433,2.6193,1.8703
+Overwatch.exe,0.500421,Hardware: Independent Flip,0,3.1307,3.0864,0.1162,2.2356,2.4986,1.8443
+Overwatch.exe,0.503513,Composed: Flip,0,3.0929,3.0829,0.1170,2.3096,2.4166,1.9389
+Overwatch.exe,0.506704,Hardware: Independent Flip,0,3.1903,3.1141,0.0978,2.6345,2.4032,1.8103
+Overwatch.exe,0.509860,Composed: Flip,0,3.1568,3.1547,0.1383,2.4262,2.4644,2.0085
+Overwatch.exe,0.513242,Composed: Flip,0,3.3816,3.3161,0.1491,2.5062,2.6540,1.8315
+Overwatch.exe,0.516313,Hardware: Independent Flip,0,3.0708,3.0283,0.1557,2.2591,2.3583,1.6795
+Overwatch.exe,0.519610,Hardware: Independent Flip,0,3.2971,3.4065,0.0722,2.4516,2.6567,1.8716
+Overwatch.exe,0.522866,Hardware: Independent Flip,0,3.2566,3.2310,0.1203,2.5050,2.3962,1.9068
+Overwatch.exe,0.526142,Hardware: Independent Flip,0,3.2751,3.2604,0.1699,2.5442,2.4670,1.8583
+Overwatch.exe,0.529397,Hardware: Independent Flip,0,3.2551,3.2200,0.1571,2.3877,2.5086,1.8104
+Overwatch.exe,0.532624,Composed: Flip,0,3.2273,3.1852,0.1442,2.3271,2.5682,1.9892
+Overwatch.exe,0.536173,Composed: Flip,0,3.5490,3.5874,0.1185,2.8705,2.3467,1.8693
+Overwatch.exe,0.539405,Hardware: Independent Flip,0,3.2317,3.1977,0.0895,2.4006,2.5308,1.9702
+Overwatch.exe,0.542581,Hardware: Independent Flip,0,3.1759,3.1991,0.1649,2.4683,2.6542,1.8314
+Overwatch.exe,0.545676,Hardware: Independent Flip,0,3.0954,3.0922,0.0720,2.6211,2.4601,1.7441
+Overwatch.exe,0.549136,Composed: Flip,0,3.4594,3.5090,0.0943,2.7537,2.6476,1.9812
+Overwatch.exe,0.552442,Composed: Flip,0,3.3068,3.2315,0.0254,2.8360,2.4620,1.8156
+Overwatch.exe,0.555683,Hardware: Independent Flip,0,3.2410,3.2990,0.1519,2.4547,2.5822,1.8803
+Overwatch.exe,0.559077,Hardware: Independent Flip,0,3.3932,3.3945,0.1329,2.6238,2.5097,1.9391
+Overwatch.exe,0.562375,Composed: Flip,0,3.2982,3.2941,0.1359,2.4221,2.5997,1.8276
+Overwatch.exe,0.565467,Hardware: Independent Flip,0,3.0921,3.0957,0.0576,2.0881,2.5478,1.7833
+Overwatch.exe,0.568686,Hardware: Independent Flip,0,3.2186,3.2982,0.0918,2.4533,2.5686,1.8938
+Overwatch.exe,0.571906,Composed: Flip,0,3.2206,3.2823,0.1033,2.3968,2.4407,2.0132
+Overwatch.exe,0.574999,Composed: Flip,0,3.0933,3.0910,0.0989,2.1810,2.3957,1.9481
+Overwatch.exe,0.578315,Hardware: Independent Flip,0,3.3156,3.3886,0.1034,2.5003,2.2629,1.8988
+Overwatch.exe,0.581753,Hardware: Independent Flip,0,3.4377,3.5489,0.0853,2.4865,2.5981,1.7917
+Overwatch.exe,0.584821,Hardware: Independent Flip,0,3.0680,3.0820,0.0929,2.4288,2.5362,1.8146
+Overwatch.exe,0.588092,Composed: Flip,0,3.2709,3.2692,0.1369,2.4642,2.4532,1.8025
+Overwatch.exe,0.591163,Hardware: Independent Flip,0,3.0709,3.0558,0.0560,2.4756,2.4843,1.8335
+Overwatch.exe,0.594450,Composed: Flip,0,3.2878,3.2336,0.1143,2.4907,2.6103,1.7971
+Overwatch.exe,0.598031,Hardware: Independent Flip,0,3.5806,3.5575,0.0366,2.6566,2.6972,1.9600
+Overwatch.exe,0.601074,Hardware: Independent Flip,0,3.0433,3.0776,0.1306,2.3879,2.5343,1.8758
+Overwatch.exe,0.604208,Composed: Flip,0,3.1342,3.1114,0.1309,2.5055,2.5553,1.8535
+Overwatch.exe,0.607432,Hardware: Independent Flip,0,3.2235,3.2459,0.0588,2.3278,2.3691,1.9150
+Overwatch.exe,0.610558,Hardware: Independent Flip,0,3.1264,3.1250,0.1036,2.4779,2.4777,1.9718
+Overwatch.exe,0.613613,Hardware: Independent Flip,0,3.0551,3.2292,0.1117,2.2795,2.5523,1.9244
+Overwatch.exe,0.617264,Hardware: Independent Flip,0,3.6503,3.5752,0.0925,2.6530,2.5864,1.7221
+Overwatch.exe,0.620604,Hardware: Independent Flip,0,3.3399,3.3614,0.1023,2.7362,2.6480,1.8243
+Overwatch.exe,0.623905,Hardware: Independent Flip,0,3.3011,3.3137,0.0870,2.6342,2.6138,1.8360
+Overwatch.exe,0.627019,Hardware: Independent Flip,0,3.1141,3.0890,0.1508,2.1875,2.3881,1.9170
+Overwatch.exe,0.630258,Composed: Flip,0,3.2389,3.1971,0.1400,2.5885,2.5341,1.8229
+Overwatch.exe,0.633374,Hardware: Independent Flip,0,3.1161,3.0514,0.1057,2.4681,2.5063,1.7120
+Overwatch.exe,0.636340,Hardware: Independent Flip,0,2.9656,2.9280,0.0627,2.3306,2.5872,1.8878
+Overwatch.exe,0.639575,Hardware: Independent Flip,0,3.2351,3.2345,0.0882,2.5732,2.5073,1.8187
+Overwatch.exe,0.642528,Hardware: Independent Flip,0,2.9537,3.0454,0.0969,2.3530,2.6107,1.7475
+Overwatch.exe,0.645722,Hardware: Independent Flip,0,3.1937,3.1874,0.0921,2.5245,2.5892,1.9593
+Overwatch.exe,0.648991,Hardware: Independent Flip,0,3.2694,3.3280,0.1301,2.2606,2.4759,1.9817
+Overwatch.exe,0.652015,Composed: Flip,0,3.0235,3.0216,0.0522,2.3758,2.5586,1.9440
+Overwatch.exe,0.655054,Composed: Flip,0,3.0392,2.9920,0.0856,2.4524,2.6527,1.8991
+Overwatch.exe,0.658079,Hardware: Independent Flip,0,3.0252,3.0959,0.0935,2.2732,2.5272,1.8913
+Overwatch.exe,0.661382,Hardware: Independent Flip,0,3.3027,3.2693,0.1196,2.6098,2.7423,1.8752
+Overwatch.exe,0.664543,Hardware: Independent Flip,0,3.1606,3.2508,0.1472,2.4944,2.5659,1.9005
+Overwatch.exe,0.667976,Hardware: Independent Flip,0,3.4332,3.5374,0.1193,2.7199,2.4620,1.9956
+Overwatch.exe,0.671166,Hardware: Independent Flip,0,3.1905,3.1486,0.1054,2.5208,2.5526,1.8044
+Overwatch.exe,0.674515,Hardware: Independent Flip,0,3.3485,3.4021,0.1089,2.5829,2.4892,1.8508
+Overwatch.exe,0.677720,Hardware: Independent Flip,0,3.2049,3.1733,0.1065,2.6046,2.5034,1.9503
+Overwatch.exe,0.681027,Hardware: Independent Flip,0,3.3072,3.3086,0.0955,2.6346,2.3499,1.9041
+Overwatch.exe,0.684237,Composed: Flip,0,3.2102,3.2147,0.0784,2.4890,2.4899,1.8936
+Overwatch.exe,0.687640,Hardware: Independent Flip,0,3.4031,3.3156,0.1442,2.9915,2.5825,1.8997
+Overwatch.exe,0.690709,Composed: Flip,0,3.0687,3.1343,0.0832,2.2794,2.5451,1.9648
+Overwatch.exe,0.694004,Hardware: Independent Flip,0,3.2955,3.2580,0.1070,2.5888,2.5549,1.7884
+Overwatch.exe,0.697371,Composed: Flip,0,3.3665,3.3790,0.1008,2.7091,2.3774,1.8001
+Overwatch.exe,0.700424,Hardware: Independent Flip,0,3.0528,3.1220,0.1647,2.4583,2.4315,1.8253
+Overwatch.exe,0.703472,Hardware: Independent Flip,0,3.0483,3.0290,0.1236,2.4557,2.5131,1.9914
+Overwatch.exe,0.706675,Composed: Flip,0,3.2029,3.2839,0.1095,2.5161,2.4530,1.8187
+Overwatch.exe,0.709891,Composed: Flip,0,3.2165,3.2137,0.1254,2.5713,2.3538,1.8293
+Overwatch.exe,0.712849,Composed: Flip,0,2.9581,2.9663,0.1330,2.4421,2.7241,1.8919
+Overwatch.exe,0.715633,Composed: Flip,0,2.7831,2.7892,0.0822,2.3836,2.4900,1.7265
+Overwatch.exe,0.718953,Composed: Flip,0,3.3203,3.3357,0.0630,2.5267,2.6138,1.8636
+Overwatch.exe,0.722160,Composed: Flip,0,3.2074,3.2142,0.1045,2.4946,2.3138,1.8660
+Overwatch.exe,0.725684,Composed: Flip,0,3.5239,3.4938,0.0713,2.5979,2.7495,1.9431
+Overwatch.exe,0.728749,Hardware: Independent Flip,0,3.0644,3.0817,0.1321,2.5841,2.4701,1.8814
+Overwatch.exe,0.731939,Hardware: Independent Flip,0,3.1909,3.1687,0.1327,2.4945,2.4532,1.8002
+Overwatch.exe,0.735341,Hardware: Independent Flip,0,3.4011,3.4381,0.0944,2.6824,2.4172,2.0844
+Overwatch.exe,0.738682,Hardware: Independent Flip,0,3.3409,3.3396,0.0764,2.4043,2.4718,1.9782
+Overwatch.exe,0.742106,Hardware: Independent Flip,0,3.4247,3.4271,0.0724,2.6202,2.5101,1.8460
+Overwatch.exe,0.745400,Hardware: Independent Flip,0,3.2941,3.3132,0.1276,2.3473,2.5607,1.8278
+Overwatch.exe,0.748498,Composed: Flip,0,3.0981,3.0926,0.0640,2.4144,2.5033,1.8370
+Overwatch.exe,0.751548,Composed: Flip,0,3.0498,3.0241,0.1583,2.4275,2.5727,1.8496
+Overwatch.exe,0.754681,Composed: Flip,0,3.1331,3.2676,0.0568,2.4659,2.3327,1.8666
+Overwatch.exe,0.758038,Hardware: Independent Flip,0,3.3567,3.4466,0.0879,2.6593,2.5692,1.9066
+Overwatch.exe,0.761167,Hardware: Independent Flip,0,3.1286,3.1173,0.0823,2.5735,2.4493,1.9052
+Overwatch.exe,0.764439,Hardware: Independent Flip,0,3.2720,3.2502,0.1243,2.6227,2.3932,1.8896
+Overwatch.exe,0.767518,Hardware: Independent Flip,0,3.0793,3.0799,0.1267,2.4774,2.4213,2.0285
+Overwatch.exe,0.770630,Composed: Flip,0,3.1121,3.1047,0.1040,2.2843,2.4849,1.7718
+Overwatch.exe,0.773926,Composed: Flip,0,3.2955,3.2160,0.0408,2.3007,2.6551,1.8709
+Overwatch.exe,0.777889,Hardware: Independent Flip,0,3.9630,4.0735,0.1243,3.0234,2.5972,1.8221
+Overwatch.exe,0.781155,Composed: Flip,0,3.2667,3.2262,0.1083,2.5790,2.4976,1.8573
+Overwatch.exe,0.784694,Composed: Flip,0,3.5388,3.4844,0.0677,2.8981,2.4757,1.9069
+Overwatch.exe,0.787803,Hardware: Independent Flip,0,3.1093,2.9927,0.1649,2.6004,2.5559,1.8560
+Overwatch.exe,0.790856,Hardware: Independent Flip,0,3.0527,3.0563,0.1269,2.3741,2.4373,1.7976
+Overwatch.exe,0.793986,Hardware: Independent Flip,0,3.1296,3.1200,0.1380,2.5263,2.4932,1.9012
+Overwatch.exe,0.797165,Hardware: Independent Flip,0,3.1798,3.1831,0.1374,2.5687,2.4898,1.9629
+Overwatch.exe,0.800434,Hardware: Independent Flip,0,3.2686,3.2179,0.1400,2.3923,2.4777,1.8778
+Overwatch.exe,0.803698,Hardware: Independent Flip,0,3.2643,3.2379,0.1467,2.4625,2.5846,1.8936
+Overwatch.exe,0.807698,Composed: Flip,0,3.9997,3.9913,0.1019,2.9915,2.6171,1.9065
+Overwatch.exe,0.810902,Composed: Flip,0,3.2038,3.2158,0.1085,2.3002,2.5973,1.8591
+Overwatch.exe,0.813967,Composed: Flip,0,3.0654,3.1411,0.1235,2.1840,2.5658,1.7922
+Overwatch.exe,0.817025,Hardware: Independent Flip,0,3.0578,3.0553,0.0854,2.4613,2.6824,1.9063
+Overwatch.exe,0.820375,Composed: Flip,0,3.3494,3.3388,0.1387,2.5273,2.5214,1.9551
+Overwatch.exe,0.823646,Hardware: Independent Flip,0,3.2716,3.2794,0.1552,2.7121,2.4802,1.8297
+Overwatch.exe,0.826904,Hardware: Independent Flip,0,3.2577,3.2340,0.1642,2.5492,2.3610,1.8387
+Overwatch.exe,0.830217,Composed: Flip,0,3.3135,3.3795,0.1086,2.5416,2.6093,1.8999
+Overwatch.exe,0.833344,Hardware: Independent Flip,0,3.1262,3.1650,0.1194,2.3804,2.4529,1.9675
+Overwatch.exe,0.836843,Hardware: Independent Flip,0,3.4997,3.4424,0.1404,2.7714,2.5985,1.8646
+Overwatch.exe,0.840204,Hardware: Independent Flip,0,3.3604,3.3810,0.0547,2.7443,2.3892,1.8087
+Overwatch.exe,0.843420,Hardware: Independent Flip,0,3.2162,3.2377,0.1005,2.5976,2.5586,1.8757
+Overwatch.exe,0.846873,Hardware: Independent Flip,0,3.4530,3.4514,0.1073,2.6682,2.4338,1.9504
+Overwatch.exe,0.850045,Composed: Flip,0,3.1717,3.1325,0.1305,2.5198,2.5928,1.8423
+Overwatch.exe,0.853223,Hardware: Independent Flip,0,3.1786,3.2025,0.1132,2.4436,2.3754,1.9447
+Overwatch.exe,0.856351,Composed: Flip,0,3.1277,3.0860,0.1510,2.4596,2.5247,1.9567
+Overwatch.exe,0.859249,Hardware: Independent Flip,0,2.8979,2.9257,0.1183,2.2334,2.4896,2.0055
+Overwatch.exe,0.862506,Composed: Flip,0,3.2576,3.1607,0.1148,2.7384,2.5584,1.8559
+Overwatch.exe,0.865413,Hardware: Independent Flip,0,2.9071,2.9188,0.1306,2.1674,2.3341,1.8856
+Overwatch.exe,0.868453,Hardware: Independent Flip,0,3.0393,3.0630,0.0754,2.1433,2.5790,2.0032
+Overwatch.exe,0.871608,Hardware: Independent Flip,0,3.1557,3.1622,0.1361,2.5719,2.6190,1.8246
+Overwatch.exe,0.874715,Hardware: Independent Flip,0,3.1066,3.1280,0.0720,2.6607,2.6306,1.7822
+Overwatch.exe,0.878001,Hardware: Independent Flip,0,3.2857,3.2332,0.1148,2.6891,2.4050,1.6408
+Overwatch.exe,0.881259,Hardware: Independent Flip,0,3.2583,3.2187,0.0622,2.5661,2.3579,1.7708
+Overwatch.exe,0.884568,Hardware: Independent Flip,0,3.3088,3.2523,0.0981,2.5803,2.3816,1.8770
+Overwatch.exe,0.887999,Composed: Flip,0,3.4314,3.4155,0.1294,2.6642,2.3299,1.7554
+Overwatch.exe,0.891004,Composed: Flip,0,3.0048,3.0542,0.0898,2.4460,2.5132,1.9122
+Overwatch.exe,0.894414,Hardware: Independent Flip,0,3.4095,3.4253,0.0961,2.5716,2.3289,1.9404
+Overwatch.exe,0.897941,Hardware: Independent Flip,0,3.5276,3.4526,0.1051,2.5558,2.6135,1.9111
+Overwatch.exe,0.901131,Hardware: Independent Flip,0,3.1895,3.1949,0.0750,2.4599,2.5327,1.9661
+Overwatch.exe,0.904373,Composed: Flip,0,3.2418,3.2735,0.0898,2.4444,2.3014,1.8611
+Overwatch.exe,0.907709,Hardware: Independent Flip,0,3.3368,3.3785,0.1331,2.4397,2.5939,1.8113
+Overwatch.exe,0.910910,Composed: Flip,0,3.2004,3.1471,0.1614,2.5020,2.4562,1.9639
+Overwatch.exe,0.914032,Hardware: Independent Flip,0,3.1220,3.2276,0.1088,2.1622,2.4139,1.8556
+Overwatch.exe,0.917298,Hardware: Independent Flip,0,3.2666,3.2607,0.0838,2.5671,2.6456,1.9370
+Overwatch.exe,0.920289,Hardware: Independent Flip,0,2.9908,3.0260,0.1126,2.4607,2.4718,1.8467
+Overwatch.exe,0.923447,Hardware: Independent Flip,0,3.1581,3.1242,0.1123,2.3674,2.5703,1.9661
+Overwatch.exe,0.926913,Hardware: Independent Flip,0,3.4663,3.5428,0.1226,2.5396,2.4577,1.7962
+Overwatch.exe,0.930103,Composed: Flip,0,3.1893,3.2036,0.1190,2.4961,2.4785,1.8515
+Overwatch.exe,0.933201,Composed: Flip,0,3.0985,3.1724,0.1485,2.3196,2.4861,1.9428
+Overwatch.exe,0.936346,Hardware: Independent Flip,0,3.1452,3.1051,0.0803,2.3234,2.4795,1.8253
+Overwatch.exe,0.939585,Hardware: Independent Flip,0,3.2390,3.2580,0.0985,2.5260,2.5749,1.8395
+Overwatch.exe,0.942925,Composed: Flip,0,3.3397,3.3822,0.0987,2.5916,2.6679,1.8625
+Overwatch.exe,0.946207,Hardware: Independent Flip,0,3.2817,3.3678,0.1441,2.5384,2.5199,1.8692
+Overwatch.exe,0.949236,Hardware: Independent Flip,0,3.0291,2.9717,0.1023,2.3032,2.4914,1.8304
+Overwatch.exe,0.952495,Hardware: Independent Flip,0,3.2592,3.2507,0.1566,2.5714,2.3670,1.8195
+Overwatch.exe,0.955747,Hardware: Independent Flip,0,3.2522,3.2580,0.1199,2.4907,2.5512,1.7464
+Overwatch.exe,0.958966,Hardware: Independent Flip,0,3.2190,3.1761,0.0650,2.4050,2.5524,1.7649
+Overwatch.exe,0.962320,Hardware: Independent Flip,0,3.3539,3.3600,0.1047,2.8322,2.3911,1.7584
+Overwatch.exe,0.965496,Hardware: Independent Flip,0,3.1756,3.1563,0.1267,2.5067,2.6434,1.9180
+Overwatch.exe,0.969071,Composed: Flip,0,3.5753,3.5277,0.1390,2.7279,2.4331,1.7664
+Overwatch.exe,0.972309,Hardware: Independent Flip,0,3.2376,3.2522,0.1778,2.4436,2.5891,1.9021
+Overwatch.exe,0.975544,Composed: Flip,0,3.2356,3.2166,0.1013,2.5770,2.3491,1.8182
+Overwatch.exe,0.978652,Hardware: Independent Flip,0,3.1081,3.1425,0.0811,2.4864,2.5838,1.8489
+Overwatch.exe,0.982071,Hardware: Independent Flip,0,3.4182,3.3735,0.1288,2.7485,2.5031,1.6927
+Overwatch.exe,0.985165,Hardware: Independent Flip,0,3.0943,3.1614,0.1027,2.4850,2.4941,1.9208
+Overwatch.exe,0.988391,Hardware: Independent Flip,0,3.2259,3.2609,0.0934,2.5510,2.3730,1.8472
+Overwatch.exe,0.991632,Hardware: Independent Flip,0,3.2407,3.2504,0.0635,2.5404,2.5709,1.8505
+Overwatch.exe,0.994955,Composed: Flip,0,3.3231,3.2820,0.1063,2.7702,2.4132,1.9192
+Overwatch.exe,0.997871,Hardware: Independent Flip,0,2.9159,2.9435,0.0905,2.2406,2.5001,1.8923
+Overwatch.exe,1.000889,Hardware: Independent Flip,0,3.0185,2.9992,0.1599,2.3516,2.5516,1.7255
+Overwatch.exe,1.004132,Hardware: Independent Flip,0,3.2427,3.2605,0.1159,2.2705,2.6783,1.8434
+Overwatch.exe,1.007365,Hardware: Independent Flip,0,3.2335,3.2269,0.1107,2.5046,2.3510,1.8677
+Overwatch.exe,1.010785,Hardware: Independent Flip,0,3.4197,3.4277,0.0680,2.6287,2.5745,1.8159
+Overwatch.exe,1.013960,Hardware: Independent Flip,0,3.1754,3.0800,0.0876,2.4741,2.5158,1.8284
+Overwatch.exe,1.017489,Hardware: Independent Flip,0,3.5283,3.4523,0.1371,2.7453,2.4888,1.7941
+Overwatch.exe,1.020764,Hardware: Independent Flip,0,3.2749,3.3022,0.0887,2.7172,2.4936,1.9153
+Overwatch.exe,1.023829,Hardware: Independent Flip,0,3.0651,3.0921,0.0877,2.4584,2.4692,1.8023
+Overwatch.exe,1.027031,Composed: Flip,0,3.2025,3.2284,0.1949,2.4579,2.4962,1.7709
+Overwatch.exe,1.030394,Composed: Flip,0,3.3623,3.4425,0.0748,2.5299,2.2742,1.8614
+Overwatch.exe,1.033816,Composed: Flip,0,3.4222,3.4685,0.1356,2.7992,2.5603,1.8476
+Overwatch.exe,1.037101,Hardware: Independent Flip,0,3.2850,3.3740,0.0697,2.3218,2.7064,1.9149
+Overwatch.exe,1.040190,Hardware: Independent Flip,0,3.0893,3.0374,0.1382,2.4083,2.3745,1.7133
+Overwatch.exe,1.043330,Hardware: Independent Flip,0,3.1399,3.1246,0.0896,2.4149,2.5554,1.8418
+Overwatch.exe,1.046615,Hardware: Independent Flip,0,3.2848,3.2595,0.1357,2.5751,2.6858,1.7997
+Overwatch.exe,1.049844,Hardware: Independent Flip,0,3.2291,3.1617,0.1600,2.4170,2.5631,1.8861
+Overwatch.exe,1.053172,Hardware: Independent Flip,0,3.3282,3.2548,0.1358,2.7017,2.6750,1.8294
+Overwatch.exe,1.056546,Hardware: Independent Flip,0,3.3743,3.3612,0.1104,2.6203,2.6497,1.8107
+Overwatch.exe,1.060019,Hardware: Independent Flip,0,3.4730,3.5095,0.1054,2.6781,2.6008,1.9509
+Overwatch.exe,1.063224,Hardware: Independent Flip,0,3.2046,3.1907,0.0765,2.2594,2.4055,1.9967
+Overwatch.exe,1.066256,Hardware: Independent Flip,0,3.0323,2.9976,0.1343,2.4056,2.4027,1.8001
+Overwatch.exe,1.069654,Composed: Flip,0,3.3980,3.4315,0.1478,2.6023,2.5698,1.9628
+Overwatch.exe,1.072780,Composed: Flip,0,3.1259,3.1223,0.1047,2.5460,2.4827,1.8382
+Overwatch.exe,1.075882,Hardware: Independent Flip,0,3.1019,3.0792,0.1168,2.2963,2.4403,1.8573
+Overwatch.exe,1.079210,Hardware: Independent Flip,0,3.3282,3.2936,0.0892,2.6911,2.3649,1.9059
+Overwatch.exe,1.082462,Hardware: Independent Flip,0,3.2519,3.2311,0.1154,2.6432,2.5230,2.0059
+Overwatch.exe,1.085756,Hardware: Independent Flip,0,3.2938,3.3391,0.1370,2.6539,2.6278,1.9435
+Overwatch.exe,1.088975,Composed: Flip,0,3.2189,3.2135,0.1112,2.4390,2.5312,1.7866
+Overwatch.exe,1.092387,Hardware: Independent Flip,0,3.4118,3.4314,0.1870,2.7227,2.3866,1.8161
+Overwatch.exe,1.095637,Composed: Flip,0,3.2499,3.3665,0.1361,2.7585,2.3671,1.8666
+Overwatch.exe,1.098752,Hardware: Independent Flip,0,3.1153,3.1396,0.0719,2.3819,2.5525,1.9477
+Overwatch.exe,1.101714,Hardware: Independent Flip,0,2.9617,2.9507,0.1419,2.4032,2.5012,1.9084
+Overwatch.exe,1.104770,Hardware: Independent Flip,0,3.0565,3.0695,0.1278,2.4847,2.6826,1.8417
+Overwatch.exe,1.108048,Hardware: Independent Flip,0,3.2776,3.3372,0.1327,2.3739,2.4168,1.9471
+Overwatch.exe,1.111333,Composed: Flip,0,3.2857,3.3457,0.0973,2.5804,2.5227,1.7279
+Overwatch.exe,1.114480,Hardware: Independent Flip,0,3.1470,3.1336,0.1228,2.3902,2.4232,1.8841
+Overwatch.exe,1.117855,Hardware: Independent Flip,0,3.3745,3.3763,0.1444,2.4184,2.5009,1.7207
+Overwatch.exe,1.121167,Composed: Flip,0,3.3123,3.3739,0.1240,2.5834,2.2791,1.9900
+Overwatch.exe,1.124493,Composed: Flip,0,3.3258,3.3716,0.1238,2.3829,2.3935,1.8221
+Overwatch.exe,1.127615,Hardware: Independent Flip,0,3.1222,3.1233,0.0506,2.5225,2.5715,2.1160
+Overwatch.exe,1.131144,Hardware: Independent Flip,0,3.5293,3.5599,0.1830,2.5609,2.4620,1.9905
+Overwatch.exe,1.134264,Composed: Flip,0,3.1195,3.1070,0.1504,2.6677,2.3940,1.7445
+Overwatch.exe,1.137576,Hardware: Independent Flip,0,3.3116,3.2851,0.0450,2.6113,2.5193,2.0039
+Overwatch.exe,1.140621,Hardware: Independent Flip,0,3.0449,3.0450,0.1388,2.4905,2.4710,1.8209
+Overwatch.exe,1.143876,Hardware: Independent Flip,0,3.2558,3.2764,0.0756,2.5394,2.3825,1.9531
+Overwatch.exe,1.146906,Composed: Flip,0,3.0292,3.0189,0.0813,2.1897,2.4591,1.9151
+Overwatch.exe,1.150224,Hardware: Independent Flip,0,3.3186,3.3163,0.0859,2.3571,2.5211,1.8553
+Overwatch.exe,1.153183,Hardware: Independent Flip,0,2.9584,2.9102,0.1082,2.2057,2.5375,1.7932
+Overwatch.exe,1.156538,Hardware: Independent Flip,0,3.3559,3.4413,0.0894,2.4677,2.4291,1.8446
+Overwatch.exe,1.159658,Composed: Flip,0,3.1192,3.0510,0.0721,2.4402,2.6050,1.9051
+Overwatch.exe,1.163234,Hardware: Independent Flip,0,3.5767,3.6155,0.0885,2.6854,2.6137,1.8799
+Overwatch.exe,1.166556,Composed: Flip,0,3.3217,3.2984,0.0629,2.7327,2.2761,1.8781
+Overwatch.exe,1.169906,Composed: Flip,0,3.3496,3.2875,0.1718,2.5355,2.4994,1.8678
+Overwatch.exe,1.172993,Hardware: Independent Flip,0,3.0870,3.0594,0.0346,2.3452,2.5540,1.9349
+Overwatch.exe,1.176296,Hardware: Independent Flip,0,3.3034,3.2209,0.0977,2.6453,2.4511,1.7393
+Overwatch.exe,1.179456,Composed: Flip,0,3.1597,3.1950,0.1166,2.2476,2.5950,1.9189
+Overwatch.exe,1.182532,Composed: Flip,0,3.0758,3.1083,0.0717,2.4762,2.5144,1.8700
+Overwatch.exe,1.185745,Hardware: Independent Flip,0,3.2133,3.1770,0.0966,2.6020,2.3192,1.8464
+Overwatch.exe,1.188817,Hardware: Independent Flip,0,3.0724,3.0785,0.0683,2.6502,2.4886,1.8237
+Overwatch.exe,1.191990,Composed: Flip,0,3.1730,3.2002,0.1580,2.4784,2.4625,1.8966
+Overwatch.exe,1.195081,Composed: Flip,0,3.0907,3.1464,0.1008,2.4070,2.4799,1.9392
+Overwatch.exe,1.198262,Composed: Flip,0,3.1810,3.1227,0.1092,2.6406,2.7021,1.7886
+Overwatch.exe,1.201496,Hardware: Independent Flip,0,3.2341,3.1445,0.1104,2.5624,2.6317,1.8744
+Overwatch.exe,1.204742,Hardware: Independent Flip,0,3.2458,3.2384,0.1121,2.4684,2.4229,1.8965
+Overwatch.exe,1.207947,Composed: Flip,0,3.2050,3.2424,0.1500,2.4103,2.4986,1.9889
+Overwatch.exe,1.211076,Hardware: Independent Flip,0,3.1290,3.1817,0.1346,2.4835,2.4799,1.9439
+Overwatch.exe,1.214217,Hardware: Independent Flip,0,3.1406,3.1641,0.0391,2.3530,2.6351,1.6564
+Overwatch.exe,1.218211,Hardware: Independent Flip,0,3.9943,3.9965,0.0397,3.1591,2.4216,1.8612
+Overwatch.exe,1.221514,Hardware: Independent Flip,0,3.3030,3.2900,0.1111,2.5282,2.4716,1.9216
+Overwatch.exe,1.224953,Composed: Flip,0,3.4390,3.4420,0.1522,2.6888,2.6230,1.8745
+Overwatch.exe,1.228035,Hardware: Independent Flip,0,3.0817,2.9942,0.0991,2.3954,2.3804,1.9172
+Overwatch.exe,1.231424,Hardware: Independent Flip,0,3.3892,3.3943,0.0957,2.6649,2.6519,2.0287
+Overwatch.exe,1.234750,Composed: Flip,0,3.3264,3.2698,0.1631,2.5485,2.4244,1.7754
+Overwatch.exe,1.238675,Composed: Flip,0,3.9245,3.8334,0.1128,3.0281,2.5682,1.8359
+Overwatch.exe,1.241799,Hardware: Independent Flip,0,3.1240,3.0287,0.0720,2.2321,2.3510,1.8993
+Overwatch.exe,1.245058,Hardware: Independent Flip,0,3.2595,3.3299,0.1094,2.6702,2.5727,1.8177
+Overwatch.exe,1.248980,Hardware: Independent Flip,0,3.9215,3.9504,0.1311,2.8737,2.4426,1.9294
+Overwatch.exe,1.252177,Composed: Flip,0,3.1977,3.2179,0.0464,2.4360,2.5008,1.7863
+Overwatch.exe,1.255553,Hardware: Independent Flip,0,3.3751,3.4747,0.1569,2.8878,2.4953,1.7515
+Overwatch.exe,1.258861,Composed: Flip,0,3.3086,3.2563,0.1230,2.4003,2.6595,1.9236
+Overwatch.exe,1.262135,Hardware: Independent Flip,0,3.2742,3.3473,0.0978,2.6222,2.5201,1.8032
+Overwatch.exe,1.265417,Hardware: Independent Flip,0,3.2821,3.1968,0.1297,2.4295,2.3510,1.9200
+Overwatch.exe,1.268717,Hardware: Independent Flip,0,3.2993,3.2609,0.1015,2.6315,2.6088,1.7768
+Overwatch.exe,1.272048,Hardware: Independent Flip,0,3.3315,3.3554,0.0687,2.5469,2.5514,1.8293
+Overwatch.exe,1.275352,Hardware: Independent Flip,0,3.3035,3.3473,0.0655,2.3935,2.5591,1.7726
+Overwatch.exe,1.278455,Hardware: Independent Flip,0,3.1029,3.1686,0.1225,2.5437,2.4213,1.8334
+Overwatch.exe,1.281525,Hardware: Independent Flip,0,3.0699,3.0360,0.1086,2.3367,2.4733,1.7495
+Overwatch.exe,1.284635,Hardware: Independent Flip,0,3.1108,3.0736,0.0935,2.5459,2.4720,1.7144
+Overwatch.exe,1.288001,Composed: Flip,0,3.3660,3.3819,0.1082,2.6593,2.5957,2.0299
+Overwatch.exe,1.291158,Hardware: Independent Flip,0,3.1569,3.2744,0.1221,2.3242,2.4144,1.6631
+Overwatch.exe,1.294494,Hardware: Independent Flip,0,3.3354,3.3490,0.1279,2.7672,2.5145,1.8849
+Overwatch.exe,1.297775,Hardware: Independent Flip,0,3.2811,3.2954,0.1766,2.5482,2.4589,1.8196
+Overwatch.exe,1.301041,Hardware: Independent Flip,0,3.2659,3.2541,0.0877,2.6990,2.4737,1.8594
+Overwatch.exe,1.304360,Hardware: Independent Flip,0,3.3190,3.2997,0.0847,2.6449,2.5371,1.8734
+Overwatch.exe,1.307312,Hardware: Independent Flip,0,2.9525,2.9400,0.1082,2.4856,2.6374,1.9105
+Overwatch.exe,1.310600,Hardware: Independent Flip,0,3.2875,3.2324,0.1167,2.6145,2.3750,1.7599
+Overwatch.exe,1.313842,Composed: Flip,0,3.2428,3.2108,0.1455,2.3443,2.6918,1.8315
+Overwatch.exe,1.317347,Composed: Flip,0,3.5044,3.4868,0.1277,2.4907,2.5438,1.8622
+Overwatch.exe,1.320669,Hardware: Independent Flip,0,3.3219,3.3780,0.1270,2.6596,2.3686,1.8425
+Overwatch.exe,1.324015,Hardware: Independent Flip,0,3.3464,3.3316,0.1378,2.5694,2.5897,1.9192
+Overwatch.exe,1.327136,Hardware: Independent Flip,0,3.1211,3.1107,0.1255,2.4721,2.5787,1.9407
+Overwatch.exe,1.330218,Hardware: Independent Flip,0,3.0815,3.0359,0.0639,2.3313,2.5672,1.8526
+Overwatch.exe,1.333564,Hardware: Independent Flip,0,3.3463,3.3071,0.1432,2.3908,2.2325,1.8298
+Overwatch.exe,1.336658,Composed: Flip,0,3.0942,3.0586,0.1456,2.3477,2.4551,1.7929
+Overwatch.exe,1.339870,Hardware: Independent Flip,0,3.2118,3.2490,0.1595,2.5478,2.7019,1.7491
+Overwatch.exe,1.343157,Hardware: Independent Flip,0,3.2870,3.2258,0.1865,2.5610,2.5133,1.9107
+Overwatch.exe,1.346263,Composed: Flip,0,3.1057,3.0837,0.0966,2.4715,2.5242,1.9191
+Overwatch.exe,1.349512,Hardware: Independent Flip,0,3.2493,3.2087,0.1223,2.4603,2.3755,1.9173
+Overwatch.exe,1.352909,Hardware: Independent Flip,0,3.3972,3.3495,0.1231,2.7398,2.5352,1.9277
+Overwatch.exe,1.355888,Hardware: Independent Flip,0,2.9783,2.8799,0.0558,2.2637,2.5698,1.8304
+Overwatch.exe,1.358861,Hardware: Independent Flip,0,2.9729,2.9504,0.0719,2.5118,2.6466,1.8559
+Overwatch.exe,1.362292,Hardware: Independent Flip,0,3.4313,3.4548,0.1167,2.5899,2.2665,1.7665
+Overwatch.exe,1.365511,Hardware: Independent Flip,0,3.2194,3.2332,0.1229,2.6614,2.5303,1.8344
+Overwatch.exe,1.368899,Hardware: Independent Flip,0,3.3875,3.4427,0.0712,2.6185,2.5235,1.9111
+Overwatch.exe,1.372067,Hardware: Independent Flip,0,3.1681,3.1153,0.1088,2.3062,2.4774,2.0558
+Overwatch.exe,1.375380,Hardware: Independent Flip,0,3.3136,3.4034,0.1360,2.4034,2.4983,1.7564
+Overwatch.exe,1.378623,Hardware: Independent Flip,0,3.2429,3.2892,0.1190,2.6940,2.5144,1.9242
+Overwatch.exe,1.381954,Hardware: Independent Flip,0,3.3307,3.2604,0.1131,2.4781,2.4978,1.9673
+Overwatch.exe,1.385311,Composed: Flip,0,3.3570,3.5310,0.1458,2.6769,2.6150,1.7911
+Overwatch.exe,1.388468,Hardware: Independent Flip,0,3.1569,3.1835,0.1369,2.4316,2.4760,1.7500
+Overwatch.exe,1.391667,Hardware: Independent Flip,0,3.1987,3.2553,0.1205,2.5033,2.5018,1.9547
+Overwatch.exe,1.394703,Hardware: Independent Flip,0,3.0362,2.9527,0.0956,2.3238,2.3405,1.7887
+Overwatch.exe,1.398090,Hardware: Independent Flip,0,3.3869,3.3656,0.0831,2.8096,2.3619,1.7585
+Overwatch.exe,1.401311,Composed: Flip,0,3.2215,3.2498,0.0787,2.4610,2.5161,1.8772
+Overwatch.exe,1.404539,Composed: Flip,0,3.2278,3.2286,0.1112,2.4338,2.4961,1.8672
+Overwatch.exe,1.407583,Hardware: Independent Flip,0,3.0438,3.1491,0.1140,2.3233,2.6219,1.7453
+Overwatch.exe,1.410796,Hardware: Independent Flip,0,3.2132,3.2868,0.1355,2.4552,2.5249,1.7997
+Overwatch.exe,1.413753,Hardware: Independent Flip,0,2.9573,2.9191,0.1787,2.4760,2.5377,1.6585
+Overwatch.exe,1.416948,Composed: Flip,0,3.1951,3.2096,0.0988,2.5655,2.3418,1.8298
+Overwatch.exe,1.420174,Hardware: Independent Flip,0,3.2253,3.1606,0.0812,2.4402,2.6109,1.9026
+Overwatch.exe,1.423249,Composed: Flip,0,3.0749,3.0102,0.0946,2.3154,2.5175,1.8214
+Overwatch.exe,1.426642,Hardware: Independent Flip,0,3.3938,3.3105,0.1244,2.5284,2.5616,1.9571
+Overwatch.exe,1.429919,Composed: Flip,0,3.2765,3.3063,0.0788,2.5686,2.4149,1.9141
+Overwatch.exe,1.433112,Hardware: Independent Flip,0,3.1927,3.2043,0.1171,2.4449,2.6495,1.8856
+Overwatch.exe,1.436489,Composed: Flip,0,3.3778,3.3599,0.1137,2.4238,2.6423,1.9708
+Overwatch.exe,1.439510,Hardware: Independent Flip,0,3.0210,3.0485,0.1508,2.6117,2.5211,1.9086
+Overwatch.exe,1.442451,Composed: Flip,0,2.9403,2.9851,0.0830,2.3046,2.5343,1.8396
+Overwatch.exe,1.445743,Hardware: Independent Flip,0,3.2928,3.2944,0.0584,2.4653,2.4784,1.8970
+Overwatch.exe,1.448879,Hardware: Independent Flip,0,3.1355,3.1662,0.1079,2.4572,2.3661,1.9806
+Overwatch.exe,1.452174,Composed: Flip,0,3.2951,3.3245,0.1789,2.5604,2.3035,1.8247
+Overwatch.exe,1.455301,Hardware: Independent Flip,0,3.1268,3.1103,0.1242,2.4146,2.5322,2.0835
+Overwatch.exe,1.458593,Hardware: Independent Flip,0,3.2925,3.3150,0.0429,2.5026,2.6784,1.7698
+Overwatch.exe,1.461974,Hardware: Independent Flip,0,3.3808,3.3472,0.1269,2.6120,2.5195,1.9243
+Overwatch.exe,1.465350,Hardware: Independent Flip,0,3.3761,3.4051,0.0877,2.6876,2.5342,2.0175
+Overwatch.exe,1.468611,Composed: Flip,0,3.2604,3.2690,0.0475,2.6717,2.4753,1.7904
+Overwatch.exe,1.471821,Hardware: Independent Flip,0,3.2100,3.2549,0.0200,2.4376,2.5247,2.0730
+Overwatch.exe,1.474834,Hardware: Independent Flip,0,3.0130,3.0203,0.0955,2.3780,2.5274,2.0919
+Overwatch.exe,1.477891,Hardware: Independent Flip,0,3.0575,3.0376,0.0646,2.2425,2.5247,1.9844
+Overwatch.exe,1.481242,Composed: Flip,0,3.3509,3.3518,0.1018,2.4261,2.5962,1.9090
+Overwatch.exe,1.484617,Composed: Flip,0,3.3750,3.3462,0.1405,2.4173,2.6659,1.7291
+Overwatch.exe,1.487896,Composed: Flip,0,3.2790,3.3248,0.1082,2.4679,2.5452,1.8607
+Overwatch.exe,1.491366,Hardware: Independent Flip,0,3.4705,3.4810,0.0584,2.6121,2.5771,1.8081
+Overwatch.exe,1.494779,Composed: Flip,0,3.4124,3.3884,0.1392,2.5937,2.3923,1.6891
+Overwatch.exe,1.497901,Composed: Flip,0,3.1226,3.0320,0.1289,2.5647,2.6874,2.0005
+Overwatch.exe,1.501847,Hardware: Independent Flip,0,3.9453,3.8945,0.1267,2.9775,2.5319,2.0738
+Overwatch.exe,1.505219,Hardware: Independent Flip,0,3.3721,3.4138,0.1531,2.7263,2.5225,1.7829
+Overwatch.exe,1.508356,Hardware: Independent Flip,0,3.1373,3.1451,0.1504,2.4768,2.5041,1.6925
+Overwatch.exe,1.511652,Hardware: Independent Flip,0,3.2954,3.2959,0.0812,2.2528,2.6082,1.9766
+Overwatch.exe,1.514717,Hardware: Independent Flip,0,3.0659,3.1701,0.1585,2.1833,2.7260,2.0252
+Overwatch.exe,1.517719,Composed: Flip,0,3.0017,3.0201,0.0621,2.1941,2.5393,1.7975
+Overwatch.exe,1.520820,Hardware: Independent Flip,0,3.1010,3.0465,0.0945,2.7831,2.4807,1.9103
+Overwatch.exe,1.524088,Hardware: Independent Flip,0,3.2675,3.2566,0.1886,2.7937,2.4580,1.6984
+Overwatch.exe,1.527145,Hardware: Independent Flip,0,3.0570,3.1504,0.1011,2.6192,2.3233,1.9031
+Overwatch.exe,1.530457,Hardware: Independent Flip,0,3.3121,3.4024,0.0902,2.4907,2.6699,1.8567
+Overwatch.exe,1.533922,Hardware: Independent Flip,0,3.4649,3.4027,0.1281,2.3970,2.5892,1.7960
+Overwatch.exe,1.537041,Hardware: Independent Flip,0,3.1196,3.1209,0.1479,2.4939,2.4890,1.8905
+Overwatch.exe,1.540210,Hardware: Independent Flip,0,3.1691,3.0746,0.1282,2.4511,2.4830,1.6860
+Overwatch.exe,1.543406,Hardware: Independent Flip,0,3.1960,3.1891,0.0528,2.5898,2.4425,1.7670
+Overwatch.exe,1.546575,Composed: Flip,0,3.1687,3.1822,0.0761,2.4862,2.5310,1.9018
+Overwatch.exe,1.550484,Hardware: Independent Flip,0,3.9093,3.8847,0.1702,3.0068,2.6370,1.7938
+Overwatch.exe,1.553568,Hardware: Independent Flip,0,3.0838,3.0427,0.1429,2.4581,2.7912,1.8550
+Overwatch.exe,1.556812,Hardware: Independent Flip,0,3.2440,3.2485,0.1014,2.7247,2.4355,2.0129
+Overwatch.exe,1.560179,Composed: Flip,0,3.3672,3.3141,0.1691,2.6475,2.5397,1.8306
+Overwatch.exe,1.563399,Hardware: Independent Flip,0,3.2195,3.1838,0.1591,2.6130,2.5474,1.7303
+Overwatch.exe,1.566718,Hardware: Independent Flip,0,3.3194,3.3176,0.1223,2.3372,2.5191,1.7748
+Overwatch.exe,1.569727,Hardware: Independent Flip,0,3.0093,2.9772,0.1112,2.4863,2.6161,1.8991
+Overwatch.exe,1.572830,Hardware: Independent Flip,0,3.1021,3.1174,0.1207,2.2499,2.3932,1.9253
+Overwatch.exe,1.575941,Hardware: Independent Flip,0,3.1116,3.1097,0.0691,2.4009,2.4870,1.9092
+Overwatch.exe,1.579361,Composed: Flip,0,3.4199,3.3953,0.0950,2.6601,2.3274,2.0590
+Overwatch.exe,1.582964,Hardware: Independent Flip,0,3.6030,3.6180,0.0924,2.8289,2.6196,2.0445
+Overwatch.exe,1.586046,Hardware: Independent Flip,0,3.0820,3.1221,0.0987,2.2524,2.5666,1.9532
+Overwatch.exe,1.589481,Hardware: Independent Flip,0,3.4354,3.5056,0.0937,2.5722,2.5377,1.8278
+Overwatch.exe,1.592626,Composed: Flip,0,3.1442,3.1467,0.1001,2.4529,2.5535,1.9384
+Overwatch.exe,1.595709,Hardware: Independent Flip,0,3.0836,3.0508,0.1147,2.2421,2.4321,1.8608
+Overwatch.exe,1.598841,Hardware: Independent Flip,0,3.1317,3.1014,0.1276,2.3127,2.3902,1.9199
+Overwatch.exe,1.602149,Hardware: Independent Flip,0,3.3078,3.3929,0.0720,2.6742,2.5863,1.8508
+Overwatch.exe,1.605694,Hardware: Independent Flip,0,3.5451,3.5626,0.1712,2.7231,2.5762,1.9934
+Overwatch.exe,1.608972,Hardware: Independent Flip,0,3.2778,3.2875,0.1195,2.7024,2.4740,1.9548
+Overwatch.exe,1.612277,Hardware: Independent Flip,0,3.3056,3.4230,0.1610,2.9052,2.5995,1.7250
+Overwatch.exe,1.615532,Hardware: Independent Flip,0,3.2554,3.2686,0.1535,2.2511,2.4826,1.7783
+Overwatch.exe,1.618497,Hardware: Independent Flip,0,2.9640,3.0287,0.1518,2.3274,2.5324,1.7921
+Overwatch.exe,1.621634,Hardware: Independent Flip,0,3.1379,3.2024,0.0979,2.4591,2.6323,1.8213
+Overwatch.exe,1.625015,Hardware: Independent Flip,0,3.3801,3.3787,0.0864,2.5299,2.5669,1.8813
+Overwatch.exe,1.628077,Hardware: Independent Flip,0,3.0621,3.1192,0.1267,2.5020,2.3837,1.8472
+Overwatch.exe,1.631515,Hardware: Independent Flip,0,3.4380,3.3442,0.0625,2.5081,2.6130,1.9125
+Overwatch.exe,1.634899,Hardware: Independent Flip,0,3.3842,3.3521,0.1483,2.6335,2.4626,1.8377
+Overwatch.exe,1.638045,Hardware: Independent Flip,0,3.1460,3.2349,0.0967,2.3671,2.4155,1.7491
+Overwatch.exe,1.641310,Hardware: Independent Flip,0,3.2652,3.2665,0.1648,2.7095,2.7651,2.0357
+Overwatch.exe,1.644527,Hardware: Independent Flip,0,3.2173,3.1843,0.1677,2.5959,2.4791,1.9511
+Overwatch.exe,1.647945,Hardware: Independent Flip,0,3.4182,3.3722,0.1217,2.4495,2.4452,1.8851
+Overwatch.exe,1.651120,Hardware: Independent Flip,0,3.1741,3.1440,0.1212,2.5820,2.5251,1.9154
+Overwatch.exe,1.654364,Hardware: Independent Flip,0,3.2450,3.3192,0.0802,2.7688,2.5392,1.7549
+Overwatch.exe,1.657425,Hardware: Independent Flip,0,3.0601,3.0418,0.0938,2.4393,2.4973,1.8418
+Overwatch.exe,1.660700,Hardware: Independent Flip,0,3.2752,3.2211,0.0767,2.6193,2.5682,1.8406
+Overwatch.exe,1.664136,Hardware: Independent Flip,0,3.4366,3.4888,0.1343,2.5729,2.4756,1.9632
+Overwatch.exe,1.667541,Composed: Flip,0,3.4043,3.3357,0.1018,2.5546,2.4121,1.6725
+Overwatch.exe,1.670802,Composed: Flip,0,3.2617,3.2335,0.1181,2.7977,2.5456,1.7856
+Overwatch.exe,1.674145,Composed: Flip,0,3.3427,3.2946,0.1612,2.6407,2.5925,1.8871
+Overwatch.exe,1.677281,Hardware: Independent Flip,0,3.1361,3.1591,0.1197,2.3566,2.5622,1.8998
+Overwatch.exe,1.680352,Hardware: Independent Flip,0,3.0705,3.1365,0.1255,2.2613,2.3728,1.7555
+Overwatch.exe,1.683454,Hardware: Independent Flip,0,3.1019,3.1167,0.1798,2.5105,2.5347,1.9248
+Overwatch.exe,1.686642,Hardware: Independent Flip,0,3.1881,3.1457,0.0882,2.4421,2.5465,1.9290
+Overwatch.exe,1.689733,Hardware: Independent Flip,0,3.0913,3.0640,0.0773,2.3873,2.4286,1.9044
+Overwatch.exe,1.692827,Composed: Flip,0,3.0939,3.0541,0.0964,2.3739,2.5751,1.6212
+Overwatch.exe,1.695758,Hardware: Independent Flip,0,2.9309,2.9774,0.1172,2.3502,2.5098,1.8964
+Overwatch.exe,1.699072,Hardware: Independent Flip,0,3.3136,3.3373,0.1356,2.5450,2.4950,1.8754
+Overwatch.exe,1.702347,Hardware: Independent Flip,0,3.2756,3.3289,0.1075,2.5656,2.5235,1.9357
+Overwatch.exe,1.705690,Hardware: Independent Flip,0,3.3431,3.3333,0.1448,2.7162,2.5565,1.8060
+Overwatch.exe,1.709119,Hardware: Independent Flip,0,3.4285,3.4985,0.0973,2.7134,2.5163,1.9432
+Overwatch.exe,1.712400,Hardware: Independent Flip,0,3.2811,3.2990,0.1312,2.8073,2.6257,1.8045
+Overwatch.exe,1.715639,Hardware: Independent Flip,0,3.2394,3.2509,0.0955,2.5414,2.6635,1.9465
+Overwatch.exe,1.718844,Hardware: Independent Flip,0,3.2050,3.1627,0.1094,2.5256,2.6458,1.9056
+Overwatch.exe,1.721892,Hardware: Independent Flip,0,3.0479,3.0451,0.0911,2.3550,2.5891,1.8728
+Overwatch.exe,1.725416,Hardware: Independent Flip,0,3.5234,3.5218,0.0902,2.8916,2.2694,1.8581
+Overwatch.exe,1.728543,Composed: Flip,0,3.1275,3.1557,0.1062,2.3393,2.5244,1.8427
+Overwatch.exe,1.731750,Hardware: Independent Flip,0,3.2065,3.2622,0.1202,2.5455,2.6115,1.9585
+Overwatch.exe,1.734973,Hardware: Independent Flip,0,3.2231,3.1908,0.1419,2.4336,2.5433,1.8374
+Overwatch.exe,1.738405,Hardware: Independent Flip,0,3.4321,3.4580,0.1230,2.6627,2.4503,2.0093
+Overwatch.exe,1.741971,Composed: Flip,0,3.5663,3.4944,0.1472,2.7375,2.3930,1.9281
+Overwatch.exe,1.745342,Hardware: Independent Flip,0,3.3713,3.3308,0.0690,2.4591,2.5374,1.9576
+Overwatch.exe,1.748700,Hardware: Independent Flip,0,3.3574,3.3267,0.1196,2.3939,2.6117,1.8756
+Overwatch.exe,1.751750,Composed: Flip,0,3.0502,3.0511,0.1198,2.4551,2.5099,1.8092
+Overwatch.exe,1.754825,Composed: Flip,0,3.0750,3.0884,0.1337,2.3853,2.5464,1.7943
+Overwatch.exe,1.758023,Hardware: Independent Flip,0,3.1978,3.2695,0.0947,2.5637,2.4555,1.7099
+Overwatch.exe,1.761236,Composed: Flip,0,3.2127,3.1436,0.0987,2.4477,2.5769,1.7831
+Overwatch.exe,1.764283,Hardware: Independent Flip,0,3.0472,3.1242,0.1612,2.5616,2.4641,1.9815
+Overwatch.exe,1.767375,Hardware: Independent Flip,0,3.0921,3.0494,0.1157,2.3056,2.3925,1.9077
+Overwatch.exe,1.770621,Hardware: Independent Flip,0,3.2466,3.3176,0.1162,2.4690,2.5511,1.8864
+Overwatch.exe,1.773825,Hardware: Independent Flip,0,3.2035,3.2353,0.1051,2.5630,2.6358,1.8931
+Overwatch.exe,1.777485,Hardware: Independent Flip,0,3.6599,3.7012,0.0757,2.7840,2.5143,1.8834
+Overwatch.exe,1.780677,Hardware: Independent Flip,0,3.1918,3.2830,0.1035,2.5636,2.4450,2.0297
+Overwatch.exe,1.783723,Composed: Flip,0,3.0468,3.0366,0.1230,2.2454,2.3439,1.8505
+Overwatch.exe,1.786978,Hardware: Independent Flip,0,3.2546,3.2862,0.0498,2.4582,2.6406,1.7306
+Overwatch.exe,1.790347,Hardware: Independent Flip,0,3.3687,3.3297,0.1263,2.6552,2.5023,1.6810
+Overwatch.exe,1.793519,Hardware: Independent Flip,0,3.1720,3.1681,0.0888,2.6459,2.5890,1.7670
+Overwatch.exe,1.796742,Hardware: Independent Flip,0,3.2230,3.2187,0.0851,2.4178,2.5261,1.8540
+Overwatch.exe,1.799791,Composed: Flip,0,3.0495,3.0266,0.1214,2.1907,2.5808,1.9951
+Overwatch.exe,1.802963,Hardware: Independent Flip,0,3.1717,3.0843,0.1202,2.4214,2.6163,1.7909
+Overwatch.exe,1.806419,Hardware: Independent Flip,0,3.4560,3.4014,0.1685,2.6706,2.4875,1.7634
+Overwatch.exe,1.809875,Composed: Flip,0,3.4563,3.4885,0.0850,2.4230,2.4308,1.8999
+Overwatch.exe,1.812961,Hardware: Independent Flip,0,3.0855,3.1423,0.1423,2.3379,2.4299,1.8926
+Overwatch.exe,1.816232,Hardware: Independent Flip,0,3.2709,3.2031,0.1158,2.5231,2.5314,1.9377
+Overwatch.exe,1.819288,Hardware: Independent Flip,0,3.0567,3.1022,0.0892,2.2680,2.5322,1.8478
+Overwatch.exe,1.822537,Hardware: Independent Flip,0,3.2486,3.2969,0.0883,2.7084,2.4299,1.7249
+Overwatch.exe,1.825798,Hardware: Independent Flip,0,3.2608,3.2713,0.1268,2.6485,2.4124,1.9719
+Overwatch.exe,1.829104,Hardware: Independent Flip,0,3.3060,3.3876,0.1120,2.3689,2.6688,1.8943
+Overwatch.exe,1.832360,Composed: Flip,0,3.2558,3.2245,0.1424,2.6263,2.5515,1.9937
+Overwatch.exe,1.835736,Hardware: Independent Flip,0,3.3769,3.3689,0.0967,2.5798,2.3634,1.8909
+Overwatch.exe,1.838754,Hardware: Independent Flip,0,3.0175,2.9717,0.1249,2.2319,2.3839,1.9380
+Overwatch.exe,1.841669,Hardware: Independent Flip,0,2.9147,2.8995,0.1330,2.2428,2.4857,1.8298
+Overwatch.exe,1.844683,Hardware: Independent Flip,0,3.0143,2.9745,0.0589,2.4126,2.5778,1.8391
+Overwatch.exe,1.848068,Composed: Flip,0,3.3852,3.3534,0.0704,2.6302,2.4745,1.8326
+Overwatch.exe,1.851176,Composed: Flip,0,3.1075,3.0505,0.0727,2.6734,2.8289,1.9292
+Overwatch.exe,1.854291,Composed: Flip,0,3.1151,3.1389,0.1379,2.4390,2.3143,1.8642
+Overwatch.exe,1.857406,Hardware: Independent Flip,0,3.1147,3.0826,0.0645,2.3371,2.3668,1.7728
+Overwatch.exe,1.860802,Hardware: Independent Flip,0,3.3969,3.3636,0.1294,2.5072,2.7591,1.8710
+Overwatch.exe,1.864036,Composed: Flip,0,3.2334,3.1738,0.1318,2.4711,2.6482,1.8117
+Overwatch.exe,1.867220,Hardware: Independent Flip,0,3.1845,3.1698,0.0930,2.4393,2.4769,1.8464
+Overwatch.exe,1.870356,Composed: Flip,0,3.1361,3.1202,0.1283,2.3651,2.4011,1.9849
+Overwatch.exe,1.873464,Hardware: Independent Flip,0,3.1075,3.0649,0.0813,2.4665,2.4989,1.7942
+Overwatch.exe,1.876710,Hardware: Independent Flip,0,3.2463,3.2703,0.1586,2.4895,2.5404,1.8223
+Overwatch.exe,1.879874,Composed: Flip,0,3.1640,3.0941,0.1316,2.3777,2.4494,1.7523
+Overwatch.exe,1.883163,Composed: Flip,0,3.2887,3.2581,0.0880,2.4819,2.6190,1.9041
+Overwatch.exe,1.886302,Composed: Flip,0,3.1392,3.1446,0.0732,2.5501,2.5625,1.9705
+Overwatch.exe,1.889627,Hardware: Independent Flip,0,3.3250,3.2198,0.1396,2.4840,2.4821,1.8387
+Overwatch.exe,1.892655,Composed: Flip,0,3.0275,3.0589,0.1355,2.3342,2.3779,1.8553
+Overwatch.exe,1.896073,Hardware: Independent Flip,0,3.4185,3.4067,0.1628,2.5520,2.5718,1.9203
+Overwatch.exe,1.899234,Composed: Flip,0,3.1610,3.2021,0.1099,2.2639,2.6126,1.8829
+Overwatch.exe,1.902468,Hardware: Independent Flip,0,3.2344,3.2289,0.0931,2.5291,2.6047,1.9624
+Overwatch.exe,1.905656,Composed: Flip,0,3.1874,3.2388,0.1206,2.6096,2.4131,1.9604
+Overwatch.exe,1.909053,Composed: Flip,0,3.3973,3.4485,0.1250,2.6959,2.5243,1.7387
+Overwatch.exe,1.912219,Composed: Flip,0,3.1660,3.1976,0.1065,2.5328,2.5572,1.8604
+Overwatch.exe,1.915437,Composed: Flip,0,3.2177,3.1980,0.1145,2.3543,2.5437,1.9209
+Overwatch.exe,1.918527,Hardware: Independent Flip,0,3.0898,3.0286,0.1566,2.4591,2.4991,1.9567
+Overwatch.exe,1.921654,Hardware: Independent Flip,0,3.1274,3.0505,0.1330,2.4484,2.4095,1.8445
+Overwatch.exe,1.924958,Composed: Flip,0,3.3037,3.2112,0.0800,2.5821,2.5063,1.8623
+Overwatch.exe,1.927951,Composed: Flip,0,2.9930,2.9512,0.1165,2.4151,2.4818,1.7972
+Overwatch.exe,1.931235,Hardware: Independent Flip,0,3.2847,3.3035,0.0790,2.5834,2.5062,1.9254
+Overwatch.exe,1.934233,Hardware: Independent Flip,0,2.9971,2.9135,0.0812,2.3707,2.5511,1.8320
+Overwatch.exe,1.937255,Hardware: Independent Flip,0,3.0222,3.0416,0.1366,2.2555,2.3749,1.7668
+Overwatch.exe,1.940586,Hardware: Independent Flip,0,3.3313,3.4428,0.0831,2.6183,2.5961,1.9143
+Overwatch.exe,1.943613,Composed: Flip,0,3.0272,3.0753,0.0744,2.4075,2.5611,1.7726
+Overwatch.exe,1.946914,Composed: Flip,0,3.3008,3.3349,0.0654,2.6348,2.5141,1.7664
+Overwatch.exe,1.949967,Hardware: Independent Flip,0,3.0527,3.0845,0.1260,2.5427,2.7209,1.9119
+Overwatch.exe,1.953110,Hardware: Independent Flip,0,3.1436,3.2075,0.0825,2.3538,2.6748,1.8315
+Overwatch.exe,1.956343,Hardware: Independent Flip,0,3.2331,3.2143,0.1165,2.6534,2.3704,1.8027
+Overwatch.exe,1.959683,Hardware: Independent Flip,0,3.3392,3.3178,0.1241,2.5350,2.5047,1.9429
+Overwatch.exe,1.962862,Hardware: Independent Flip,0,3.1789,3.1917,0.1015,2.4320,2.5933,1.9811
+Overwatch.exe,1.966003,Hardware: Independent Flip,0,3.1419,3.1192,0.1497,2.4101,2.6117,1.7832
+Overwatch.exe,1.968902,Hardware: Independent Flip,0,2.8987,2.9024,0.0807,2.3019,2.5872,1.8957
+Overwatch.exe,1.972364,Hardware: Independent Flip,0,3.4617,3.3991,0.0678,2.5737,2.4775,1.8770
+Overwatch.exe,1.975624,Composed: Flip,0,3.2605,3.2579,0.0917,2.5035,2.4946,1.9143
+Overwatch.exe,1.978883,Hardware: Independent Flip,0,3.2591,3.3319,0.0615,2.4486,2.5069,1.7796
+Overwatch.exe,1.982050,Composed: Flip,0,3.1670,3.1825,0.0491,2.4497,2.5186,1.8553
+Overwatch.exe,1.984902,Hardware: Independent Flip,0,2.8519,2.9434,0.0855,2.2910,2.3643,2.0019
+Overwatch.exe,1.987882,Hardware: Independent Flip,0,2.9792,3.0147,0.1141,2.3719,2.3375,1.8032
+Overwatch.exe,1.991126,Hardware: Independent Flip,0,3.2443,3.1636,0.1107,2.6272,2.4812,1.9884
+Overwatch.exe,1.994177,Hardware: Independent Flip,0,3.0509,2.9911,0.1061,2.3531,2.6486,1.7387
+Overwatch.exe,1.997183,Hardware: Independent Flip,0,3.0065,2.8918,0.0994,2.4631,2.5492,2.0152
+Overwatch.exe,2.000238,Hardware: Independent Flip,0,3.0549,3.1573,0.1416,2.5142,2.5531,1.8554
+Overwatch.exe,2.003245,Hardware: Independent Flip,0,3.0063,3.0645,0.1400,2.3377,2.5379,1.6398
+Overwatch.exe,2.006326,Hardware: Independent Flip,0,3.0819,3.0198,0.0770,2.5601,2.5642,1.7536
+Overwatch.exe,2.009636,Composed: Flip,0,3.3097,3.3250,0.1058,2.7009,2.3200,1.8422
+Overwatch.exe,2.012923,Composed: Flip,0,3.2866,3.2931,0.1135,2.5901,2.4830,1.8125
+Overwatch.exe,2.016261,Hardware: Independent Flip,0,3.3384,3.3292,0.1330,2.5761,2.4604,1.8445
+Overwatch.exe,2.019229,Composed: Flip,0,2.9680,3.1067,0.1079,2.2858,2.3629,1.8119
+Overwatch.exe,2.022615,Hardware: Independent Flip,0,3.3863,3.3641,0.0873,2.5638,2.6246,1.8593
+Overwatch.exe,2.025972,Hardware: Independent Flip,0,3.3566,3.3934,0.1114,2.4861,2.4553,1.9326
+Overwatch.exe,2.029064,Hardware: Independent Flip,0,3.0920,3.0866,0.1221,2.3670,2.4265,1.8896
+Overwatch.exe,2.032283,Composed: Flip,0,3.2192,3.2388,0.1681,2.6149,2.5047,1.8539
+Overwatch.exe,2.035442,Hardware: Independent Flip,0,3.1593,3.1812,0.0691,2.5080,2.6321,1.9342
+Overwatch.exe,2.038557,Hardware: Independent Flip,0,3.1143,3.1270,0.1170,2.4265,2.5888,1.9458
+Overwatch.exe,2.041553,Hardware: Independent Flip,0,2.9962,2.9318,0.1381,2.3655,2.6359,1.9076
+Overwatch.exe,2.044471,Hardware: Independent Flip,0,2.9175,2.9238,0.0765,2.3916,2.4821,1.8360
+Overwatch.exe,2.047695,Hardware: Independent Flip,0,3.2247,3.2875,0.0590,2.5432,2.5602,1.8639
+Overwatch.exe,2.050934,Hardware: Independent Flip,0,3.2387,3.2087,0.1192,2.5047,2.5106,1.9333
+Overwatch.exe,2.054105,Hardware: Independent Flip,0,3.1707,3.1494,0.1118,2.4048,2.5369,1.9980
+Overwatch.exe,2.057357,Hardware: Independent Flip,0,3.2521,3.2221,0.1027,2.4829,2.5782,1.9828
+Overwatch.exe,2.060609,Hardware: Independent Flip,0,3.2522,3.3770,0.0824,2.5904,2.6525,1.8899
+Overwatch.exe,2.064534,Hardware: Independent Flip,0,3.9247,3.9656,0.1222,2.9061,2.4393,1.9285
+Overwatch.exe,2.068540,Composed: Flip,0,4.0064,3.9789,0.1961,3.0372,2.4963,1.6930
+Overwatch.exe,2.071841,Hardware: Independent Flip,0,3.3014,3.3529,0.1205,2.6926,2.4224,1.9564
+Overwatch.exe,2.075137,Composed: Flip,0,3.2960,3.2520,0.1085,2.7081,2.4570,1.8746
+Overwatch.exe,2.078463,Hardware: Independent Flip,0,3.3251,3.3309,0.0772,2.7045,2.5758,1.9813
+Overwatch.exe,2.081864,Composed: Flip,0,3.4011,3.4216,0.1163,2.4923,2.4710,1.8488
+Overwatch.exe,2.085840,Hardware: Independent Flip,0,3.9762,4.0657,0.0672,2.9864,2.2883,1.8621
+Overwatch.exe,2.089036,Hardware: Independent Flip,0,3.1963,3.2616,0.1446,2.4510,2.4286,1.8694
+Overwatch.exe,2.091961,Hardware: Independent Flip,0,2.9249,2.9318,0.1148,2.2253,2.6610,1.9170
+Overwatch.exe,2.095170,Composed: Flip,0,3.2091,3.1485,0.0783,2.5656,2.4296,1.9204
+Overwatch.exe,2.098539,Composed: Flip,0,3.3685,3.4233,0.1087,2.4916,2.5139,1.9002
+Overwatch.exe,2.101892,Hardware: Independent Flip,0,3.3538,3.3544,0.1516,2.3519,2.4768,1.7413
+Overwatch.exe,2.105128,Composed: Flip,0,3.2360,3.1849,0.1477,2.5968,2.5678,1.7583
+Overwatch.exe,2.108440,Hardware: Independent Flip,0,3.3111,3.2620,0.1265,2.7095,2.4668,1.8181
+Overwatch.exe,2.111782,Hardware: Independent Flip,0,3.3420,3.4068,0.1407,2.6017,2.5282,1.9576
+Overwatch.exe,2.115182,Hardware: Independent Flip,0,3.4002,3.4571,0.1291,2.6810,2.4500,2.0273
+Overwatch.exe,2.118389,Hardware: Independent Flip,0,3.2072,3.2361,0.0876,2.3552,2.5660,1.8942
+Overwatch.exe,2.121764,Composed: Flip,0,3.3748,3.3585,0.1676,2.4688,2.4434,1.8750
+Overwatch.exe,2.125035,Hardware: Independent Flip,0,3.2713,3.2482,0.0631,2.4438,2.3482,1.9224
+Overwatch.exe,2.128119,Hardware: Independent Flip,0,3.0836,3.1602,0.0731,2.2862,2.3221,1.8777
+Overwatch.exe,2.131507,Composed: Flip,0,3.3880,3.3184,0.1097,2.7891,2.4031,1.8569
+Overwatch.exe,2.134783,Hardware: Independent Flip,0,3.2763,3.3220,0.1269,2.6224,2.5842,1.9295
+Overwatch.exe,2.138193,Hardware: Independent Flip,0,3.4101,3.3948,0.0965,2.6794,2.6170,1.8956
+Overwatch.exe,2.141302,Composed: Flip,0,3.1086,3.1342,0.1358,2.5280,2.3958,1.9155
+Overwatch.exe,2.144542,Composed: Flip,0,3.2400,3.3128,0.0935,2.4366,2.3558,1.9098
+Overwatch.exe,2.147682,Composed: Flip,0,3.1402,3.0891,0.1389,2.3865,2.4028,1.7948
+Overwatch.exe,2.151048,Composed: Flip,0,3.3661,3.3346,0.0650,2.6286,2.5481,1.8086
+Overwatch.exe,2.154419,Composed: Flip,0,3.3708,3.4594,0.1734,2.5019,2.5994,1.6723
+Overwatch.exe,2.157575,Hardware: Independent Flip,0,3.1561,3.1546,0.0999,2.6420,2.4675,1.9464
+Overwatch.exe,2.161156,Composed: Flip,0,3.5814,3.6292,0.0880,2.6759,2.5163,2.0434
+Overwatch.exe,2.164396,Hardware: Independent Flip,0,3.2397,3.3125,0.1310,2.5815,2.6023,1.8674
+Overwatch.exe,2.167909,Hardware: Independent Flip,0,3.5137,3.5323,0.1057,2.5639,2.4800,1.9234
+Overwatch.exe,2.171016,Composed: Flip,0,3.1063,3.0305,0.0835,2.3700,2.4911,1.9341
+Overwatch.exe,2.174049,Hardware: Independent Flip,0,3.0331,2.9854,0.1551,2.2098,2.5963,1.8466
+Overwatch.exe,2.177198,Hardware: Independent Flip,0,3.1496,3.1822,0.1346,2.5107,2.6282,2.0897
+Overwatch.exe,2.180480,Composed: Flip,0,3.2812,3.2238,0.1389,2.5904,2.6665,1.9373
+Overwatch.exe,2.183653,Hardware: Independent Flip,0,3.1730,3.1358,0.1510,2.3307,2.5867,1.8907
+Overwatch.exe,2.186650,Composed: Flip,0,2.9971,2.9605,0.1069,2.3653,2.5214,1.7993
+Overwatch.exe,2.190005,Hardware: Independent Flip,0,3.3552,3.3939,0.1061,2.6866,2.4386,1.7706
+Overwatch.exe,2.193346,Hardware: Independent Flip,0,3.3416,3.3224,0.1037,2.4487,2.6144,1.7495
+Overwatch.exe,2.196617,Hardware: Independent Flip,0,3.2706,3.2487,0.1084,2.4411,2.4170,1.9544
+Overwatch.exe,2.199775,Hardware: Independent Flip,0,3.1580,3.2284,0.1158,2.6508,2.3527,1.9315
+Overwatch.exe,2.203151,Composed: Flip,0,3.3764,3.4260,0.1140,2.5544,2.6588,1.8699
+Overwatch.exe,2.206524,Hardware: Independent Flip,0,3.3722,3.3944,0.1207,2.6314,2.3568,1.8227
+Overwatch.exe,2.209497,Hardware: Independent Flip,0,2.9731,2.8231,0.0529,2.4398,2.3686,1.9353
+Overwatch.exe,2.212505,Hardware: Independent Flip,0,3.0083,2.9714,0.0817,2.1730,2.4850,2.1113
+Overwatch.exe,2.215950,Hardware: Independent Flip,0,3.4446,3.4275,0.0759,2.5548,2.5998,1.8254
+Overwatch.exe,2.219099,Hardware: Independent Flip,0,3.1496,3.2161,0.0873,2.5090,2.5791,1.8821
+Overwatch.exe,2.222241,Composed: Flip,0,3.1414,3.2040,0.0696,2.3885,2.4525,1.9157
+Overwatch.exe,2.225908,Hardware: Independent Flip,0,3.6671,3.6078,0.1258,2.5906,2.5842,1.8767
+Overwatch.exe,2.229288,Hardware: Independent Flip,0,3.3805,3.3670,0.1007,2.5990,2.5570,1.8704
+Overwatch.exe,2.232831,Hardware: Independent Flip,0,3.5432,3.5526,0.0597,2.5458,2.4950,1.7475
+Overwatch.exe,2.236242,Hardware: Independent Flip,0,3.4107,3.4614,0.0710,2.3089,2.4697,1.9075
+Overwatch.exe,2.239414,Hardware: Independent Flip,0,3.1718,3.1284,0.1457,2.4129,2.5924,1.9534
+Overwatch.exe,2.242565,Composed: Flip,0,3.1508,3.1938,0.0973,2.3721,2.5986,1.8970
+Overwatch.exe,2.245934,Composed: Flip,0,3.3695,3.3843,0.0901,2.4497,2.5400,1.7933
+Overwatch.exe,2.249029,Composed: Flip,0,3.0952,3.1560,0.1344,2.3770,2.5147,1.8600
+Overwatch.exe,2.252185,Hardware: Independent Flip,0,3.1552,3.2085,0.0788,2.4716,2.5834,1.8212
+Overwatch.exe,2.255420,Hardware: Independent Flip,0,3.2351,3.2566,0.1120,2.7108,2.4190,1.9213
+Overwatch.exe,2.258698,Composed: Flip,0,3.2783,3.3301,0.1227,2.5053,2.4036,1.7413
+Overwatch.exe,2.261931,Composed: Flip,0,3.2333,3.2530,0.1529,2.3232,2.6548,1.8302
+Overwatch.exe,2.265095,Hardware: Independent Flip,0,3.1639,3.2434,0.1415,2.4021,2.4716,1.8353
+Overwatch.exe,2.268253,Hardware: Independent Flip,0,3.1576,3.1134,0.1045,2.2271,2.4420,1.8766
+Overwatch.exe,2.271275,Composed: Flip,0,3.0225,2.9721,0.1102,2.2103,2.5472,1.9072
+Overwatch.exe,2.274606,Composed: Flip,0,3.3309,3.3402,0.0962,2.4840,2.2832,1.9249
+Overwatch.exe,2.277914,Hardware: Independent Flip,0,3.3081,3.3667,0.0550,2.5021,2.4938,1.7656
+Overwatch.exe,2.281208,Hardware: Independent Flip,0,3.2942,3.3186,0.1137,2.7081,2.6062,1.8379
+Overwatch.exe,2.284583,Hardware: Independent Flip,0,3.3748,3.3808,0.1024,2.5995,2.0897,1.7716
+Overwatch.exe,2.288017,Hardware: Independent Flip,0,3.4338,3.4731,0.1318,2.5973,2.5614,1.7226
+Overwatch.exe,2.291276,Hardware: Independent Flip,0,3.2590,3.2085,0.0699,2.5222,2.3479,1.9402
+Overwatch.exe,2.294558,Hardware: Independent Flip,0,3.2815,3.2428,0.1181,2.2798,2.4262,1.9875
+Overwatch.exe,2.297938,Composed: Flip,0,3.3801,3.3598,0.0878,2.7012,2.5377,1.7896
+Overwatch.exe,2.301130,Hardware: Independent Flip,0,3.1927,3.1435,0.1300,2.5366,2.3120,1.9093
+Overwatch.exe,2.304258,Hardware: Independent Flip,0,3.1272,3.0567,0.0559,2.4086,2.6254,1.7559
+Overwatch.exe,2.307557,Hardware: Independent Flip,0,3.3000,3.2470,0.1057,2.4892,2.5838,1.9335
+Overwatch.exe,2.310792,Composed: Flip,0,3.2341,3.1835,0.1592,2.4915,2.6657,2.0130
+Overwatch.exe,2.313767,Composed: Flip,0,2.9757,3.0044,0.1273,2.3316,2.4810,1.7755
+Overwatch.exe,2.316871,Hardware: Independent Flip,0,3.1039,3.1677,0.1599,2.4460,2.5943,1.8894
+Overwatch.exe,2.320074,Hardware: Independent Flip,0,3.2025,3.1692,0.0635,2.4944,2.4546,1.7675
+Overwatch.exe,2.323385,Hardware: Independent Flip,0,3.3116,3.4025,0.0761,2.5101,2.7228,1.9328
+Overwatch.exe,2.326721,Hardware: Independent Flip,0,3.3353,3.2984,0.0710,2.6034,2.5282,1.8464
+Overwatch.exe,2.330103,Hardware: Independent Flip,0,3.3827,3.3441,0.1535,2.5560,2.4877,1.8833
+Overwatch.exe,2.333587,Composed: Flip,0,3.4832,3.5545,0.1001,2.8196,2.6032,1.9987
+Overwatch.exe,2.336836,Hardware: Independent Flip,0,3.2494,3.2481,0.1210,2.5928,2.6521,1.8843
+Overwatch.exe,2.340145,Hardware: Independent Flip,0,3.3086,3.3323,0.1237,2.6983,2.3924,1.8836
+Overwatch.exe,2.343534,Hardware: Independent Flip,0,3.3898,3.3746,0.1467,2.6365,2.4329,1.7911
+Overwatch.exe,2.346766,Composed: Flip,0,3.2321,3.2079,0.1538,2.7452,2.4926,1.8926
+Overwatch.exe,2.350008,Composed: Flip,0,3.2414,3.1837,0.1031,2.3824,2.6052,2.0575
+Overwatch.exe,2.353209,Composed: Flip,0,3.2007,3.1316,0.1013,2.6685,2.4292,1.8748
+Overwatch.exe,2.356544,Composed: Flip,0,3.3355,3.2949,0.0543,2.5565,2.6514,1.7967
+Overwatch.exe,2.359741,Hardware: Independent Flip,0,3.1967,3.1339,0.0952,2.4927,2.5545,1.7808
+Overwatch.exe,2.362588,Hardware: Independent Flip,0,2.8471,2.8838,0.1334,2.4016,2.3702,1.9020
+Overwatch.exe,2.366043,Hardware: Independent Flip,0,3.4551,3.4058,0.1139,2.5899,2.3590,1.9258
+Overwatch.exe,2.369416,Hardware: Independent Flip,0,3.3730,3.3988,0.0857,2.6606,2.4385,2.0392
+Overwatch.exe,2.372775,Hardware: Independent Flip,0,3.3586,3.3653,0.1727,2.6577,2.6858,1.8534
+Overwatch.exe,2.375827,Hardware: Independent Flip,0,3.0520,3.0147,0.0921,2.4924,2.5449,1.8850
+Overwatch.exe,2.379021,Composed: Flip,0,3.1941,3.1164,0.1304,2.2747,2.4636,1.9077
+Overwatch.exe,2.382260,Hardware: Independent Flip,0,3.2399,3.2416,0.1079,2.5092,2.6051,1.7205
+Overwatch.exe,2.385543,Hardware: Independent Flip,0,3.2824,3.1803,0.1588,2.4899,2.5891,1.8801
+Overwatch.exe,2.388746,Composed: Flip,0,3.2030,3.1680,0.0882,2.5953,2.4726,1.8304
+Overwatch.exe,2.391778,Composed: Flip,0,3.0325,3.0164,0.0798,2.3821,2.5226,1.9239
+Overwatch.exe,2.394835,Composed: Flip,0,3.0565,3.0645,0.0564,2.3892,2.4270,1.9029
+Overwatch.exe,2.398138,Hardware: Independent Flip,0,3.3027,3.2176,0.0774,2.6075,2.5688,1.9151
+Overwatch.exe,2.401074,Composed: Flip,0,2.9361,2.8885,0.1292,2.4094,2.5120,1.9047
+Overwatch.exe,2.404532,Hardware: Independent Flip,0,3.4584,3.3883,0.0975,2.7864,2.4487,1.9982
+Overwatch.exe,2.407453,Hardware: Independent Flip,0,2.9213,2.9449,0.1148,2.2501,2.5096,1.8963
+Overwatch.exe,2.410533,Hardware: Independent Flip,0,3.0800,3.1543,0.1196,2.5218,2.3615,1.7425
+Overwatch.exe,2.413426,Hardware: Independent Flip,0,2.8929,2.8764,0.1248,2.4863,2.5570,1.8494
+Overwatch.exe,2.416615,Hardware: Independent Flip,0,3.1888,3.1492,0.0850,2.4388,2.5018,2.0182
+Overwatch.exe,2.419976,Composed: Flip,0,3.3607,3.4168,0.0865,2.5391,2.4090,1.8255
+Overwatch.exe,2.423268,Composed: Flip,0,3.2919,3.2331,0.0981,2.4845,2.5997,1.8726
+Overwatch.exe,2.426552,Hardware: Independent Flip,0,3.2840,3.2912,0.1306,2.6251,2.5517,1.9606
+Overwatch.exe,2.429747,Hardware: Independent Flip,0,3.1948,3.2733,0.1144,2.3286,2.5236,1.8808
+Overwatch.exe,2.433099,Hardware: Independent Flip,0,3.3524,3.3012,0.1111,2.4491,2.5607,2.0198
+Overwatch.exe,2.436402,Hardware: Independent Flip,0,3.3031,3.2169,0.1172,2.7437,2.6401,1.8810
+Overwatch.exe,2.439414,Composed: Flip,0,3.0122,2.9817,0.0785,2.3753,2.4636,2.0098
+Overwatch.exe,2.442888,Hardware: Independent Flip,0,3.4733,3.5008,0.1144,2.6183,2.4715,1.8798
+Overwatch.exe,2.446279,Composed: Flip,0,3.3918,3.3637,0.1125,2.4585,2.4593,1.9650
+Overwatch.exe,2.449805,Hardware: Independent Flip,0,3.5253,3.5234,0.1860,2.7011,2.5990,1.8533
+Overwatch.exe,2.452973,Composed: Flip,0,3.1680,3.1870,0.1223,2.3576,2.4503,1.7142
+Overwatch.exe,2.456121,Hardware: Independent Flip,0,3.1485,3.0663,0.1689,2.8424,2.6215,1.8635
+Overwatch.exe,2.459419,Hardware: Independent Flip,0,3.2979,3.1816,0.1015,2.5430,2.4619,1.9262
+Overwatch.exe,2.462709,Hardware: Independent Flip,0,3.2900,3.2800,0.1200,2.6003,2.5379,2.0472
+Overwatch.exe,2.466000,Hardware: Independent Flip,0,3.2906,3.3256,0.1529,2.4456,2.5061,1.9818
+Overwatch.exe,2.469300,Hardware: Independent Flip,0,3.3004,3.3106,0.0950,2.3262,2.5065,1.8542
+Overwatch.exe,2.472651,Composed: Flip,0,3.3505,3.3634,0.0750,2.5436,2.5533,1.9652
+Overwatch.exe,2.476011,Composed: Flip,0,3.3608,3.5047,0.0971,2.7593,2.7113,1.6798
+Overwatch.exe,2.479339,Hardware: Independent Flip,0,3.3272,3.2607,0.0777,2.5610,2.5625,1.8550
+Overwatch.exe,2.482587,Hardware: Independent Flip,0,3.2487,3.2161,0.0669,2.3489,2.4749,1.8811
+Overwatch.exe,2.485835,Composed: Flip,0,3.2476,3.2905,0.1460,2.5438,2.5934,1.8921
+Overwatch.exe,2.489069,Hardware: Independent Flip,0,3.2339,3.2405,0.0645,2.5497,2.4630,1.6535
+Overwatch.exe,2.492322,Hardware: Independent Flip,0,3.2528,3.2236,0.1221,2.5475,2.5885,1.7138
+Overwatch.exe,2.495441,Hardware: Independent Flip,0,3.1194,3.0177,0.0421,2.5040,2.4655,1.9391
+Overwatch.exe,2.499351,Composed: Flip,0,3.9104,3.9928,0.1284,3.0265,2.5136,1.9048
+Overwatch.exe,2.502748,Composed: Flip,0,3.3971,3.4402,0.0939,2.3989,2.6438,1.9812
+Overwatch.exe,2.505959,Hardware: Independent Flip,0,3.2109,3.3003,0.0249,2.4234,2.6109,1.9118
+Overwatch.exe,2.509055,Hardware: Independent Flip,0,3.0954,3.0861,0.1662,2.5508,2.5893,1.8910
+Overwatch.exe,2.512357,Hardware: Independent Flip,0,3.3021,3.3333,0.1515,2.5819,2.5206,1.7564
+Overwatch.exe,2.515364,Hardware: Independent Flip,0,3.0074,3.0107,0.0979,2.2077,2.5604,1.9552
+Overwatch.exe,2.519284,Composed: Flip,0,3.9199,3.8571,0.1402,2.8461,2.5670,1.8800
+Overwatch.exe,2.522635,Hardware: Independent Flip,0,3.3507,3.3115,0.1069,2.6198,2.4861,2.0588
+Overwatch.exe,2.525881,Hardware: Independent Flip,0,3.2465,3.2399,0.1500,2.4500,2.3036,1.9140
+Overwatch.exe,2.529126,Hardware: Independent Flip,0,3.2449,3.2245,0.1250,2.4416,2.4470,1.7967
+Overwatch.exe,2.532375,Hardware: Independent Flip,0,3.2485,3.2711,0.1151,2.4609,2.6175,1.8597
+Overwatch.exe,2.535639,Hardware: Independent Flip,0,3.2639,3.3236,0.1051,2.3966,2.4843,1.7844
+Overwatch.exe,2.538918,Hardware: Independent Flip,0,3.2795,3.3164,0.1058,2.6016,2.3762,1.9201
+Overwatch.exe,2.542153,Hardware: Independent Flip,0,3.2347,3.2910,0.1081,2.3875,2.4643,1.8598
+Overwatch.exe,2.545374,Hardware: Independent Flip,0,3.2208,3.1827,0.1158,2.4613,2.3989,1.9675
+Overwatch.exe,2.548583,Hardware: Independent Flip,0,3.2094,3.1966,0.1315,2.3333,2.4713,1.9291
+Overwatch.exe,2.551990,Composed: Flip,0,3.4066,3.4101,0.0914,2.8378,2.4465,1.7882
+Overwatch.exe,2.555125,Hardware: Independent Flip,0,3.1355,3.1677,0.0478,2.2560,2.5518,1.9469
+Overwatch.exe,2.558258,Hardware: Independent Flip,0,3.1328,3.1830,0.0874,2.6958,2.5704,1.8885
+Overwatch.exe,2.561284,Hardware: Independent Flip,0,3.0257,2.9334,0.1257,2.6480,2.4051,1.7463
+Overwatch.exe,2.565235,Hardware: Independent Flip,0,3.9517,3.9549,0.0834,2.8981,2.5209,1.8108
+Overwatch.exe,2.568157,Hardware: Independent Flip,0,2.9213,2.9107,0.1523,2.2360,2.5179,1.7879
+Overwatch.exe,2.571259,Hardware: Independent Flip,0,3.1024,3.1697,0.1040,2.3643,2.6154,1.8689
+Overwatch.exe,2.574683,Hardware: Independent Flip,0,3.4236,3.3870,0.1261,2.5487,2.6941,1.8823
+Overwatch.exe,2.577734,Hardware: Independent Flip,0,3.0512,3.0380,0.1279,2.3102,2.6514,1.7975
+Overwatch.exe,2.580999,Hardware: Independent Flip,0,3.2648,3.1716,0.1336,2.5013,2.5834,1.7994
+Overwatch.exe,2.583838,Composed: Flip,0,2.8392,2.7971,0.0895,2.3193,2.5266,1.8177
+Overwatch.exe,2.587132,Hardware: Independent Flip,0,3.2944,3.3205,0.0458,2.5206,2.3519,1.9587
+Overwatch.exe,2.590622,Hardware: Independent Flip,0,3.4893,3.5022,0.0628,2.4609,2.4953,1.7535
+Overwatch.exe,2.593930,Hardware: Independent Flip,0,3.3090,3.2137,0.1170,2.6243,2.5250,1.8363
+Overwatch.exe,2.596724,Hardware: Independent Flip,0,2.7935,2.7753,0.1056,2.3749,2.6177,1.8856
+Overwatch.exe,2.600011,Hardware: Independent Flip,0,3.2869,3.3383,0.1370,2.6697,2.5585,1.8228
+Overwatch.exe,2.603021,Composed: Flip,0,3.0099,2.9612,0.0597,2.3340,2.5608,1.7654
+Overwatch.exe,2.606527,Hardware: Independent Flip,0,3.5058,3.4448,0.0932,2.6613,2.4980,1.9314
+Overwatch.exe,2.609782,Composed: Flip,0,3.2553,3.2859,0.1153,2.4763,2.5577,1.9952
+Overwatch.exe,2.612742,Hardware: Independent Flip,0,2.9602,2.9712,0.1726,2.3323,2.5946,1.8685
+Overwatch.exe,2.616077,Composed: Flip,0,3.3348,3.3559,0.1093,2.7317,2.5696,1.8364
+Overwatch.exe,2.619350,Hardware: Independent Flip,0,3.2730,3.3023,0.0961,2.4471,2.5518,1.6967
+Overwatch.exe,2.622843,Composed: Flip,0,3.4926,3.5039,0.1366,2.6624,2.6114,1.9494
+Overwatch.exe,2.626187,Hardware: Independent Flip,0,3.3440,3.3697,0.1193,2.7137,2.5008,1.8662
+Overwatch.exe,2.629389,Hardware: Independent Flip,0,3.2025,3.1847,0.1223,2.4016,2.6007,1.9190
+Overwatch.exe,2.633027,Hardware: Independent Flip,0,3.6376,3.6390,0.0738,2.4891,2.4883,1.9591
+Overwatch.exe,2.636369,Composed: Flip,0,3.3423,3.2837,0.1194,2.7774,2.5253,1.8286
+Overwatch.exe,2.639684,Hardware: Independent Flip,0,3.3152,3.3846,0.1046,2.5252,2.4625,1.7507
+Overwatch.exe,2.642847,Composed: Flip,0,3.1625,3.1765,0.0829,2.3650,2.5715,2.0034
+Overwatch.exe,2.646071,Hardware: Independent Flip,0,3.2246,3.2964,0.1206,2.6396,2.4330,1.9438
+Overwatch.exe,2.649136,Hardware: Independent Flip,0,3.0647,3.0328,0.1135,2.3585,2.6249,1.8769
+Overwatch.exe,2.652277,Hardware: Independent Flip,0,3.1413,3.1154,0.0792,2.4277,2.4510,1.8946
+Overwatch.exe,2.655439,Hardware: Independent Flip,0,3.1622,3.1303,0.1535,2.4577,2.2765,1.8040
+Overwatch.exe,2.658863,Composed: Flip,0,3.4238,3.4218,0.1064,2.4864,2.4376,1.8697
+Overwatch.exe,2.662056,Hardware: Independent Flip,0,3.1923,3.1601,0.1161,2.4708,2.5212,1.9032
+Overwatch.exe,2.665138,Composed: Flip,0,3.0827,3.0890,0.1425,2.5289,2.4700,1.8258
+Overwatch.exe,2.668513,Hardware: Independent Flip,0,3.3751,3.4167,0.1103,2.6562,2.5082,1.8849
+Overwatch.exe,2.671606,Hardware: Independent Flip,0,3.0927,3.1010,0.1084,2.4310,2.3492,1.7984
+Overwatch.exe,2.674904,Composed: Flip,0,3.2980,3.2813,0.0693,2.5893,2.4198,1.8354
+Overwatch.exe,2.678074,Composed: Flip,0,3.1699,3.1045,0.0665,2.6182,2.6069,1.6981
+Overwatch.exe,2.681684,Hardware: Independent Flip,0,3.6097,3.6610,0.1311,2.8531,2.3918,1.8036
+Overwatch.exe,2.684713,Hardware: Independent Flip,0,3.0297,3.0768,0.0666,2.4393,2.4771,1.9833
+Overwatch.exe,2.687960,Hardware: Independent Flip,0,3.2467,3.2645,0.1655,2.5282,2.5998,1.9422
+Overwatch.exe,2.691131,Composed: Flip,0,3.1711,3.1408,0.1527,2.2732,2.5334,1.8714
+Overwatch.exe,2.694224,Hardware: Independent Flip,0,3.0928,3.0835,0.0871,2.5330,2.4593,1.8422
+Overwatch.exe,2.697287,Hardware: Independent Flip,0,3.0634,3.1515,0.0501,2.3741,2.5657,1.8088
+Overwatch.exe,2.700487,Hardware: Independent Flip,0,3.2000,3.2159,0.0614,2.5755,2.4165,1.8133
+Overwatch.exe,2.703777,Hardware: Independent Flip,0,3.2896,3.2658,0.0868,2.3991,2.5419,1.9434
+Overwatch.exe,2.707153,Composed: Flip,0,3.3762,3.4137,0.1641,2.3943,2.6039,1.8190
+Overwatch.exe,2.710429,Hardware: Independent Flip,0,3.2758,3.3076,0.1191,2.5779,2.6044,2.0585
+Overwatch.exe,2.713837,Composed: Flip,0,3.4080,3.4560,0.1435,2.5485,2.6204,1.7582
+Overwatch.exe,2.717112,Hardware: Independent Flip,0,3.2748,3.2118,0.0547,2.5035,2.4913,1.8910
+Overwatch.exe,2.720348,Hardware: Independent Flip,0,3.2362,3.3011,0.1175,2.4204,2.4730,1.7357
+Overwatch.exe,2.723460,Hardware: Independent Flip,0,3.1120,3.1036,0.1165,2.3878,2.6514,1.8399
+Overwatch.exe,2.726906,Hardware: Independent Flip,0,3.4460,3.4268,0.0963,2.7935,2.4476,1.8265
+Overwatch.exe,2.729905,Hardware: Independent Flip,0,2.9989,3.0895,0.1081,2.3194,2.6323,1.8592
+Overwatch.exe,2.733082,Hardware: Independent Flip,0,3.1773,3.2177,0.1071,2.2943,2.5957,1.8479
+Overwatch.exe,2.736528,Hardware: Independent Flip,0,3.4454,3.3685,0.0851,2.5591,2.3332,1.7544
+Overwatch.exe,2.739772,Hardware: Independent Flip,0,3.2440,3.3011,0.1021,2.4775,2.4784,1.7471
+Overwatch.exe,2.743005,Hardware: Independent Flip,0,3.2335,3.3138,0.0765,2.4671,2.4559,1.8570
+Overwatch.exe,2.745975,Hardware: Independent Flip,0,2.9694,2.9412,0.1181,2.4427,2.6029,1.7785
+Overwatch.exe,2.749468,Composed: Flip,0,3.4930,3.4632,0.1288,2.7201,2.4279,1.9360
+Overwatch.exe,2.752874,Hardware: Independent Flip,0,3.4059,3.4561,0.0731,2.6404,2.5402,1.7017
+Overwatch.exe,2.756413,Hardware: Independent Flip,0,3.5396,3.5227,0.0954,2.6818,2.6075,1.8116
+Overwatch.exe,2.759343,Hardware: Independent Flip,0,2.9300,2.9368,0.1086,2.3425,2.5701,1.7617
+Overwatch.exe,2.762740,Hardware: Independent Flip,0,3.3969,3.3750,0.1172,2.3455,2.4083,1.8885
+Overwatch.exe,2.765667,Hardware: Independent Flip,0,2.9268,2.9802,0.1101,2.3142,2.6157,1.9493
+Overwatch.exe,2.768683,Composed: Flip,0,3.0161,3.0346,0.1004,2.4030,2.4556,1.9973
+Overwatch.exe,2.771870,Composed: Flip,0,3.1868,3.0802,0.1901,2.4626,2.4739,1.9149
+Overwatch.exe,2.775025,Hardware: Independent Flip,0,3.1557,3.1339,0.1237,2.4745,2.5548,1.7157
+Overwatch.exe,2.778542,Hardware: Independent Flip,0,3.5161,3.4824,0.1458,2.4270,2.3907,1.8378
+Overwatch.exe,2.781813,Hardware: Independent Flip,0,3.2711,3.2360,0.1071,2.5495,2.5110,2.0012
+Overwatch.exe,2.785011,Hardware: Independent Flip,0,3.1982,3.1450,0.1070,2.4779,2.5593,1.9810
+Overwatch.exe,2.789741,Composed: Flip,0,4.7298,4.7670,0.1226,3.3450,2.5122,1.9194
+Overwatch.exe,2.792957,Hardware: Independent Flip,0,3.2161,3.2610,0.1179,2.2918,2.5080,1.9020
+Overwatch.exe,2.796248,Hardware: Independent Flip,0,3.2914,3.3132,0.1413,2.4226,2.6472,1.9167
+Overwatch.exe,2.799252,Hardware: Independent Flip,0,3.0042,2.9563,0.0586,2.4673,2.6720,1.9959
+Overwatch.exe,2.802596,Hardware: Independent Flip,0,3.3442,3.3322,0.0888,2.5828,2.5247,1.9565
+Overwatch.exe,2.805619,Hardware: Independent Flip,0,3.0221,2.9338,0.1163,2.2272,2.4275,1.9795
+Overwatch.exe,2.809122,Hardware: Independent Flip,0,3.5030,3.5249,0.1533,2.3402,2.5219,1.7687
+Overwatch.exe,2.812416,Composed: Flip,0,3.2943,3.2226,0.0412,2.6030,2.4741,1.8728
+Overwatch.exe,2.815694,Composed: Flip,0,3.2786,3.2655,0.1003,2.5674,2.4151,1.9007
+Overwatch.exe,2.818867,Composed: Flip,0,3.1721,3.2272,0.1119,2.5266,2.5330,1.7887
+Overwatch.exe,2.822169,Composed: Flip,0,3.3025,3.3979,0.1699,2.5594,2.4772,1.8600
+Overwatch.exe,2.825312,Hardware: Independent Flip,0,3.1429,3.1711,0.0357,2.4741,2.4207,1.7369
+Overwatch.exe,2.828303,Hardware: Independent Flip,0,2.9906,3.0090,0.1144,2.2523,2.5133,1.7901
+Overwatch.exe,2.831486,Hardware: Independent Flip,0,3.1836,3.1877,0.1480,2.5695,2.5138,1.8317
+Overwatch.exe,2.834776,Hardware: Independent Flip,0,3.2902,3.3681,0.1234,2.3706,2.7735,1.8404
+Overwatch.exe,2.837992,Composed: Flip,0,3.2156,3.2423,0.1114,2.4294,2.5629,1.8216
+Overwatch.exe,2.841150,Hardware: Independent Flip,0,3.1580,3.0703,0.1430,2.5213,2.5502,1.8519
+Overwatch.exe,2.844077,Hardware: Independent Flip,0,2.9269,2.8966,0.0687,2.1967,2.6250,1.9093
+Overwatch.exe,2.847220,Hardware: Independent Flip,0,3.1435,3.0962,0.1241,2.5155,2.6612,1.9995
+Overwatch.exe,2.850310,Hardware: Independent Flip,0,3.0899,3.0735,0.1074,2.4009,2.6276,1.9821
+Overwatch.exe,2.853613,Hardware: Independent Flip,0,3.3024,3.3121,0.1240,2.4352,2.4525,1.8587
+Overwatch.exe,2.856817,Hardware: Independent Flip,0,3.2043,3.2402,0.1228,2.3299,2.4980,2.0281
+Overwatch.exe,2.860000,Hardware: Independent Flip,0,3.1826,3.1681,0.1111,2.4926,2.4420,1.8330
+Overwatch.exe,2.863428,Composed: Flip,0,3.4280,3.3874,0.1406,2.8317,2.6082,1.8628
+Overwatch.exe,2.866668,Hardware: Independent Flip,0,3.2399,3.2109,0.1335,2.5730,2.6224,1.9387
+Overwatch.exe,2.870097,Hardware: Independent Flip,0,3.4294,3.4263,0.1784,2.5759,2.6279,1.9052
+Overwatch.exe,2.873419,Composed: Flip,0,3.3221,3.2689,0.0833,2.3740,2.5730,1.8178
+Overwatch.exe,2.876607,Composed: Flip,0,3.1877,3.1163,0.1146,2.4375,2.5508,1.8918
+Overwatch.exe,2.879932,Composed: Flip,0,3.3249,3.2962,0.1366,2.7266,2.5877,1.8996
+Overwatch.exe,2.883010,Hardware: Independent Flip,0,3.0784,3.0998,0.0352,2.3502,2.4562,1.8915
+Overwatch.exe,2.885955,Hardware: Independent Flip,0,2.9452,2.8635,0.1317,2.0910,2.5971,2.0246
+Overwatch.exe,2.889151,Composed: Flip,0,3.1958,3.1331,0.0982,2.3585,2.4198,1.8615
+Overwatch.exe,2.892224,Hardware: Independent Flip,0,3.0729,3.0257,0.0875,2.4189,2.3552,1.8875
+Overwatch.exe,2.895586,Hardware: Independent Flip,0,3.3619,3.4137,0.0959,2.7125,2.5592,1.8901
+Overwatch.exe,2.898736,Composed: Flip,0,3.1500,3.2194,0.0834,2.5979,2.4446,1.8300
+Overwatch.exe,2.901574,Composed: Flip,0,2.8381,2.8475,0.1089,1.9704,2.4928,1.7207
+Overwatch.exe,2.904677,Hardware: Independent Flip,0,3.1034,3.0982,0.0794,2.6293,2.5542,1.9257
+Overwatch.exe,2.907824,Hardware: Independent Flip,0,3.1464,3.1500,0.1409,2.4414,2.4599,1.9972
+Overwatch.exe,2.911011,Hardware: Independent Flip,0,3.1876,3.1979,0.1290,2.7427,2.6558,1.9055
+Overwatch.exe,2.914053,Hardware: Independent Flip,0,3.0415,3.0005,0.0633,2.2951,2.6022,2.0103
+Overwatch.exe,2.917330,Composed: Flip,0,3.2773,3.2435,0.0736,2.4706,2.4510,2.0080
+Overwatch.exe,2.920705,Composed: Flip,0,3.3749,3.3377,0.0864,2.4569,2.3957,1.8352
+Overwatch.exe,2.923949,Hardware: Independent Flip,0,3.2443,3.2789,0.1514,2.5025,2.4530,1.8433
+Overwatch.exe,2.927351,Hardware: Independent Flip,0,3.4021,3.4061,0.1719,2.7650,2.6021,1.7816
+Overwatch.exe,2.930664,Composed: Flip,0,3.3125,3.3894,0.1613,2.5032,2.8264,1.7975
+Overwatch.exe,2.933824,Hardware: Independent Flip,0,3.1600,3.1837,0.1321,2.3893,2.5172,1.8496
+Overwatch.exe,2.937073,Hardware: Independent Flip,0,3.2490,3.2737,0.1514,2.4000,2.3922,1.9197
+Overwatch.exe,2.940427,Hardware: Independent Flip,0,3.3540,3.3237,0.1606,2.6825,2.5668,1.8797
+Overwatch.exe,2.943768,Hardware: Independent Flip,0,3.3411,3.2719,0.1679,2.6157,2.5313,1.9025
+Overwatch.exe,2.946869,Hardware: Independent Flip,0,3.1010,3.1390,0.0901,2.3876,2.4708,2.0710
+Overwatch.exe,2.949968,Composed: Flip,0,3.0986,3.0688,0.1010,2.4651,2.6616,1.7923
+Overwatch.exe,2.952821,Hardware: Independent Flip,0,2.8536,2.8482,0.1332,2.1302,2.5882,1.7981
+Overwatch.exe,2.955880,Hardware: Independent Flip,0,3.0588,3.0776,0.1166,2.5244,2.4538,1.8556
+Overwatch.exe,2.959081,Hardware: Independent Flip,0,3.2007,3.2192,0.1376,2.6435,2.5685,1.9311
+Overwatch.exe,2.962391,Hardware: Independent Flip,0,3.3101,3.3710,0.1112,2.6010,2.4953,1.8637
+Overwatch.exe,2.965694,Hardware: Independent Flip,0,3.3037,3.3853,0.1111,2.7141,2.5074,1.8577
+Overwatch.exe,2.969104,Hardware: Independent Flip,0,3.4096,3.4207,0.0892,2.4192,2.6795,1.8787
+Overwatch.exe,2.972301,Hardware: Independent Flip,0,3.1967,3.1844,0.1364,2.2194,2.5200,1.8423
+Overwatch.exe,2.975391,Composed: Flip,0,3.0905,3.1867,0.1287,2.4483,2.5748,1.7989
+Overwatch.exe,2.978661,Hardware: Independent Flip,0,3.2699,3.3096,0.0990,2.2526,2.6814,2.0196
+Overwatch.exe,2.981659,Hardware: Independent Flip,0,2.9977,2.9751,0.0807,2.4231,2.4081,1.9589
+Overwatch.exe,2.985012,Hardware: Independent Flip,0,3.3532,3.3644,0.1089,2.7877,2.5676,1.8834
+Overwatch.exe,2.988049,Composed: Flip,0,3.0371,2.9592,0.0935,2.2401,2.4554,1.8152
+Overwatch.exe,2.991274,Hardware: Independent Flip,0,3.2249,3.1512,0.0991,2.7611,2.5776,1.9939
+Overwatch.exe,2.994489,Hardware: Independent Flip,0,3.2154,3.2252,0.1079,2.6233,2.5402,1.8135
+Overwatch.exe,2.997608,Hardware: Independent Flip,0,3.1187,3.1330,0.1017,2.4004,2.5696,1.8207
+Overwatch.exe,3.000872,Hardware: Independent Flip,0,3.2641,3.3098,0.1426,2.5903,2.3468,1.8300
+Overwatch.exe,3.003993,Hardware: Independent Flip,0,3.1205,3.1243,0.1063,2.3162,2.5156,2.0145
+Overwatch.exe,3.007228,Composed: Flip,0,3.2349,3.1639,0.1267,2.4510,2.4112,1.8169
+Overwatch.exe,3.010136,Hardware: Independent Flip,0,2.9082,2.9758,0.0961,2.3554,2.5096,1.7987
+Overwatch.exe,3.013355,Hardware: Independent Flip,0,3.2194,3.2489,0.1006,2.5417,2.5416,1.8434
+Overwatch.exe,3.016650,Composed: Flip,0,3.2951,3.3840,0.0945,2.6282,2.4584,1.8228
+Overwatch.exe,3.019752,Composed: Flip,0,3.1013,3.0535,0.1262,2.4485,2.4015,1.7803
+Overwatch.exe,3.022957,Composed: Flip,0,3.2048,3.1968,0.1624,2.5727,2.5351,1.8087
+Overwatch.exe,3.026071,Hardware: Independent Flip,0,3.1147,3.0475,0.1087,2.4047,2.5993,1.8487
+Overwatch.exe,3.029186,Composed: Flip,0,3.1144,3.0599,0.0495,2.4723,2.4451,1.9364
+Overwatch.exe,3.032263,Hardware: Independent Flip,0,3.0776,3.1105,0.1621,2.3084,2.5165,1.9143
+Overwatch.exe,3.035425,Hardware: Independent Flip,0,3.1623,3.2242,0.1016,2.6482,2.4920,1.7988
+Overwatch.exe,3.038653,Hardware: Independent Flip,0,3.2277,3.1444,0.0904,2.6339,2.5905,1.7915
+Overwatch.exe,3.042196,Hardware: Independent Flip,0,3.5426,3.5360,0.1041,2.7057,2.4411,1.8762
+Overwatch.exe,3.045285,Composed: Flip,0,3.0895,3.1864,0.1194,2.5463,2.4388,1.9238
+Overwatch.exe,3.048612,Hardware: Independent Flip,0,3.3264,3.3540,0.1613,2.3411,2.3753,1.8772
+Overwatch.exe,3.051805,Hardware: Independent Flip,0,3.1931,3.2271,0.1558,2.4937,2.3743,1.9407
+Overwatch.exe,3.054802,Hardware: Independent Flip,0,2.9977,2.9248,0.1351,2.3041,2.7112,1.8440
+Overwatch.exe,3.057962,Composed: Flip,0,3.1596,3.2215,0.0701,2.6215,2.5097,1.8845
+Overwatch.exe,3.060989,Hardware: Independent Flip,0,3.0267,2.9517,0.1428,2.3338,2.5243,1.9509
+Overwatch.exe,3.064004,Hardware: Independent Flip,0,3.0153,3.0266,0.1225,2.3791,2.3742,1.8716
+Overwatch.exe,3.067291,Hardware: Independent Flip,0,3.2874,3.3287,0.0917,2.6087,2.6309,1.9985
+Overwatch.exe,3.070404,Hardware: Independent Flip,0,3.1130,3.0640,0.1601,2.2188,2.4653,1.8433
+Overwatch.exe,3.073632,Hardware: Independent Flip,0,3.2278,3.1552,0.1267,2.5452,2.6106,1.9119
+Overwatch.exe,3.076770,Hardware: Independent Flip,0,3.1379,3.2023,0.1219,2.2915,2.3156,1.7420
+Overwatch.exe,3.079880,Composed: Flip,0,3.1097,3.1449,0.0896,2.4420,2.5695,1.7980
+Overwatch.exe,3.083156,Hardware: Independent Flip,0,3.2759,3.2930,0.1374,2.4838,2.5872,1.9143
+Overwatch.exe,3.086677,Hardware: Independent Flip,0,3.5212,3.5681,0.1207,2.6786,2.4652,1.8713
+Overwatch.exe,3.090042,Hardware: Independent Flip,0,3.3650,3.4103,0.1453,2.6819,2.5754,1.8540
+Overwatch.exe,3.093145,Hardware: Independent Flip,0,3.1029,3.1496,0.1103,2.3079,2.6078,1.8403
+Overwatch.exe,3.096407,Hardware: Independent Flip,0,3.2621,3.2615,0.1235,2.5151,2.5470,1.7791
+Overwatch.exe,3.101191,Hardware: Independent Flip,0,4.7838,4.8059,0.0721,3.6129,2.3745,1.8156
+Overwatch.exe,3.104704,Hardware: Independent Flip,0,3.5136,3.4467,0.1286,2.5513,2.4764,1.9127
+Overwatch.exe,3.108115,Composed: Flip,0,3.4102,3.4059,0.1434,2.7819,2.5153,1.7930
+Overwatch.exe,3.111534,Hardware: Independent Flip,0,3.4189,3.4347,0.0814,2.5710,2.6062,1.8260
+Overwatch.exe,3.114892,Hardware: Independent Flip,0,3.3584,3.2968,0.0615,2.4509,2.5258,2.0513
+Overwatch.exe,3.118236,Hardware: Independent Flip,0,3.3441,3.3579,0.1219,2.5737,2.5469,1.8842
+Overwatch.exe,3.121611,Hardware: Independent Flip,0,3.3748,3.4195,0.1035,2.5957,2.3819,1.8360
+Overwatch.exe,3.124849,Hardware: Independent Flip,0,3.2382,3.2068,0.1203,2.6192,2.4665,1.7243
+Overwatch.exe,3.127938,Hardware: Independent Flip,0,3.0887,3.0340,0.1304,2.2588,2.4005,1.9545
+Overwatch.exe,3.131043,Hardware: Independent Flip,0,3.1054,3.1103,0.1087,2.5098,2.4821,1.8374
+Overwatch.exe,3.134311,Hardware: Independent Flip,0,3.2679,3.1684,0.0852,2.3107,2.5039,1.8205
+Overwatch.exe,3.137606,Hardware: Independent Flip,0,3.2949,3.2714,0.0984,2.6983,2.6049,1.8874
+Overwatch.exe,3.140799,Hardware: Independent Flip,0,3.1933,3.1413,0.1529,2.4853,2.4943,1.9053
+Overwatch.exe,3.143983,Hardware: Independent Flip,0,3.1834,3.2608,0.0991,2.4706,2.4341,1.8917
+Overwatch.exe,3.147316,Hardware: Independent Flip,0,3.3328,3.3704,0.1249,2.6511,2.6793,1.9246
+Overwatch.exe,3.150469,Hardware: Independent Flip,0,3.1530,3.1424,0.1191,2.3391,2.4819,1.9635
+Overwatch.exe,3.153530,Hardware: Independent Flip,0,3.0616,3.0679,0.1192,2.3365,2.6489,1.8944
+Overwatch.exe,3.157086,Composed: Flip,0,3.5554,3.4803,0.0848,2.5201,2.5555,1.7530
+Overwatch.exe,3.160354,Hardware: Independent Flip,0,3.2688,3.2677,0.0994,2.4493,2.4057,1.9460
+Overwatch.exe,3.163696,Hardware: Independent Flip,0,3.3413,3.3230,0.1076,2.5105,2.5967,1.9265
+Overwatch.exe,3.166886,Composed: Flip,0,3.1909,3.1897,0.0921,2.4662,2.5741,1.9413
+Overwatch.exe,3.170202,Hardware: Independent Flip,0,3.3153,3.3602,0.0670,2.5465,2.5848,1.8825
+Overwatch.exe,3.173566,Hardware: Independent Flip,0,3.3638,3.3346,0.1230,2.6712,2.4614,1.9060
+Overwatch.exe,3.176969,Hardware: Independent Flip,0,3.4038,3.3312,0.0677,2.7702,2.4516,1.7316
+Overwatch.exe,3.180161,Hardware: Independent Flip,0,3.1917,3.1844,0.1426,2.4916,2.5707,1.9252
+Overwatch.exe,3.183346,Hardware: Independent Flip,0,3.1852,3.2409,0.0823,2.4762,2.4591,1.9501
+Overwatch.exe,3.186565,Composed: Flip,0,3.2192,3.2153,0.1128,2.5022,2.2935,1.7551
+Overwatch.exe,3.190000,Hardware: Independent Flip,0,3.4347,3.3762,0.0765,2.7616,2.5525,1.9009
+Overwatch.exe,3.193128,Hardware: Independent Flip,0,3.1284,3.0755,0.1068,2.6239,2.5384,1.9067
+Overwatch.exe,3.196501,Hardware: Independent Flip,0,3.3729,3.3227,0.1217,2.5164,2.5423,1.9666
+Overwatch.exe,3.199775,Hardware: Independent Flip,0,3.2731,3.1898,0.1507,2.6312,2.5599,1.9583
+Overwatch.exe,3.203077,Hardware: Independent Flip,0,3.3028,3.2986,0.0719,2.4413,2.4309,1.8395
+Overwatch.exe,3.206367,Hardware: Independent Flip,0,3.2893,3.2359,0.1425,2.4159,2.3749,1.7600
+Overwatch.exe,3.209402,Hardware: Independent Flip,0,3.0350,3.0938,0.1195,2.3902,2.4929,1.7403
+Overwatch.exe,3.212588,Hardware: Independent Flip,0,3.1867,3.2050,0.0923,2.2987,2.4391,1.7758
+Overwatch.exe,3.216273,Hardware: Independent Flip,0,3.6850,3.6838,0.1206,2.7248,2.5715,1.9419
+Overwatch.exe,3.219478,Hardware: Independent Flip,0,3.2042,3.2162,0.0948,2.5449,2.4075,1.8794
+Overwatch.exe,3.222936,Hardware: Independent Flip,0,3.4588,3.4367,0.0914,2.5534,2.6134,2.0108
+Overwatch.exe,3.226130,Hardware: Independent Flip,0,3.1938,3.1796,0.1600,2.3982,2.5470,2.0225
+Overwatch.exe,3.229272,Hardware: Independent Flip,0,3.1420,3.1832,0.1314,2.2300,2.5020,1.9421
+Overwatch.exe,3.232511,Hardware: Independent Flip,0,3.2389,3.2170,0.1032,2.3201,2.3956,1.8931
+Overwatch.exe,3.235848,Composed: Flip,0,3.3373,3.3210,0.0846,2.6101,2.3428,1.8506
+Overwatch.exe,3.238719,Hardware: Independent Flip,0,2.8701,2.7939,0.1136,2.3707,2.5669,1.9291
+Overwatch.exe,3.242051,Composed: Flip,0,3.3329,3.3933,0.1121,2.6831,2.5478,1.8919
+Overwatch.exe,3.245605,Hardware: Independent Flip,0,3.5535,3.5875,0.1083,2.7806,2.4597,1.6794
+Overwatch.exe,3.249098,Hardware: Independent Flip,0,3.4927,3.4421,0.0978,2.7014,2.5388,1.8501
+Overwatch.exe,3.252484,Hardware: Independent Flip,0,3.3866,3.4076,0.0960,2.5421,2.5691,1.9345
+Overwatch.exe,3.255567,Hardware: Independent Flip,0,3.0832,3.1459,0.1170,2.2413,2.3775,1.8569
+Overwatch.exe,3.259017,Hardware: Independent Flip,0,3.4498,3.4121,0.0943,2.6622,2.2851,1.8799
+Overwatch.exe,3.262254,Hardware: Independent Flip,0,3.2364,3.2306,0.1170,2.7061,2.3305,1.7838
+Overwatch.exe,3.265312,Composed: Flip,0,3.0587,3.0634,0.1092,2.2802,2.5124,1.7971
+Overwatch.exe,3.268641,Hardware: Independent Flip,0,3.3285,3.3803,0.0603,2.6079,2.7031,2.0106
+Overwatch.exe,3.271850,Hardware: Independent Flip,0,3.2090,3.1423,0.0505,2.4532,2.4119,1.8712
+Overwatch.exe,3.274982,Composed: Flip,0,3.1328,3.0722,0.0520,2.4560,2.5931,1.9894
+Overwatch.exe,3.278143,Hardware: Independent Flip,0,3.1601,3.1846,0.1421,2.4299,2.6634,1.9358
+Overwatch.exe,3.281034,Hardware: Independent Flip,0,2.8914,2.8697,0.1573,2.2551,2.4663,1.8628
+Overwatch.exe,3.284281,Hardware: Independent Flip,0,3.2468,3.2736,0.1520,2.6805,2.4494,1.8376
+Overwatch.exe,3.287598,Hardware: Independent Flip,0,3.3173,3.2892,0.1205,2.4229,2.5447,1.9107
+Overwatch.exe,3.291076,Hardware: Independent Flip,0,3.4780,3.5016,0.1094,2.8276,2.5399,1.9868
+Overwatch.exe,3.294321,Hardware: Independent Flip,0,3.2454,3.2009,0.1042,2.6939,2.3357,1.9126
+Overwatch.exe,3.297322,Composed: Flip,0,3.0002,2.9313,0.0849,2.4158,2.5114,1.9134
+Overwatch.exe,3.300706,Hardware: Independent Flip,0,3.3849,3.3959,0.1046,2.5006,2.6082,1.9725
+Overwatch.exe,3.304071,Hardware: Independent Flip,0,3.3641,3.2842,0.0803,2.5721,2.6414,1.8735
+Overwatch.exe,3.307244,Hardware: Independent Flip,0,3.1737,3.2167,0.1348,2.3269,2.4286,1.9028
+Overwatch.exe,3.310192,Composed: Flip,0,2.9474,2.8929,0.1354,2.2500,2.5145,1.8575
+Overwatch.exe,3.313513,Composed: Flip,0,3.3214,3.3073,0.1491,2.5933,2.6116,1.8755
+Overwatch.exe,3.316683,Hardware: Independent Flip,0,3.1703,3.1283,0.1252,2.3074,2.2330,1.8742
+Overwatch.exe,3.320086,Hardware: Independent Flip,0,3.4028,3.3829,0.0881,2.4131,2.6066,1.7243
+Overwatch.exe,3.323001,Composed: Flip,0,2.9152,2.9040,0.1066,2.3583,2.5084,1.9474
+Overwatch.exe,3.325989,Hardware: Independent Flip,0,2.9877,2.9951,0.0858,2.3081,2.5223,1.9175
+Overwatch.exe,3.329143,Composed: Flip,0,3.1538,3.1501,0.1447,2.6514,2.4560,1.9091
+Overwatch.exe,3.332334,Hardware: Independent Flip,0,3.1909,3.2430,0.1092,2.5266,2.5594,1.9490
+Overwatch.exe,3.335475,Hardware: Independent Flip,0,3.1415,3.1582,0.1305,2.5049,2.5685,1.8593
+Overwatch.exe,3.338667,Hardware: Independent Flip,0,3.1912,3.1791,0.1103,2.3553,2.5663,1.9527
+Overwatch.exe,3.341931,Composed: Flip,0,3.2648,3.2712,0.1565,2.5381,2.4712,1.9070
+Overwatch.exe,3.345250,Hardware: Independent Flip,0,3.3189,3.3030,0.0930,2.6059,2.5004,1.8893
+Overwatch.exe,3.348585,Composed: Flip,0,3.3343,3.3563,0.0983,2.7836,2.5287,1.7926
+Overwatch.exe,3.351714,Composed: Flip,0,3.1295,3.1213,0.1169,2.7775,2.5049,1.9532
+Overwatch.exe,3.355174,Composed: Flip,0,3.4604,3.4239,0.1015,2.7126,2.2993,1.9584
+Overwatch.exe,3.358636,Hardware: Independent Flip,0,3.4614,3.5124,0.1066,2.6688,2.4416,1.8225
+Overwatch.exe,3.361662,Composed: Flip,0,3.0262,2.9602,0.1754,2.4471,2.5411,1.8310
+Overwatch.exe,3.364950,Composed: Flip,0,3.2881,3.1830,0.1093,2.7156,2.5931,1.9052
+Overwatch.exe,3.368345,Hardware: Independent Flip,0,3.3947,3.3541,0.1896,2.6312,2.6017,1.9001
+Overwatch.exe,3.371477,Hardware: Independent Flip,0,3.1322,3.2392,0.0997,2.5027,2.5371,2.0241
+Overwatch.exe,3.374658,Hardware: Independent Flip,0,3.1806,3.2361,0.1177,2.5584,2.3930,1.8502
+Overwatch.exe,3.378145,Hardware: Independent Flip,0,3.4877,3.5307,0.1281,2.5822,2.5341,1.9105
+Overwatch.exe,3.381366,Hardware: Independent Flip,0,3.2206,3.1664,0.1627,2.6002,2.4736,1.8763
+Overwatch.exe,3.384545,Hardware: Independent Flip,0,3.1790,3.0936,0.1293,2.3583,2.4745,1.8587
+Overwatch.exe,3.387964,Composed: Flip,0,3.4192,3.3920,0.1071,2.6130,2.5050,1.8366
+Overwatch.exe,3.390875,Hardware: Independent Flip,0,2.9108,2.8858,0.0924,2.2558,2.4836,1.8567
+Overwatch.exe,3.393926,Hardware: Independent Flip,0,3.0507,3.0230,0.0928,2.4393,2.5509,1.9206
+Overwatch.exe,3.397008,Hardware: Independent Flip,0,3.0820,3.1376,0.1571,2.6429,2.2142,1.7995
+Overwatch.exe,3.400092,Hardware: Independent Flip,0,3.0839,3.0667,0.1215,2.4983,2.6044,1.9020
+Overwatch.exe,3.403383,Composed: Flip,0,3.2909,3.3957,0.1338,2.6006,2.5826,1.8933
+Overwatch.exe,3.407359,Hardware: Independent Flip,0,3.9767,4.0272,0.1220,3.0112,2.5492,1.8111
+Overwatch.exe,3.410639,Composed: Flip,0,3.2797,3.2378,0.1356,2.6008,2.5597,1.8260
+Overwatch.exe,3.413737,Hardware: Independent Flip,0,3.0979,3.1492,0.1176,2.5223,2.5605,1.9760
+Overwatch.exe,3.417079,Hardware: Independent Flip,0,3.3425,3.3544,0.1208,2.3964,2.4241,1.7922
+Overwatch.exe,3.420344,Hardware: Independent Flip,0,3.2648,3.2875,0.1074,2.5220,2.5265,2.0147
+Overwatch.exe,3.423377,Hardware: Independent Flip,0,3.0329,2.9371,0.0613,2.1085,2.5178,1.8145
+Overwatch.exe,3.426702,Hardware: Independent Flip,0,3.3254,3.3914,0.0893,2.4282,2.3648,1.9809
+Overwatch.exe,3.429592,Hardware: Independent Flip,0,2.8899,2.8895,0.1248,2.1448,2.2404,1.9930
+Overwatch.exe,3.432814,Hardware: Independent Flip,0,3.2216,3.2020,0.1664,2.6082,2.5938,1.9145
+Overwatch.exe,3.435793,Hardware: Independent Flip,0,2.9795,3.0162,0.1013,2.5536,2.5174,1.8870
+Overwatch.exe,3.438701,Hardware: Independent Flip,0,2.9071,2.8138,0.1649,2.2936,2.6383,1.9538
+Overwatch.exe,3.441830,Hardware: Independent Flip,0,3.1293,3.2417,0.0991,2.4529,2.5324,1.9856
+Overwatch.exe,3.444910,Hardware: Independent Flip,0,3.0802,3.0213,0.1299,2.5145,2.5539,1.8138
+Overwatch.exe,3.448248,Hardware: Independent Flip,0,3.3381,3.3301,0.1127,2.5311,2.6728,1.8278
+Overwatch.exe,3.451454,Hardware: Independent Flip,0,3.2063,3.2223,0.0982,2.6248,2.5871,1.9164
+Overwatch.exe,3.454765,Hardware: Independent Flip,0,3.3108,3.3801,0.1434,2.5892,2.5204,1.8875
+Overwatch.exe,3.458014,Hardware: Independent Flip,0,3.2488,3.2972,0.1399,2.5938,2.5552,1.9977
+Overwatch.exe,3.461192,Composed: Flip,0,3.1784,3.2658,0.1052,2.3973,2.4052,1.7871
+Overwatch.exe,3.464472,Hardware: Independent Flip,0,3.2796,3.3006,0.1564,2.4483,2.5063,1.7779
+Overwatch.exe,3.467626,Composed: Flip,0,3.1541,3.0563,0.1421,2.3396,2.5637,2.1036
+Overwatch.exe,3.471135,Composed: Flip,0,3.5088,3.5285,0.1034,2.6560,2.5029,1.8979
+Overwatch.exe,3.474428,Hardware: Independent Flip,0,3.2926,3.3160,0.1175,2.3659,2.4508,1.8846
+Overwatch.exe,3.477471,Hardware: Independent Flip,0,3.0438,3.0549,0.1551,2.2095,2.4182,1.8377
+Overwatch.exe,3.480841,Composed: Flip,0,3.3695,3.4447,0.0575,2.5654,2.6438,2.0008
+Overwatch.exe,3.483962,Hardware: Independent Flip,0,3.1209,3.0466,0.0935,2.3300,2.5714,1.9680
+Overwatch.exe,3.487222,Hardware: Independent Flip,0,3.2599,3.2727,0.1251,2.3809,2.3514,1.7991
+Overwatch.exe,3.490483,Hardware: Independent Flip,0,3.2610,3.2277,0.0995,2.4767,2.5998,1.9608
+Overwatch.exe,3.493687,Hardware: Independent Flip,0,3.2047,3.1634,0.1274,2.5348,2.6355,1.8415
+Overwatch.exe,3.496968,Composed: Flip,0,3.2804,3.2913,0.0999,2.5887,2.3976,1.8409
+Overwatch.exe,3.500319,Composed: Flip,0,3.3515,3.3527,0.1176,2.7017,2.5192,1.8642
+Overwatch.exe,3.503404,Hardware: Independent Flip,0,3.0844,3.0234,0.1233,2.5272,2.4420,1.9974
+Overwatch.exe,3.506541,Hardware: Independent Flip,0,3.1373,3.1312,0.1553,2.3000,2.4084,1.8780
+Overwatch.exe,3.509565,Hardware: Independent Flip,0,3.0244,2.9816,0.1609,2.3252,2.4517,1.8875
+Overwatch.exe,3.512862,Composed: Flip,0,3.2970,3.2919,0.0898,2.5385,2.5364,1.8289
+Overwatch.exe,3.516079,Composed: Flip,0,3.2167,3.1918,0.1286,2.5307,2.6437,1.9163
+Overwatch.exe,3.519103,Hardware: Independent Flip,0,3.0239,3.0038,0.0894,2.2082,2.3698,1.7916
+Overwatch.exe,3.522478,Hardware: Independent Flip,0,3.3753,3.4006,0.0559,2.6618,2.3429,1.8400
+Overwatch.exe,3.525599,Hardware: Independent Flip,0,3.1206,3.0909,0.1340,2.3647,2.4918,1.7046
+Overwatch.exe,3.528620,Hardware: Independent Flip,0,3.0207,3.0842,0.0792,2.4182,2.5383,2.0544
+Overwatch.exe,3.531813,Hardware: Independent Flip,0,3.1938,3.1924,0.1181,2.2693,2.5053,1.7430
+Overwatch.exe,3.535138,Hardware: Independent Flip,0,3.3246,3.3405,0.1197,2.5484,2.5095,1.8666
+Overwatch.exe,3.538479,Hardware: Independent Flip,0,3.3415,3.3047,0.1556,2.5710,2.5702,2.0124
+Overwatch.exe,3.541706,Composed: Flip,0,3.2266,3.2151,0.0910,2.3158,2.4887,1.8827
+Overwatch.exe,3.544915,Hardware: Independent Flip,0,3.2092,3.2515,0.1452,2.3773,2.4785,1.8508
+Overwatch.exe,3.548014,Hardware: Independent Flip,0,3.0987,3.0630,0.0896,2.4786,2.5523,1.9350
+Overwatch.exe,3.551235,Hardware: Independent Flip,0,3.2211,3.1044,0.1271,2.6986,2.4127,1.5859
+Overwatch.exe,3.554473,Composed: Flip,0,3.2383,3.2885,0.1224,2.5011,2.4469,1.9480
+Overwatch.exe,3.557703,Hardware: Independent Flip,0,3.2295,3.2684,0.1179,2.6219,2.4877,1.9178
+Overwatch.exe,3.560992,Hardware: Independent Flip,0,3.2893,3.2863,0.1297,2.8415,2.6170,1.7529
+Overwatch.exe,3.564387,Hardware: Independent Flip,0,3.3946,3.3104,0.0714,2.7387,2.6014,1.9306
+Overwatch.exe,3.567577,Hardware: Independent Flip,0,3.1905,3.1700,0.0984,2.6029,2.4874,2.0520
+Overwatch.exe,3.570639,Hardware: Independent Flip,0,3.0621,2.9773,0.1170,2.3422,2.5250,1.9495
+Overwatch.exe,3.573802,Hardware: Independent Flip,0,3.1625,3.1216,0.0877,2.4193,2.5883,1.7873
+Overwatch.exe,3.577216,Composed: Flip,0,3.4140,3.4191,0.1463,2.6340,2.4296,1.9679
+Overwatch.exe,3.580447,Hardware: Independent Flip,0,3.2314,3.2314,0.1269,2.3485,2.3921,1.9192
+Overwatch.exe,3.583556,Hardware: Independent Flip,0,3.1083,3.1060,0.1096,2.4506,2.4734,2.0513
+Overwatch.exe,3.586860,Composed: Flip,0,3.3041,3.2491,0.0837,2.6911,2.5512,1.8630
+Overwatch.exe,3.589982,Composed: Flip,0,3.1220,3.1626,0.1342,2.5011,2.3894,1.8254
+Overwatch.exe,3.593190,Hardware: Independent Flip,0,3.2084,3.2301,0.0791,2.4441,2.4844,1.8391
+Overwatch.exe,3.596466,Hardware: Independent Flip,0,3.2759,3.3159,0.1246,2.5742,2.6296,1.7881
+Overwatch.exe,3.599933,Composed: Flip,0,3.4675,3.4642,0.0818,2.6183,2.6418,1.8836
+Overwatch.exe,3.603191,Hardware: Independent Flip,0,3.2578,3.3264,0.1168,2.4560,2.4139,1.8275
+Overwatch.exe,3.606513,Composed: Flip,0,3.3222,3.3335,0.1707,2.4490,2.3773,2.0720
+Overwatch.exe,3.609621,Hardware: Independent Flip,0,3.1075,3.0914,0.1407,2.4424,2.3836,1.8687
+Overwatch.exe,3.612838,Hardware: Independent Flip,0,3.2172,3.1961,0.1365,2.5671,2.5520,1.8631
+Overwatch.exe,3.616115,Composed: Flip,0,3.2769,3.2089,0.1115,2.6757,2.5888,1.8448
+Overwatch.exe,3.619216,Composed: Flip,0,3.1008,3.1461,0.0994,2.4834,2.5951,1.8103
+Overwatch.exe,3.622527,Composed: Flip,0,3.3112,3.3807,0.1042,2.3795,2.4511,1.8187
+Overwatch.exe,3.625559,Hardware: Independent Flip,0,3.0322,3.0104,0.1074,2.2808,2.7186,1.8287
+Overwatch.exe,3.628747,Hardware: Independent Flip,0,3.1876,3.1494,0.1423,2.4490,2.4742,1.8842
+Overwatch.exe,3.631985,Composed: Flip,0,3.2388,3.2349,0.1271,2.6139,2.4508,1.8819
+Overwatch.exe,3.635141,Hardware: Independent Flip,0,3.1554,3.1725,0.1035,2.2901,2.5014,1.7881
+Overwatch.exe,3.638543,Hardware: Independent Flip,0,3.4025,3.3788,0.1318,2.5865,2.5364,1.8886
+Overwatch.exe,3.641842,Composed: Flip,0,3.2982,3.2462,0.1391,2.7150,2.4470,1.7424
+Overwatch.exe,3.645097,Hardware: Independent Flip,0,3.2558,3.2280,0.0847,2.4778,2.5512,1.9007
+Overwatch.exe,3.648461,Hardware: Independent Flip,0,3.3639,3.4262,0.0607,2.6279,2.4397,1.8034
+Overwatch.exe,3.651546,Hardware: Independent Flip,0,3.0850,3.1077,0.0612,2.3635,2.4793,1.7886
+Overwatch.exe,3.654658,Composed: Flip,0,3.1122,3.0621,0.1687,2.3671,2.5560,1.7678
+Overwatch.exe,3.657746,Composed: Flip,0,3.0873,3.1263,0.1343,2.2929,2.6175,1.8711
+Overwatch.exe,3.660813,Hardware: Independent Flip,0,3.0678,3.0006,0.1230,2.4217,2.4874,1.8178
+Overwatch.exe,3.664136,Hardware: Independent Flip,0,3.3223,3.2812,0.1395,2.5915,2.5039,1.9311
+Overwatch.exe,3.667346,Composed: Flip,0,3.2098,3.1550,0.1355,2.6083,2.4825,1.8967
+Overwatch.exe,3.670798,Composed: Flip,0,3.4526,3.4267,0.0904,2.8559,2.5050,1.7533
+Overwatch.exe,3.674066,Hardware: Independent Flip,0,3.2682,3.3312,0.0940,2.5243,2.4843,2.0508
+Overwatch.exe,3.677276,Hardware: Independent Flip,0,3.2101,3.1564,0.1386,2.4166,2.4285,1.7969
+Overwatch.exe,3.680755,Composed: Flip,0,3.4784,3.4738,0.1611,2.7447,2.4102,1.8530
+Overwatch.exe,3.684010,Composed: Flip,0,3.2555,3.2960,0.0783,2.5783,2.3611,2.0078
+Overwatch.exe,3.687409,Hardware: Independent Flip,0,3.3985,3.4536,0.0886,2.7903,2.4825,1.8509
+Overwatch.exe,3.690659,Hardware: Independent Flip,0,3.2499,3.2213,0.1042,2.3307,2.4562,1.9009
+Overwatch.exe,3.694064,Hardware: Independent Flip,0,3.4053,3.4677,0.1244,2.8982,2.4050,1.9227
+Overwatch.exe,3.696925,Composed: Flip,0,2.8606,2.8219,0.0667,2.3036,2.4648,1.9417
+Overwatch.exe,3.700185,Hardware: Independent Flip,0,3.2600,3.3187,0.1576,2.4065,2.4802,1.7390
+Overwatch.exe,3.703300,Hardware: Independent Flip,0,3.1154,3.1436,0.0796,2.8525,2.4398,1.9211
+Overwatch.exe,3.706438,Composed: Flip,0,3.1383,3.0525,0.1247,2.1709,2.3170,1.8279
+Overwatch.exe,3.709853,Composed: Flip,0,3.4145,3.3478,0.1477,2.6223,2.5513,1.8239
+Overwatch.exe,3.712914,Composed: Flip,0,3.0610,3.0913,0.1234,2.3642,2.6231,1.9729
+Overwatch.exe,3.716040,Hardware: Independent Flip,0,3.1262,3.0779,0.1446,2.2767,2.4800,1.8988
+Overwatch.exe,3.719248,Hardware: Independent Flip,0,3.2078,3.2779,0.1156,2.5200,2.4435,1.8336
+Overwatch.exe,3.722579,Composed: Flip,0,3.3309,3.3807,0.1099,2.6436,2.4734,1.8640
+Overwatch.exe,3.725797,Hardware: Independent Flip,0,3.2182,3.2014,0.1377,2.5915,2.6981,1.8778
+Overwatch.exe,3.728885,Hardware: Independent Flip,0,3.0883,2.9906,0.0849,2.4763,2.6409,1.8870
+Overwatch.exe,3.732442,Hardware: Independent Flip,0,3.5565,3.5111,0.0957,2.8240,2.5179,1.9019
+Overwatch.exe,3.735669,Hardware: Independent Flip,0,3.2273,3.1719,0.1459,2.4008,2.6627,1.9923
+Overwatch.exe,3.738950,Composed: Flip,0,3.2816,3.2999,0.0799,2.8194,2.5276,1.8690
+Overwatch.exe,3.742157,Hardware: Independent Flip,0,3.2067,3.2006,0.0389,2.3531,2.4758,1.8612
+Overwatch.exe,3.745560,Hardware: Independent Flip,0,3.4029,3.3334,0.0430,2.6260,2.5178,1.8988
+Overwatch.exe,3.748913,Hardware: Independent Flip,0,3.3527,3.4010,0.1282,2.6772,2.4807,1.7944
+Overwatch.exe,3.752205,Hardware: Independent Flip,0,3.2926,3.3258,0.0741,2.3518,2.5921,1.8557
+Overwatch.exe,3.755055,Hardware: Independent Flip,0,2.8495,2.8829,0.1420,2.3355,2.4878,1.9451
+Overwatch.exe,3.758306,Hardware: Independent Flip,0,3.2513,3.3338,0.0909,2.6135,2.6552,1.9592
+Overwatch.exe,3.761516,Hardware: Independent Flip,0,3.2097,3.0998,0.1266,2.4520,2.4734,1.8430
+Overwatch.exe,3.764848,Composed: Flip,0,3.3320,3.3181,0.0726,2.6885,2.6665,1.8490
+Overwatch.exe,3.768084,Hardware: Independent Flip,0,3.2364,3.1461,0.1085,2.6186,2.4790,2.0258
+Overwatch.exe,3.771003,Hardware: Independent Flip,0,2.9183,2.8854,0.0956,2.5697,2.7056,1.8589
+Overwatch.exe,3.774363,Composed: Flip,0,3.3605,3.3774,0.0759,2.8405,2.6321,1.8799
+Overwatch.exe,3.777436,Hardware: Independent Flip,0,3.0729,3.0421,0.1231,2.1367,2.6043,1.9815
+Overwatch.exe,3.780604,Composed: Flip,0,3.1676,3.0413,0.0734,2.3991,2.5842,1.7840
+Overwatch.exe,3.783597,Hardware: Independent Flip,0,2.9933,2.9809,0.1435,2.4324,2.5945,1.8567
+Overwatch.exe,3.786960,Hardware: Independent Flip,0,3.3635,3.2552,0.1202,2.6302,2.3422,1.8540
+Overwatch.exe,3.790217,Hardware: Independent Flip,0,3.2570,3.2706,0.0689,2.3769,2.4562,1.9548
+Overwatch.exe,3.793655,Hardware: Independent Flip,0,3.4378,3.4492,0.1077,2.6152,2.4561,1.7751
+Overwatch.exe,3.796882,Hardware: Independent Flip,0,3.2273,3.2542,0.1026,2.4343,2.4752,1.9141
+Overwatch.exe,3.800192,Hardware: Independent Flip,0,3.3096,3.3075,0.1766,2.4303,2.5771,1.9473
+Overwatch.exe,3.803142,Hardware: Independent Flip,0,2.9496,2.8294,0.1121,2.3411,2.6871,1.7917
+Overwatch.exe,3.806398,Hardware: Independent Flip,0,3.2567,3.3217,0.1246,2.5168,2.4349,2.0264
+Overwatch.exe,3.809398,Hardware: Independent Flip,0,2.9993,2.9946,0.1136,2.3522,2.5459,1.8699
+Overwatch.exe,3.812791,Hardware: Independent Flip,0,3.3937,3.3557,0.0639,2.5043,2.4252,1.7989
+Overwatch.exe,3.816055,Hardware: Independent Flip,0,3.2634,3.3102,0.1147,2.3976,2.3265,1.7562
+Overwatch.exe,3.818986,Hardware: Independent Flip,0,2.9318,2.9948,0.1080,2.5521,2.4665,1.8224
+Overwatch.exe,3.822213,Hardware: Independent Flip,0,3.2267,3.1360,0.1062,2.6821,2.5435,1.7341
+Overwatch.exe,3.825480,Hardware: Independent Flip,0,3.2670,3.2690,0.0689,2.2896,2.5280,1.8271
+Overwatch.exe,3.828897,Hardware: Independent Flip,0,3.4170,3.3510,0.1284,2.5493,2.5989,1.8486
+Overwatch.exe,3.831990,Hardware: Independent Flip,0,3.0928,3.1125,0.1526,2.3991,2.3604,1.6848
+Overwatch.exe,3.835183,Hardware: Independent Flip,0,3.1935,3.2509,0.1516,2.6131,2.6422,1.7991
+Overwatch.exe,3.838317,Hardware: Independent Flip,0,3.1340,3.0727,0.0909,2.3865,2.5066,1.7775
+Overwatch.exe,3.841806,Hardware: Independent Flip,0,3.4883,3.5155,0.1354,2.5814,2.4735,1.9023
+Overwatch.exe,3.845006,Composed: Flip,0,3.2006,3.2238,0.1221,2.4441,2.5394,1.9152
+Overwatch.exe,3.848182,Composed: Flip,0,3.1761,3.1560,0.0451,2.4732,2.4487,1.9654
+Overwatch.exe,3.851338,Hardware: Independent Flip,0,3.1555,3.2053,0.1678,2.5258,2.4571,1.9324
+Overwatch.exe,3.854539,Composed: Flip,0,3.2009,3.1485,0.1275,2.3277,2.3345,1.8558
+Overwatch.exe,3.857674,Hardware: Independent Flip,0,3.1355,3.1538,0.1005,2.5292,2.3952,1.8430
+Overwatch.exe,3.860881,Hardware: Independent Flip,0,3.2070,3.1954,0.1013,2.3098,2.5151,1.9586
+Overwatch.exe,3.864160,Hardware: Independent Flip,0,3.2790,3.3332,0.1397,2.4737,2.4921,1.8997
+Overwatch.exe,3.867304,Hardware: Independent Flip,0,3.1438,3.1670,0.1289,2.5970,2.5679,2.0049
+Overwatch.exe,3.870438,Hardware: Independent Flip,0,3.1341,3.0731,0.0752,2.6931,2.5098,1.8813
+Overwatch.exe,3.874008,Hardware: Independent Flip,0,3.5699,3.5389,0.0953,2.8773,2.6075,1.8426
+Overwatch.exe,3.877310,Composed: Flip,0,3.3022,3.4071,0.1031,2.6467,2.6301,1.7630
+Overwatch.exe,3.880318,Composed: Flip,0,3.0071,3.0376,0.1236,2.2987,2.5218,2.0133
+Overwatch.exe,3.883511,Hardware: Independent Flip,0,3.1932,3.1836,0.1535,2.4826,2.2960,1.7689
+Overwatch.exe,3.887514,Hardware: Independent Flip,0,4.0034,4.0545,0.1368,2.9977,2.4896,1.9105
+Overwatch.exe,3.890325,Hardware: Independent Flip,0,2.8111,2.8989,0.1477,2.1458,2.4783,1.7900
+Overwatch.exe,3.893185,Composed: Flip,0,2.8597,2.8859,0.1605,2.1236,2.5027,1.9857
+Overwatch.exe,3.896350,Hardware: Independent Flip,0,3.1650,3.2102,0.1353,2.3996,2.5477,1.8194
+Overwatch.exe,3.899414,Composed: Flip,0,3.0636,3.0219,0.0931,2.4741,2.5966,1.8151
+Overwatch.exe,3.902703,Hardware: Independent Flip,0,3.2891,3.2824,0.0698,2.4176,2.4986,1.9712
+Overwatch.exe,3.905996,Hardware: Independent Flip,0,3.2936,3.3581,0.1926,2.6341,2.4850,1.7898
+Overwatch.exe,3.909194,Hardware: Independent Flip,0,3.1976,3.2015,0.1032,2.4730,2.3887,1.9727
+Overwatch.exe,3.912278,Hardware: Independent Flip,0,3.0836,3.1107,0.1443,2.2268,2.5364,1.8992
+Overwatch.exe,3.915706,Composed: Flip,0,3.4288,3.5379,0.1166,2.5584,2.4786,1.8547
+Overwatch.exe,3.919077,Composed: Flip,0,3.3703,3.3534,0.1029,2.6800,2.5738,1.9287
+Overwatch.exe,3.922122,Hardware: Independent Flip,0,3.0454,3.1231,0.0546,2.2744,2.4019,1.9369
+Overwatch.exe,3.925548,Hardware: Independent Flip,0,3.4263,3.4685,0.1036,2.6682,2.4969,1.8240
+Overwatch.exe,3.928951,Composed: Flip,0,3.4025,3.4240,0.1128,2.5587,2.6861,2.0368
+Overwatch.exe,3.932158,Composed: Flip,0,3.2071,3.1269,0.1622,2.4418,2.6744,1.8200
+Overwatch.exe,3.935530,Hardware: Independent Flip,0,3.3718,3.3628,0.1573,2.7903,2.6260,1.9971
+Overwatch.exe,3.938927,Hardware: Independent Flip,0,3.3972,3.4377,0.0971,2.7611,2.4823,1.7921
+Overwatch.exe,3.941996,Hardware: Independent Flip,0,3.0691,3.1396,0.0982,2.2970,2.4162,1.9309
+Overwatch.exe,3.945241,Composed: Flip,0,3.2448,3.2196,0.0562,2.4525,2.5067,1.8702
+Overwatch.exe,3.948564,Hardware: Independent Flip,0,3.3230,3.3345,0.1533,2.5722,2.6161,1.7492
+Overwatch.exe,3.951655,Composed: Flip,0,3.0916,3.0654,0.1303,2.5096,2.5924,1.8074
+Overwatch.exe,3.955306,Composed: Flip,0,3.6503,3.6580,0.1187,2.6109,2.3436,1.9059
+Overwatch.exe,3.958671,Hardware: Independent Flip,0,3.3658,3.3998,0.0953,2.6062,2.6529,1.9768
+Overwatch.exe,3.961898,Hardware: Independent Flip,0,3.2264,3.2482,0.0616,2.3987,2.4885,1.9345
+Overwatch.exe,3.965264,Hardware: Independent Flip,0,3.3660,3.3740,0.0908,2.3172,2.3881,1.8848
+Overwatch.exe,3.968418,Hardware: Independent Flip,0,3.1542,3.1638,0.0794,2.6559,2.5846,1.9155
+Overwatch.exe,3.971425,Hardware: Independent Flip,0,3.0072,3.0415,0.1354,2.1536,2.6707,1.9584
+Overwatch.exe,3.974806,Hardware: Independent Flip,0,3.3808,3.3831,0.1187,2.3420,2.5195,1.9781
+Overwatch.exe,3.977884,Composed: Flip,0,3.0776,3.1412,0.1186,2.4188,2.6654,1.8129
+Overwatch.exe,3.980872,Hardware: Independent Flip,0,2.9881,2.9680,0.0798,2.4292,2.5959,1.8203
+Overwatch.exe,3.984302,Hardware: Independent Flip,0,3.4298,3.3715,0.0371,2.6840,2.4130,1.9288
+Overwatch.exe,3.987555,Hardware: Independent Flip,0,3.2538,3.1803,0.0640,2.1874,2.4816,1.8926
+Overwatch.exe,3.990823,Composed: Flip,0,3.2671,3.1805,0.1001,2.3997,2.3971,1.7831
+Overwatch.exe,3.993940,Composed: Flip,0,3.1175,3.2147,0.0746,2.3670,2.5567,1.7973
+Overwatch.exe,3.997248,Hardware: Independent Flip,0,3.3078,3.2754,0.1003,2.8219,2.4611,1.8821
+Overwatch.exe,4.000300,Hardware: Independent Flip,0,3.0517,3.0881,0.1060,2.4168,2.6181,1.8391
+Overwatch.exe,4.003593,Hardware: Independent Flip,0,3.2934,3.2671,0.1541,2.3964,2.6023,1.9954
+Overwatch.exe,4.006790,Hardware: Independent Flip,0,3.1971,3.1579,0.0750,2.6555,2.6231,2.1406
+Overwatch.exe,4.010017,Composed: Flip,0,3.2270,3.2446,0.1034,2.5708,2.5846,1.8616
+Overwatch.exe,4.013231,Hardware: Independent Flip,0,3.2135,3.2126,0.1120,2.4666,2.4523,1.8607
+Overwatch.exe,4.016595,Hardware: Independent Flip,0,3.3640,3.3418,0.1020,2.8856,2.5559,1.9732
+Overwatch.exe,4.019896,Composed: Flip,0,3.3010,3.2253,0.0952,2.4705,2.5839,1.8847
+Overwatch.exe,4.023162,Hardware: Independent Flip,0,3.2666,3.2726,0.1414,2.5286,2.5369,1.9388
+Overwatch.exe,4.026365,Hardware: Independent Flip,0,3.2025,3.1537,0.0642,2.5733,2.4627,1.8999
+Overwatch.exe,4.029650,Composed: Flip,0,3.2853,3.1787,0.1323,2.4194,2.5708,1.9532
+Overwatch.exe,4.032568,Hardware: Independent Flip,0,2.9176,2.9176,0.1130,2.2879,2.5414,1.8630
+Overwatch.exe,4.035884,Hardware: Independent Flip,0,3.3170,3.3289,0.1516,2.7681,2.4671,1.8886
+Overwatch.exe,4.039041,Composed: Flip,0,3.1560,3.1515,0.1185,2.4775,2.2972,1.7998
+Overwatch.exe,4.042279,Hardware: Independent Flip,0,3.2388,3.3816,0.1284,2.5972,2.4165,1.8605
+Overwatch.exe,4.045482,Composed: Flip,0,3.2030,3.2051,0.0949,2.5893,2.5809,1.8874
+Overwatch.exe,4.048589,Hardware: Independent Flip,0,3.1065,3.0762,0.1158,2.3178,2.5085,1.8852
+Overwatch.exe,4.051788,Hardware: Independent Flip,0,3.1989,3.1164,0.1582,2.5718,2.4284,1.9269
+Overwatch.exe,4.054962,Hardware: Independent Flip,0,3.1748,3.2968,0.1019,2.4769,2.4839,1.7764
+Overwatch.exe,4.058246,Hardware: Independent Flip,0,3.2833,3.3426,0.1112,2.4125,2.4257,1.7611
+Overwatch.exe,4.061430,Composed: Flip,0,3.1839,3.2357,0.1609,2.5125,2.5515,1.9571
+Overwatch.exe,4.064783,Hardware: Independent Flip,0,3.3530,3.3726,0.1271,2.6650,2.4428,1.9049
+Overwatch.exe,4.068055,Hardware: Independent Flip,0,3.2726,3.2241,0.0865,2.5829,2.4687,1.8933
+Overwatch.exe,4.071308,Composed: Flip,0,3.2529,3.1309,0.1114,2.5715,2.4723,1.8222
+Overwatch.exe,4.074726,Hardware: Independent Flip,0,3.4175,3.4727,0.0774,2.6160,2.4608,1.8484
+Overwatch.exe,4.077917,Composed: Flip,0,3.1909,3.0928,0.0819,2.7399,2.5243,1.8439
+Overwatch.exe,4.081276,Hardware: Independent Flip,0,3.3589,3.3339,0.1026,2.4957,2.5023,1.8699
+Overwatch.exe,4.084518,Hardware: Independent Flip,0,3.2423,3.2407,0.0884,2.4989,2.5988,1.7242
+Overwatch.exe,4.087893,Composed: Flip,0,3.3755,3.3651,0.0876,2.4600,2.6443,1.8405
+Overwatch.exe,4.091229,Hardware: Independent Flip,0,3.3354,3.3476,0.1211,2.5242,2.5735,1.8484
+Overwatch.exe,4.094670,Hardware: Independent Flip,0,3.4417,3.3927,0.1194,2.5325,2.5433,1.7987
+Overwatch.exe,4.098141,Hardware: Independent Flip,0,3.4710,3.4383,0.0971,2.5830,2.4090,1.8815
+Overwatch.exe,4.101175,Hardware: Independent Flip,0,3.0331,3.0540,0.0950,2.3092,2.4637,1.8407
+Overwatch.exe,4.104261,Composed: Flip,0,3.0866,3.0792,0.0891,2.2678,2.5141,2.0385
+Overwatch.exe,4.107485,Hardware: Independent Flip,0,3.2238,3.1759,0.1108,2.2944,2.4183,1.9759
+Overwatch.exe,4.110435,Hardware: Independent Flip,0,2.9499,2.9293,0.1249,2.3452,2.5883,1.8789
+Overwatch.exe,4.113505,Hardware: Independent Flip,0,3.0701,3.0650,0.1349,2.5921,2.4108,1.9109
+Overwatch.exe,4.116693,Composed: Flip,0,3.1886,3.1853,0.0957,2.3777,2.5400,1.9560
+Overwatch.exe,4.119675,Composed: Flip,0,2.9819,2.9918,0.0818,2.3550,2.6587,1.9378
+Overwatch.exe,4.123042,Hardware: Independent Flip,0,3.3662,3.3104,0.1088,2.6422,2.4950,2.0241
+Overwatch.exe,4.126321,Hardware: Independent Flip,0,3.2790,3.2348,0.1238,2.4618,2.5164,1.8301
+Overwatch.exe,4.129276,Hardware: Independent Flip,0,2.9556,2.9560,0.1409,2.2311,2.6326,2.0167
+Overwatch.exe,4.132691,Composed: Flip,0,3.4146,3.5036,0.1835,2.5876,2.5275,2.0575
+Overwatch.exe,4.136129,Composed: Flip,0,3.4385,3.5042,0.1271,2.5811,2.4018,1.9133
+Overwatch.exe,4.139286,Hardware: Independent Flip,0,3.1565,3.1426,0.1458,2.2306,2.4722,1.8835
+Overwatch.exe,4.142306,Composed: Flip,0,3.0199,3.0553,0.1256,2.1072,2.7216,1.9274
+Overwatch.exe,4.145662,Hardware: Independent Flip,0,3.3567,3.3157,0.0657,2.3818,2.6053,2.0524
+Overwatch.exe,4.148765,Hardware: Independent Flip,0,3.1029,3.1320,0.0884,2.6041,2.5547,1.8931
+Overwatch.exe,4.151843,Hardware: Independent Flip,0,3.0780,3.0375,0.0894,2.5042,2.4087,2.0478
+Overwatch.exe,4.155195,Hardware: Independent Flip,0,3.3521,3.4013,0.0764,2.4336,2.3873,1.7975
+Overwatch.exe,4.158660,Hardware: Independent Flip,0,3.4650,3.4433,0.0758,2.5933,2.5789,1.8521
+Overwatch.exe,4.161828,Hardware: Independent Flip,0,3.1679,3.2529,0.0512,2.4893,2.5596,1.9494
+Overwatch.exe,4.165033,Composed: Flip,0,3.2051,3.2226,0.1294,2.3565,2.5368,1.9350
+Overwatch.exe,4.168497,Hardware: Independent Flip,0,3.4632,3.4441,0.0958,2.5118,2.5800,1.8924
+Overwatch.exe,4.171678,Hardware: Independent Flip,0,3.1812,3.1310,0.0914,2.3942,2.5659,1.8182
+Overwatch.exe,4.175034,Hardware: Independent Flip,0,3.3565,3.3967,0.1256,2.7213,2.6618,1.8600
+Overwatch.exe,4.178037,Composed: Flip,0,3.0031,3.0249,0.1544,2.4468,2.5065,1.9575
+Overwatch.exe,4.180992,Hardware: Independent Flip,0,2.9547,2.9373,0.0890,2.4136,2.4321,1.8153
+Overwatch.exe,4.184357,Hardware: Independent Flip,0,3.3647,3.3839,0.0713,2.5873,2.4835,1.8269
+Overwatch.exe,4.187371,Composed: Flip,0,3.0144,3.0100,0.1016,2.3276,2.5662,1.9918
+Overwatch.exe,4.190666,Composed: Flip,0,3.2944,3.2712,0.1242,2.6593,2.5035,1.7659
+Overwatch.exe,4.193859,Hardware: Independent Flip,0,3.1937,3.2544,0.1554,2.5168,2.3139,1.8533
+Overwatch.exe,4.196751,Hardware: Independent Flip,0,2.8921,2.8588,0.1310,2.3402,2.4746,1.8707
+Overwatch.exe,4.200168,Hardware: Independent Flip,0,3.4170,3.4144,0.0660,2.8674,2.3155,1.8883
+Overwatch.exe,4.203242,Composed: Flip,0,3.0732,3.0298,0.1035,2.5374,2.6376,1.9095
+Overwatch.exe,4.206421,Hardware: Independent Flip,0,3.1791,3.1658,0.1231,2.1913,2.7155,1.8202
+Overwatch.exe,4.209589,Composed: Flip,0,3.1685,3.1647,0.0838,2.5004,2.5390,1.9066
+Overwatch.exe,4.212477,Hardware: Independent Flip,0,2.8874,2.8828,0.1368,2.3456,2.4301,1.8477
+Overwatch.exe,4.215501,Hardware: Independent Flip,0,3.0246,2.8986,0.1393,2.3699,2.4122,1.8836
+Overwatch.exe,4.218643,Composed: Flip,0,3.1419,3.1755,0.0766,2.4289,2.5482,1.8434
+Overwatch.exe,4.221839,Hardware: Independent Flip,0,3.1961,3.1843,0.1001,2.5439,2.5050,1.7582
+Overwatch.exe,4.224959,Composed: Flip,0,3.1203,3.0854,0.1075,2.4986,2.6003,1.8734
+Overwatch.exe,4.228050,Composed: Flip,0,3.0907,3.0852,0.1531,2.4978,2.3815,1.8406
+Overwatch.exe,4.231329,Hardware: Independent Flip,0,3.2786,3.2391,0.1345,2.3015,2.4676,1.7409
+Overwatch.exe,4.234608,Hardware: Independent Flip,0,3.2792,3.3168,0.0870,2.5344,2.5643,1.8220
+Overwatch.exe,4.237895,Composed: Flip,0,3.2865,3.2971,0.1119,2.4414,2.5510,1.8557
+Overwatch.exe,4.241126,Hardware: Independent Flip,0,3.2318,3.2478,0.0309,2.4131,2.4381,1.9473
+Overwatch.exe,4.244250,Hardware: Independent Flip,0,3.1235,3.0894,0.0923,2.5196,2.4836,1.9291
+Overwatch.exe,4.247530,Composed: Flip,0,3.2797,3.2726,0.1359,2.4337,2.4680,1.9509
+Overwatch.exe,4.250760,Hardware: Independent Flip,0,3.2310,3.3169,0.1076,2.4151,2.5089,2.0141
+Overwatch.exe,4.254169,Composed: Flip,0,3.4088,3.3518,0.1172,2.5899,2.5426,1.8319
+Overwatch.exe,4.257649,Hardware: Independent Flip,0,3.4796,3.4013,0.1242,2.7441,2.5399,1.8894
+Overwatch.exe,4.260788,Hardware: Independent Flip,0,3.1392,3.1999,0.1235,2.7050,2.4985,1.8689
+Overwatch.exe,4.263996,Composed: Flip,0,3.2078,3.3346,0.0702,2.5971,2.4126,1.8583
+Overwatch.exe,4.267240,Hardware: Independent Flip,0,3.2441,3.1761,0.1288,2.5062,2.4555,1.8176
+Overwatch.exe,4.270442,Composed: Flip,0,3.2020,3.2274,0.0793,2.3237,2.4712,1.7881
+Overwatch.exe,4.273908,Composed: Flip,0,3.4662,3.5006,0.1207,2.8978,2.5395,1.9268
+Overwatch.exe,4.277169,Composed: Flip,0,3.2613,3.2213,0.0922,2.5952,2.5056,1.9176
+Overwatch.exe,4.280277,Composed: Flip,0,3.1076,3.0592,0.1293,2.4489,2.5345,1.9280
+Overwatch.exe,4.283408,Hardware: Independent Flip,0,3.1314,3.0501,0.1419,2.5807,2.4344,1.8523
+Overwatch.exe,4.286895,Hardware: Independent Flip,0,3.4869,3.5023,0.1285,2.8075,2.5300,1.8647
+Overwatch.exe,4.289937,Hardware: Independent Flip,0,3.0416,3.1082,0.0956,2.4304,2.5632,1.7973
+Overwatch.exe,4.292830,Hardware: Independent Flip,0,2.8927,2.8876,0.1486,2.2561,2.6700,1.9113
+Overwatch.exe,4.296201,Hardware: Independent Flip,0,3.3713,3.3430,0.1436,2.6193,2.4601,1.9444
+Overwatch.exe,4.299297,Hardware: Independent Flip,0,3.0960,3.1290,0.0785,2.4587,2.3985,1.9041
+Overwatch.exe,4.302393,Composed: Flip,0,3.0959,3.1253,0.1350,2.6544,2.5289,1.9396
+Overwatch.exe,4.305419,Composed: Flip,0,3.0258,3.0341,0.1737,2.3978,2.4961,1.8870
+Overwatch.exe,4.308812,Composed: Flip,0,3.3934,3.2132,0.1434,2.4924,2.4602,1.8765
+Overwatch.exe,4.312165,Hardware: Independent Flip,0,3.3533,3.3345,0.0885,2.6888,2.5945,1.7635
+Overwatch.exe,4.315539,Hardware: Independent Flip,0,3.3732,3.3786,0.1314,2.4028,2.6360,1.7693
+Overwatch.exe,4.318498,Hardware: Independent Flip,0,2.9590,2.9881,0.1194,2.2807,2.7887,1.9783
+Overwatch.exe,4.321813,Composed: Flip,0,3.3152,3.2344,0.0903,2.4984,2.4771,1.8216
+Overwatch.exe,4.325158,Hardware: Independent Flip,0,3.3456,3.3858,0.0863,2.7850,2.4390,2.0601
+Overwatch.exe,4.328446,Hardware: Independent Flip,0,3.2876,3.3315,0.1267,2.7527,2.6790,1.9033
+Overwatch.exe,4.331285,Hardware: Independent Flip,0,2.8391,2.8429,0.1168,2.2882,2.4919,1.8381
+Overwatch.exe,4.334723,Composed: Flip,0,3.4379,3.4481,0.1502,2.3852,2.5676,1.8138
+Overwatch.exe,4.337917,Composed: Flip,0,3.1944,3.2627,0.1170,2.2835,2.4713,1.8632
+Overwatch.exe,4.341305,Composed: Flip,0,3.3876,3.4019,0.1129,2.5627,2.4783,1.9583
+Overwatch.exe,4.344587,Hardware: Independent Flip,0,3.2818,3.3023,0.1216,2.4865,2.5202,2.0299
+Overwatch.exe,4.347772,Composed: Flip,0,3.1853,3.1289,0.0674,2.5220,2.5699,1.8999
+Overwatch.exe,4.351003,Hardware: Independent Flip,0,3.2309,3.2709,0.0909,2.5680,2.4417,1.9389
+Overwatch.exe,4.354294,Hardware: Independent Flip,0,3.2907,3.2295,0.1423,2.5361,2.5158,1.7672
+Overwatch.exe,4.357571,Composed: Flip,0,3.2771,3.2824,0.0904,2.3680,2.5988,1.6835
+Overwatch.exe,4.360746,Hardware: Independent Flip,0,3.1751,3.2081,0.1103,2.4682,2.4238,1.8387
+Overwatch.exe,4.363832,Hardware: Independent Flip,0,3.0860,3.0924,0.1144,2.5723,2.5707,1.9145
+Overwatch.exe,4.367226,Hardware: Independent Flip,0,3.3940,3.4739,0.0718,2.6494,2.4748,1.7481
+Overwatch.exe,4.370502,Hardware: Independent Flip,0,3.2763,3.2067,0.1188,2.5000,2.4492,1.8808
+Overwatch.exe,4.373381,Composed: Flip,0,2.8788,2.8580,0.1102,2.3348,2.5105,1.6884
+Overwatch.exe,4.376531,Hardware: Independent Flip,0,3.1501,3.2527,0.1057,2.2551,2.4435,1.8935
+Overwatch.exe,4.379908,Composed: Flip,0,3.3763,3.4777,0.1568,2.7021,2.4167,1.9512
+Overwatch.exe,4.382974,Hardware: Independent Flip,0,3.0662,2.9358,0.1006,2.3320,2.5661,1.9580
+Overwatch.exe,4.385968,Composed: Flip,0,2.9942,3.0621,0.0874,2.4641,2.4947,1.9704
+Overwatch.exe,4.389273,Hardware: Independent Flip,0,3.3054,3.2305,0.1171,2.5449,2.5261,1.8110
+Overwatch.exe,4.392596,Composed: Flip,0,3.3231,3.3281,0.0792,2.5747,2.5033,2.0090
+Overwatch.exe,4.395934,Hardware: Independent Flip,0,3.3376,3.3650,0.1013,2.5113,2.4123,1.8970
+Overwatch.exe,4.399035,Hardware: Independent Flip,0,3.1013,3.0635,0.1354,2.3715,2.5601,1.9075
+Overwatch.exe,4.402418,Hardware: Independent Flip,0,3.3828,3.4219,0.0786,2.7927,2.4994,1.9987
+Overwatch.exe,4.405727,Hardware: Independent Flip,0,3.3089,3.3386,0.0935,2.5905,2.3946,1.8032
+Overwatch.exe,4.408776,Composed: Flip,0,3.0486,2.9247,0.1073,2.4737,2.7438,1.9610
+Overwatch.exe,4.411971,Hardware: Independent Flip,0,3.1951,3.1994,0.0813,2.6061,2.5624,1.8981
+Overwatch.exe,4.415359,Hardware: Independent Flip,0,3.3885,3.3379,0.1048,2.5573,2.4576,1.7535
+Overwatch.exe,4.418551,Hardware: Independent Flip,0,3.1915,3.1651,0.1307,2.4590,2.5029,1.9606
+Overwatch.exe,4.422528,Hardware: Independent Flip,0,3.9768,3.9490,0.0893,3.1222,2.5261,1.6917
+Overwatch.exe,4.425891,Hardware: Independent Flip,0,3.3639,3.3562,0.1310,2.4201,2.4059,1.8627
+Overwatch.exe,4.428931,Composed: Flip,0,3.0393,3.1220,0.1730,2.3657,2.4079,1.8631
+Overwatch.exe,4.432138,Hardware: Independent Flip,0,3.2068,3.1563,0.1542,2.4624,2.6153,1.7733
+Overwatch.exe,4.435298,Hardware: Independent Flip,0,3.1602,3.1570,0.1386,2.3646,2.5173,1.7797
+Overwatch.exe,4.438390,Hardware: Independent Flip,0,3.0924,3.1114,0.1012,2.4353,2.3175,1.8068
+Overwatch.exe,4.441725,Composed: Flip,0,3.3345,3.2870,0.0877,2.6910,2.4490,1.8686
+Overwatch.exe,4.444922,Hardware: Independent Flip,0,3.1976,3.2966,0.1354,2.3915,2.5420,1.9328
+Overwatch.exe,4.448479,Composed: Flip,0,3.5562,3.6878,0.1402,2.6286,2.5878,1.8041
+Overwatch.exe,4.452464,Composed: Flip,0,3.9853,3.9595,0.0995,2.8319,2.4349,1.9305
+Overwatch.exe,4.455784,Composed: Flip,0,3.3205,3.2697,0.1329,2.6852,2.6202,1.8049
+Overwatch.exe,4.459295,Composed: Flip,0,3.5105,3.4958,0.0967,2.7302,2.4193,1.8096
+Overwatch.exe,4.462539,Composed: Flip,0,3.2438,3.2371,0.0728,2.5049,2.4725,1.8784
+Overwatch.exe,4.465588,Composed: Flip,0,3.0491,3.0189,0.1311,2.5095,2.4085,1.9716
+Overwatch.exe,4.468652,Hardware: Independent Flip,0,3.0638,2.9935,0.1504,2.1364,2.6334,1.9185
+Overwatch.exe,4.471956,Hardware: Independent Flip,0,3.3042,3.3179,0.1500,2.4826,2.4887,1.8152
+Overwatch.exe,4.475006,Hardware: Independent Flip,0,3.0506,3.1456,0.0623,2.5277,2.5092,2.0456
+Overwatch.exe,4.478329,Hardware: Independent Flip,0,3.3223,3.3606,0.0837,2.6321,2.5212,1.9965
+Overwatch.exe,4.481637,Composed: Flip,0,3.3082,3.3576,0.1148,2.5816,2.3808,1.8568
+Overwatch.exe,4.484818,Hardware: Independent Flip,0,3.1806,3.2122,0.0860,2.5383,2.5415,1.8457
+Overwatch.exe,4.487946,Hardware: Independent Flip,0,3.1283,3.0666,0.0915,2.4219,2.5418,1.9273
+Overwatch.exe,4.491131,Composed: Flip,0,3.1849,3.2237,0.1253,2.5941,2.5211,1.8511
+Overwatch.exe,4.494232,Hardware: Independent Flip,0,3.1017,3.1005,0.1245,2.5685,2.6596,1.7782
+Overwatch.exe,4.497495,Composed: Flip,0,3.2624,3.2206,0.1016,2.3320,2.3731,1.9766
+Overwatch.exe,4.500604,Hardware: Independent Flip,0,3.1092,3.0058,0.0693,2.2968,2.6246,1.8094
+Overwatch.exe,4.504109,Composed: Flip,0,3.5047,3.5004,0.0987,2.8774,2.4938,1.8344
+Overwatch.exe,4.507471,Hardware: Independent Flip,0,3.3621,3.3509,0.1418,2.7628,2.5062,1.7844
+Overwatch.exe,4.510475,Hardware: Independent Flip,0,3.0038,3.0404,0.1623,2.3560,2.4246,1.8904
+Overwatch.exe,4.513661,Composed: Flip,0,3.1869,3.2396,0.0951,2.3874,2.5318,1.7669
+Overwatch.exe,4.516964,Hardware: Independent Flip,0,3.3027,3.3151,0.1313,2.4964,2.3668,1.9019
+Overwatch.exe,4.520118,Hardware: Independent Flip,0,3.1537,3.2432,0.0959,2.5069,2.6326,2.0839
+Overwatch.exe,4.523266,Hardware: Independent Flip,0,3.1481,3.1113,0.1119,2.5949,2.5281,1.9099
+Overwatch.exe,4.526456,Composed: Flip,0,3.1901,3.2399,0.1171,2.6722,2.5248,1.8293
+Overwatch.exe,4.529776,Hardware: Independent Flip,0,3.3197,3.3377,0.1031,2.5136,2.6367,1.8307
+Overwatch.exe,4.532778,Hardware: Independent Flip,0,3.0021,2.9706,0.1043,2.3956,2.6140,1.7467
+Overwatch.exe,4.535855,Hardware: Independent Flip,0,3.0775,3.1150,0.0675,2.3577,2.5146,1.8875
+Overwatch.exe,4.539048,Composed: Flip,0,3.1924,3.2346,0.0952,2.3856,2.5371,1.8014
+Overwatch.exe,4.542380,Composed: Flip,0,3.3327,3.2900,0.1161,2.4188,2.4718,1.8369
+Overwatch.exe,4.545705,Hardware: Independent Flip,0,3.3249,3.3331,0.1120,2.5556,2.4690,1.7035
+Overwatch.exe,4.548945,Composed: Flip,0,3.2400,3.2179,0.1261,2.5136,2.5120,1.9672
+Overwatch.exe,4.552025,Composed: Flip,0,3.0797,3.0071,0.1134,2.5072,2.4833,1.8181
+Overwatch.exe,4.555502,Hardware: Independent Flip,0,3.4773,3.5411,0.1369,2.6701,2.5433,1.8587
+Overwatch.exe,4.558797,Hardware: Independent Flip,0,3.2948,3.3591,0.0568,2.4424,2.3566,1.9326
+Overwatch.exe,4.561812,Hardware: Independent Flip,0,3.0144,3.0235,0.0980,2.3980,2.5333,1.7821
+Overwatch.exe,4.565061,Hardware: Independent Flip,0,3.2498,3.2852,0.0854,2.4405,2.4878,1.8186
+Overwatch.exe,4.568180,Composed: Flip,0,3.1189,3.1707,0.0863,2.4586,2.3954,1.8217
+Overwatch.exe,4.571419,Hardware: Independent Flip,0,3.2384,3.2430,0.0818,2.3426,2.4942,1.8675
+Overwatch.exe,4.574474,Hardware: Independent Flip,0,3.0559,3.0762,0.0590,2.3280,2.4030,1.8214
+Overwatch.exe,4.577732,Hardware: Independent Flip,0,3.2578,3.2501,0.1589,2.6476,2.4619,1.7928
+Overwatch.exe,4.580939,Hardware: Independent Flip,0,3.2066,3.0988,0.1362,2.5648,2.4702,1.8808
+Overwatch.exe,4.584418,Hardware: Independent Flip,0,3.4787,3.5159,0.1578,2.6633,2.5947,1.8701
+Overwatch.exe,4.587439,Composed: Flip,0,3.0214,3.0145,0.0963,2.3337,2.4500,1.8972
+Overwatch.exe,4.590681,Hardware: Independent Flip,0,3.2416,3.2166,0.0933,2.5820,2.4263,1.8787
+Overwatch.exe,4.593716,Composed: Flip,0,3.0353,3.0991,0.0983,2.3289,2.5774,1.8459
+Overwatch.exe,4.596866,Hardware: Independent Flip,0,3.1505,3.0909,0.1028,2.3467,2.7186,2.0964
+Overwatch.exe,4.600118,Hardware: Independent Flip,0,3.2517,3.2798,0.1214,2.5832,2.5050,1.9315
+Overwatch.exe,4.603211,Composed: Flip,0,3.0930,3.2022,0.1232,2.3842,2.4577,2.0091
+Overwatch.exe,4.606461,Hardware: Independent Flip,0,3.2500,3.2682,0.1148,2.6145,2.6464,1.8960
+Overwatch.exe,4.610454,Hardware: Independent Flip,0,3.9925,3.8357,0.0737,2.8932,2.5867,1.6385
+Overwatch.exe,4.613655,Hardware: Independent Flip,0,3.2008,3.1154,0.0720,2.6149,2.5131,1.9115
+Overwatch.exe,4.616880,Hardware: Independent Flip,0,3.2258,3.2303,0.0891,2.7482,2.6445,1.8383
+Overwatch.exe,4.620042,Hardware: Independent Flip,0,3.1615,3.1618,0.1267,2.3975,2.4552,1.8641
+Overwatch.exe,4.623373,Composed: Flip,0,3.3313,3.4431,0.1358,2.5289,2.3608,1.9565
+Overwatch.exe,4.626492,Composed: Flip,0,3.1192,3.0232,0.1136,2.3447,2.5565,1.8324
+Overwatch.exe,4.629660,Hardware: Independent Flip,0,3.1678,3.0980,0.1089,2.4822,2.4849,1.8818
+Overwatch.exe,4.632784,Composed: Flip,0,3.1236,3.1631,0.1348,2.6099,2.5261,1.8565
+Overwatch.exe,4.636054,Hardware: Independent Flip,0,3.2700,3.2914,0.0500,2.3621,2.4722,1.7288
+Overwatch.exe,4.639393,Hardware: Independent Flip,0,3.3392,3.3081,0.1018,2.6281,2.4545,1.7431
+Overwatch.exe,4.642298,Composed: Flip,0,2.9055,2.9322,0.1058,2.2314,2.5328,1.9477
+Overwatch.exe,4.645642,Hardware: Independent Flip,0,3.3441,3.4396,0.1337,2.3613,2.5060,1.8826
+Overwatch.exe,4.648780,Hardware: Independent Flip,0,3.1379,3.1938,0.1014,2.2436,2.5953,1.7507
+Overwatch.exe,4.651702,Composed: Flip,0,2.9214,2.9884,0.1269,2.2927,2.7364,1.8084
+Overwatch.exe,4.655006,Composed: Flip,0,3.3043,3.2626,0.0940,2.5512,2.5564,1.9111
+Overwatch.exe,4.658406,Hardware: Independent Flip,0,3.4001,3.4192,0.0572,2.3185,2.3862,1.9486
+Overwatch.exe,4.662023,Composed: Flip,0,3.6167,3.6213,0.1418,2.5264,2.5175,1.8206
+Overwatch.exe,4.665307,Hardware: Independent Flip,0,3.2845,3.3573,0.1179,2.4912,2.5698,1.9516
+Overwatch.exe,4.668586,Hardware: Independent Flip,0,3.2789,3.3014,0.0846,2.2857,2.4420,2.0446
+Overwatch.exe,4.671782,Hardware: Independent Flip,0,3.1958,3.2300,0.1479,2.5307,2.6390,1.9514
+Overwatch.exe,4.675013,Composed: Flip,0,3.2308,3.2420,0.0812,2.5356,2.5032,1.8655
+Overwatch.exe,4.678958,Composed: Flip,0,3.9456,3.9620,0.0724,2.9411,2.3749,1.8219
+Overwatch.exe,4.682282,Hardware: Independent Flip,0,3.3233,3.3647,0.1438,2.4965,2.4337,1.8111
+Overwatch.exe,4.685458,Hardware: Independent Flip,0,3.1759,3.1095,0.1407,2.3702,2.5701,1.7815
+Overwatch.exe,4.688399,Composed: Flip,0,2.9419,2.9516,0.1027,2.2362,2.4335,1.9083
+Overwatch.exe,4.691757,Hardware: Independent Flip,0,3.3574,3.3290,0.1511,2.4570,2.5185,1.9317
+Overwatch.exe,4.695094,Hardware: Independent Flip,0,3.3375,3.3352,0.0817,2.4564,2.4151,1.9979
+Overwatch.exe,4.698250,Hardware: Independent Flip,0,3.1556,3.0948,0.1497,2.4970,2.4569,1.6763
+Overwatch.exe,4.701510,Hardware: Independent Flip,0,3.2602,3.2112,0.1391,2.6123,2.4416,1.8954
+Overwatch.exe,4.705506,Hardware: Independent Flip,0,3.9961,4.0330,0.1462,3.1720,2.6799,1.9552
+Overwatch.exe,4.708639,Hardware: Independent Flip,0,3.1326,3.1292,0.0533,2.4919,2.4800,1.9634
+Overwatch.exe,4.711665,Hardware: Independent Flip,0,3.0267,3.0867,0.1193,2.4050,2.4266,1.8844
+Overwatch.exe,4.715050,Composed: Flip,0,3.3848,3.3884,0.1150,2.6240,2.5313,1.7396
+Overwatch.exe,4.718443,Hardware: Independent Flip,0,3.3929,3.3448,0.1203,2.6650,2.5934,1.8845
+Overwatch.exe,4.721814,Composed: Flip,0,3.3707,3.3182,0.1232,2.5430,2.5051,1.8728
+Overwatch.exe,4.725108,Composed: Flip,0,3.2940,3.2505,0.0707,2.3789,2.4806,1.6936
+Overwatch.exe,4.728311,Hardware: Independent Flip,0,3.2035,3.2195,0.1143,2.4641,2.5505,1.7563
+Overwatch.exe,4.731755,Hardware: Independent Flip,0,3.4439,3.4248,0.0876,2.6482,2.5367,1.8848
+Overwatch.exe,4.735000,Hardware: Independent Flip,0,3.2447,3.1547,0.0949,2.5016,2.4302,1.8973
+Overwatch.exe,4.738458,Composed: Flip,0,3.4585,3.4967,0.1096,2.6918,2.4604,1.9107
+Overwatch.exe,4.742450,Hardware: Independent Flip,0,3.9920,4.0525,0.0738,2.8491,2.4147,1.9891
+Overwatch.exe,4.745455,Hardware: Independent Flip,0,3.0042,3.0302,0.0849,2.2719,2.4491,1.9561
+Overwatch.exe,4.748697,Hardware: Independent Flip,0,3.2422,3.2309,0.0826,2.6140,2.4786,1.8776
+Overwatch.exe,4.751944,Hardware: Independent Flip,0,3.2474,3.3043,0.1307,2.4836,2.6946,1.7860
+Overwatch.exe,4.755057,Hardware: Independent Flip,0,3.1124,3.1793,0.1533,2.3551,2.5364,1.9286
+Overwatch.exe,4.758598,Composed: Flip,0,3.5419,3.5089,0.1090,2.7737,2.5768,1.8425
+Overwatch.exe,4.761734,Composed: Flip,0,3.1350,3.1459,0.1398,2.5058,2.4537,1.9458
+Overwatch.exe,4.764982,Composed: Flip,0,3.2483,3.2528,0.1088,2.6540,2.5436,1.7979
+Overwatch.exe,4.768071,Hardware: Independent Flip,0,3.0893,3.0820,0.1086,2.4621,2.5448,1.8698
+Overwatch.exe,4.771229,Composed: Flip,0,3.1577,3.1028,0.0319,2.5482,2.4186,1.9011
+Overwatch.exe,4.774451,Hardware: Independent Flip,0,3.2225,3.2701,0.0591,2.3013,2.4982,1.8266
+Overwatch.exe,4.777520,Hardware: Independent Flip,0,3.0691,3.0474,0.1077,2.3848,2.5584,1.8021
+Overwatch.exe,4.780841,Composed: Flip,0,3.3207,3.3020,0.1539,2.5292,2.5044,1.7149
+Overwatch.exe,4.784091,Composed: Flip,0,3.2502,3.2366,0.1511,2.5979,2.4195,1.8378
+Overwatch.exe,4.787432,Hardware: Independent Flip,0,3.3401,3.4423,0.1414,2.7992,2.3715,1.7337
+Overwatch.exe,4.790596,Composed: Flip,0,3.1640,3.1298,0.0807,2.3771,2.6136,1.6800
+Overwatch.exe,4.793875,Composed: Flip,0,3.2799,3.3263,0.1092,2.5719,2.5221,1.9339
+Overwatch.exe,4.797296,Hardware: Independent Flip,0,3.4204,3.3387,0.0243,2.5292,2.4312,1.8903
+Overwatch.exe,4.800587,Hardware: Independent Flip,0,3.2916,3.2791,0.1254,2.4212,2.4065,1.8369
+Overwatch.exe,4.803476,Hardware: Independent Flip,0,2.8886,2.8535,0.1197,2.3012,2.2997,1.8068
+Overwatch.exe,4.806574,Hardware: Independent Flip,0,3.0982,3.0594,0.0755,2.4718,2.4332,1.8917
+Overwatch.exe,4.809872,Composed: Flip,0,3.2976,3.3077,0.1548,2.5546,2.4827,2.0555
+Overwatch.exe,4.813348,Hardware: Independent Flip,0,3.4763,3.4893,0.0873,2.6829,2.5836,1.9100
+Overwatch.exe,4.816480,Hardware: Independent Flip,0,3.1316,3.1613,0.0324,2.6343,2.4594,1.8884
+Overwatch.exe,4.819959,Hardware: Independent Flip,0,3.4799,3.4791,0.1095,2.7020,2.5292,1.8827
+Overwatch.exe,4.823251,Hardware: Independent Flip,0,3.2920,3.2714,0.1516,2.4247,2.5758,1.7965
+Overwatch.exe,4.826121,Hardware: Independent Flip,0,2.8693,2.9623,0.1196,2.2407,2.4848,1.8489
+Overwatch.exe,4.829178,Composed: Flip,0,3.0569,3.1141,0.0335,2.4347,2.5723,1.8956
+Overwatch.exe,4.832301,Composed: Flip,0,3.1233,3.2026,0.1158,2.6750,2.7462,1.9672
+Overwatch.exe,4.836210,Hardware: Independent Flip,0,3.9087,3.8666,0.1201,2.8122,2.4729,2.0021
+Overwatch.exe,4.839535,Composed: Flip,0,3.3255,3.3642,0.1023,2.4348,2.3626,1.8846
+Overwatch.exe,4.843446,Composed: Flip,0,3.9109,3.9216,0.0918,2.8616,2.5516,1.7866
+Overwatch.exe,4.846593,Hardware: Independent Flip,0,3.1465,3.1355,0.1265,2.4523,2.4487,1.8097
+Overwatch.exe,4.849735,Hardware: Independent Flip,0,3.1426,3.1917,0.0785,2.3919,2.6355,1.8752
+Overwatch.exe,4.852828,Hardware: Independent Flip,0,3.0931,3.1374,0.1204,2.4852,2.3372,1.8517
+Overwatch.exe,4.855549,Hardware: Independent Flip,0,2.7211,2.6703,0.1208,2.1418,2.4888,1.8505
+Overwatch.exe,4.859280,Composed: Flip,0,3.7311,3.8096,0.0798,2.6571,2.3733,1.8469
+Overwatch.exe,4.862224,Hardware: Independent Flip,0,2.9438,2.9286,0.1098,2.6014,2.6043,1.8873
+Overwatch.exe,4.865461,Hardware: Independent Flip,0,3.2367,3.2382,0.0879,2.4338,2.4289,1.7455
+Overwatch.exe,4.868753,Hardware: Independent Flip,0,3.2916,3.2445,0.0989,2.3727,2.4056,1.8520
+Overwatch.exe,4.871727,Composed: Flip,0,2.9745,2.9371,0.1092,2.4675,2.5762,1.8093
+Overwatch.exe,4.875003,Composed: Flip,0,3.2763,3.3793,0.0856,2.5326,2.3851,1.7975
+Overwatch.exe,4.878128,Hardware: Independent Flip,0,3.1250,3.0731,0.0733,2.4714,2.5176,2.0480
+Overwatch.exe,4.881239,Hardware: Independent Flip,0,3.1109,3.1307,0.1109,2.4255,2.4193,1.8712
+Overwatch.exe,4.884404,Hardware: Independent Flip,0,3.1646,3.1160,0.1476,2.3877,2.4129,1.8465
+Overwatch.exe,4.887494,Composed: Flip,0,3.0905,3.0476,0.0600,2.6464,2.4215,1.8405
+Overwatch.exe,4.890789,Hardware: Independent Flip,0,3.2948,3.3191,0.1303,2.5167,2.6374,1.8620
+Overwatch.exe,4.894067,Composed: Flip,0,3.2775,3.3297,0.1179,2.3664,2.6409,1.8662
+Overwatch.exe,4.897240,Hardware: Independent Flip,0,3.1739,3.1275,0.1606,2.4571,2.4307,1.8802
+Overwatch.exe,4.900430,Hardware: Independent Flip,0,3.1892,3.0832,0.1299,2.4654,2.4934,1.7494
+Overwatch.exe,4.903487,Hardware: Independent Flip,0,3.0575,3.0974,0.0968,2.6184,2.4598,1.8926
+Overwatch.exe,4.906634,Composed: Flip,0,3.1465,3.1146,0.1197,2.3795,2.5239,1.8147
+Overwatch.exe,4.909921,Composed: Flip,0,3.2875,3.2806,0.1191,2.8106,2.5899,1.8100
+Overwatch.exe,4.913246,Composed: Flip,0,3.3249,3.3115,0.0824,2.6489,2.5446,1.8010
+Overwatch.exe,4.916417,Hardware: Independent Flip,0,3.1705,3.1137,0.1173,2.5737,2.4007,1.7706
+Overwatch.exe,4.919702,Hardware: Independent Flip,0,3.2857,3.3175,0.0817,2.5336,2.5742,1.8510
+Overwatch.exe,4.922887,Hardware: Independent Flip,0,3.1844,3.2188,0.1128,2.5682,2.4780,1.8430
+Overwatch.exe,4.925988,Composed: Flip,0,3.1019,3.1868,0.0794,2.5150,2.5350,1.8918
+Overwatch.exe,4.929249,Composed: Flip,0,3.2606,3.2917,0.1400,2.6013,2.4499,1.8814
+Overwatch.exe,4.932636,Hardware: Independent Flip,0,3.3868,3.4573,0.1047,2.6294,2.4830,1.9078
+Overwatch.exe,4.936120,Hardware: Independent Flip,0,3.4838,3.4436,0.1536,2.6226,2.6915,1.9838
+Overwatch.exe,4.939209,Composed: Flip,0,3.0895,3.1321,0.0547,2.4066,2.6135,1.8234
+Overwatch.exe,4.942229,Hardware: Independent Flip,0,3.0204,3.0153,0.0462,2.5157,2.6445,1.8354
+Overwatch.exe,4.945380,Composed: Flip,0,3.1504,3.1443,0.0996,2.4439,2.4719,1.9019
+Overwatch.exe,4.948521,Hardware: Independent Flip,0,3.1408,3.1641,0.0911,2.5471,2.4538,1.8279
+Overwatch.exe,4.951680,Hardware: Independent Flip,0,3.1597,3.1322,0.0971,2.3620,2.4750,1.7796
+Overwatch.exe,4.954923,Composed: Flip,0,3.2425,3.3222,0.0831,2.3123,2.4309,1.8410
+Overwatch.exe,4.958299,Composed: Flip,0,3.3767,3.3309,0.0662,2.5697,2.5454,1.7928
+Overwatch.exe,4.961485,Hardware: Independent Flip,0,3.1856,3.1699,0.0845,2.3948,2.5805,1.9155
+Overwatch.exe,4.964377,Hardware: Independent Flip,0,2.8915,2.8388,0.1017,2.3097,2.5494,1.9355
+Overwatch.exe,4.967917,Hardware: Independent Flip,0,3.5405,3.5070,0.0981,2.7791,2.7272,1.8149
+Overwatch.exe,4.971180,Hardware: Independent Flip,0,3.2627,3.3087,0.1043,2.5421,2.5398,1.8859
+Overwatch.exe,4.974210,Composed: Flip,0,3.0299,3.0913,0.1383,2.2743,2.4714,1.8234
+Overwatch.exe,4.977531,Composed: Flip,0,3.3215,3.3360,0.0949,2.5166,2.6603,1.9121
+Overwatch.exe,4.980504,Hardware: Independent Flip,0,2.9727,2.9431,0.1096,2.1531,2.5336,1.8637
+Overwatch.exe,4.983792,Hardware: Independent Flip,0,3.2882,3.2732,0.0353,2.5168,2.6732,1.7545
+Overwatch.exe,4.986947,Hardware: Independent Flip,0,3.1550,3.0486,0.1404,2.3594,2.3518,1.9254
+Overwatch.exe,4.990200,Hardware: Independent Flip,0,3.2524,3.3237,0.0830,2.6088,2.4442,1.8472
+Overwatch.exe,4.993110,Hardware: Independent Flip,0,2.9109,2.9184,0.0865,2.4608,2.4358,1.8139
+Overwatch.exe,4.996295,Hardware: Independent Flip,0,3.1843,3.1301,0.1279,2.5361,2.5307,1.8140
+Overwatch.exe,4.999341,Hardware: Independent Flip,0,3.0466,2.9804,0.1017,2.1240,2.5924,1.9999
+Overwatch.exe,5.002811,Composed: Flip,0,3.4693,3.4294,0.1085,2.8357,2.4591,1.9361
+Overwatch.exe,5.006031,Hardware: Independent Flip,0,3.2203,3.2103,0.1196,2.4719,2.4958,1.8322
+Overwatch.exe,5.009178,Hardware: Independent Flip,0,3.1474,3.1028,0.1205,2.2999,2.5728,1.8783
+Overwatch.exe,5.012199,Hardware: Independent Flip,0,3.0207,2.8748,0.0916,2.2636,2.4713,1.9177
+Overwatch.exe,5.015763,Hardware: Independent Flip,0,3.5637,3.5702,0.0759,2.7070,2.5572,1.8988
+Overwatch.exe,5.019417,Composed: Flip,0,3.6543,3.5871,0.1918,2.6065,2.6658,1.6720
+Overwatch.exe,5.022596,Composed: Flip,0,3.1793,3.1082,0.0966,2.3302,2.4040,1.8334
+Overwatch.exe,5.025709,Hardware: Independent Flip,0,3.1127,3.1889,0.1277,2.3270,2.5352,1.8636
+Overwatch.exe,5.028747,Hardware: Independent Flip,0,3.0377,3.0536,0.0914,2.2999,2.5005,1.7903
+Overwatch.exe,5.031861,Composed: Flip,0,3.1136,3.1017,0.0987,2.4999,2.5649,1.9980
+Overwatch.exe,5.034980,Hardware: Independent Flip,0,3.1191,3.1515,0.1244,2.4068,2.5748,1.9009
+Overwatch.exe,5.038401,Hardware: Independent Flip,0,3.4216,3.4248,0.1432,2.3787,2.3688,1.9156
+Overwatch.exe,5.041595,Hardware: Independent Flip,0,3.1934,3.1377,0.1314,2.4677,2.5958,1.9324
+Overwatch.exe,5.044893,Composed: Flip,0,3.2987,3.3470,0.0693,2.5104,2.6011,1.8644
+Overwatch.exe,5.048194,Hardware: Independent Flip,0,3.3011,3.3679,0.1069,2.5285,2.6411,1.8341
+Overwatch.exe,5.051567,Hardware: Independent Flip,0,3.3729,3.4231,0.1197,2.5472,2.5192,1.8702
+Overwatch.exe,5.054716,Hardware: Independent Flip,0,3.1488,3.1244,0.1353,2.5610,2.5012,1.8818
+Overwatch.exe,5.057865,Hardware: Independent Flip,0,3.1486,3.1355,0.1577,2.4437,2.4316,1.9204
+Overwatch.exe,5.060948,Composed: Flip,0,3.0828,3.0472,0.1202,2.2513,2.6029,1.8703
+Overwatch.exe,5.064067,Hardware: Independent Flip,0,3.1200,3.0837,0.0651,2.3183,2.6113,1.9327
+Overwatch.exe,5.067211,Hardware: Independent Flip,0,3.1432,3.1581,0.1071,2.5445,2.5279,1.7941
+Overwatch.exe,5.070327,Hardware: Independent Flip,0,3.1163,3.0427,0.0957,2.3632,2.3701,2.0637
+Overwatch.exe,5.073523,Hardware: Independent Flip,0,3.1960,3.1696,0.0949,2.5715,2.6395,1.8525
+Overwatch.exe,5.076872,Composed: Flip,0,3.3488,3.2968,0.1317,2.5137,2.4144,1.8879
+Overwatch.exe,5.079826,Hardware: Independent Flip,0,2.9540,3.0208,0.0819,2.3448,2.4969,1.8330
+Overwatch.exe,5.083314,Hardware: Independent Flip,0,3.4883,3.4436,0.0744,2.6397,2.4963,1.8447
+Overwatch.exe,5.086509,Hardware: Independent Flip,0,3.1953,3.2337,0.0830,2.4160,2.5607,1.8413
+Overwatch.exe,5.089793,Composed: Flip,0,3.2840,3.3190,0.1041,2.4303,2.4170,1.8114
+Overwatch.exe,5.092773,Composed: Flip,0,2.9798,2.9697,0.0460,2.3621,2.5063,1.8275
+Overwatch.exe,5.095985,Hardware: Independent Flip,0,3.2119,3.2229,0.0833,2.5579,2.6850,1.8091
+Overwatch.exe,5.099368,Composed: Flip,0,3.3826,3.3644,0.1220,2.6103,2.5823,1.8358
+Overwatch.exe,5.102585,Hardware: Independent Flip,0,3.2172,3.2539,0.0984,2.4125,2.5143,1.7537
+Overwatch.exe,5.105950,Composed: Flip,0,3.3648,3.3312,0.1500,2.5893,2.3815,1.9232
+Overwatch.exe,5.109074,Composed: Flip,0,3.1246,3.1755,0.1225,2.3682,2.6077,1.9939
+Overwatch.exe,5.112322,Hardware: Independent Flip,0,3.2480,3.1133,0.1073,2.4857,2.3441,1.9122
+Overwatch.exe,5.115833,Hardware: Independent Flip,0,3.5108,3.6311,0.1185,2.5562,2.5353,1.7876
+Overwatch.exe,5.119061,Hardware: Independent Flip,0,3.2282,3.1363,0.0870,2.5103,2.5133,1.8791
+Overwatch.exe,5.122224,Hardware: Independent Flip,0,3.1625,3.1812,0.1475,2.2671,2.4687,1.9419
+Overwatch.exe,5.125505,Composed: Flip,0,3.2815,3.3255,0.1024,2.5821,2.4514,1.7377
+Overwatch.exe,5.128876,Hardware: Independent Flip,0,3.3711,3.3537,0.0982,2.4238,2.5363,1.8120
+Overwatch.exe,5.132073,Composed: Flip,0,3.1972,3.2276,0.1282,2.5698,2.4276,1.8330
+Overwatch.exe,5.135216,Composed: Flip,0,3.1426,3.1703,0.1320,2.2714,2.4836,1.9206
+Overwatch.exe,5.138183,Hardware: Independent Flip,0,2.9672,2.9981,0.1162,2.3896,2.5482,1.9238
+Overwatch.exe,5.141319,Hardware: Independent Flip,0,3.1361,3.1232,0.0796,2.4849,2.4433,1.9301
+Overwatch.exe,5.144582,Composed: Flip,0,3.2626,3.3651,0.0975,2.4620,2.3084,1.8870
+Overwatch.exe,5.148001,Hardware: Independent Flip,0,3.4187,3.3972,0.1324,2.5935,2.4431,1.8989
+Overwatch.exe,5.151131,Hardware: Independent Flip,0,3.1299,3.1254,0.0998,2.2164,2.6194,1.9436
+Overwatch.exe,5.154518,Composed: Flip,0,3.3870,3.3287,0.1068,2.7403,2.4299,1.8748
+Overwatch.exe,5.157809,Hardware: Independent Flip,0,3.2911,3.2484,0.0999,2.6169,2.5952,1.9137
+Overwatch.exe,5.160931,Composed: Flip,0,3.1223,3.1496,0.1190,2.4249,2.5368,1.7632
+Overwatch.exe,5.164158,Hardware: Independent Flip,0,3.2274,3.2539,0.1253,2.5487,2.4399,1.8915
+Overwatch.exe,5.167449,Composed: Flip,0,3.2903,3.3088,0.1212,2.5490,2.6172,1.8497
+Overwatch.exe,5.170844,Composed: Flip,0,3.3958,3.4513,0.0918,2.6626,2.4548,1.8832
+Overwatch.exe,5.174003,Hardware: Independent Flip,0,3.1589,3.1275,0.0897,2.2676,2.4002,2.0476
+Overwatch.exe,5.177389,Composed: Flip,0,3.3854,3.4047,0.1702,2.4858,2.5607,1.9284
+Overwatch.exe,5.180698,Hardware: Independent Flip,0,3.3095,3.3265,0.0958,2.6373,2.5828,1.8717
+Overwatch.exe,5.183699,Hardware: Independent Flip,0,3.0004,2.9886,0.1453,2.2764,2.5138,1.8017
+Overwatch.exe,5.186822,Hardware: Independent Flip,0,3.1240,3.1010,0.0818,2.5018,2.4909,1.9490
+Overwatch.exe,5.190141,Hardware: Independent Flip,0,3.3187,3.3944,0.1301,2.5593,2.5260,1.8451
+Overwatch.exe,5.193523,Hardware: Independent Flip,0,3.3816,3.3972,0.0753,2.5477,2.5110,1.9693
+Overwatch.exe,5.196548,Hardware: Independent Flip,0,3.0253,3.0050,0.1025,2.2308,2.6287,1.8525
+Overwatch.exe,5.199911,Hardware: Independent Flip,0,3.3630,3.3962,0.1224,2.6038,2.4373,1.9188
+Overwatch.exe,5.202965,Hardware: Independent Flip,0,3.0540,3.0463,0.1159,2.2914,2.5208,1.9247
+Overwatch.exe,5.207664,Hardware: Independent Flip,0,4.6986,4.7493,0.0960,3.4459,2.4999,1.9313
+Overwatch.exe,5.210705,Hardware: Independent Flip,0,3.0412,2.9360,0.1192,2.3758,2.5852,1.8856
+Overwatch.exe,5.213877,Hardware: Independent Flip,0,3.1722,3.1345,0.1203,2.4139,2.4654,1.8469
+Overwatch.exe,5.216792,Composed: Flip,0,2.9152,2.8505,0.1142,2.3456,2.5391,2.0391
+Overwatch.exe,5.220100,Composed: Flip,0,3.3071,3.3099,0.1573,2.5580,2.5777,1.8329
+Overwatch.exe,5.223123,Hardware: Independent Flip,0,3.0234,3.0755,0.0597,2.5110,2.5952,1.9331
+Overwatch.exe,5.226294,Composed: Flip,0,3.1706,3.1614,0.0905,2.4519,2.3814,1.8236
+Overwatch.exe,5.229720,Composed: Flip,0,3.4266,3.4137,0.1498,2.6588,2.5345,1.9028
+Overwatch.exe,5.232872,Hardware: Independent Flip,0,3.1518,3.1524,0.1013,2.3492,2.3777,1.8085
+Overwatch.exe,5.236168,Hardware: Independent Flip,0,3.2965,3.2515,0.1160,2.6852,2.5798,1.8728
+Overwatch.exe,5.239275,Hardware: Independent Flip,0,3.1068,3.0187,0.0503,2.5314,2.5233,1.8769
+Overwatch.exe,5.242211,Hardware: Independent Flip,0,2.9357,2.9748,0.0787,2.3112,2.5034,1.8424
+Overwatch.exe,5.246161,Composed: Flip,0,3.9504,3.9801,0.1107,3.0411,2.6076,1.7544
+Overwatch.exe,5.249347,Composed: Flip,0,3.1857,3.2231,0.1021,2.5563,2.5403,1.7802
+Overwatch.exe,5.252432,Hardware: Independent Flip,0,3.0854,3.0629,0.1410,2.4394,2.4732,1.8434
+Overwatch.exe,5.255737,Hardware: Independent Flip,0,3.3041,3.3728,0.1099,2.7131,2.5359,1.7277
+Overwatch.exe,5.259054,Hardware: Independent Flip,0,3.3178,3.3278,0.0902,2.3866,2.3397,1.8662
+Overwatch.exe,5.262511,Hardware: Independent Flip,0,3.4571,3.4094,0.0534,2.6787,2.4384,1.8393
+Overwatch.exe,5.265715,Hardware: Independent Flip,0,3.2035,3.0946,0.1355,2.4898,2.5291,1.8854
+Overwatch.exe,5.268875,Composed: Flip,0,3.1598,3.0338,0.0986,2.2711,2.3416,1.8505
+Overwatch.exe,5.271998,Hardware: Independent Flip,0,3.1236,3.1247,0.1353,2.2505,2.4662,1.7902
+Overwatch.exe,5.275446,Composed: Flip,0,3.4479,3.4031,0.1420,2.6131,2.4958,1.7565
+Overwatch.exe,5.278706,Hardware: Independent Flip,0,3.2600,3.2751,0.0915,2.5642,2.6445,1.8945
+Overwatch.exe,5.282149,Hardware: Independent Flip,0,3.4429,3.5081,0.1152,2.3776,2.3436,1.7622
+Overwatch.exe,5.286110,Hardware: Independent Flip,0,3.9608,4.0382,0.1385,2.9946,2.5855,1.8426
+Overwatch.exe,5.289330,Hardware: Independent Flip,0,3.2206,3.2791,0.1231,2.5832,2.5045,1.7836
+Overwatch.exe,5.292613,Hardware: Independent Flip,0,3.2825,3.3243,0.1096,2.6876,2.5187,1.7649
+Overwatch.exe,5.295993,Composed: Flip,0,3.3805,3.3563,0.0677,2.6826,2.3832,1.9366
+Overwatch.exe,5.299217,Hardware: Independent Flip,0,3.2231,3.2561,0.1660,2.5746,2.3898,1.8947
+Overwatch.exe,5.302421,Hardware: Independent Flip,0,3.2045,3.2039,0.0716,2.5580,2.4935,1.8577
+Overwatch.exe,5.305679,Composed: Flip,0,3.2582,3.2672,0.1537,2.6439,2.6549,1.8284
+Overwatch.exe,5.309216,Composed: Flip,0,3.5367,3.5256,0.1281,2.6687,2.5622,1.9497
+Overwatch.exe,5.312452,Hardware: Independent Flip,0,3.2361,3.2743,0.0926,2.3365,2.5355,1.8902
+Overwatch.exe,5.315725,Hardware: Independent Flip,0,3.2731,3.2279,0.0204,2.4280,2.5608,1.9070
+Overwatch.exe,5.318893,Composed: Flip,0,3.1683,3.0806,0.0409,2.5678,2.4546,1.7866
+Overwatch.exe,5.322207,Composed: Flip,0,3.3135,3.2896,0.1027,2.5418,2.5793,1.8208
+Overwatch.exe,5.326172,Composed: Flip,0,3.9649,3.9183,0.1162,2.9302,2.3829,1.8937
+Overwatch.exe,5.329341,Hardware: Independent Flip,0,3.1690,3.2008,0.1305,2.3900,2.6605,1.8126
+Overwatch.exe,5.332392,Composed: Flip,0,3.0510,3.0089,0.1706,2.3266,2.5108,1.8536
+Overwatch.exe,5.335587,Hardware: Independent Flip,0,3.1957,3.1970,0.1163,2.6442,2.4112,1.8782
+Overwatch.exe,5.338817,Hardware: Independent Flip,0,3.2292,3.2868,0.0890,2.4637,2.3597,1.7946
+Overwatch.exe,5.341983,Hardware: Independent Flip,0,3.1666,3.1196,0.1130,2.7743,2.5118,1.9159
+Overwatch.exe,5.345030,Hardware: Independent Flip,0,3.0465,3.0329,0.1416,2.3159,2.6857,1.8005
+Overwatch.exe,5.348155,Composed: Flip,0,3.1249,3.0184,0.0960,2.3024,2.6151,1.9918
+Overwatch.exe,5.351362,Composed: Flip,0,3.2077,3.2079,0.0780,2.4775,2.5398,1.8637
+Overwatch.exe,5.354376,Hardware: Independent Flip,0,3.0135,2.9224,0.0479,2.3515,2.6354,1.8027
+Overwatch.exe,5.357729,Hardware: Independent Flip,0,3.3536,3.4353,0.1051,2.5387,2.3915,1.8756
+Overwatch.exe,5.360776,Hardware: Independent Flip,0,3.0470,3.0818,0.1600,2.1911,2.5505,1.8442
+Overwatch.exe,5.364127,Hardware: Independent Flip,0,3.3504,3.3076,0.1056,2.6955,2.5238,1.8779
+Overwatch.exe,5.368912,Hardware: Independent Flip,0,4.7856,4.6801,0.1091,3.3846,2.6461,1.8922
+Overwatch.exe,5.372127,Composed: Flip,0,3.2151,3.1590,0.1193,2.5316,2.4930,1.9133
+Overwatch.exe,5.375466,Hardware: Independent Flip,0,3.3380,3.3049,0.1243,2.6078,2.3680,1.8416
+Overwatch.exe,5.378618,Composed: Flip,0,3.1527,3.1832,0.0872,2.4735,2.5925,1.9266
+Overwatch.exe,5.381857,Hardware: Independent Flip,0,3.2387,3.2659,0.1040,2.5787,2.4317,1.9445
+Overwatch.exe,5.385023,Hardware: Independent Flip,0,3.1663,3.1628,0.0726,2.5346,2.5455,1.8242
+Overwatch.exe,5.388053,Hardware: Independent Flip,0,3.0301,3.0024,0.0867,2.3159,2.5746,1.8745
+Overwatch.exe,5.391304,Composed: Flip,0,3.2507,3.1926,0.0932,2.4307,2.5907,1.9642
+Overwatch.exe,5.394369,Hardware: Independent Flip,0,3.0652,3.1632,0.1057,2.4073,2.3734,1.8369
+Overwatch.exe,5.397581,Composed: Flip,0,3.2113,3.2282,0.1245,2.6829,2.3837,1.8594
+Overwatch.exe,5.400647,Composed: Flip,0,3.0660,3.0449,0.0771,2.5298,2.4680,1.9031
+Overwatch.exe,5.403788,Hardware: Independent Flip,0,3.1419,3.1591,0.0837,2.4769,2.4658,1.7562
+Overwatch.exe,5.407032,Composed: Flip,0,3.2438,3.1851,0.0795,2.5604,2.4401,1.8638
+Overwatch.exe,5.410313,Hardware: Independent Flip,0,3.2810,3.3382,0.1131,2.6680,2.4674,1.8420
+Overwatch.exe,5.413327,Hardware: Independent Flip,0,3.0136,2.9508,0.1427,2.5021,2.6056,1.8565
+Overwatch.exe,5.416589,Composed: Flip,0,3.2622,3.3498,0.1206,2.4975,2.5818,1.8438
+Overwatch.exe,5.419765,Hardware: Independent Flip,0,3.1758,3.1794,0.1113,2.5177,2.3799,1.8992
+Overwatch.exe,5.422866,Hardware: Independent Flip,0,3.1011,3.1561,0.0976,2.4446,2.6840,1.8293
+Overwatch.exe,5.426101,Hardware: Independent Flip,0,3.2355,3.2126,0.1097,2.4043,2.5201,1.8252
+Overwatch.exe,5.429311,Composed: Flip,0,3.2093,3.2133,0.1236,2.6270,2.5207,1.8176
+Overwatch.exe,5.432602,Hardware: Independent Flip,0,3.2915,3.3126,0.0981,2.5332,2.6029,1.8421
+Overwatch.exe,5.435697,Hardware: Independent Flip,0,3.0946,3.0234,0.0687,2.4411,2.4631,1.9164
+Overwatch.exe,5.438804,Composed: Flip,0,3.1070,3.1425,0.0800,2.4276,2.5137,1.9263
+Overwatch.exe,5.442045,Hardware: Independent Flip,0,3.2407,3.1757,0.0634,2.5495,2.4565,1.8274
+Overwatch.exe,5.445147,Composed: Flip,0,3.1029,3.1487,0.1443,2.5960,2.6210,1.9100
+Overwatch.exe,5.448147,Hardware: Independent Flip,0,3.0000,2.9503,0.1278,2.2340,2.3683,1.6893
+Overwatch.exe,5.451508,Composed: Flip,0,3.3607,3.3078,0.0829,2.6496,2.5137,1.8138
+Overwatch.exe,5.454741,Hardware: Independent Flip,0,3.2325,3.2490,0.0882,2.6052,2.4144,1.7887
+Overwatch.exe,5.457937,Hardware: Independent Flip,0,3.1961,3.2459,0.1019,2.5301,2.4957,1.7320
+Overwatch.exe,5.461137,Hardware: Independent Flip,0,3.2005,3.2802,0.1046,2.5167,2.5823,1.8641
+Overwatch.exe,5.464343,Hardware: Independent Flip,0,3.2060,3.1657,0.1461,2.5248,2.4655,1.7678
+Overwatch.exe,5.467462,Hardware: Independent Flip,0,3.1184,3.1535,0.1240,2.4599,2.6202,2.0317
+Overwatch.exe,5.470736,Composed: Flip,0,3.2739,3.2774,0.1326,2.5890,2.3684,1.7349
+Overwatch.exe,5.474041,Hardware: Independent Flip,0,3.3053,3.2703,0.0434,2.4642,2.6817,1.9318
+Overwatch.exe,5.477485,Hardware: Independent Flip,0,3.4446,3.4124,0.1149,2.6919,2.6442,1.7488
+Overwatch.exe,5.480558,Hardware: Independent Flip,0,3.0723,3.0497,0.1216,2.4812,2.4983,1.8570
+Overwatch.exe,5.483693,Hardware: Independent Flip,0,3.1356,3.1619,0.1220,2.5870,2.5387,1.9792
+Overwatch.exe,5.486996,Hardware: Independent Flip,0,3.3026,3.3993,0.0991,2.4678,2.4123,1.9457
+Overwatch.exe,5.489946,Composed: Flip,0,2.9505,2.9031,0.1310,2.0724,2.5418,1.9076
+Overwatch.exe,5.492927,Composed: Flip,0,2.9802,2.9779,0.1196,2.3605,2.4295,1.8615
+Overwatch.exe,5.496302,Hardware: Independent Flip,0,3.3758,3.4664,0.1479,2.5739,2.5369,1.8630
+Overwatch.exe,5.499510,Hardware: Independent Flip,0,3.2078,3.2791,0.0598,2.4903,2.6175,2.0245
+Overwatch.exe,5.502764,Composed: Flip,0,3.2536,3.2565,0.1253,2.5649,2.5854,1.9470
+Overwatch.exe,5.505896,Hardware: Independent Flip,0,3.1321,3.1501,0.1338,2.6175,2.5994,1.8811
+Overwatch.exe,5.509025,Composed: Flip,0,3.1292,3.1520,0.0976,2.2831,2.5733,1.9082
+Overwatch.exe,5.512959,Hardware: Independent Flip,0,3.9342,3.9320,0.1038,2.8624,2.4129,1.7860
+Overwatch.exe,5.516145,Hardware: Independent Flip,0,3.1861,3.1542,0.0632,2.3068,2.4080,1.7467
+Overwatch.exe,5.519231,Composed: Flip,0,3.0853,3.1285,0.0887,2.4212,2.3880,1.9728
+Overwatch.exe,5.522140,Hardware: Independent Flip,0,2.9091,2.9134,0.1253,2.3599,2.5112,1.8494
+Overwatch.exe,5.525246,Hardware: Independent Flip,0,3.1061,3.0729,0.1245,2.3979,2.5104,1.8973
+Overwatch.exe,5.528256,Hardware: Independent Flip,0,3.0106,3.0304,0.0801,2.2030,2.3267,1.8654
+Overwatch.exe,5.531476,Hardware: Independent Flip,0,3.2197,3.2580,0.0835,2.4803,2.5904,1.9112
+Overwatch.exe,5.534824,Composed: Flip,0,3.3480,3.3796,0.0687,2.4695,2.4653,1.9050
+Overwatch.exe,5.537859,Composed: Flip,0,3.0353,3.0122,0.1081,2.4398,2.4888,1.8621
+Overwatch.exe,5.541182,Hardware: Independent Flip,0,3.3224,3.3574,0.1487,2.3545,2.4999,1.8236
+Overwatch.exe,5.544368,Composed: Flip,0,3.1865,3.2085,0.1051,2.4691,2.4584,1.8927
+Overwatch.exe,5.547636,Composed: Flip,0,3.2680,3.2176,0.1026,2.6805,2.5156,1.8448
+Overwatch.exe,5.550964,Hardware: Independent Flip,0,3.3276,3.3294,0.0919,2.5931,2.3782,1.8090
+Overwatch.exe,5.554104,Hardware: Independent Flip,0,3.1398,3.1243,0.1034,2.5267,2.5200,1.9415
+Overwatch.exe,5.557383,Hardware: Independent Flip,0,3.2798,3.2460,0.0922,2.6658,2.5373,1.8952
+Overwatch.exe,5.560740,Hardware: Independent Flip,0,3.3569,3.3332,0.1065,2.5400,2.3638,1.9388
+Overwatch.exe,5.563904,Hardware: Independent Flip,0,3.1634,3.1317,0.1547,2.4728,2.5923,1.9198
+Overwatch.exe,5.567066,Hardware: Independent Flip,0,3.1625,3.1440,0.0769,2.4581,2.3217,1.8273
+Overwatch.exe,5.570151,Composed: Flip,0,3.0852,3.0974,0.1337,2.1034,2.5153,1.8763
+Overwatch.exe,5.573346,Hardware: Independent Flip,0,3.1945,3.1369,0.0556,2.4250,2.5765,2.0036
+Overwatch.exe,5.576477,Hardware: Independent Flip,0,3.1314,3.1826,0.1373,2.6109,2.3993,1.8612
+Overwatch.exe,5.579777,Hardware: Independent Flip,0,3.2993,3.3340,0.0769,2.5987,2.5264,1.8149
+Overwatch.exe,5.583114,Hardware: Independent Flip,0,3.3378,3.3817,0.1425,2.6297,2.5954,1.7690
+Overwatch.exe,5.586351,Hardware: Independent Flip,0,3.2370,3.2323,0.1108,2.6863,2.5951,1.8733
+Overwatch.exe,5.589741,Hardware: Independent Flip,0,3.3898,3.3273,0.0915,2.4359,2.5180,1.8314
+Overwatch.exe,5.593142,Hardware: Independent Flip,0,3.4004,3.3824,0.0654,2.5019,2.4537,1.9258
+Overwatch.exe,5.596442,Composed: Flip,0,3.3000,3.3797,0.1118,2.4397,2.3982,1.7626
+Overwatch.exe,5.599549,Hardware: Independent Flip,0,3.1076,3.0923,0.0579,2.4805,2.5895,1.9834
+Overwatch.exe,5.602736,Hardware: Independent Flip,0,3.1864,3.2213,0.1089,2.3642,2.5480,1.8402
+Overwatch.exe,5.605840,Composed: Flip,0,3.1041,3.1567,0.1312,2.5157,2.6432,1.8096
+Overwatch.exe,5.609147,Hardware: Independent Flip,0,3.3075,3.4001,0.1401,2.6444,2.5913,1.7979
+Overwatch.exe,5.612496,Hardware: Independent Flip,0,3.3487,3.3307,0.1974,2.5170,2.5798,1.8712
+Overwatch.exe,5.615691,Composed: Flip,0,3.1949,3.1851,0.1283,2.5241,2.5061,1.7798
+Overwatch.exe,5.619127,Hardware: Independent Flip,0,3.4362,3.4799,0.1328,2.5695,2.4705,2.0158
+Overwatch.exe,5.622101,Composed: Flip,0,2.9746,2.9287,0.1012,2.5306,2.5653,1.9021
+Overwatch.exe,5.625540,Composed: Flip,0,3.4384,3.4664,0.1228,2.5629,2.4258,1.9199
+Overwatch.exe,5.628921,Hardware: Independent Flip,0,3.3809,3.3627,0.1185,2.5639,2.3792,1.8237
+Overwatch.exe,5.632158,Hardware: Independent Flip,0,3.2373,3.2149,0.0687,2.5078,2.4012,1.8822
+Overwatch.exe,5.635348,Composed: Flip,0,3.1895,3.1945,0.1100,2.5558,2.5356,1.8818
+Overwatch.exe,5.638445,Hardware: Independent Flip,0,3.0975,3.0485,0.1538,2.3168,2.6707,1.8720
+Overwatch.exe,5.641813,Composed: Flip,0,3.3679,3.3415,0.1483,2.5611,2.4658,1.8133
+Overwatch.exe,5.645090,Hardware: Independent Flip,0,3.2765,3.2646,0.0813,2.4024,2.3970,1.7984
+Overwatch.exe,5.648156,Hardware: Independent Flip,0,3.0661,3.0335,0.0825,2.4670,2.5447,1.9460
+Overwatch.exe,5.651538,Hardware: Independent Flip,0,3.3826,3.3304,0.1343,2.5896,2.5167,1.9308
+Overwatch.exe,5.654614,Hardware: Independent Flip,0,3.0754,3.0801,0.0980,2.3748,2.4499,1.9152
+Overwatch.exe,5.657867,Hardware: Independent Flip,0,3.2538,3.1448,0.1009,2.5032,2.5940,1.9389
+Overwatch.exe,5.660973,Hardware: Independent Flip,0,3.1059,3.0946,0.1399,2.3507,2.5791,1.8930
+Overwatch.exe,5.663924,Composed: Flip,0,2.9504,3.0222,0.0817,2.3662,2.5580,1.9217
+Overwatch.exe,5.667115,Hardware: Independent Flip,0,3.1912,3.1362,0.1157,2.3753,2.6002,1.8240
+Overwatch.exe,5.670332,Composed: Flip,0,3.2167,3.2784,0.0481,2.6830,2.5216,1.8952
+Overwatch.exe,5.673457,Hardware: Independent Flip,0,3.1258,3.0924,0.1046,2.2820,2.4454,1.8887
+Overwatch.exe,5.676634,Hardware: Independent Flip,0,3.1771,3.2000,0.0991,2.4504,2.4553,1.9057
+Overwatch.exe,5.680042,Hardware: Independent Flip,0,3.4078,3.4549,0.1142,2.6884,2.5604,1.7632
+Overwatch.exe,5.683450,Composed: Flip,0,3.4077,3.3979,0.1265,2.5622,2.5985,1.8838
+Overwatch.exe,5.686576,Hardware: Independent Flip,0,3.1263,3.1766,0.2126,2.4295,2.4943,1.9648
+Overwatch.exe,5.689714,Hardware: Independent Flip,0,3.1374,3.1107,0.0654,2.5898,2.5788,1.7328
+Overwatch.exe,5.693669,Hardware: Independent Flip,0,3.9550,3.9748,0.1004,2.9841,2.4074,1.8914
+Overwatch.exe,5.696825,Hardware: Independent Flip,0,3.1561,3.1361,0.1347,2.3384,2.5765,1.8655
+Overwatch.exe,5.699966,Hardware: Independent Flip,0,3.1417,3.2229,0.1386,2.4943,2.4416,1.8446
+Overwatch.exe,5.703210,Hardware: Independent Flip,0,3.2439,3.2790,0.1128,2.6118,2.4637,1.8571
+Overwatch.exe,5.706658,Hardware: Independent Flip,0,3.4477,3.4596,0.1578,2.6638,2.5333,1.8179
+Overwatch.exe,5.709533,Hardware: Independent Flip,0,2.8753,2.8170,0.0878,2.2663,2.5629,1.9030
+Overwatch.exe,5.713049,Hardware: Independent Flip,0,3.5159,3.5301,0.1803,2.6437,2.4997,1.9468
+Overwatch.exe,5.716185,Hardware: Independent Flip,0,3.1359,3.1548,0.0780,2.5447,2.4147,1.8972
+Overwatch.exe,5.719138,Hardware: Independent Flip,0,2.9527,2.9580,0.1449,2.4358,2.3367,1.8419
+Overwatch.exe,5.722492,Hardware: Independent Flip,0,3.3543,3.3446,0.1172,2.4475,2.4345,1.8430
+Overwatch.exe,5.725621,Hardware: Independent Flip,0,3.1286,3.1983,0.1335,2.3377,2.4919,1.8948
+Overwatch.exe,5.728935,Composed: Flip,0,3.3145,3.3745,0.1455,2.5998,2.4542,1.8828
+Overwatch.exe,5.732373,Hardware: Independent Flip,0,3.4377,3.4613,0.0992,2.3169,2.5252,1.8438
+Overwatch.exe,5.735425,Hardware: Independent Flip,0,3.0517,3.1015,0.0987,2.4830,2.6232,1.8736
+Overwatch.exe,5.738687,Hardware: Independent Flip,0,3.2627,3.2740,0.1568,2.5476,2.4685,1.7726
+Overwatch.exe,5.741970,Composed: Flip,0,3.2824,3.3312,0.1169,2.8491,2.5576,1.8581
+Overwatch.exe,5.745256,Hardware: Independent Flip,0,3.2860,3.3110,0.1050,2.4856,2.4589,1.8046
+Overwatch.exe,5.748297,Hardware: Independent Flip,0,3.0413,3.0623,0.0880,2.2726,2.3972,1.8816
+Overwatch.exe,5.751416,Composed: Flip,0,3.1190,3.1680,0.0873,2.3693,2.5328,1.7837
+Overwatch.exe,5.754545,Composed: Flip,0,3.1290,3.1601,0.1196,2.3080,2.5982,1.9979
+Overwatch.exe,5.757819,Hardware: Independent Flip,0,3.2735,3.2609,0.1686,2.2245,2.6699,1.9368
+Overwatch.exe,5.761085,Composed: Flip,0,3.2660,3.2833,0.1461,2.3609,2.4791,1.9803
+Overwatch.exe,5.764142,Hardware: Independent Flip,0,3.0576,3.0997,0.0552,2.3244,2.7035,1.9187
+Overwatch.exe,5.767288,Hardware: Independent Flip,0,3.1457,3.0980,0.0925,2.4719,2.4763,1.8898
+Overwatch.exe,5.770313,Composed: Flip,0,3.0254,3.0540,0.0984,2.2237,2.5478,1.7315
+Overwatch.exe,5.773564,Hardware: Independent Flip,0,3.2510,3.2780,0.0830,2.6570,2.5597,1.7858
+Overwatch.exe,5.776952,Composed: Flip,0,3.3875,3.3884,0.0855,2.6084,2.3342,1.8015
+Overwatch.exe,5.780520,Hardware: Independent Flip,0,3.5684,3.6654,0.1238,2.8460,2.5110,1.8645
+Overwatch.exe,5.783931,Hardware: Independent Flip,0,3.4106,3.4874,0.0945,2.7818,2.3975,1.8340
+Overwatch.exe,5.787263,Hardware: Independent Flip,0,3.3319,3.3945,0.1222,2.6924,2.3944,1.8521
+Overwatch.exe,5.790525,Hardware: Independent Flip,0,3.2620,3.2976,0.1099,2.5901,2.3916,1.9517
+Overwatch.exe,5.793807,Hardware: Independent Flip,0,3.2823,3.3562,0.1050,2.4289,2.2721,1.8002
+Overwatch.exe,5.796899,Hardware: Independent Flip,0,3.0916,3.0486,0.1084,2.5420,2.4355,1.9208
+Overwatch.exe,5.800072,Hardware: Independent Flip,0,3.1737,3.1961,0.1151,2.6560,2.5773,1.7890
+Overwatch.exe,5.803258,Hardware: Independent Flip,0,3.1854,3.1780,0.0845,2.5032,2.6750,1.9407
+Overwatch.exe,5.806626,Hardware: Independent Flip,0,3.3679,3.2904,0.0696,2.6911,2.6092,1.9528
+Overwatch.exe,5.810094,Composed: Flip,0,3.4685,3.4732,0.1268,2.7520,2.6004,1.9970
+Overwatch.exe,5.813220,Composed: Flip,0,3.1263,3.1341,0.1235,2.6247,2.5468,1.8326
+Overwatch.exe,5.816465,Hardware: Independent Flip,0,3.2449,3.2478,0.1287,2.6354,2.6075,1.8555
+Overwatch.exe,5.819745,Composed: Flip,0,3.2793,3.2786,0.0805,2.4731,2.5093,1.9126
+Overwatch.exe,5.823726,Hardware: Independent Flip,0,3.9811,3.9036,0.1308,3.1599,2.5867,1.8432
+Overwatch.exe,5.826975,Hardware: Independent Flip,0,3.2495,3.3001,0.0444,2.3748,2.5059,1.7918
+Overwatch.exe,5.830265,Composed: Flip,0,3.2899,3.3177,0.1268,2.5002,2.4437,1.9098

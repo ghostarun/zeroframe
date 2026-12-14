@@ -1,0 +1,428 @@
+import path from 'node:path';
+import type { ClipRecord, GameId, MarkerKind, MarkerRecord } from '../types.js';
+import type { OcrHudLine } from './matchDetector.js';
+
+export type Ow2GameMode = 'escort' | 'hybrid' | 'control' | 'push' | 'flashpoint' | 'clash';
+
+export interface Ow2MapEntry {
+  canonical: string;
+  mode: Ow2GameMode;
+  aliases: string[];
+}
+
+export const OW2_MAP_CATALOG: readonly Ow2MapEntry[] = [
+  // Escort
+  { canonical: 'Circuit Royal', mode: 'escort', aliases: ['CIRCUIT ROYAL', 'CIRCUIT ROYALE'] },
+  { canonical: 'Dorado', mode: 'escort', aliases: ['DORADO'] },
+  { canonical: 'Havana', mode: 'escort', aliases: ['HAVANA'] },
+  { canonical: 'Junkertown', mode: 'escort', aliases: ['JUNKERTOWN'] },
+  { canonical: 'Rialto', mode: 'escort', aliases: ['RIALTO'] },
+  { canonical: 'Route 66', mode: 'escort', aliases: ['ROUTE 66'] },
+  { canonical: 'Shambali Monastery', mode: 'escort', aliases: ['SHAMBALI MONASTERY', 'SHAMBALI'] },
+  { canonical: 'Watchpoint: Gibraltar', mode: 'escort', aliases: ['WATCHPOINT GIBRALTAR', 'GIBRALTAR'] },
+  // Hybrid
+  { canonical: 'Blizzard World', mode: 'hybrid', aliases: ['BLIZZARD WORLD'] },
+  { canonical: 'Eichenwalde', mode: 'hybrid', aliases: ['EICHENWALDE'] },
+  { canonical: 'Hollywood', mode: 'hybrid', aliases: ['HOLLYWOOD'] },
+  { canonical: "King's Row", mode: 'hybrid', aliases: ['KINGS ROW', 'KING S ROW'] },
+  { canonical: 'Midtown', mode: 'hybrid', aliases: ['MIDTOWN'] },
+  { canonical: 'Numbani', mode: 'hybrid', aliases: ['NUMBANI'] },
+  { canonical: 'Paraíso', mode: 'hybrid', aliases: ['PARAISO'] },
+  // Control
+  { canonical: 'Antarctic Peninsula', mode: 'control', aliases: ['ANTARCTIC PENINSULA'] },
+  { canonical: 'Busan', mode: 'control', aliases: ['BUSAN'] },
+  { canonical: 'Ilios', mode: 'control', aliases: ['ILIOS'] },
+  { canonical: 'Lijiang Tower', mode: 'control', aliases: ['LIJIANG TOWER', 'LIJIANG'] },
+  { canonical: 'Nepal', mode: 'control', aliases: ['NEPAL'] },
+  { canonical: 'Oasis', mode: 'control', aliases: ['OASIS'] },
+  { canonical: 'Samoa', mode: 'control', aliases: ['SAMOA'] },
+  // Push
+  { canonical: 'Colosseo', mode: 'push', aliases: ['COLOSSEO'] },
+  { canonical: 'Esperança', mode: 'push', aliases: ['ESPERANCA'] },
+  { canonical: 'New Queen Street', mode: 'push', aliases: ['NEW QUEEN STREET'] },
+  { canonical: 'Runasapi', mode: 'push', aliases: ['RUNASAPI'] },
+  // Flashpoint
+  { canonical: 'New Junk City', mode: 'flashpoint', aliases: ['NEW JUNK CITY'] },
+  { canonical: 'Suravasa', mode: 'flashpoint', aliases: ['SURAVASA'] },
+  { canonical: 'Aatlis', mode: 'flashpoint', aliases: ['AATLIS'] },
+  // Clash
+  { canonical: 'Hanaoka', mode: 'clash', aliases: ['HANAOKA'] },
+  { canonical: 'Throne of Anubis', mode: 'clash', aliases: ['THRONE OF ANUBIS'] },
+];
+
+export const OW2_MAP_NAMES: readonly string[] = OW2_MAP_CATALOG.map((m) => m.canonical);
+
+function normalizeOcrText(raw: string): string {
+  return raw
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toUpperCase()
+    .replace(/[^A-Z0-9\s]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function foldOcrAmbiguous(norm: string): string {
+  // Fold common OCR digit/letter confusions for map comparison only (except "66" in Route 66)
+  return norm.replace(/0/g, 'O').replace(/1/g, 'I');
+}
+
+function levenshtein(a: string, b: string): number {
+  if (a === b) return 0;
+  if (a.length === 0) return b.length;
+  if (b.length === 0) return a.length;
+  const prev = new Array<number>(b.length + 1);
+  const cur = new Array<number>(b.length + 1);
+  for (let j = 0; j <= b.length; j++) prev[j] = j;
+  for (let i = 1; i <= a.length; i++) {
+    cur[0] = i;
+    for (let j = 1; j <= b.length; j++) {
+      const cost = a[i - 1] === b[j - 1] ? 0 : 1;
+      cur[j] = Math.min(prev[j]! + 1, cur[j - 1]! + 1, prev[j - 1]! + cost);
+    }
+    for (let j = 0; j <= b.length; j++) prev[j] = cur[j]!;
+  }
+  return prev[b.length]!;
+}
+
+export function lookupCanonicalOw2Map(name: string): Ow2MapEntry | null {
+  const norm = normalizeOcrText(name);
+  if (!norm) return null;
+  for (const entry of OW2_MAP_CATALOG) {
+    if (normalizeOcrText(entry.canonical) === norm) return entry;
+    if (entry.aliases.some((a) => normalizeOcrText(a) === norm)) return entry;
+  }
+  return null;
+}
+
+export interface ExtractedOw2Meta {
+  mapName?: string;
+  gameMode?: Ow2GameMode;
+  queueType?: 'competitive' | 'quick_play' | 'arcade' | 'custom';
+  result?: 'victory' | 'defeat';
+  distance?: number;
+}
+
+/**
+ * Pure zero-latency OW2 map / mode / result extractor operating on existing OCR HUD lines.
+ * Uses whole-line normalized Levenshtein matching against the closed OW2 map catalog
+ * restricted to regions where map banners appear (hero-select, loading, TAB scoreboard).
+ */
+export function extractOw2MatchMeta(lines: OcrHudLine[]): ExtractedOw2Meta {
+  if (!lines || lines.length === 0) return {};
+
+  const fullText = lines.map((l) => l.text).join(' | ');
+  const out: ExtractedOw2Meta = {};
+
+  if (/\bVICTORY\b/i.test(fullText)) out.result = 'victory';
+  else if (/\bDEFEAT\b/i.test(fullText)) out.result = 'defeat';
+
+  if (/\bCOMPETITIVE\b/i.test(fullText)) out.queueType = 'competitive';
+  else if (/\bQUICK\s+PLAY\b|\bUNRANKED\b/i.test(fullText)) out.queueType = 'quick_play';
+  else if (/\bARCADE\b/i.test(fullText)) out.queueType = 'arcade';
+  else if (/\bCUSTOM\s+GAME\b/i.test(fullText)) out.queueType = 'custom';
+
+  let bestEntry: Ow2MapEntry | null = null;
+  let bestDist = 99;
+
+  for (const line of lines) {
+    // Map banners appear on top/left/center loading/hero-select/TAB regions; exclude killfeed (top-right) & chat (bottom-left) & bottom-right
+    if (line.yPct > 72 && line.xPct > 45) continue;
+    if (line.xPct > 65 && line.yPct < 30) continue;
+    if (line.xPct < 30 && line.yPct > 60) continue;
+    const norm = normalizeOcrText(line.text);
+    if (norm.length < 4 || norm.length > 28) continue;
+    const folded = foldOcrAmbiguous(norm);
+
+    for (const entry of OW2_MAP_CATALOG) {
+      for (const alias of entry.aliases) {
+        const target = normalizeOcrText(alias);
+        const maxDist = target.length <= 6 ? 1 : 2;
+        if (Math.abs(norm.length - target.length) > maxDist) continue;
+        const d1 = levenshtein(norm, target);
+        const d2 = target.includes('66') ? d1 : levenshtein(folded, foldOcrAmbiguous(target));
+        const d = Math.min(d1, d2);
+        if (d <= maxDist && d < bestDist) {
+          bestDist = d;
+          bestEntry = entry;
+        }
+      }
+    }
+  }
+
+  if (bestEntry) {
+    out.mapName = bestEntry.canonical;
+    out.gameMode = bestEntry.mode;
+    out.distance = bestDist;
+  }
+
+  return out;
+}
+
+/**
+ * Parses local OBS filename start time (`YYYY-MM-DD HH-MM-SS` or `Replay YYYY-MM-DD HH-MM-SS`).
+ * Falls back cleanly to `created_at - duration_sec` when filename has no OBS timestamp.
+ */
+export function resolveClipStartMs(clip: Pick<ClipRecord, 'file_path' | 'created_at' | 'duration_sec'>): number {
+  const base = path.basename(clip.file_path || '');
+  const m = /(\d{4})-(\d{2})-(\d{2})[ _](\d{2})-(\d{2})-(\d{2})/.exec(base);
+  if (m) {
+    const dt = new Date(
+      Number(m[1]),
+      Number(m[2]) - 1,
+      Number(m[3]),
+      Number(m[4]),
+      Number(m[5]),
+      Number(m[6]),
+    );
+    if (Number.isFinite(dt.getTime())) {
+      return dt.getTime();
+    }
+  }
+  const createdMs = Date.parse(clip.created_at || '');
+  const durMs = Math.max(0, Number(clip.duration_sec || 0)) * 1000;
+  if (Number.isFinite(createdMs)) {
+    return Math.max(0, createdMs - durMs);
+  }
+  return Date.now();
+}
+
+export interface MatchClusterDraft {
+  game: GameId;
+  sessionId: string | null;
+  startedAt: string;
+  endedAt: string;
+  durationSec: number;
+  clips: Array<{ clipId: string; offsetSec: number }>;
+}
+
+/**
+ * Pure deterministic orphan-clip match clusterer:
+ * - Partitions by (game, session_id ?? 'orphan')
+ * - Chains full-match segments ONLY if gap <= 25s (never merges separate matches across a 1-3m queue!)
+ * - Attaches replay clips inside a segment match's interval (+/- 30s slack),
+ *   or clusters standalone replays with gap <= 6m and total span <= 35m.
+ */
+export function clusterOrphanClips(
+  clips: Array<Pick<ClipRecord, 'id' | 'game' | 'session_id' | 'source_type' | 'file_path' | 'created_at' | 'duration_sec'>>,
+): MatchClusterDraft[] {
+  if (clips.length === 0) return [];
+
+  type TimedClip = {
+    clip: (typeof clips)[number];
+    startMs: number;
+    endMs: number;
+    durSec: number;
+  };
+
+  const partitions = new Map<string, TimedClip[]>();
+  for (const clip of clips) {
+    const startMs = resolveClipStartMs(clip);
+    const durSec = Math.max(1, Number(clip.duration_sec || 0));
+    const endMs = startMs + durSec * 1000;
+    const key = `${clip.game}::${clip.session_id ?? 'orphan'}`;
+    if (!partitions.has(key)) partitions.set(key, []);
+    partitions.get(key)!.push({ clip, startMs, endMs, durSec });
+  }
+
+  const drafts: MatchClusterDraft[] = [];
+
+  for (const group of partitions.values()) {
+    group.sort((a, b) => a.startMs - b.startMs);
+    const segments = group.filter((x) => x.clip.source_type === 'segment');
+    const replays = group.filter((x) => x.clip.source_type !== 'segment');
+
+    type MutableCluster = {
+      game: GameId;
+      sessionId: string | null;
+      startMs: number;
+      endMs: number;
+      items: TimedClip[];
+    };
+
+    const segClusters: MutableCluster[] = [];
+    for (const seg of segments) {
+      const prev = segClusters[segClusters.length - 1];
+      // OBS split files have ~0-2s gap; 25s accommodates brief split flushes while NEVER merging back-to-back matches
+      if (prev && seg.startMs - prev.endMs <= 25_000) {
+        prev.endMs = Math.max(prev.endMs, seg.endMs);
+        prev.items.push(seg);
+      } else {
+        segClusters.push({
+          game: seg.clip.game,
+          sessionId: seg.clip.session_id,
+          startMs: seg.startMs,
+          endMs: seg.endMs,
+          items: [seg],
+        });
+      }
+    }
+
+    const standaloneReplays: TimedClip[] = [];
+    for (const rep of replays) {
+      const host = segClusters.find(
+        (c) => rep.startMs >= c.startMs - 30_000 && rep.startMs <= c.endMs + 45_000,
+      );
+      if (host) {
+        host.startMs = Math.min(host.startMs, rep.startMs);
+        host.endMs = Math.max(host.endMs, rep.endMs);
+        host.items.push(rep);
+      } else {
+        standaloneReplays.push(rep);
+      }
+    }
+
+    const replayClusters: MutableCluster[] = [];
+    for (const rep of standaloneReplays) {
+      const prev = replayClusters[replayClusters.length - 1];
+      if (
+        prev &&
+        rep.startMs - prev.endMs <= 6 * 60_000 &&
+        rep.endMs - prev.startMs <= 35 * 60_000
+      ) {
+        prev.endMs = Math.max(prev.endMs, rep.endMs);
+        prev.items.push(rep);
+      } else {
+        replayClusters.push({
+          game: rep.clip.game,
+          sessionId: rep.clip.session_id,
+          startMs: rep.startMs,
+          endMs: rep.endMs,
+          items: [rep],
+        });
+      }
+    }
+
+    for (const cl of [...segClusters, ...replayClusters]) {
+      cl.items.sort((a, b) => a.startMs - b.startMs);
+      const totalClipDur = cl.items.reduce((sum, it) => sum + it.durSec, 0);
+      const wallSpanSec = Math.max(1, (cl.endMs - cl.startMs) / 1000);
+      drafts.push({
+        game: cl.game,
+        sessionId: cl.sessionId,
+        startedAt: new Date(cl.startMs).toISOString(),
+        endedAt: new Date(cl.endMs).toISOString(),
+        durationSec: Number(Math.max(totalClipDur, Math.min(wallSpanSec, totalClipDur * 1.4)).toFixed(1)),
+        clips: cl.items.map((it) => ({
+          clipId: it.clip.id,
+          offsetSec: Number(Math.max(0, (it.startMs - cl.startMs) / 1000).toFixed(2)),
+        })),
+      });
+    }
+  }
+
+  drafts.sort((a, b) => Date.parse(b.startedAt) - Date.parse(a.startedAt));
+  return drafts;
+}
+
+export interface ReelMomentCandidate {
+  momentId: string;
+  matchId: string | null;
+  matchLabel: string;
+  clipId: string;
+  clipTitle: string;
+  startSec: number;
+  endSec: number;
+  peakSec: number;
+  durationSec: number;
+  kinds: MarkerKind[];
+  primaryKind: MarkerKind;
+  label: string;
+  score: number;
+  markerIds: string[];
+  audioTrackCount: number;
+}
+
+const MARKER_WINDOW_SPEC: Record<MarkerKind, { pre: number; post: number; weight: number }> = {
+  multikill: { pre: 6, post: 3, weight: 3.0 },
+  bookmark: { pre: 12, post: 2, weight: 2.6 }, // F10 pressed AFTER the play
+  laugh: { pre: 6, post: 4, weight: 2.0 },
+  rage: { pre: 5, post: 3, weight: 2.0 },
+  hype: { pre: 6, post: 3, weight: 1.7 },
+  kill: { pre: 4, post: 2, weight: 1.3 },
+  death: { pre: 3, post: 2, weight: 0.4 },
+};
+
+/**
+ * Pure server-side highlight moment builder:
+ * - Applies per-kind pre/post windows (including F10 -12s/+2s lookback)
+ * - Merges overlapping or <= 1.5s adjacent moments on the same clip (never repeats the same fight!)
+ * - Caps merged moments at 20s and clamps strictly to valid [0, clip.duration_sec]
+ */
+export function buildReelCandidates(
+  entries: Array<{
+    matchId: string | null;
+    matchLabel: string;
+    clip: ClipRecord;
+    markers: MarkerRecord[];
+  }>,
+  opts?: { kinds?: MarkerKind[]; includeDeaths?: boolean },
+): ReelMomentCandidate[] {
+  const allowedKinds = opts?.kinds && opts.kinds.length > 0 ? new Set(opts.kinds) : null;
+  const out: ReelMomentCandidate[] = [];
+
+  for (const entry of entries) {
+    const clipDur = Math.max(1, Number(entry.clip.duration_sec || 0));
+    if (clipDur < 1.5) continue;
+
+    const validMarkers = entry.markers
+      .filter((m) => {
+        if (m.dismissed) return false;
+        if (!opts?.includeDeaths && m.kind === 'death') return false;
+        if (allowedKinds && !allowedKinds.has(m.kind)) return false;
+        return Number.isFinite(m.timestamp_sec) && m.timestamp_sec >= 0 && m.timestamp_sec <= clipDur + 2;
+      })
+      .sort((a, b) => a.timestamp_sec - b.timestamp_sec);
+
+    const merged: ReelMomentCandidate[] = [];
+
+    for (const m of validMarkers) {
+      const spec = MARKER_WINDOW_SPEC[m.kind] ?? { pre: 5, post: 3, weight: 1 };
+      const ts = Math.min(clipDur, Math.max(0, m.timestamp_sec));
+      const startSec = Number(Math.max(0, ts - spec.pre).toFixed(2));
+      const endSec = Number(Math.min(clipDur, Math.max(startSec + 1.5, ts + spec.post)).toFixed(2));
+      if (endSec - startSec < 1.0) continue;
+
+      const score = Number((spec.weight * Math.max(0.5, m.confidence || 0.8)).toFixed(2));
+      const prev = merged[merged.length - 1];
+
+      if (prev && startSec <= prev.endSec + 1.5 && endSec - prev.startSec <= 20) {
+        prev.endSec = Number(Math.min(clipDur, Math.max(prev.endSec, endSec), prev.startSec + 20).toFixed(2));
+        prev.durationSec = Number((prev.endSec - prev.startSec).toFixed(2));
+        if (!prev.kinds.includes(m.kind)) prev.kinds.push(m.kind);
+        prev.markerIds.push(m.id);
+        if (score > prev.score) {
+          prev.primaryKind = m.kind;
+          prev.label = m.label;
+          prev.peakSec = ts;
+        }
+        prev.score = Number((prev.score + score * 0.65).toFixed(2));
+      } else {
+        const nonOverlapStart = prev ? Math.max(startSec, prev.endSec) : startSec;
+        const clampedEnd = Math.min(clipDur, Math.max(nonOverlapStart + 1.5, endSec));
+        if (clampedEnd - nonOverlapStart < 1.0) continue;
+        merged.push({
+          momentId: `mom_${entry.clip.id}_${Math.round(nonOverlapStart * 10)}_${merged.length}`,
+          matchId: entry.matchId,
+          matchLabel: entry.matchLabel,
+          clipId: entry.clip.id,
+          clipTitle: entry.clip.title,
+          startSec: Number(nonOverlapStart.toFixed(2)),
+          endSec: Number(clampedEnd.toFixed(2)),
+          peakSec: ts,
+          durationSec: Number((clampedEnd - nonOverlapStart).toFixed(2)),
+          kinds: [m.kind],
+          primaryKind: m.kind,
+          label: m.label,
+          score,
+          markerIds: [m.id],
+          audioTrackCount: entry.clip.audio_tracks?.length || 1,
+        });
+      }
+    }
+
+    out.push(...merged);
+  }
+
+  return out;
+}

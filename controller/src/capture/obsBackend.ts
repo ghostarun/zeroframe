@@ -1,0 +1,1301 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import OBSWebSocket, { EventSubscription } from 'obs-websocket-js';
+import { MediaProbeService } from '../services/mediaProbe.js';
+import { validateSrtHost } from '../services/security.js';
+import type {
+  AudioHealthReport,
+  AudioTrackHealth,
+  CaptureMethod,
+  CaptureMode,
+  CaptureStatus,
+  GameId,
+  GameProfilePolicy,
+  ObsTelemetryStats,
+  SavedReplayResult,
+  StreamStartOptions,
+  StreamTarget,
+} from '../types.js';
+import {
+  type CaptureBackend,
+  type CaptureBackendEvent,
+  type CaptureEventListener,
+  DEFAULT_FOUR_TRACK_AUDIO,
+  resolveGameProfilePolicy,
+} from './backend.js';
+
+export interface ObsSocketLike {
+  connect(
+    url?: string,
+    password?: string,
+    identificationParams?: Record<string, unknown>,
+  ): Promise<unknown>;
+  disconnect(): Promise<void>;
+  call(requestType: string, requestData?: Record<string, unknown>): Promise<any>;
+  on(event: string, listener: (data: any) => void): unknown;
+}
+
+export interface ObsBackendOptions {
+  wsUrl: string;
+  wsPassword?: string;
+  replaySeconds?: number;
+  initialGame?: GameId;
+  initialMode?: CaptureMode;
+  saveTimeoutMs?: number;
+  lanSrtHost?: string;
+  lanSrtPort?: number;
+  collectionSwitchDelayMs?: number;
+  statsPollIntervalMs?: number;
+  volumeMeterThrottleMs?: number;
+  deadStreamTimeoutMs?: number;
+  wasapiBounceCooldownMs?: number;
+  mediaProbe?: MediaProbeService;
+  obsClient?: ObsSocketLike;
+}
+
+interface PendingReplaySave {
+  resolve: (result: SavedReplayResult) => void;
+  reject: (err: Error) => void;
+  startedAtMs: number;
+  reason: string;
+  trimSec?: number;
+  timer: NodeJS.Timeout;
+}
+
+const EXPECTED_AUDIO_SOURCES = [
+  {
+    track: 2 as const,
+    name: 'Track 2 Game',
+    keywords: ['game', 'ow2', 'valorant', 'marvel', 'wasapi'],
+    isWasapiProcess: true,
+  },
+  {
+    track: 3 as const,
+    name: 'Track 3 Discord',
+    keywords: ['discord'],
+    isWasapiProcess: true,
+  },
+  {
+    track: 4 as const,
+    name: 'Track 4 Mic',
+    keywords: ['mic', 'microphone'],
+    isWasapiProcess: false,
+  },
+];
+
+function linearMulToDb(mul: number): number {
+  if (!Number.isFinite(mul) || mul <= 0.00001) {
+    return -100;
+  }
+  return Number((20 * Math.log10(mul)).toFixed(1));
+}
+
+function extractPeakDbFromMeterEntry(entry: Record<string, unknown>): {
+  linearPeak: number;
+  peakDb: number;
+} {
+  // obs-websocket v5 InputVolumeMeters provides inputLevelsMul: [[magnitude, peak, inputPeak], ...]
+  if (Array.isArray(entry.inputLevelsMul) && entry.inputLevelsMul.length > 0) {
+    let maxMul = 0;
+    for (const ch of entry.inputLevelsMul) {
+      if (Array.isArray(ch)) {
+        for (const val of ch) {
+          const n = Number(val);
+          if (Number.isFinite(n) && n > maxMul) maxMul = n;
+        }
+      } else if (typeof ch === 'number' && Number.isFinite(ch) && ch > maxMul) {
+        maxMul = ch;
+      }
+    }
+    return { linearPeak: maxMul, peakDb: linearMulToDb(maxMul) };
+  }
+
+  // Optional fallback if dB array is supplied directly
+  if (Array.isArray(entry.inputLevelsDb) && entry.inputLevelsDb.length > 0) {
+    let maxDb = -100;
+    for (const val of entry.inputLevelsDb) {
+      const n = Number(val);
+      if (Number.isFinite(n) && n > maxDb) maxDb = n;
+    }
+    const linearPeak = maxDb <= -99 ? 0 : Math.pow(10, maxDb / 20);
+    return { linearPeak, peakDb: Number(maxDb.toFixed(1)) };
+  }
+
+  return { linearPeak: 0, peakDb: -100 };
+}
+
+export class ObsWebsocketBackend implements CaptureBackend {
+  private readonly obs: ObsSocketLike;
+  private readonly mediaProbe: MediaProbeService;
+  private readonly listeners = new Set<CaptureEventListener>();
+  private readonly options: {
+    wsUrl: string;
+    wsPassword: string;
+    replaySeconds: number;
+    saveTimeoutMs: number;
+    lanSrtHost: string;
+    lanSrtPort: number;
+    collectionSwitchDelayMs: number;
+    statsPollIntervalMs: number;
+    volumeMeterThrottleMs: number;
+    deadStreamTimeoutMs: number;
+    wasapiBounceCooldownMs: number;
+  };
+
+  private connected = false;
+  private mode: CaptureMode;
+  private policy: GameProfilePolicy;
+  private replayBufferActive = false;
+  private recordingActive = false;
+  private streamingActive = false;
+  private streamTarget: StreamTarget | null = null;
+  private lastSaveDurationMs: number | null = null;
+  private lastError: string | null = null;
+  private latestStats: ObsTelemetryStats | null = null;
+  private statsTimer: NodeJS.Timeout | null = null;
+  private pendingReplaySaves: PendingReplaySave[] = [];
+  // ZF-07: Track active recording segment path so completed segments are emitted once with real disk size
+  private currentRecordingPath: string | null = null;
+  private readonly emittedSegmentPaths = new Set<string>();
+
+  // Track-level audio health + WASAPI dead-stream watchdog state
+  private readonly trackHealth = new Map<1 | 2 | 3 | 4, AudioTrackHealth>();
+  private readonly silentSinceMs = new Map<2 | 3 | 4, number>();
+  private readonly lastWasapiBounceMs = new Map<2 | 3 | 4, number>();
+  private lastMeterEvalMs = 0;
+
+  constructor(opts: ObsBackendOptions) {
+    this.obs = (opts.obsClient ?? (new OBSWebSocket() as unknown as ObsSocketLike));
+    this.mediaProbe = opts.mediaProbe ?? new MediaProbeService();
+    this.options = {
+      wsUrl: opts.wsUrl,
+      wsPassword: opts.wsPassword ?? '',
+      replaySeconds: opts.replaySeconds ?? 120,
+      saveTimeoutMs: opts.saveTimeoutMs ?? 15000,
+      lanSrtHost: opts.lanSrtHost ?? '192.168.1.50',
+      lanSrtPort: opts.lanSrtPort ?? 9998,
+      collectionSwitchDelayMs: opts.collectionSwitchDelayMs ?? 600,
+      statsPollIntervalMs: opts.statsPollIntervalMs ?? 2000,
+      volumeMeterThrottleMs: opts.volumeMeterThrottleMs ?? 400,
+      deadStreamTimeoutMs: opts.deadStreamTimeoutMs ?? 45_000,
+      wasapiBounceCooldownMs: opts.wasapiBounceCooldownMs ?? 30_000,
+    };
+    this.mode = opts.initialMode ?? 'competitive_replay';
+    this.policy = resolveGameProfilePolicy(opts.initialGame ?? 'overwatch2');
+
+    this.initDefaultTrackHealth();
+    this.bindObsEvents();
+  }
+
+  private initDefaultTrackHealth(): void {
+    this.trackHealth.set(1, {
+      track: 1,
+      name: 'Track 1 Mix',
+      sourceName: 'Mix (Game + Discord + Mic)',
+      status: 'ok',
+      muted: false,
+      peakDb: null,
+      lastActiveAt: null,
+      warnings: [],
+    });
+    this.trackHealth.set(2, {
+      track: 2,
+      name: 'Track 2 Game',
+      sourceName: 'Game Audio (WASAPI)',
+      status: 'ok',
+      muted: false,
+      peakDb: null,
+      lastActiveAt: null,
+      warnings: [],
+    });
+    this.trackHealth.set(3, {
+      track: 3,
+      name: 'Track 3 Discord',
+      sourceName: 'Discord (WASAPI)',
+      status: 'ok',
+      muted: false,
+      peakDb: null,
+      lastActiveAt: null,
+      warnings: [],
+    });
+    this.trackHealth.set(4, {
+      track: 4,
+      name: 'Track 4 Mic',
+      sourceName: 'Microphone',
+      status: 'ok',
+      muted: false,
+      peakDb: null,
+      lastActiveAt: null,
+      warnings: [],
+    });
+  }
+
+  private emit(event: CaptureBackendEvent): void {
+    for (const listener of this.listeners) {
+      try {
+        listener(event);
+      } catch {
+        // Never allow listener errors to destabilize the capture control loop
+      }
+    }
+  }
+
+  onEvent(listener: CaptureEventListener): () => void {
+    this.listeners.add(listener);
+    return () => {
+      this.listeners.delete(listener);
+    };
+  }
+
+  private bindObsEvents(): void {
+    this.obs.on('ConnectionClosed', () => {
+      this.stopStatsPolling();
+      this.connected = false;
+      this.replayBufferActive = false;
+      this.recordingActive = false;
+      this.streamingActive = false;
+      this.currentRecordingPath = null;
+      this.rejectAllPendingSaves('OBS WebSocket connection closed before ReplayBufferSaved arrived.');
+      this.emit({ type: 'disconnected', reason: 'OBS WebSocket connection closed' });
+    });
+
+    this.obs.on('ReplayBufferStateChanged', (data) => {
+      this.replayBufferActive = Boolean(data?.outputActive);
+    });
+
+    // CRITICAL: Real async completion via ReplayBufferSaved + ffprobe + optional 30/60/120s stream-copy trim
+    this.obs.on('ReplayBufferSaved', (data) => {
+      const savedPath = String(data?.savedReplayPath ?? '');
+      const pending = this.pendingReplaySaves.shift();
+      const finishedAtMs = Date.now();
+      void this.finalizeSavedReplay(savedPath, finishedAtMs, pending);
+    });
+
+    // ZF-07: Track segment #1 start path; finalize final segment once on StopRecord
+    this.obs.on('RecordStateChanged', (data) => {
+      const active = Boolean(data?.outputActive);
+      this.recordingActive = active;
+      const outputPath = data?.outputPath ? String(data.outputPath) : null;
+      if (active) {
+        if (outputPath) {
+          this.currentRecordingPath = outputPath;
+        }
+      } else if (this.mode === 'full_match') {
+        const finalPath = this.currentRecordingPath || outputPath;
+        this.currentRecordingPath = null;
+        if (finalPath && !this.emittedSegmentPaths.has(finalPath)) {
+          this.rememberEmittedSegment(finalPath);
+          void this.emitSegmentFromPath(finalPath);
+        }
+      } else {
+        this.currentRecordingPath = null;
+      }
+    });
+
+    // ZF-07: RecordFileChanged fires when OBS opens a NEW split file; finalize the PREVIOUS closed segment!
+    this.obs.on('RecordFileChanged', (data) => {
+      const nextPath = (data as { newOutputPath?: string })?.newOutputPath
+        ? String((data as { newOutputPath?: string }).newOutputPath)
+        : null;
+      if (this.mode === 'full_match') {
+        const completedPath = this.currentRecordingPath;
+        if (completedPath && completedPath !== nextPath && !this.emittedSegmentPaths.has(completedPath)) {
+          this.rememberEmittedSegment(completedPath);
+          void this.emitSegmentFromPath(completedPath);
+        }
+      }
+      if (nextPath) {
+        this.currentRecordingPath = nextPath;
+      }
+    });
+
+    this.obs.on('StreamStateChanged', (data) => {
+      this.streamingActive = Boolean(data?.outputActive);
+      if (!this.streamingActive) {
+        this.streamTarget = null;
+      }
+      this.emit({
+        type: 'stream_changed',
+        streamingActive: this.streamingActive,
+        status: this.snapshotStatus(),
+      });
+    });
+
+    this.obs.on('InputMuteStateChanged', (data) => {
+      const inputName = String(data?.inputName ?? '').toLowerCase();
+      const muted = Boolean(data?.inputMuted);
+      for (const spec of EXPECTED_AUDIO_SOURCES) {
+        if (spec.keywords.some((kw) => inputName.includes(kw))) {
+          const entry = this.trackHealth.get(spec.track);
+          if (entry) {
+            entry.muted = muted;
+            entry.sourceName = String(data.inputName);
+            entry.warnings = muted ? [`${spec.name} is muted in OBS.`] : [];
+            entry.status = muted ? 'warning' : 'ok';
+            if (muted) {
+              this.silentSinceMs.delete(spec.track);
+            }
+            this.emit({ type: 'audio_health_changed', health: this.buildAudioHealthSnapshot() });
+          }
+        }
+      }
+    });
+
+    // 4-Track WASAPI Dead-Stream Watchdog via InputVolumeMeters (throttled to ~1 Hz)
+    this.obs.on('InputVolumeMeters', (data) => {
+      const nowMs = Date.now();
+      if (
+        this.options.volumeMeterThrottleMs > 0 &&
+        nowMs - this.lastMeterEvalMs < this.options.volumeMeterThrottleMs
+      ) {
+        return;
+      }
+      this.lastMeterEvalMs = nowMs;
+      const inputs = Array.isArray(data?.inputs)
+        ? (data.inputs as Array<Record<string, unknown>>)
+        : [];
+      void this.processVolumeMeters(inputs, nowMs);
+    });
+  }
+
+  private async processVolumeMeters(
+    inputs: Array<Record<string, unknown>>,
+    nowMs: number,
+  ): Promise<void> {
+    if (inputs.length === 0) return;
+    let healthChanged = false;
+    const nowIso = new Date(nowMs).toISOString();
+
+    for (const rawInput of inputs) {
+      const rawName = String(rawInput.inputName ?? '');
+      const lowerName = rawName.toLowerCase();
+      const matchedSpec = EXPECTED_AUDIO_SOURCES.find((spec) =>
+        spec.keywords.some((kw) => lowerName.includes(kw)),
+      );
+      if (!matchedSpec) continue;
+
+      const entry = this.trackHealth.get(matchedSpec.track);
+      if (!entry) continue;
+
+      if (rawName) {
+        entry.sourceName = rawName;
+      }
+      const { linearPeak, peakDb } = extractPeakDbFromMeterEntry(rawInput);
+      entry.peakDb = peakDb;
+
+      if (entry.muted) {
+        this.silentSinceMs.delete(matchedSpec.track);
+        continue;
+      }
+
+      if (linearPeak > 0.0001 && peakDb > -80) {
+        entry.lastActiveAt = nowIso;
+        this.silentSinceMs.delete(matchedSpec.track);
+        if (entry.status === 'error') {
+          entry.status = 'ok';
+          entry.warnings = [];
+          healthChanged = true;
+        }
+      } else if (matchedSpec.isWasapiProcess && matchedSpec.track === 2) {
+        // Dead-stream watchdog on primary WASAPI Game Audio track during capture
+        const startedSilent = this.silentSinceMs.get(matchedSpec.track) ?? nowMs;
+        if (!this.silentSinceMs.has(matchedSpec.track)) {
+          this.silentSinceMs.set(matchedSpec.track, startedSilent);
+        }
+        const silentElapsedMs = nowMs - startedSilent;
+        if (silentElapsedMs >= this.options.deadStreamTimeoutMs) {
+          const timeoutSec = Math.max(1, Math.round(this.options.deadStreamTimeoutMs / 1000));
+          const warnMsg = `${entry.name} (${entry.sourceName}) silent at -inf dB for >=${timeoutSec}s; bouncing WASAPI target.`;
+          if (entry.status !== 'error' || !entry.warnings.includes(warnMsg)) {
+            entry.status = 'error';
+            entry.warnings = [warnMsg];
+            healthChanged = true;
+          }
+          await this.tryBounceWasapiInput(matchedSpec.track, entry.sourceName, nowMs);
+        }
+      }
+    }
+
+    // Derive Track 1 Mix peakDb from active isolated stems
+    const mixEntry = this.trackHealth.get(1)!;
+    const activePeaks = ([2, 3, 4] as const)
+      .map((t) => this.trackHealth.get(t)!)
+      .filter((t) => !t.muted && t.peakDb !== null)
+      .map((t) => t.peakDb as number);
+    if (activePeaks.length > 0) {
+      mixEntry.peakDb = Math.max(...activePeaks);
+      if (mixEntry.peakDb > -80) {
+        mixEntry.lastActiveAt = nowIso;
+      }
+    }
+
+    if (healthChanged) {
+      this.emit({ type: 'audio_health_changed', health: this.buildAudioHealthSnapshot() });
+    }
+  }
+
+  private async tryBounceWasapiInput(
+    track: 2 | 3 | 4,
+    inputName: string,
+    nowMs: number,
+  ): Promise<void> {
+    if (!this.connected || !inputName) return;
+    const lastBounce = this.lastWasapiBounceMs.get(track) ?? 0;
+    if (nowMs - lastBounce < this.options.wasapiBounceCooldownMs) {
+      return;
+    }
+    this.lastWasapiBounceMs.set(track, nowMs);
+    try {
+      const resp = await this.obs.call('GetInputSettings', { inputName });
+      const inputSettings =
+        resp && typeof resp.inputSettings === 'object' && resp.inputSettings !== null
+          ? (resp.inputSettings as Record<string, unknown>)
+          : {};
+      await this.obs.call('SetInputSettings', {
+        inputName,
+        inputSettings: { ...inputSettings },
+        overlay: true,
+      });
+    } catch {
+      // Non-fatal if source does not support settings bounce
+    }
+  }
+
+  private async finalizeSavedReplay(
+    savedPath: string,
+    finishedAtMs: number,
+    pending?: PendingReplaySave,
+  ): Promise<void> {
+    const saveDurationMs = pending ? Math.max(1, finishedAtMs - pending.startedAtMs) : 0;
+    this.lastSaveDurationMs = saveDurationMs || this.lastSaveDurationMs;
+
+    let finalPath = savedPath;
+    let trimmed = false;
+    let targetDurationSec = this.options.replaySeconds;
+
+    if (
+      pending?.trimSec &&
+      Number.isFinite(pending.trimSec) &&
+      pending.trimSec > 0 &&
+      pending.trimSec < this.options.replaySeconds &&
+      finalPath
+    ) {
+      const trimRes = await this.mediaProbe.trimReplayStreamCopy(
+        finalPath,
+        pending.trimSec,
+        this.options.replaySeconds,
+      );
+      finalPath = trimRes.filePath;
+      trimmed = trimRes.trimmed;
+      targetDurationSec = trimRes.durationSec;
+    }
+
+    let diskBytes = 0;
+    try {
+      if (finalPath && fs.existsSync(finalPath)) {
+        diskBytes = fs.statSync(finalPath).size;
+      }
+    } catch {
+      diskBytes = 0;
+    }
+
+    const probedInfo = await this.mediaProbe.probeFile(finalPath, {
+      durationSec: targetDurationSec,
+      sizeBytes: diskBytes,
+      width: 1920,
+      height: 1080,
+      fps: 60,
+      codec: 'hevc',
+    });
+
+    const result: SavedReplayResult = {
+      filePath: finalPath,
+      saveDurationMs,
+      durationSec: probedInfo.durationSec || targetDurationSec,
+      sizeBytes: probedInfo.sizeBytes || diskBytes,
+      width: probedInfo.width || 1920,
+      height: probedInfo.height || 1080,
+      fps: probedInfo.fps || 60,
+      codec: probedInfo.codec || 'hevc',
+      createdAt: new Date(finishedAtMs).toISOString(),
+      audioTracks: probedInfo.audioTracks ?? DEFAULT_FOUR_TRACK_AUDIO,
+      probed: probedInfo.probed,
+      trimmed,
+    };
+
+    if (pending) {
+      clearTimeout(pending.timer);
+      pending.resolve(result);
+    }
+
+    this.emit({
+      type: 'replay_saved',
+      result,
+      reason: pending?.reason ?? 'obs_external',
+    });
+  }
+
+  private rememberEmittedSegment(filePath: string): void {
+    this.emittedSegmentPaths.add(filePath);
+    if (this.emittedSegmentPaths.size > 200) {
+      const oldest = this.emittedSegmentPaths.values().next().value;
+      if (oldest !== undefined) {
+        this.emittedSegmentPaths.delete(oldest);
+      }
+    }
+  }
+
+  private async emitSegmentFromPath(filePath: string): Promise<void> {
+    let sizeBytes = 0;
+    try {
+      if (fs.existsSync(filePath)) {
+        sizeBytes = fs.statSync(filePath).size;
+      }
+    } catch {
+      sizeBytes = 0;
+    }
+    const probed = await this.mediaProbe.probeFile(filePath, {
+      durationSec: 300,
+      sizeBytes,
+    });
+    this.emit({
+      type: 'segment_created',
+      filePath,
+      durationSec: probed.durationSec || 300,
+      sizeBytes: probed.sizeBytes || sizeBytes,
+      game: this.policy.game,
+      createdAt: new Date().toISOString(),
+    });
+  }
+
+  private rejectAllPendingSaves(message: string): void {
+    while (this.pendingReplaySaves.length > 0) {
+      const item = this.pendingReplaySaves.shift()!;
+      clearTimeout(item.timer);
+      item.reject(new Error(message));
+    }
+  }
+
+  private snapshotStatus(): CaptureStatus {
+    return {
+      backendType: 'obs',
+      connected: this.connected,
+      mode: this.mode,
+      game: this.policy.game,
+      captureMethod: this.policy.activeCaptureMethod,
+      obsProfile: this.policy.obsProfile,
+      replayBufferActive: this.replayBufferActive,
+      replaySeconds: this.options.replaySeconds,
+      recordingActive: this.recordingActive,
+      streamingActive: this.streamingActive,
+      streamTarget: this.streamTarget,
+      lastSaveDurationMs: this.lastSaveDurationMs,
+      activeSessionId: null,
+      lastError: this.lastError,
+      obsStats: this.latestStats,
+    };
+  }
+
+  private startStatsPolling(): void {
+    this.stopStatsPolling();
+    if (this.options.statsPollIntervalMs <= 0) return;
+    this.statsTimer = setInterval(() => {
+      if (!this.connected) return;
+      void this.pollObsStats();
+    }, this.options.statsPollIntervalMs);
+    this.statsTimer.unref?.();
+  }
+
+  private stopStatsPolling(): void {
+    if (this.statsTimer) {
+      clearInterval(this.statsTimer);
+      this.statsTimer = null;
+    }
+  }
+
+  async pollObsStats(): Promise<ObsTelemetryStats | null> {
+    if (!this.connected) return null;
+    try {
+      const raw = (await this.obs.call('GetStats')) as Record<string, unknown>;
+      const renderSkippedFrames = Math.max(0, Number(raw.renderSkippedFrames ?? 0));
+      const renderTotalFrames = Math.max(0, Number(raw.renderTotalFrames ?? 0));
+      const outputSkippedFrames = Math.max(0, Number(raw.outputSkippedFrames ?? 0));
+      const outputTotalFrames = Math.max(0, Number(raw.outputTotalFrames ?? 0));
+      const averageFrameTimeMs = Number(
+        Number(raw.averageFrameRenderTime ?? raw.averageFrameTime ?? 0).toFixed(3),
+      );
+      const activeFps = Number(Number(raw.activeFps ?? 0).toFixed(2));
+      const memoryUsageMb = Number(Number(raw.memoryUsage ?? 0).toFixed(1));
+      const cpuUsagePct = Number(Number(raw.cpuUsage ?? 0).toFixed(2));
+
+      const renderLagPct =
+        renderTotalFrames > 0
+          ? Number(((renderSkippedFrames / renderTotalFrames) * 100).toFixed(4))
+          : 0;
+      const encodeLagPct =
+        outputTotalFrames > 0
+          ? Number(((outputSkippedFrames / outputTotalFrames) * 100).toFixed(4))
+          : 0;
+
+      // Astra Section 5 competitive pass/fail gate: < 0.1% render/encode lag
+      const lagWarning = renderLagPct >= 0.1 || encodeLagPct >= 0.1;
+
+      const stats: ObsTelemetryStats = {
+        activeFps,
+        averageFrameTimeMs,
+        renderSkippedFrames,
+        renderTotalFrames,
+        outputSkippedFrames,
+        outputTotalFrames,
+        renderLagPct,
+        encodeLagPct,
+        memoryUsageMb,
+        cpuUsagePct,
+        lagWarning,
+        updatedAt: new Date().toISOString(),
+      };
+      this.latestStats = stats;
+      this.emit({ type: 'obs_stats_updated', stats });
+      return stats;
+    } catch (err) {
+      this.lastError = err instanceof Error ? err.message : String(err);
+      return this.latestStats;
+    }
+  }
+
+  async getObsStats(): Promise<ObsTelemetryStats | null> {
+    if (!this.connected) return null;
+    if (!this.latestStats) {
+      return this.pollObsStats();
+    }
+    return this.latestStats;
+  }
+
+  public async captureSourceScreenshot(sourceName = 'OW2 Game Capture', small = false): Promise<Buffer | null> {
+    if (!this.connected) return null;
+    try {
+      const shot = (await this.obs.call('GetSourceScreenshot', {
+        sourceName,
+        imageFormat: 'jpg',
+        imageWidth: small ? 640 : 800,
+        imageHeight: small ? 360 : 450,
+        imageCompressionQuality: small ? 55 : 68,
+      })) as { imageData?: string };
+      if (!shot?.imageData) return null;
+      const b64 = shot.imageData.replace(/^data:image\/\w+;base64,/, '');
+      return Buffer.from(b64, 'base64');
+    } catch {
+      return null;
+    }
+  }
+
+  public async enterIdleStandby(): Promise<void> {
+    if (!this.connected) return;
+    if (this.recordingActive) {
+      try {
+        await this.obs.call('StopRecord');
+      } catch {
+        // ignore
+      }
+      this.recordingActive = false;
+    }
+    if (this.replayBufferActive) {
+      try {
+        await this.obs.call('StopReplayBuffer');
+      } catch {
+        // ignore
+      }
+      this.replayBufferActive = false;
+    }
+  }
+
+  public async getVideoSettings(): Promise<{
+    baseWidth: number;
+    baseHeight: number;
+    outputWidth: number;
+    outputHeight: number;
+    fps: number;
+  }> {
+    if (!this.connected) {
+      throw new Error('OBS WebSocket is not connected.');
+    }
+    const v = (await this.obs.call('GetVideoSettings')) as {
+      baseWidth?: number;
+      baseHeight?: number;
+      outputWidth?: number;
+      outputHeight?: number;
+      fpsNumerator?: number;
+      fpsDenominator?: number;
+    };
+    const num = Number(v.fpsNumerator ?? 60);
+    const den = Math.max(1, Number(v.fpsDenominator ?? 1));
+    return {
+      baseWidth: Number(v.baseWidth ?? 1920),
+      baseHeight: Number(v.baseHeight ?? 1080),
+      outputWidth: Number(v.outputWidth ?? 1920),
+      outputHeight: Number(v.outputHeight ?? 1080),
+      fps: Math.round(num / den),
+    };
+  }
+
+  public async setVideoSettings(opts: {
+    outputWidth: number;
+    outputHeight: number;
+    fps: number;
+    qualityPreset?: 'compact' | 'balanced' | 'high';
+  }): Promise<{
+    baseWidth: number;
+    baseHeight: number;
+    outputWidth: number;
+    outputHeight: number;
+    fps: number;
+    qualityPreset?: string;
+  }> {
+    if (!this.connected) {
+      throw new Error('OBS WebSocket is not connected.');
+    }
+    const wasReplay = this.replayBufferActive;
+    const wasRecording = this.recordingActive;
+
+    // OBS rejects SetVideoSettings while any output (replay/record) is active
+    if (wasReplay) {
+      try {
+        await this.obs.call('StopReplayBuffer');
+      } catch {
+        // ignore
+      }
+    }
+    if (wasRecording) {
+      try {
+        await this.obs.call('StopRecord');
+      } catch {
+        // ignore
+      }
+    }
+    if (wasReplay || wasRecording) {
+      await new Promise((r) => setTimeout(r, 450));
+    }
+
+    const cur = await this.getVideoSettings();
+    await this.obs.call('SetVideoSettings', {
+      baseWidth: cur.baseWidth,
+      baseHeight: cur.baseHeight,
+      outputWidth: opts.outputWidth,
+      outputHeight: opts.outputHeight,
+      fpsNumerator: opts.fps,
+      fpsDenominator: 1,
+    });
+
+    // Persist resolution/FPS into basic.ini and CQP quality preset into recordEncoder.json
+    try {
+      const profDir = path.join(
+        process.env.APPDATA || '',
+        'obs-studio',
+        'basic',
+        'profiles',
+        'ZeroFrame-Competitive',
+      );
+      const iniPath = path.join(profDir, 'basic.ini');
+      if (fs.existsSync(iniPath)) {
+        let content = fs.readFileSync(iniPath, 'utf8');
+        content = content.replace(/^OutputCX=.*$/m, `OutputCX=${opts.outputWidth}`);
+        content = content.replace(/^OutputCY=.*$/m, `OutputCY=${opts.outputHeight}`);
+        content = content.replace(/^FPSCommon=.*$/m, `FPSCommon=${opts.fps}`);
+        fs.writeFileSync(iniPath, content, 'utf8');
+      }
+
+      if (opts.qualityPreset) {
+        const vbrMap: Record<string, { bitrate: number; max_bitrate: number }> = {
+          compact: { bitrate: 4000, max_bitrate: 5500 },
+          balanced: { bitrate: 6500, max_bitrate: 9000 },
+          high: { bitrate: 12000, max_bitrate: 16000 },
+        };
+        const chosen = vbrMap[opts.qualityPreset] ?? vbrMap.balanced;
+        const encPath = path.join(profDir, 'recordEncoder.json');
+        const encPayload = {
+          rate_control: 'VBR',
+          bitrate: chosen.bitrate,
+          max_bitrate: chosen.max_bitrate,
+          keyint_sec: 2,
+          preset2: 'p1',
+          preset: 'p1',
+          tune: 'hq',
+          multipass: 'disabled',
+          profile: 'main',
+          lookahead: false,
+          psycho_aq: false,
+          adaptive_quantization: false,
+          bf: 0,
+          repeat_headers: false,
+        };
+        if (fs.existsSync(profDir)) {
+          fs.writeFileSync(encPath, JSON.stringify(encPayload, null, 2), 'utf8');
+        }
+      }
+    } catch {
+      // non-fatal
+    }
+
+    if (wasReplay) {
+      try {
+        await this.obs.call('StartReplayBuffer');
+        this.replayBufferActive = true;
+      } catch {
+        // ignore
+      }
+    }
+    if (wasRecording) {
+      try {
+        await this.obs.call('StartRecord');
+        this.recordingActive = true;
+      } catch {
+        // ignore
+      }
+    }
+
+    const updated = await this.getVideoSettings();
+    return { ...updated, qualityPreset: opts.qualityPreset };
+  }
+
+  public updateConnectionSettings(wsUrl?: string, wsPassword?: string): void {
+    if (wsUrl !== undefined && wsUrl.trim()) {
+      this.options.wsUrl = wsUrl.trim();
+    }
+    if (wsPassword !== undefined) {
+      this.options.wsPassword = wsPassword;
+    }
+  }
+
+  private resolveLocalObsCredentials(): { url: string; password?: string } {
+    let url = this.options.wsUrl;
+    let password = this.options.wsPassword || undefined;
+
+    // Auto-discover local OBS WebSocket port & password from %APPDATA% when connecting to localhost without an explicit password
+    try {
+      const appData = process.env.APPDATA;
+      if (appData && /^wss?:\/\/(127\.0\.0\.1|localhost)(:\d+)?/i.test(url)) {
+        const cfgPath = path.join(appData, 'obs-studio', 'plugin_config', 'obs-websocket', 'config.json');
+        if (fs.existsSync(cfgPath)) {
+          const parsed = JSON.parse(fs.readFileSync(cfgPath, 'utf8')) as {
+            server_port?: number;
+            auth_required?: boolean;
+            server_password?: string;
+          };
+          if (!password && parsed.auth_required && typeof parsed.server_password === 'string' && parsed.server_password.length > 0) {
+            password = parsed.server_password;
+          }
+          if (
+            url === 'ws://127.0.0.1:4455' &&
+            typeof parsed.server_port === 'number' &&
+            parsed.server_port >= 1 &&
+            parsed.server_port <= 65535
+          ) {
+            url = `ws://127.0.0.1:${parsed.server_port}`;
+          }
+        }
+      }
+    } catch {
+      // Ignore unreadable OBS plugin config
+    }
+
+    return { url, password };
+  }
+
+  async connect(): Promise<void> {
+    try {
+      const creds = this.resolveLocalObsCredentials();
+      await this.obs.connect(
+        creds.url,
+        creds.password,
+        {
+          rpcVersion: 1,
+          eventSubscriptions: EventSubscription.All | EventSubscription.InputVolumeMeters,
+        },
+      );
+      this.connected = true;
+      this.lastError = null;
+
+      await this.syncStateFromObs();
+      await this.pollObsStats();
+      this.startStatsPolling();
+      this.emit({ type: 'connected', status: this.snapshotStatus() });
+    } catch (err) {
+      this.stopStatsPolling();
+      this.connected = false;
+      this.lastError = err instanceof Error ? err.message : String(err);
+      throw err;
+    }
+  }
+
+  async disconnect(): Promise<void> {
+    this.stopStatsPolling();
+    this.rejectAllPendingSaves('Controller disconnecting from OBS.');
+    try {
+      await this.obs.disconnect();
+    } catch {
+      // Ignore already-closed socket
+    }
+    this.connected = false;
+  }
+
+  private async syncStateFromObs(): Promise<void> {
+    if (!this.connected) return;
+    try {
+      const replay = await this.obs.call('GetReplayBufferStatus');
+      this.replayBufferActive = Boolean(replay?.outputActive);
+    } catch {
+      this.replayBufferActive = false;
+    }
+    try {
+      const record = await this.obs.call('GetRecordStatus');
+      this.recordingActive = Boolean(record?.outputActive);
+    } catch {
+      this.recordingActive = false;
+    }
+    try {
+      const stream = await this.obs.call('GetStreamStatus');
+      this.streamingActive = Boolean(stream?.outputActive);
+    } catch {
+      this.streamingActive = false;
+    }
+    await this.refreshAudioInputsFromObs();
+  }
+
+  private async refreshAudioInputsFromObs(): Promise<void> {
+    if (!this.connected) return;
+    try {
+      const { inputs } = await this.obs.call('GetInputList');
+      const inputList = Array.isArray(inputs) ? inputs : [];
+      const inputNames = inputList.map((i: Record<string, unknown>) => ({
+        name: String(i.inputName ?? ''),
+        lower: String(i.inputName ?? '').toLowerCase(),
+        kind: String(i.inputKind ?? ''),
+      }));
+
+      for (const spec of EXPECTED_AUDIO_SOURCES) {
+        const entry = this.trackHealth.get(spec.track)!;
+        const matched = inputNames.find((i) => spec.keywords.some((kw) => i.lower.includes(kw)));
+        if (!matched) {
+          entry.status = 'error';
+          entry.warnings = [
+            `${spec.name} source missing in active OBS scene (verify WASAPI Application Audio Capture / Mic source).`,
+          ];
+          continue;
+        }
+        entry.sourceName = matched.name;
+        try {
+          const muteResp = await this.obs.call('GetInputMute', { inputName: matched.name });
+          entry.muted = Boolean(muteResp?.inputMuted);
+          if (entry.muted) {
+            entry.status = 'warning';
+            entry.warnings = [`${spec.name} (${matched.name}) is muted.`];
+          } else if (entry.status !== 'error' || !this.silentSinceMs.has(spec.track)) {
+            // Preserve active dead-stream watchdog error if silent timer already tripped
+            entry.status = 'ok';
+            entry.warnings = [];
+            entry.lastActiveAt = entry.lastActiveAt ?? new Date().toISOString();
+          }
+        } catch {
+          entry.status = 'warning';
+          entry.warnings = [`Unable to query mute state for ${matched.name}.`];
+        }
+      }
+    } catch (err) {
+      this.lastError = err instanceof Error ? err.message : String(err);
+    }
+  }
+
+  async getStatus(): Promise<CaptureStatus> {
+    if (this.connected) {
+      await this.syncStateFromObs();
+    }
+    return this.snapshotStatus();
+  }
+
+  async setMode(mode: CaptureMode): Promise<CaptureStatus> {
+    this.mode = mode;
+    if (this.connected) {
+      if (mode === 'competitive_replay') {
+        // Zero continuous disk writes in Competitive Replay mode; arm 120s RAM Replay Buffer only
+        if (this.recordingActive) {
+          await this.obs.call('StopRecord');
+          this.recordingActive = false;
+        }
+        if (!this.replayBufferActive) {
+          try {
+            await this.obs.call('StartReplayBuffer');
+            this.replayBufferActive = true;
+          } catch (err) {
+            this.lastError = err instanceof Error ? err.message : String(err);
+          }
+        }
+      } else {
+        // Full-Match mode: disable Replay Buffer so OBS never runs double outputs simultaneously
+        if (this.replayBufferActive) {
+          try {
+            await this.obs.call('StopReplayBuffer');
+            this.replayBufferActive = false;
+          } catch {
+            // ignore
+          }
+        }
+        if (!this.recordingActive) {
+          await this.obs.call('StartRecord');
+          this.recordingActive = true;
+        }
+      }
+    }
+
+    const status = this.snapshotStatus();
+    this.emit({ type: 'mode_changed', mode, status });
+    return status;
+  }
+
+  async saveReplay(opts?: { reason?: string; trimSec?: number }): Promise<SavedReplayResult> {
+    if (!this.connected) {
+      throw new Error('OBS WebSocket is not connected.');
+    }
+    const reason = opts?.reason ?? 'manual';
+    const requestedAt = new Date().toISOString();
+    this.emit({ type: 'replay_saving', reason, requestedAt });
+
+    if (!this.replayBufferActive) {
+      await this.obs.call('StartReplayBuffer');
+      this.replayBufferActive = true;
+    }
+
+    const startedAtMs = Date.now();
+    const completionPromise = new Promise<SavedReplayResult>((resolve, reject) => {
+      const timer = setTimeout(() => {
+        const idx = this.pendingReplaySaves.findIndex((p) => p.startedAtMs === startedAtMs);
+        if (idx >= 0) this.pendingReplaySaves.splice(idx, 1);
+        reject(
+          new Error(
+            `Timed out after ${this.options.saveTimeoutMs}ms waiting for OBS ReplayBufferSaved event.`,
+          ),
+        );
+      }, this.options.saveTimeoutMs);
+
+      this.pendingReplaySaves.push({
+        resolve,
+        reject,
+        startedAtMs,
+        reason,
+        trimSec: opts?.trimSec,
+        timer,
+      });
+    });
+
+    try {
+      // Trigger save — do NOT treat command-ack as saved file; await ReplayBufferSaved event!
+      await this.obs.call('SaveReplayBuffer');
+    } catch (err) {
+      const idx = this.pendingReplaySaves.findIndex((p) => p.startedAtMs === startedAtMs);
+      if (idx >= 0) {
+        const [removed] = this.pendingReplaySaves.splice(idx, 1);
+        clearTimeout(removed.timer);
+      }
+      throw err;
+    }
+
+    return completionPromise;
+  }
+
+  async startFullMatch(opts?: { game?: GameId }): Promise<CaptureStatus> {
+    if (opts?.game) {
+      await this.switchGameProfile(opts.game);
+    }
+    return this.setMode('full_match');
+  }
+
+  async stopFullMatch(): Promise<CaptureStatus> {
+    return this.setMode('competitive_replay');
+  }
+
+  async switchGameProfile(
+    game: GameId,
+    captureMethodOverride?: CaptureMethod,
+  ): Promise<GameProfilePolicy> {
+    const policy = resolveGameProfilePolicy(game, captureMethodOverride);
+    this.policy = policy;
+
+    if (this.connected) {
+      // 1. Ensure target OBS profile (ZeroFrame-Competitive or game-specific profile)
+      try {
+        const profileResp = await this.obs.call('GetProfileList');
+        const profiles = Array.isArray(profileResp?.profiles)
+          ? profileResp.profiles.map(String)
+          : [];
+        const currentProfileName = String(profileResp?.currentProfileName ?? '');
+        const desiredProfile = profiles.includes(policy.obsProfile)
+          ? policy.obsProfile
+          : profiles.includes('ZeroFrame-Competitive')
+            ? 'ZeroFrame-Competitive'
+            : null;
+        if (desiredProfile && currentProfileName !== desiredProfile) {
+          await this.obs.call('SetCurrentProfile', { profileName: desiredProfile });
+        }
+      } catch (err) {
+        this.lastError = err instanceof Error ? err.message : String(err);
+      }
+
+      // 2. Switch Scene Collection if target scene isn't already in the active unified collection
+      const candidateScenes = Array.from(
+        new Set([policy.obsScene, ...(policy.alternateScenes ?? [])].filter(Boolean)),
+      );
+
+      let matchedSceneInCurrent: string | null = null;
+      let currentProgramScene = '';
+      try {
+        const sceneResp = await this.obs.call('GetSceneList');
+        currentProgramScene = String(sceneResp?.currentProgramSceneName ?? '');
+        const sceneNames = Array.isArray(sceneResp?.scenes)
+          ? sceneResp.scenes.map((s: Record<string, unknown>) => String(s.sceneName ?? ''))
+          : [];
+        matchedSceneInCurrent =
+          candidateScenes.find((cand) => sceneNames.includes(cand)) ?? null;
+      } catch {
+        matchedSceneInCurrent = null;
+      }
+
+      if (!matchedSceneInCurrent) {
+        try {
+          const collResp = await this.obs.call('GetSceneCollectionList');
+          const currentCollection = String(collResp?.currentSceneCollectionName ?? '');
+          const collections = Array.isArray(collResp?.sceneCollections)
+            ? collResp.sceneCollections.map(String)
+            : [];
+
+          const targetCollection =
+            policy.obsSceneCollection && collections.includes(policy.obsSceneCollection)
+              ? policy.obsSceneCollection
+              : collections.includes('ZeroFrame-Master')
+                ? 'ZeroFrame-Master'
+                : null;
+
+          if (targetCollection && currentCollection !== targetCollection) {
+            await this.obs.call('SetCurrentSceneCollection', {
+              sceneCollectionName: targetCollection,
+            });
+            if (this.options.collectionSwitchDelayMs > 0) {
+              await new Promise((r) => setTimeout(r, this.options.collectionSwitchDelayMs));
+            }
+          }
+
+          // Re-query scene list after collection switch
+          const reloadedScenes = await this.obs.call('GetSceneList');
+          currentProgramScene = String(reloadedScenes?.currentProgramSceneName ?? '');
+          const sceneNames = Array.isArray(reloadedScenes?.scenes)
+            ? reloadedScenes.scenes.map((s: Record<string, unknown>) => String(s.sceneName ?? ''))
+            : [];
+          matchedSceneInCurrent =
+            candidateScenes.find((cand) => sceneNames.includes(cand)) ?? null;
+        } catch (err) {
+          this.lastError = err instanceof Error ? err.message : String(err);
+        }
+      }
+
+      // 3. Activate target program scene
+      if (matchedSceneInCurrent && currentProgramScene !== matchedSceneInCurrent) {
+        try {
+          await this.obs.call('SetCurrentProgramScene', { sceneName: matchedSceneInCurrent });
+        } catch {
+          // Scene may already be active or still settling
+        }
+      }
+
+      await this.refreshAudioInputsFromObs();
+    }
+
+    this.emit({ type: 'profile_changed', policy });
+    return policy;
+  }
+
+  private buildAudioHealthSnapshot(): AudioHealthReport {
+    const tracks = ([1, 2, 3, 4] as const).map((n) => {
+      const item = this.trackHealth.get(n)!;
+      return { ...item, warnings: [...item.warnings] };
+    });
+    const stemWarnings = tracks.slice(1).flatMap((t) => t.warnings);
+
+    const mix = tracks[0];
+    const hasError = tracks.slice(1).some((t) => t.status === 'error');
+    const hasWarn = tracks.slice(1).some((t) => t.status === 'warning');
+    mix.status = hasError ? 'error' : hasWarn ? 'warning' : 'ok';
+    mix.warnings = hasError
+      ? ['One or more isolated audio sources are missing or silent in Track 1 Mix.']
+      : [];
+
+    const overallStatus = hasError ? 'error' : hasWarn ? 'degraded' : 'healthy';
+
+    return {
+      sampleRateHz: 48000,
+      overallStatus,
+      tracks,
+      warnings: [...stemWarnings, ...mix.warnings],
+    };
+  }
+
+  async getAudioHealth(): Promise<AudioHealthReport> {
+    if (this.connected) {
+      await this.refreshAudioInputsFromObs();
+    }
+    return this.buildAudioHealthSnapshot();
+  }
+
+  async startStream(opts?: StreamStartOptions): Promise<CaptureStatus> {
+    const target: StreamTarget = opts?.target ?? 'twitch';
+    if (!this.connected) {
+      throw new Error('OBS WebSocket is not connected.');
+    }
+
+    // For LAN SRT offload, validate host strictly (ZF-01) and configure OBS custom service cleanly
+    if (target === 'lan_srt') {
+      const rawHost = opts?.srtHost ?? this.options.lanSrtHost;
+      const hostCheck = validateSrtHost(rawHost, { allowExternal: Boolean(opts?.allowExternalSrt) });
+      if (!hostCheck.ok) {
+        throw new Error(hostCheck.error);
+      }
+      const host = hostCheck.host;
+      const port = Math.round(Number(opts?.srtPort ?? this.options.lanSrtPort));
+      if (!Number.isFinite(port) || port < 1 || port > 65535) {
+        throw new Error(`Invalid SRT port: ${port}`);
+      }
+      const srtUrl = `srt://${host}:${port}?mode=caller&latency=80000`;
+      try {
+        await this.obs.call('SetStreamServiceSettings', {
+          streamServiceType: 'rtmp_custom',
+          streamServiceSettings: {
+            server: srtUrl,
+            key: '',
+          },
+        });
+      } catch (err) {
+        this.lastError = err instanceof Error ? err.message : String(err);
+      }
+    }
+
+    await this.obs.call('StartStream');
+    this.streamingActive = true;
+    this.streamTarget = target;
+    const status = this.snapshotStatus();
+    this.emit({ type: 'stream_changed', streamingActive: true, status });
+    return status;
+  }
+
+  async stopStream(): Promise<CaptureStatus> {
+    if (this.connected && this.streamingActive) {
+      await this.obs.call('StopStream');
+    }
+    this.streamingActive = false;
+    this.streamTarget = null;
+    const status = this.snapshotStatus();
+    this.emit({ type: 'stream_changed', streamingActive: false, status });
+    return status;
+  }
+}
+
+export function isValidMediaExtension(filePath: string): boolean {
+  const ext = path.extname(filePath).toLowerCase();
+  return ext === '.mkv' || ext === '.mp4' || ext === '.mov' || ext === '.webm';
+}

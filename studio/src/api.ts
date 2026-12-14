@@ -1,0 +1,605 @@
+import type {
+  AudioMixConfig,
+  BenchmarkVerdictEntry,
+  CaptureMethod,
+  CaptureMode,
+  CaptureStatus,
+  ClipRecord,
+  ClipSourceType,
+  ExportPreset,
+  ExportRecord,
+  FilmstripArtifactMeta,
+  FpsGuardReport,
+  FpsSessionRecord,
+  GameId,
+  GameProfilePolicy,
+  GameWatcherStatus,
+  HealthResponse,
+  MarkerKind,
+  MarkerRecord,
+  MarkerSource,
+  MatchDetectorStatus,
+  MatchFilterKey,
+  MatchRecord,
+  MatchSortKey,
+  MatchSummary,
+  MontagePlan,
+  MontagePreset,
+  MontageSegmentInput,
+  ObsTelemetryStats,
+  Ow2MapEntry,
+  PerfLogSummary,
+  PresentMonHealthStatus,
+  ProxyArtifactMeta,
+  ReelMomentCandidate,
+  ResolvedMontageSegment,
+  ScanClipResult,
+  ScannerHighlightMode,
+  SessionRecord,
+  SetupCheckResponse,
+  SmartDiscordPlan,
+  StreamKitDeliveryResult,
+  StreamTarget,
+  SystemStatusResponse,
+  ZeroFrameSettings,
+} from './types';
+
+async function request<T>(url: string, init?: RequestInit): Promise<T> {
+  const res = await fetch(url, {
+    ...init,
+    headers: {
+      'Content-Type': 'application/json',
+      ...(init?.headers ?? {}),
+    },
+  });
+
+  const text = await res.text();
+  let parsed: unknown = null;
+  if (text) {
+    try {
+      parsed = JSON.parse(text);
+    } catch {
+      parsed = { error: text };
+    }
+  }
+
+  if (!res.ok) {
+    const errMsg =
+      (parsed as { error?: string; detail?: string } | null)?.error ||
+      (parsed as { detail?: string } | null)?.detail ||
+      `HTTP ${res.status}`;
+    throw new Error(errMsg);
+  }
+
+  return parsed as T;
+}
+
+export const api = {
+  // System
+  getHealth: () => request<HealthResponse>('/api/health'),
+  getStatus: () => request<SystemStatusResponse>('/api/status'),
+  getBenchmarks: () => request<{ verdicts: BenchmarkVerdictEntry[] }>('/api/benchmarks'),
+  startQuickCheck: (body?: { processName?: string; durationSec?: number; waitForCompletion?: boolean }) =>
+    request<PresentMonHealthStatus & { presentMon: PresentMonHealthStatus; obsStats?: ObsTelemetryStats | null }>(
+      '/api/benchmarks/quick-check',
+      {
+        method: 'POST',
+        body: JSON.stringify(body ?? {}),
+      },
+    ),
+  getLiveHealth: () =>
+    request<
+      PresentMonHealthStatus & {
+        presentMon: PresentMonHealthStatus;
+        obsStats?: ObsTelemetryStats | null;
+        gameWatcher?: GameWatcherStatus;
+      }
+    >('/api/benchmarks/live-health'),
+  stopQuickCheck: () =>
+    request<{ stopped: boolean; presentMon: PresentMonHealthStatus }>('/api/benchmarks/quick-check', {
+      method: 'DELETE',
+    }),
+  getSettings: () => request<{ settings: ZeroFrameSettings }>('/api/settings'),
+  updateSettings: (patch: Partial<ZeroFrameSettings>) =>
+    request<{ settings: ZeroFrameSettings; purgeResult?: { purgedIds: string[]; freedBytes: number } }>(
+      '/api/settings',
+      {
+        method: 'PUT',
+        body: JSON.stringify(patch),
+      },
+    ),
+  seedDemoData: (force = false) =>
+    request<{
+      seeded: boolean;
+      counts: { sessions: number; clips: number; markers: number; exports: number };
+    }>(`/api/dev/seed-demo${force ? '?force=true' : ''}`, {
+      method: 'POST',
+    }),
+  testStreamKitAlert: (body?: { url?: string; title?: string; subtitle?: string }) =>
+    request<StreamKitDeliveryResult>('/api/integrations/streamkit/test', {
+      method: 'POST',
+      body: JSON.stringify(body ?? {}),
+    }),
+
+  // Capture control
+  setCaptureMode: (body: { mode?: CaptureMode; toggle?: boolean }) =>
+    request<{ mode: CaptureMode; status: CaptureStatus; session: SessionRecord }>(
+      '/api/capture/mode',
+      {
+        method: 'POST',
+        body: JSON.stringify(body),
+      },
+    ),
+  saveReplay: (body?: { reason?: string; title?: string; pin?: boolean; trimSec?: number }) =>
+    request<{ clip: ClipRecord; saveDurationMs: number; feedbackMs: number }>(
+      '/api/capture/save-replay',
+      {
+        method: 'POST',
+        body: JSON.stringify(body ?? {}),
+      },
+    ),
+  createBookmark: (body?: {
+    clipId?: string;
+    timestampSec?: number;
+    label?: string;
+    saveReplay?: boolean;
+  }) =>
+    request<{ marker: MarkerRecord; clip: ClipRecord | null }>('/api/capture/bookmark', {
+      method: 'POST',
+      body: JSON.stringify(body ?? {}),
+    }),
+  sendHypeEvent: (body: {
+    peakDb: number;
+    baselineDb: number;
+    deltaDb: number;
+    durationMs: number;
+    source?: string;
+    game?: GameId;
+  }) =>
+    request<{
+      accepted: boolean;
+      action: 'scheduled' | 'merged' | 'cooldown_suppressed' | 'ignored';
+      aftermathSec: number;
+      cooldownRemainingSec: number;
+    }>('/api/capture/hype-event', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+  switchGameProfile: (game: GameId, captureMethod?: CaptureMethod) =>
+    request<{ policy: GameProfilePolicy; status: CaptureStatus }>('/api/capture/game-profile', {
+      method: 'POST',
+      body: JSON.stringify({ game, captureMethod }),
+    }),
+  startStream: (body?: {
+    target?: StreamTarget;
+    sharedEncoder?: boolean;
+    bitrateKbps?: number;
+    srtHost?: string;
+    srtPort?: number;
+  }) =>
+    request<{ status: CaptureStatus }>('/api/capture/stream/start', {
+      method: 'POST',
+      body: JSON.stringify(body ?? {}),
+    }),
+  stopStream: () =>
+    request<{ status: CaptureStatus }>('/api/capture/stream/stop', {
+      method: 'POST',
+    }),
+  getGameWatcher: () => request<GameWatcherStatus>('/api/capture/game-watcher'),
+  toggleGameWatcher: (body?: { enabled?: boolean; autoScanOnExit?: boolean; startPolling?: boolean }) =>
+    request<GameWatcherStatus & { watcher: GameWatcherStatus }>('/api/capture/game-watcher/toggle', {
+      method: 'POST',
+      body: JSON.stringify(body ?? {}),
+    }),
+
+  // Match-Parent Library & Reel Builder
+  getMatchCatalog: () => request<{ maps: Ow2MapEntry[] }>('/api/matches/catalog'),
+  getMatches: (params?: {
+    sort?: MatchSortKey;
+    filter?: MatchFilterKey;
+    search?: string;
+    game?: GameId;
+    limit?: number;
+  }) => {
+    const q = new URLSearchParams();
+    if (params?.sort) q.set('sort', params.sort);
+    if (params?.filter && params.filter !== 'all') q.set('filter', params.filter);
+    if (params?.search?.trim()) q.set('search', params.search.trim());
+    if (params?.game) q.set('game', params.game);
+    if (params?.limit) q.set('limit', String(params.limit));
+    const qs = q.toString();
+    return request<{ matches: MatchSummary[] }>(`/api/matches${qs ? `?${qs}` : ''}`);
+  },
+  updateMatch: (
+    id: string,
+    patch: Partial<{
+      map_name: string | null;
+      game_mode: string | null;
+      queue_type: string | null;
+      result: string | null;
+      notes: string | null;
+    }>,
+  ) =>
+    request<{ match: MatchRecord }>(`/api/matches/${encodeURIComponent(id)}`, {
+      method: 'PATCH',
+      body: JSON.stringify(patch),
+    }),
+  mergeMatches: (targetMatchId: string, sourceMatchId: string) =>
+    request<{ match: MatchRecord }>(`/api/matches/${encodeURIComponent(targetMatchId)}/merge`, {
+      method: 'POST',
+      body: JSON.stringify({ sourceMatchId }),
+    }),
+  splitMatch: (matchId: string, clipIds: string[]) =>
+    request<{ match: MatchRecord }>(`/api/matches/${encodeURIComponent(matchId)}/split`, {
+      method: 'POST',
+      body: JSON.stringify({ clipIds }),
+    }),
+  backfillMatches: () =>
+    request<{ matchesCreated: number; clipsLinked: number; totalMatches: number }>('/api/matches/backfill', {
+      method: 'POST',
+    }),
+  dismissMarker: (markerId: string, dismissed = true) =>
+    request<{ marker: MarkerRecord }>(`/api/markers/${encodeURIComponent(markerId)}/dismiss`, {
+      method: 'PATCH',
+      body: JSON.stringify({ dismissed }),
+    }),
+  getReelCandidates: (params?: { matchId?: string; kinds?: MarkerKind[]; includeDeaths?: boolean }) => {
+    const q = new URLSearchParams();
+    if (params?.matchId) q.set('matchId', params.matchId);
+    if (params?.kinds && params.kinds.length > 0) q.set('kinds', params.kinds.join(','));
+    if (params?.includeDeaths) q.set('includeDeaths', 'true');
+    const qs = q.toString();
+    return request<{ candidates: ReelMomentCandidate[]; totalMatches: number }>(
+      `/api/reels/candidates${qs ? `?${qs}` : ''}`,
+    );
+  },
+  getExport: (exportId: string) =>
+    request<{ export: ExportRecord }>(`/api/exports/${encodeURIComponent(exportId)}`),
+  scanFolder: () =>
+    request<{ added: number; removedMissing: number; clips: ClipRecord[] }>('/api/clips/scan-folder', {
+      method: 'POST',
+    }),
+  importClipPath: (filePath: string, title?: string) =>
+    request<{ clip: ClipRecord }>('/api/clips/import-path', {
+      method: 'POST',
+      body: JSON.stringify({ filePath, title }),
+    }),
+  scanClipAudio: (clipId: string) =>
+    request<{
+      clipId: string;
+      status: string;
+      markersAdded: number;
+      counts?: { laugh: number; rage: number; hype: number };
+      peaks?: number[];
+      detail?: string;
+    }>(`/api/clips/${encodeURIComponent(clipId)}/scan-audio`, { method: 'POST' }),
+  getClipWaveform: (clipId: string) =>
+    request<{ clipId: string; peaks: number[] }>(`/api/clips/${encodeURIComponent(clipId)}/waveform`),
+  getVideoSettings: () =>
+    request<{ baseWidth: number; baseHeight: number; outputWidth: number; outputHeight: number; fps: number }>(
+      '/api/capture/video-settings',
+    ),
+  setVideoSettings: (body: {
+    outputWidth: number;
+    outputHeight: number;
+    fps: number;
+    qualityPreset?: 'compact' | 'balanced' | 'high';
+  }) =>
+    request<{
+      ok: boolean;
+      video: { outputWidth: number; outputHeight: number; fps: number; qualityPreset?: string };
+    }>('/api/capture/video-settings', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+  getMatchDetector: () => request<{ matchDetector: MatchDetectorStatus }>('/api/capture/match-detector'),
+  setMatchDetector: (enabled: boolean) =>
+    request<{ matchDetector: MatchDetectorStatus }>('/api/capture/match-detector', {
+      method: 'POST',
+      body: JSON.stringify({ enabled }),
+    }),
+  getSetupCheck: () => request<SetupCheckResponse>('/api/system/setup-check'),
+  reconnectObs: () => request<{ ok: boolean; error?: string }>('/api/system/reconnect-obs', { method: 'POST' }),
+  installObsProfile: () =>
+    request<{ ok: boolean; profileName: string; copied: string[] }>('/api/system/install-obs-profile', {
+      method: 'POST',
+    }),
+  getFpsGuard: (refresh = false) =>
+    request<{ fpsGuard: FpsGuardReport }>(`/api/system/fps-guard${refresh ? '?refresh=1' : ''}`),
+  optimizeFpsGuard: () =>
+    request<{ ok: boolean; actions: string[]; fpsGuard: FpsGuardReport }>('/api/system/fps-guard/optimize', {
+      method: 'POST',
+    }),
+  getFpsSessions: (limit = 20) =>
+    request<{ sessions: FpsSessionRecord[] }>(`/api/system/fps-sessions?limit=${limit}`),
+  getPerfLogs: () =>
+    request<{ available: boolean; summary: PerfLogSummary }>('/api/system/perf-logs'),
+
+  // Sessions, clips, markers, scanner
+  getSessions: (params?: { game?: GameId; limit?: number }) => {
+    const q = new URLSearchParams();
+    if (params?.game) q.set('game', params.game);
+    if (params?.limit) q.set('limit', String(params.limit));
+    const qs = q.toString();
+    return request<{ sessions: SessionRecord[] }>(`/api/sessions${qs ? `?${qs}` : ''}`);
+  },
+  getClips: (params?: {
+    game?: GameId;
+    sessionId?: string;
+    sourceType?: ClipSourceType;
+    pinned?: boolean;
+    limit?: number;
+  }) => {
+    const q = new URLSearchParams();
+    if (params?.game) q.set('game', params.game);
+    if (params?.sessionId) q.set('sessionId', params.sessionId);
+    if (params?.sourceType) q.set('sourceType', params.sourceType);
+    if (params?.pinned !== undefined) q.set('pinned', String(params.pinned));
+    if (params?.limit) q.set('limit', String(params.limit));
+    const qs = q.toString();
+    return request<{ clips: ClipRecord[] }>(`/api/clips${qs ? `?${qs}` : ''}`);
+  },
+  getClip: (id: string) =>
+    request<{ clip: ClipRecord; markers: MarkerRecord[]; exports: ExportRecord[] }>(
+      `/api/clips/${encodeURIComponent(id)}`,
+    ),
+  deleteClip: (id: string, deleteFile = false) =>
+    request<{ deleted: boolean; id: string }>(
+      `/api/clips/${encodeURIComponent(id)}${deleteFile ? '?deleteFile=true' : ''}`,
+      { method: 'DELETE' },
+    ),
+  togglePinClip: (id: string, pinned?: boolean) =>
+    request<{ clip: ClipRecord }>(`/api/clips/${encodeURIComponent(id)}/pin`, {
+      method: 'PATCH',
+      body: JSON.stringify(pinned !== undefined ? { pinned } : {}),
+    }),
+  updateClipTags: (id: string, tags: string[]) =>
+    request<{ clip: ClipRecord }>(`/api/clips/${encodeURIComponent(id)}/tags`, {
+      method: 'PATCH',
+      body: JSON.stringify({ tags }),
+    }),
+  createMarker: (
+    clipId: string,
+    body: {
+      timestampSec: number;
+      kind: MarkerKind;
+      label: string;
+      confidence?: number;
+      source?: MarkerSource;
+    },
+  ) =>
+    request<{ marker: MarkerRecord }>(`/api/clips/${encodeURIComponent(clipId)}/markers`, {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+  deleteMarker: (clipId: string, markerId: string) =>
+    request<{ deleted: boolean; id: string }>(
+      `/api/clips/${encodeURIComponent(clipId)}/markers/${encodeURIComponent(markerId)}`,
+      { method: 'DELETE' },
+    ),
+  scanClip: async (
+    clipId: string,
+    opts?: { playerName?: string; highlightMode?: ScannerHighlightMode },
+  ): Promise<ScanClipResult> => {
+    // Handles both 200 (COMPLETED) and 202 (DEFERRED_GAME_ACTIVE) cleanly
+    const res = await fetch(`/api/clips/${encodeURIComponent(clipId)}/scan`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(opts ?? {}),
+    });
+    const data = (await res.json()) as ScanClipResult & { error?: string };
+    if (!res.ok && res.status !== 202) {
+      throw new Error(data.detail || data.error || `Scan failed (${res.status})`);
+    }
+    return data;
+  },
+  getFilmstripMeta: async (clipId: string, tiles?: number): Promise<FilmstripArtifactMeta> => {
+    const qs = tiles ? `?meta=1&tiles=${encodeURIComponent(String(tiles))}` : '?meta=1';
+    const res = await fetch(`/api/clips/${encodeURIComponent(clipId)}/filmstrip${qs}`);
+    const data = (await res.json().catch(() => null)) as FilmstripArtifactMeta | null;
+    if (data && data.status) return data;
+    return {
+      status: res.status === 404 ? 'SOURCE_MISSING' : res.status === 503 ? 'FFMPEG_UNAVAILABLE' : 'FAILED',
+      clipId,
+      idleOnlyEnforced: true,
+      tileCount: 12,
+      tileWidth: 160,
+      tileHeight: 90,
+      durationSec: 60,
+      cached: false,
+      detail: `Filmstrip unavailable (HTTP ${res.status})`,
+    };
+  },
+  getProxyMeta: async (clipId: string): Promise<ProxyArtifactMeta> => {
+    const res = await fetch(`/api/clips/${encodeURIComponent(clipId)}/proxy?meta=1`);
+    const data = (await res.json().catch(() => null)) as ProxyArtifactMeta | null;
+    if (data && data.status) return data;
+    return {
+      status: res.status === 404 ? 'SOURCE_MISSING' : res.status === 503 ? 'FFMPEG_UNAVAILABLE' : 'FAILED',
+      clipId,
+      idleOnlyEnforced: true,
+      cached: false,
+      detail: `H.264 preview proxy unavailable (HTTP ${res.status})`,
+    };
+  },
+  checkAudioStemAvailable: async (clipId: string, track: 2 | 3 | 4): Promise<boolean> => {
+    try {
+      const res = await fetch(`/api/clips/${encodeURIComponent(clipId)}/audio/${track}`, {
+        method: 'GET',
+        headers: { Range: 'bytes=0-1' },
+      });
+      return res.status === 200 || res.status === 206;
+    } catch {
+      return false;
+    }
+  },
+
+  // Exports
+  planExport: (body: {
+    durationSec: number;
+    targetMb: number;
+    audioKbps?: number;
+    sourceWidth?: number;
+    sourceHeight?: number;
+    sourceFps?: number;
+  }) =>
+    request<SmartDiscordPlan>('/api/exports/plan', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+  listExports: (clipId?: string) => {
+    const qs = clipId ? `?clipId=${encodeURIComponent(clipId)}` : '';
+    return request<{ exports: ExportRecord[] }>(`/api/exports${qs}`);
+  },
+  createExport: (body: {
+    clipId: string;
+    preset: ExportPreset;
+    startSec?: number;
+    endSec?: number;
+    targetMb?: number;
+    killfeedZoom?: boolean;
+    watermarkText?: string;
+    audioMix?: AudioMixConfig;
+  }) =>
+    request<{ export: ExportRecord; plan: SmartDiscordPlan | null; ffmpegAvailable: boolean }>(
+      '/api/exports',
+      {
+        method: 'POST',
+        body: JSON.stringify(body),
+      },
+    ),
+  copyExportToClipboard: (exportId: string) =>
+    request<{ copied: boolean; outputPath?: string; error?: string }>(
+      `/api/exports/${encodeURIComponent(exportId)}/copy-clipboard`,
+      { method: 'POST' },
+    ),
+  previewExportCommand: (body: {
+    clipId: string;
+    preset: ExportPreset;
+    startSec?: number;
+    endSec?: number;
+    targetMb?: number;
+    killfeedZoom?: boolean;
+    watermarkText?: string;
+    audioMix?: AudioMixConfig;
+  }) =>
+    request<{ ffmpegArgs: string[]; ffmpegCommand: string; plan: SmartDiscordPlan | null }>(
+      '/api/exports/preview-command',
+      {
+        method: 'POST',
+        body: JSON.stringify(body),
+      },
+    ),
+  planMontage: (body: {
+    title?: string;
+    segments: MontageSegmentInput[];
+    preset: MontagePreset;
+    crossfade?: boolean;
+    crossfadeDurationSec?: number;
+    audioMix?: AudioMixConfig;
+  }) =>
+    request<{
+      plan: MontagePlan;
+      segments: ResolvedMontageSegment[];
+      ffmpegAvailable: boolean;
+    }>('/api/exports/montage/plan', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+  createMontage: (body: {
+    title?: string;
+    segments: MontageSegmentInput[];
+    preset: MontagePreset;
+    crossfade?: boolean;
+    crossfadeDurationSec?: number;
+    audioMix?: AudioMixConfig;
+    dryRun?: boolean;
+  }) =>
+    request<{
+      export: ExportRecord;
+      plan: MontagePlan;
+      segments: ResolvedMontageSegment[];
+      ffmpegAvailable: boolean;
+    }>('/api/exports/montage', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+};
+
+export const SSE_EVENT_TYPES = [
+  'connected',
+  'status.changed',
+  'replay.saving',
+  'replay.saved',
+  'segment.created',
+  'bookmark.created',
+  'hype.detected',
+  'hype.merged',
+  'hype.cooldown_suppressed',
+  'audio.health',
+  'obs.stats',
+  'game.started',
+  'game.detected',
+  'game.exited',
+  'game.watcher_updated',
+  'telemetry.live',
+  'benchmarks.quick_check_completed',
+  'thumbnailer.deferred',
+  'thumbnailer.filmstrip_ready',
+  'thumbnailer.proxy_ready',
+  'quota.purged',
+  'scanner.started',
+  'scanner.deferred',
+  'scanner.completed',
+  'scanner.failed',
+  'export.created',
+  'export.completed',
+  'export.failed',
+  'settings.updated',
+  'streamkit.sync',
+  'demo.seeded',
+  'match.created',
+  'match.updated',
+  'match.state',
+  'fps.guard',
+  'clip.created',
+  'clip.updated',
+  'clip.deleted',
+  'clips.scanned',
+] as const;
+
+export type SseEventName = (typeof SSE_EVENT_TYPES)[number];
+
+export function subscribeEvents(
+  onEvent: (name: SseEventName, payload: unknown) => void,
+  onConnectionChange: (connected: boolean) => void,
+): () => void {
+  const es = new EventSource('/api/events');
+
+  es.onopen = () => {
+    onConnectionChange(true);
+  };
+
+  es.onerror = () => {
+    onConnectionChange(false);
+  };
+
+  for (const name of SSE_EVENT_TYPES) {
+    es.addEventListener(name, (ev: MessageEvent) => {
+      if (name === 'connected') {
+        onConnectionChange(true);
+      }
+      let data: unknown = null;
+      try {
+        data = ev.data ? JSON.parse(ev.data) : null;
+      } catch {
+        data = ev.data;
+      }
+      onEvent(name, data);
+    });
+  }
+
+  return () => {
+    es.close();
+  };
+}

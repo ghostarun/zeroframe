@@ -1,0 +1,129 @@
+{
+  "name": "ZeroFrame-Valorant",
+  "current_scene": "ZeroFrame Valorant",
+  "current_program_scene": "ZeroFrame Valorant",
+  "scene_order": [
+    {
+      "name": "ZeroFrame Valorant"
+    }
+  ],
+  "sources": [
+    {
+      "name": "ZeroFrame Valorant",
+      "id": "scene",
+      "versioned_id": "scene",
+      "enabled": true,
+      "settings": {
+        "id_counter": 4,
+        "custom_size": false,
+        "items": [
+          {
+            "id": 1,
+            "name": "Valorant WGC Capture",
+            "visible": true,
+            "locked": true,
+            "pos": { "x": 0.0, "y": 0.0 },
+            "scale": { "x": 1.0, "y": 1.0 },
+            "bounds_type": 0
+          },
+          {
+            "id": 2,
+            "name": "Audio - Valorant Game",
+            "visible": true,
+            "locked": true,
+            "pos": { "x": 0.0, "y": 0.0 },
+            "scale": { "x": 1.0, "y": 1.0 },
+            "bounds_type": 0
+          },
+          {
+            "id": 3,
+            "name": "Audio - Discord",
+            "visible": true,
+            "locked": true,
+            "pos": { "x": 0.0, "y": 0.0 },
+            "scale": { "x": 1.0, "y": 1.0 },
+            "bounds_type": 0
+          },
+          {
+            "id": 4,
+            "name": "Audio - Microphone",
+            "visible": true,
+            "locked": true,
+            "pos": { "x": 0.0, "y": 0.0 },
+            "scale": { "x": 1.0, "y": 1.0 },
+            "bounds_type": 0
+          }
+        ]
+      }
+    },
+    {
+      "name": "Valorant WGC Capture",
+      "id": "window_capture",
+      "versioned_id": "window_capture",
+      "enabled": true,
+      "filters": [],
+      "settings": {
+        "window": "VALORANT  :UnrealWindow:VALORANT-Win64-Shipping.exe",
+        "priority": 2,
+        "method": 2,
+        "cursor": false,
+        "client_area": true,
+        "force_sdr": false
+      }
+    },
+    {
+      "name": "Audio - Valorant Game",
+      "id": "wasapi_process_output_capture",
+      "versioned_id": "wasapi_process_output_capture",
+      "enabled": true,
+      "mixers": 3,
+      "muted": false,
+      "volume": 1.0,
+      "filters": [],
+      "settings": {
+        "window": "VALORANT  :UnrealWindow:VALORANT-Win64-Shipping.exe",
+        "priority": 2
+      }
+    },
+    {
+      "name": "Audio - Discord",
+      "id": "wasapi_process_output_capture",
+      "versioned_id": "wasapi_process_output_capture",
+      "enabled": true,
+      "mixers": 5,
+      "muted": false,
+      "volume": 1.0,
+      "filters": [],
+      "settings": {
+        "window": "Discord:Chrome_WidgetWin_1:Discord.exe",
+        "priority": 2
+      }
+    },
+    {
+      "name": "Audio - Microphone",
+      "id": "wasapi_input_capture",
+      "versioned_id": "wasapi_input_capture",
+      "enabled": true,
+      "mixers": 9,
+      "muted": false,
+      "volume": 1.0,
+      "filters": [],
+      "settings": {
+        "device_id": "default",
+        "use_device_timing": false
+      }
+    }
+  ],
+  "zeroframe_metadata": {
+    "game": "Valorant",
+    "executable": "VALORANT-Win64-Shipping.exe",
+    "capture_policy": "WGC Window Capture (method=2) — zero DLL injection for Riot Vanguard compatibility",
+    "global_desktop_audio_disabled": true,
+    "audio_track_map": {
+      "track_1_bitmask_1": "Mix (Game + Discord + Microphone)",
+      "track_2_bitmask_2": "Valorant Game Only (mixers=3 -> tracks 1+2)",
+      "track_3_bitmask_4": "Discord Only (mixers=5 -> tracks 1+3)",
+      "track_4_bitmask_8": "Microphone Only (mixers=9 -> tracks 1+4)"
+    }
+  }
+}

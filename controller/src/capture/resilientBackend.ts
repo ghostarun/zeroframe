@@ -1,0 +1,406 @@
+import type {
+  AudioHealthReport,
+  CaptureMethod,
+  CaptureMode,
+  CaptureStatus,
+  GameId,
+  GameProfilePolicy,
+  ObsTelemetryStats,
+  SavedReplayResult,
+  StreamStartOptions,
+} from '../types.js';
+import type {
+  CaptureBackend,
+  CaptureBackendEvent,
+  CaptureEventListener,
+} from './backend.js';
+
+export interface ResilientBackendOptions {
+  primary: CaptureBackend;
+  initialRetryDelayMs?: number;
+  maxRetryDelayMs?: number;
+  backoffMultiplier?: number;
+  initialMode?: CaptureMode;
+  initialGame?: GameId;
+}
+
+/**
+ * Resilient hot-reconnecting CaptureBackend proxy.
+ * Allows ZeroFrame daemon to boot before OBS launches, exposing clean `connected: false`
+ * + `reconnecting: true` telemetry while retrying `obs-websocket` on exponential backoff
+ * (default 2s -> 4s -> 8s -> 10s cap) and automatically syncing desired game profile &
+ * capture mode the instant OBS attaches — or re-arming backoff if OBS restarts mid-session.
+ */
+export class ResilientBackendProxy implements CaptureBackend {
+  private readonly primary: CaptureBackend;
+  private readonly initialRetryDelayMs: number;
+  private readonly maxRetryDelayMs: number;
+  private readonly backoffMultiplier: number;
+  private readonly listeners = new Set<CaptureEventListener>();
+  private readonly unsubscribePrimary: () => void;
+
+  private primaryConnected = false;
+  private stopped = false;
+  private reconnectTimer: NodeJS.Timeout | null = null;
+  private reconnectInFlight = false;
+  private reconnectAttempt = 0;
+  private lastReconnectError: string | null = null;
+
+  private desiredMode: CaptureMode | null = null;
+  private desiredGame: { game: GameId; captureMethodOverride?: CaptureMethod } | null = null;
+
+  constructor(opts: ResilientBackendOptions) {
+    this.primary = opts.primary;
+    this.initialRetryDelayMs = Math.max(10, opts.initialRetryDelayMs ?? 2000);
+    this.maxRetryDelayMs = Math.max(this.initialRetryDelayMs, opts.maxRetryDelayMs ?? 10_000);
+    this.backoffMultiplier = Math.max(1.2, opts.backoffMultiplier ?? 2);
+    if (opts.initialMode) this.desiredMode = opts.initialMode;
+    if (opts.initialGame) this.desiredGame = { game: opts.initialGame };
+
+    this.unsubscribePrimary = this.primary.onEvent((event) => {
+      if (event.type === 'connected') {
+        this.primaryConnected = true;
+        this.clearReconnectTimer();
+        this.reconnectAttempt = 0;
+        this.lastReconnectError = null;
+        this.emit({
+          type: 'connected',
+          status: this.enrichStatus(event.status),
+        });
+        return;
+      }
+
+      if (event.type === 'disconnected') {
+        this.primaryConnected = false;
+        this.emit(event);
+        if (!this.stopped) {
+          this.scheduleReconnect();
+        }
+        return;
+      }
+
+      if (event.type === 'mode_changed') {
+        this.emit({
+          type: 'mode_changed',
+          mode: event.mode,
+          status: this.enrichStatus(event.status),
+        });
+        return;
+      }
+
+      if (event.type === 'stream_changed') {
+        this.emit({
+          type: 'stream_changed',
+          streamingActive: event.streamingActive,
+          status: this.enrichStatus(event.status),
+        });
+        return;
+      }
+
+      this.emit(event);
+    });
+  }
+
+  private emit(event: CaptureBackendEvent): void {
+    for (const listener of this.listeners) {
+      try {
+        listener(event);
+      } catch {
+        // Isolate listener errors
+      }
+    }
+  }
+
+  onEvent(listener: CaptureEventListener): () => void {
+    this.listeners.add(listener);
+    return () => {
+      this.listeners.delete(listener);
+    };
+  }
+
+  private enrichStatus(base: CaptureStatus): CaptureStatus {
+    const isReconnecting = !this.primaryConnected && !this.stopped && this.reconnectTimer !== null;
+    return {
+      ...base,
+      connected: this.primaryConnected && base.connected,
+      reconnecting: isReconnecting || this.reconnectInFlight,
+      reconnectAttempt: this.reconnectAttempt,
+      lastError:
+        this.primaryConnected
+          ? base.lastError
+          : this.lastReconnectError ?? base.lastError,
+    };
+  }
+
+  private computeNextDelayMs(attempt: number): number {
+    const raw = this.initialRetryDelayMs * Math.pow(this.backoffMultiplier, Math.max(0, attempt));
+    return Math.min(this.maxRetryDelayMs, Math.round(raw));
+  }
+
+  private clearReconnectTimer(): void {
+    if (this.reconnectTimer) {
+      clearTimeout(this.reconnectTimer);
+      this.reconnectTimer = null;
+    }
+  }
+
+  private scheduleReconnect(): void {
+    if (this.stopped || this.primaryConnected || this.reconnectTimer !== null) {
+      return;
+    }
+    const delayMs = this.computeNextDelayMs(this.reconnectAttempt);
+    this.reconnectTimer = setTimeout(() => {
+      this.reconnectTimer = null;
+      void this.tryReconnectOnce();
+    }, delayMs);
+    this.reconnectTimer.unref?.();
+  }
+
+  /**
+   * Attempts a single hot-reconnect to the primary backend.
+   * Safe to invoke manually in tests or via timer backoff.
+   */
+  async tryReconnectOnce(): Promise<boolean> {
+    if (this.stopped) return false;
+    if (this.primaryConnected) return true;
+    if (this.reconnectInFlight) return false;
+
+    this.reconnectInFlight = true;
+    this.reconnectAttempt += 1;
+
+    try {
+      await this.primary.connect();
+      this.primaryConnected = true;
+      this.lastReconnectError = null;
+      this.reconnectAttempt = 0;
+      this.clearReconnectTimer();
+
+      // Sync any desired profile / capture mode changes requested while OBS was offline
+      if (this.desiredGame) {
+        await this.primary.switchGameProfile(
+          this.desiredGame.game,
+          this.desiredGame.captureMethodOverride,
+        );
+      }
+      if (this.desiredMode) {
+        await this.primary.setMode(this.desiredMode);
+      }
+      return true;
+    } catch (err) {
+      this.primaryConnected = false;
+      this.lastReconnectError = err instanceof Error ? err.message : String(err);
+      if (!this.stopped) {
+        this.scheduleReconnect();
+      }
+      return false;
+    } finally {
+      this.reconnectInFlight = false;
+    }
+  }
+
+  public async captureSourceScreenshot(
+    sourceName = 'OW2 Game Capture',
+    small = false,
+  ): Promise<Buffer | null> {
+    const p = this.primary as CaptureBackend & {
+      captureSourceScreenshot?: (s?: string, sm?: boolean) => Promise<Buffer | null>;
+    };
+    if (typeof p.captureSourceScreenshot === 'function') {
+      return p.captureSourceScreenshot(sourceName, small);
+    }
+    return null;
+  }
+
+  public async enterIdleStandby(): Promise<void> {
+    const p = this.primary as CaptureBackend & { enterIdleStandby?: () => Promise<void> };
+    if (typeof p.enterIdleStandby === 'function') {
+      await p.enterIdleStandby();
+    }
+  }
+
+  public async getVideoSettings(): Promise<{
+    baseWidth: number;
+    baseHeight: number;
+    outputWidth: number;
+    outputHeight: number;
+    fps: number;
+  }> {
+    const p = this.primary as CaptureBackend & {
+      getVideoSettings?: () => Promise<{
+        baseWidth: number;
+        baseHeight: number;
+        outputWidth: number;
+        outputHeight: number;
+        fps: number;
+      }>;
+    };
+    if (typeof p.getVideoSettings === 'function') {
+      return p.getVideoSettings();
+    }
+    return { baseWidth: 1920, baseHeight: 1080, outputWidth: 1920, outputHeight: 1080, fps: 60 };
+  }
+
+  public async setVideoSettings(opts: {
+    outputWidth: number;
+    outputHeight: number;
+    fps: number;
+    qualityPreset?: 'compact' | 'balanced' | 'high';
+  }): Promise<{
+    baseWidth: number;
+    baseHeight: number;
+    outputWidth: number;
+    outputHeight: number;
+    fps: number;
+    qualityPreset?: string;
+  }> {
+    const p = this.primary as CaptureBackend & {
+      setVideoSettings?: (o: {
+        outputWidth: number;
+        outputHeight: number;
+        fps: number;
+        qualityPreset?: 'compact' | 'balanced' | 'high';
+      }) => Promise<{
+        baseWidth: number;
+        baseHeight: number;
+        outputWidth: number;
+        outputHeight: number;
+        fps: number;
+        qualityPreset?: string;
+      }>;
+    };
+    if (typeof p.setVideoSettings === 'function') {
+      return p.setVideoSettings(opts);
+    }
+    return {
+      baseWidth: 1920,
+      baseHeight: 1080,
+      outputWidth: opts.outputWidth,
+      outputHeight: opts.outputHeight,
+      fps: opts.fps,
+      qualityPreset: opts.qualityPreset,
+    };
+  }
+
+  public async reconnectNow(wsUrl?: string, wsPassword?: string): Promise<CaptureStatus> {
+    const updatable = this.primary as CaptureBackend & {
+      updateConnectionSettings?: (u?: string, p?: string) => void;
+    };
+    if (typeof updatable.updateConnectionSettings === 'function') {
+      updatable.updateConnectionSettings(wsUrl, wsPassword);
+    }
+    this.clearReconnectTimer();
+    this.reconnectAttempt = 0;
+    try {
+      await this.primary.disconnect();
+    } catch {
+      // ignore
+    }
+    this.primaryConnected = false;
+    await this.connect();
+    return this.getStatus();
+  }
+
+  async connect(): Promise<void> {
+    this.stopped = false;
+    this.reconnectAttempt = 0;
+    try {
+      await this.primary.connect();
+      this.primaryConnected = true;
+      this.lastReconnectError = null;
+      if (this.desiredGame) {
+        await this.primary.switchGameProfile(
+          this.desiredGame.game,
+          this.desiredGame.captureMethodOverride,
+        );
+      }
+      if (this.desiredMode) {
+        await this.primary.setMode(this.desiredMode);
+      }
+    } catch (err) {
+      this.primaryConnected = false;
+      this.lastReconnectError = err instanceof Error ? err.message : String(err);
+      this.scheduleReconnect();
+    }
+  }
+
+  async disconnect(): Promise<void> {
+    this.stopped = true;
+    this.clearReconnectTimer();
+    this.unsubscribePrimary();
+    this.primaryConnected = false;
+    await this.primary.disconnect();
+  }
+
+  async getStatus(): Promise<CaptureStatus> {
+    const base = await this.primary.getStatus();
+    return this.enrichStatus(base);
+  }
+
+  async setMode(mode: CaptureMode): Promise<CaptureStatus> {
+    this.desiredMode = mode;
+    const base = await this.primary.setMode(mode);
+    return this.enrichStatus(base);
+  }
+
+  async saveReplay(opts?: { reason?: string; trimSec?: number }): Promise<SavedReplayResult> {
+    if (!this.primaryConnected) {
+      const reconnected = await this.tryReconnectOnce();
+      if (!reconnected) {
+        throw new Error(
+          `OBS WebSocket is offline (auto-reconnect attempt #${this.reconnectAttempt}: ${this.lastReconnectError ?? 'unreachable'}).`,
+        );
+      }
+    }
+    return this.primary.saveReplay(opts);
+  }
+
+  async startFullMatch(opts?: { game?: GameId }): Promise<CaptureStatus> {
+    if (opts?.game) {
+      this.desiredGame = { game: opts.game };
+    }
+    this.desiredMode = 'full_match';
+    const base = await this.primary.startFullMatch(opts);
+    return this.enrichStatus(base);
+  }
+
+  async stopFullMatch(): Promise<CaptureStatus> {
+    this.desiredMode = 'competitive_replay';
+    const base = await this.primary.stopFullMatch();
+    return this.enrichStatus(base);
+  }
+
+  async switchGameProfile(
+    game: GameId,
+    captureMethodOverride?: CaptureMethod,
+  ): Promise<GameProfilePolicy> {
+    this.desiredGame = { game, captureMethodOverride };
+    return this.primary.switchGameProfile(game, captureMethodOverride);
+  }
+
+  async getAudioHealth(): Promise<AudioHealthReport> {
+    return this.primary.getAudioHealth();
+  }
+
+  async getObsStats(): Promise<ObsTelemetryStats | null> {
+    if (!this.primaryConnected || !this.primary.getObsStats) {
+      return null;
+    }
+    return this.primary.getObsStats();
+  }
+
+  async startStream(opts?: StreamStartOptions): Promise<CaptureStatus> {
+    if (!this.primaryConnected) {
+      const reconnected = await this.tryReconnectOnce();
+      if (!reconnected) {
+        throw new Error('Cannot start stream while OBS WebSocket is offline.');
+      }
+    }
+    const base = await this.primary.startStream(opts);
+    return this.enrichStatus(base);
+  }
+
+  async stopStream(): Promise<CaptureStatus> {
+    const base = await this.primary.stopStream();
+    return this.enrichStatus(base);
+  }
+}

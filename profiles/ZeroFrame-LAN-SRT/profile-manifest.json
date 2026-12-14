@@ -1,0 +1,42 @@
+{
+  "profile_name": "ZeroFrame-LAN-SRT",
+  "spec_reference": "zeroframe-astra-review.md Section 4 - LAN Production Offload (T12)",
+  "topology": {
+    "sender": "X1 (Game + Clean NVENC Contribution Feed)",
+    "transport": "Wired Gigabit Ethernet, Direct LAN Addressing (MPEG-TS over SRT)",
+    "receivers": [
+      "tarun-legion-ubuntu (OBS listener: srt://0.0.0.0:9000?mode=listener&latency=80000)",
+      "thinkstation-p3 (OBS listener: srt://0.0.0.0:9000?mode=listener&latency=80000)"
+    ]
+  },
+  "video": {
+    "base_resolution": "1920x1080",
+    "output_resolution": "1920x1080",
+    "fps": 60,
+    "color_format": "NV12",
+    "color_space": "Rec. 709",
+    "color_range": "Limited"
+  },
+  "contribution_encoder": {
+    "obs_encoder_id": "obs_nvenc_h264_tex",
+    "codec": "H.264",
+    "rate_control": "CBR",
+    "bitrate_kbps": 30000,
+    "preset": "p3",
+    "tuning": "hq",
+    "multipass": "disabled",
+    "keyframe_interval_sec": 2,
+    "lookahead": false,
+    "adaptive_quantization_pvt": false,
+    "b_frames": 2,
+    "container": "mpegts",
+    "srt_latency_ms": 80,
+    "shared_with_local_replay": true
+  },
+  "audio": {
+    "codec": "AAC",
+    "sample_rate_hz": 48000,
+    "bitrate_kbps_per_track": 160,
+    "sync_trap_note": "Receiver-connected webcam or mic may arrive earlier than X1 contribution video; measure with a visible/audible clap sync and delay receiver-local sources."
+  }
+}

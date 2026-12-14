@@ -1,0 +1,369 @@
+import { Router } from 'express';
+import type { ControllerContext } from '../context.js';
+import { validateSrtHost } from '../services/security.js';
+import type { CaptureMethod, CaptureMode, GameId, StreamTarget } from '../types.js';
+
+const VALID_MODES = new Set<CaptureMode>(['competitive_replay', 'full_match']);
+const VALID_GAMES = new Set<GameId>(['overwatch2', 'valorant', 'marvel_rivals', 'aaa_generic']);
+
+export function createCaptureRouter(ctx: ControllerContext): Router {
+  const router = Router();
+
+  router.post('/mode', async (req, res) => {
+    try {
+      const body = (req.body ?? {}) as { mode?: CaptureMode; toggle?: boolean };
+      const currentStatus = await ctx.backend.getStatus();
+
+      let nextMode: CaptureMode;
+      if (body.toggle) {
+        nextMode = currentStatus.mode === 'competitive_replay' ? 'full_match' : 'competitive_replay';
+      } else if (body.mode && VALID_MODES.has(body.mode)) {
+        nextMode = body.mode;
+      } else {
+        res.status(400).json({
+          error: "Invalid mode. Expected 'competitive_replay', 'full_match', or { toggle: true }.",
+        });
+        return;
+      }
+
+      const mdStatus = ctx.matchDetector.getStatus();
+      let status;
+      if (nextMode === 'full_match' && mdStatus.running && mdStatus.enabled && mdStatus.state !== 'in_match') {
+        // Smart Full-Match mode: stay in 0%-GPU standby while in menu/queue/practice range until match starts!
+        const standby = ctx.backend as unknown as { enterIdleStandby?: () => Promise<void> };
+        if (typeof standby.enterIdleStandby === 'function') {
+          await standby.enterIdleStandby();
+        }
+        status = await ctx.backend.getStatus();
+        status.mode = 'full_match';
+      } else {
+        status = await ctx.backend.setMode(nextMode);
+      }
+      ctx.db.updateSettings({ mode: nextMode });
+      const session = await ctx.ensureActiveSession({ mode: nextMode });
+      status.activeSessionId = session.id;
+
+      res.json({ mode: nextMode, status, session });
+    } catch (err) {
+      res.status(500).json({ error: err instanceof Error ? err.message : String(err) });
+    }
+  });
+
+  router.get('/video-settings', async (_req, res) => {
+    try {
+      const b = ctx.backend as unknown as {
+        getVideoSettings?: () => Promise<{
+          baseWidth: number;
+          baseHeight: number;
+          outputWidth: number;
+          outputHeight: number;
+          fps: number;
+        }>;
+      };
+      if (typeof b.getVideoSettings !== 'function') {
+        res.json({ baseWidth: 1920, baseHeight: 1080, outputWidth: 1920, outputHeight: 1080, fps: 60 });
+        return;
+      }
+      const video = await b.getVideoSettings();
+      res.json(video);
+    } catch (err) {
+      res.status(503).json({ error: err instanceof Error ? err.message : String(err) });
+    }
+  });
+
+  router.post('/video-settings', async (req, res) => {
+    try {
+      const outputWidth = Math.round(Number(req.body?.outputWidth));
+      const outputHeight = Math.round(Number(req.body?.outputHeight));
+      const fps = Math.round(Number(req.body?.fps));
+
+      if (
+        !Number.isFinite(outputWidth) ||
+        outputWidth < 640 ||
+        outputWidth > 3840 ||
+        !Number.isFinite(outputHeight) ||
+        outputHeight < 360 ||
+        outputHeight > 2160 ||
+        !Number.isFinite(fps) ||
+        fps < 15 ||
+        fps > 240
+      ) {
+        res.status(400).json({ error: 'Invalid resolution or FPS value.' });
+        return;
+      }
+
+      const rawQuality = typeof req.body?.qualityPreset === 'string' ? req.body.qualityPreset : undefined;
+      const qualityPreset =
+        rawQuality === 'compact' || rawQuality === 'balanced' || rawQuality === 'high'
+          ? rawQuality
+          : undefined;
+
+      const b = ctx.backend as unknown as {
+        setVideoSettings?: (opts: {
+          outputWidth: number;
+          outputHeight: number;
+          fps: number;
+          qualityPreset?: 'compact' | 'balanced' | 'high';
+        }) => Promise<{
+          baseWidth: number;
+          baseHeight: number;
+          outputWidth: number;
+          outputHeight: number;
+          fps: number;
+          qualityPreset?: string;
+        }>;
+      };
+      if (typeof b.setVideoSettings !== 'function') {
+        res.status(501).json({ error: 'Active capture backend does not support video settings.' });
+        return;
+      }
+
+      const video = await b.setVideoSettings({ outputWidth, outputHeight, fps, qualityPreset });
+      ctx.sse.broadcast('status.changed', { status: await ctx.backend.getStatus() });
+      res.json({ ok: true, video });
+    } catch (err) {
+      res.status(500).json({ error: err instanceof Error ? err.message : String(err) });
+    }
+  });
+
+  router.get('/match-detector', (_req, res) => {
+    res.json({ matchDetector: ctx.matchDetector.getStatus() });
+  });
+
+  router.post('/match-detector', async (req, res) => {
+    const enabled = Boolean(req.body?.enabled);
+    const md = ctx.matchDetector.setEnabled(enabled);
+    if (enabled && ctx.db.getSettings().mode === 'full_match' && md.state !== 'in_match') {
+      const standby = ctx.backend as unknown as { enterIdleStandby?: () => Promise<void> };
+      if (typeof standby.enterIdleStandby === 'function') {
+        await standby.enterIdleStandby();
+      }
+    }
+    res.json({ matchDetector: md });
+  });
+
+  router.post('/save-replay', async (req, res) => {
+    try {
+      const body = (req.body ?? {}) as {
+        reason?: string;
+        title?: string;
+        pin?: boolean;
+        trimSec?: number;
+      };
+      const result = await ctx.saveAndPersistReplay({
+        reason: body.reason ?? 'manual_f8',
+        title: body.title,
+        pin: body.pin ?? true,
+        trimSec: body.trimSec,
+      });
+      res.json(result);
+    } catch (err) {
+      res.status(500).json({ error: err instanceof Error ? err.message : String(err) });
+    }
+  });
+
+  router.post('/bookmark', async (req, res) => {
+    try {
+      const body = (req.body ?? {}) as {
+        clipId?: string;
+        timestampSec?: number;
+        label?: string;
+        saveReplay?: boolean;
+      };
+
+      const session = await ctx.ensureActiveSession();
+      const status = await ctx.backend.getStatus();
+      let clip = body.clipId ? ctx.db.getClip(body.clipId) : null;
+
+      // In live full-match recording with no explicit clipId, store as pending live marker with wall-clock `occurred_at`
+      // so it binds accurately to the in-progress segment on flush (instead of landing 5 min early on a stale segment!)
+      const isLiveFullMatch =
+        !clip && !body.saveReplay && status.mode === 'full_match' && status.recordingActive && !status.replayBufferActive;
+
+      if (!clip && body.saveReplay) {
+        const saved = await ctx.saveAndPersistReplay({
+          reason: 'bookmark_f10',
+          title: body.label || 'Bookmarked Replay',
+          pin: true,
+        });
+        clip = saved.clip;
+      } else if (!clip && !isLiveFullMatch) {
+        const recent = ctx.db.listClips({ sessionId: session.id, limit: 1 });
+        clip = recent[0] ?? null;
+      }
+
+      // Protect bookmarked footage from auto-purge
+      if (clip && !clip.pinned) {
+        clip = ctx.db.updateClip(clip.id, { pinned: true });
+      }
+
+      const timestampSec =
+        body.timestampSec !== undefined && Number.isFinite(Number(body.timestampSec))
+          ? Number(body.timestampSec)
+          : clip
+            ? Math.max(0, Number((clip.duration_sec - 5).toFixed(2)))
+            : 0;
+
+      const marker = ctx.db.createMarker({
+        clip_id: clip?.id ?? null,
+        session_id: session.id,
+        match_id: clip?.match_id ?? ctx.activeMatchId,
+        timestamp_sec: timestampSec,
+        occurred_at: isLiveFullMatch ? new Date().toISOString() : null,
+        kind: 'bookmark',
+        label: body.label?.trim() || 'F10 Bookmark',
+        confidence: 1.0,
+        source: 'manual',
+      });
+
+      ctx.sse.broadcast('bookmark.created', { marker, clip });
+      res.status(201).json({ marker, clip });
+    } catch (err) {
+      res.status(500).json({ error: err instanceof Error ? err.message : String(err) });
+    }
+  });
+
+  router.post('/hype-event', (req, res) => {
+    const body = (req.body ?? {}) as {
+      kind?: 'hype' | 'laugh' | 'rage';
+      peakDb?: number;
+      baselineDb?: number;
+      deltaDb?: number;
+      durationMs?: number;
+      burstCount?: number;
+      clipRatio?: number;
+      confidence?: number;
+      source?: string;
+      game?: GameId;
+      timestamp?: string;
+    };
+
+    const peakDb = Number(body.peakDb ?? -10);
+    const baselineDb = Number(body.baselineDb ?? -26);
+    const deltaDb = Number(body.deltaDb ?? peakDb - baselineDb);
+    const durationMs = Number(body.durationMs ?? 150);
+
+    if (!Number.isFinite(deltaDb) || !Number.isFinite(durationMs)) {
+      res.status(400).json({ error: 'Invalid hype event metrics.' });
+      return;
+    }
+
+    const kind = body.kind === 'laugh' || body.kind === 'rage' ? body.kind : 'hype';
+    const result = ctx.hype.handleEvent({
+      kind,
+      peakDb,
+      baselineDb,
+      deltaDb,
+      durationMs,
+      burstCount: body.burstCount !== undefined ? Number(body.burstCount) : undefined,
+      clipRatio: body.clipRatio !== undefined ? Number(body.clipRatio) : undefined,
+      confidence: body.confidence !== undefined ? Number(body.confidence) : undefined,
+      source: body.source ?? 'mic_hype',
+      game: body.game,
+      timestamp: body.timestamp,
+    });
+
+    res.status(result.accepted ? 202 : 200).json(result);
+  });
+
+  router.post('/game-profile', async (req, res) => {
+    try {
+      const body = (req.body ?? {}) as {
+        game?: GameId;
+        captureMethod?: CaptureMethod;
+      };
+      if (!body.game || !VALID_GAMES.has(body.game)) {
+        res.status(400).json({
+          error: "Invalid game. Expected 'overwatch2', 'valorant', 'marvel_rivals', or 'aaa_generic'.",
+        });
+        return;
+      }
+
+      const policy = await ctx.backend.switchGameProfile(body.game, body.captureMethod);
+      const status = await ctx.backend.getStatus();
+      const session = await ctx.ensureActiveSession({ game: body.game });
+      status.activeSessionId = session.id;
+
+      res.json({ policy, status });
+    } catch (err) {
+      res.status(500).json({ error: err instanceof Error ? err.message : String(err) });
+    }
+  });
+
+  router.post('/stream/start', async (req, res) => {
+    try {
+      const body = (req.body ?? {}) as {
+        target?: StreamTarget;
+        sharedEncoder?: boolean;
+        bitrateKbps?: number;
+        srtHost?: string;
+        srtPort?: number;
+        allowExternalSrt?: boolean;
+      };
+      const settings = ctx.db.getSettings();
+      const target = body.target ?? settings.streamTarget;
+      let resolvedSrtHost = body.srtHost ?? settings.lanSrtHost;
+      const resolvedSrtPort = Math.round(Number(body.srtPort ?? settings.lanSrtPort));
+
+      if (target === 'lan_srt') {
+        const hostCheck = validateSrtHost(resolvedSrtHost, {
+          allowExternal: Boolean(body.allowExternalSrt),
+        });
+        if (!hostCheck.ok) {
+          res.status(400).json({ error: hostCheck.error });
+          return;
+        }
+        resolvedSrtHost = hostCheck.host;
+        if (!Number.isFinite(resolvedSrtPort) || resolvedSrtPort < 1 || resolvedSrtPort > 65535) {
+          res.status(400).json({ error: 'srtPort must be an integer between 1 and 65535.' });
+          return;
+        }
+      }
+
+      const status = await ctx.backend.startStream({
+        target,
+        sharedEncoder: body.sharedEncoder,
+        bitrateKbps: body.bitrateKbps ?? settings.lanSrtBitrateKbps,
+        srtHost: resolvedSrtHost,
+        srtPort: resolvedSrtPort,
+        allowExternalSrt: Boolean(body.allowExternalSrt),
+      });
+      res.json({ status });
+    } catch (err) {
+      res.status(500).json({ error: err instanceof Error ? err.message : String(err) });
+    }
+  });
+
+  router.post('/stream/stop', async (_req, res) => {
+    try {
+      const status = await ctx.backend.stopStream();
+      res.json({ status });
+    } catch (err) {
+      res.status(500).json({ error: err instanceof Error ? err.message : String(err) });
+    }
+  });
+
+  router.get('/game-watcher', (_req, res) => {
+    res.json(ctx.gameWatcher.getStatus());
+  });
+
+  router.post('/game-watcher/toggle', (req, res) => {
+    const body = (req.body ?? {}) as {
+      enabled?: boolean;
+      autoScanOnExit?: boolean;
+      startPolling?: boolean;
+    };
+    const status = ctx.gameWatcher.toggle({
+      enabled: body.enabled,
+      autoScanOnExit: body.autoScanOnExit,
+      startPolling: body.startPolling,
+    });
+    ctx.db.updateSettings({
+      gameWatcherEnabled: status.enabled,
+      autoScanOnExit: status.autoScanOnExit,
+    });
+    res.json({ ...status, watcher: status });
+  });
+
+  return router;
+}

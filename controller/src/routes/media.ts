@@ -1,0 +1,1000 @@
+import { execFile } from 'node:child_process';
+import fs from 'node:fs';
+import path from 'node:path';
+import { promisify } from 'node:util';
+import { Router, type Request, type Response } from 'express';
+import type { ControllerContext } from '../context.js';
+import {
+  OW2_MAP_CATALOG,
+  buildReelCandidates,
+  lookupCanonicalOw2Map,
+} from '../services/matchLibrary.js';
+import { isPathInsideRoot } from '../services/security.js';
+
+const execFileAsync = promisify(execFile);
+const remuxInFlight = new Map<string, Promise<string | null>>();
+const thumbInFlight = new Map<string, Promise<string | null>>();
+
+async function ensureSingleFrameThumb(
+  clipsDir: string,
+  clipFilePath: string,
+  clipId: string,
+  sec: number,
+  width: number,
+): Promise<string | null> {
+  if (!clipFilePath || !fs.existsSync(clipFilePath)) return null;
+  const clampedW = Math.min(640, Math.max(120, Math.round(width / 2) * 2));
+  const clampedSec = Math.max(0, Number(sec.toFixed(1)));
+  const cacheDir = path.join(clipsDir, '.zeroframe-cache', 'thumbs');
+  fs.mkdirSync(cacheDir, { recursive: true });
+  const safeId = clipId.replace(/[^a-zA-Z0-9_-]/g, '_');
+  const outJpg = path.join(cacheDir, `${safeId}_t${Math.round(clampedSec * 10)}_w${clampedW}.jpg`);
+  if (fs.existsSync(outJpg) && fs.statSync(outJpg).size > 512) {
+    return outJpg;
+  }
+
+  const key = outJpg.toLowerCase();
+  const existing = thumbInFlight.get(key);
+  if (existing) return existing;
+
+  const work = (async () => {
+    const tmpOut = `${outJpg}.tmp.jpg`;
+    try {
+      await execFileAsync(
+        'ffmpeg',
+        [
+          '-y',
+          '-v',
+          'error',
+          '-ss',
+          clampedSec.toFixed(2),
+          '-i',
+          clipFilePath,
+          '-frames:v',
+          '1',
+          '-vf',
+          `scale=${clampedW}:-2:flags=fast_bilinear`,
+          '-q:v',
+          '4',
+          tmpOut,
+        ],
+        { windowsHide: true, timeout: 10_000 },
+      );
+      if (fs.existsSync(tmpOut) && fs.statSync(tmpOut).size > 512) {
+        fs.renameSync(tmpOut, outJpg);
+        return outJpg;
+      }
+    } catch {
+      try {
+        if (fs.existsSync(tmpOut)) fs.unlinkSync(tmpOut);
+      } catch {
+        // ignore
+      }
+    } finally {
+      thumbInFlight.delete(key);
+    }
+    return null;
+  })();
+
+  thumbInFlight.set(key, work);
+  return work;
+}
+
+/**
+ * Lossless instant MKV -> MP4 faststart remux (`-c copy`, ~0.2s, zero re-encode)
+ * so WebView2/Chromium loads and scrubs OBS HEVC MKV clips in < 200ms instead of 10s+.
+ */
+async function ensureFaststartMp4ForMkv(
+  clipsDir: string,
+  mkvPath: string,
+  codec?: string,
+): Promise<string | null> {
+  if (path.extname(mkvPath).toLowerCase() !== '.mkv') return null;
+  if (!fs.existsSync(mkvPath)) return null;
+
+  const stat = fs.statSync(mkvPath);
+  const cacheDir = path.join(clipsDir, '.zeroframe-cache', 'remux');
+  fs.mkdirSync(cacheDir, { recursive: true });
+  const stem = path.basename(mkvPath, '.mkv').replace(/[^a-zA-Z0-9._-]/g, '_');
+  const outMp4 = path.join(cacheDir, `${stem}_${stat.size}.mp4`);
+  if (fs.existsSync(outMp4) && fs.statSync(outMp4).size > 1024) {
+    return outMp4;
+  }
+
+  const key = outMp4.toLowerCase();
+  const existing = remuxInFlight.get(key);
+  if (existing) return existing;
+
+  const isHevc = !codec || /hevc|h265|265/i.test(codec);
+  const sizeMb = stat.size / (1024 * 1024);
+  const timeoutMs = Math.min(120_000, Math.max(15_000, Math.round(sizeMb * 250)));
+
+  const work = (async () => {
+    const tmpOut = `${outMp4}.tmp.mp4`;
+    try {
+      const ffArgs = [
+        '-y',
+        '-v',
+        'error',
+        '-i',
+        mkvPath,
+        '-map',
+        '0:v:0',
+        '-map',
+        '0:a:0?',
+        '-c',
+        'copy',
+      ];
+      if (isHevc) {
+        ffArgs.push('-tag:v', 'hvc1');
+      }
+      ffArgs.push('-movflags', '+faststart', tmpOut);
+      await execFileAsync('ffmpeg', ffArgs, { windowsHide: true, timeout: timeoutMs });
+      if (fs.existsSync(tmpOut) && fs.statSync(tmpOut).size > 1024) {
+        fs.renameSync(tmpOut, outMp4);
+        return outMp4;
+      }
+    } catch {
+      try {
+        if (fs.existsSync(tmpOut)) fs.unlinkSync(tmpOut);
+      } catch {
+        // ignore
+      }
+    } finally {
+      remuxInFlight.delete(key);
+    }
+    return null;
+  })();
+
+  remuxInFlight.set(key, work);
+  return work;
+}
+import type {
+  ClipSourceType,
+  GameId,
+  MarkerKind,
+  MarkerSource,
+  MatchFilterKey,
+  MatchSortKey,
+  ScannerHighlightMode,
+} from '../types.js';
+
+const VALID_MARKER_KINDS = new Set<MarkerKind>([
+  'kill',
+  'multikill',
+  'death',
+  'hype',
+  'laugh',
+  'rage',
+  'bookmark',
+]);
+const VALID_MARKER_SOURCES = new Set<MarkerSource>(['manual', 'hype_audio', 'ow2_scanner']);
+const VALID_HIGHLIGHT_MODES = new Set<ScannerHighlightMode>(['all', 'personal_only', 'weighted']);
+
+function getMimeType(filePath: string): string {
+  const ext = path.extname(filePath).toLowerCase();
+  if (ext === '.mp4' || ext === '.m4v') return 'video/mp4';
+  if (ext === '.mkv') return 'video/x-matroska';
+  if (ext === '.webm') return 'video/webm';
+  if (ext === '.mov') return 'video/quicktime';
+  if (ext === '.m4a' || ext === '.aac') return 'audio/mp4';
+  if (ext === '.jpg' || ext === '.jpeg') return 'image/jpeg';
+  return 'application/octet-stream';
+}
+
+function pipeFileSafely(
+  res: Response,
+  filePath: string,
+  streamOpts?: { start?: number; end?: number },
+): void {
+  const stream = fs.createReadStream(filePath, streamOpts);
+  let cleaned = false;
+
+  const cleanup = () => {
+    if (cleaned) return;
+    cleaned = true;
+    if (!stream.destroyed) {
+      stream.destroy();
+    }
+  };
+
+  stream.on('error', () => {
+    cleanup();
+    if (!res.headersSent) {
+      res.status(404).json({ error: 'Media file became unavailable during streaming.' });
+    } else if (!res.writableEnded) {
+      res.end();
+    }
+  });
+
+  res.on('close', cleanup);
+  res.on('error', cleanup);
+  stream.pipe(res);
+}
+
+export function streamFileWithRange(
+  req: Request,
+  res: Response,
+  filePath: string,
+  contentTypeOverride?: string,
+): void {
+  let stat: fs.Stats;
+  try {
+    stat = fs.statSync(filePath);
+  } catch {
+    res.status(404).json({ error: 'Media file not found on disk.' });
+    return;
+  }
+
+  const totalSize = stat.size;
+  const contentType = contentTypeOverride ?? getMimeType(filePath);
+  const range = req.headers.range;
+
+  if (!range) {
+    res.writeHead(200, {
+      'Content-Length': totalSize,
+      'Content-Type': contentType,
+      'Accept-Ranges': 'bytes',
+    });
+    pipeFileSafely(res, filePath);
+    return;
+  }
+
+  const match = /^bytes=(\d*)-(\d*)$/.exec(range.trim());
+  if (!match) {
+    res.status(416).setHeader('Content-Range', `bytes */${totalSize}`).end();
+    return;
+  }
+
+  const start = match[1] ? Number.parseInt(match[1], 10) : 0;
+  const end = match[2] ? Math.min(Number.parseInt(match[2], 10), totalSize - 1) : totalSize - 1;
+
+  if (Number.isNaN(start) || Number.isNaN(end) || start > end || start >= totalSize) {
+    res.status(416).setHeader('Content-Range', `bytes */${totalSize}`).end();
+    return;
+  }
+
+  const chunkSize = end - start + 1;
+  res.writeHead(206, {
+    'Content-Range': `bytes ${start}-${end}/${totalSize}`,
+    'Accept-Ranges': 'bytes',
+    'Content-Length': chunkSize,
+    'Content-Type': contentType,
+  });
+  pipeFileSafely(res, filePath, { start, end });
+}
+
+export function createMediaRouter(ctx: ControllerContext): Router {
+  const router = Router();
+
+  router.get('/sessions', (req, res) => {
+    const game = req.query.game ? (String(req.query.game) as GameId) : undefined;
+    const limit = req.query.limit ? Number(req.query.limit) : undefined;
+    const sessions = ctx.db.listSessions({ game, limit });
+    res.json({ sessions });
+  });
+
+  // ---- Match-Parent → Clip-Child Library Routes ----
+
+  router.get('/matches/catalog', (_req, res) => {
+    res.json({ maps: OW2_MAP_CATALOG });
+  });
+
+  router.get('/matches', (req, res) => {
+    const rawSort = String(req.query.sort ?? 'newest');
+    const sort: MatchSortKey =
+      rawSort === 'longest' || rawSort === 'highlights' || rawSort === 'largest' ? rawSort : 'newest';
+    const rawFilter = String(req.query.filter ?? 'all');
+    const filter: MatchFilterKey =
+      rawFilter === 'laugh' ||
+      rawFilter === 'rage' ||
+      rawFilter === 'hype' ||
+      rawFilter === 'kill' ||
+      rawFilter === 'pinned'
+        ? rawFilter
+        : 'all';
+    const search = req.query.search ? String(req.query.search) : undefined;
+    const game = req.query.game ? (String(req.query.game) as GameId) : undefined;
+    const limit = req.query.limit ? Number(req.query.limit) : undefined;
+
+    const matches = ctx.db.listMatches({ sort, filter, search, game, limit });
+    res.json({ matches });
+  });
+
+  router.post('/matches/backfill', (_req, res) => {
+    const result = ctx.db.backfillOrphanMatches();
+    const matches = ctx.db.listMatches({ limit: 100 });
+    res.json({ ...result, totalMatches: matches.length });
+  });
+
+  router.get('/matches/:id', (req, res) => {
+    const match = ctx.db.getMatchSummary(req.params.id);
+    if (!match) {
+      res.status(404).json({ error: `Match not found: ${req.params.id}` });
+      return;
+    }
+    res.json({ match });
+  });
+
+  router.patch('/matches/:id', (req, res) => {
+    const existing = ctx.db.getMatch(req.params.id);
+    if (!existing) {
+      res.status(404).json({ error: `Match not found: ${req.params.id}` });
+      return;
+    }
+    const body = (req.body ?? {}) as {
+      map_name?: string | null;
+      game_mode?: string | null;
+      queue_type?: string | null;
+      result?: string | null;
+      notes?: string | null;
+    };
+    const canonical = typeof body.map_name === 'string' ? lookupCanonicalOw2Map(body.map_name) : null;
+    const updated = ctx.db.updateMatch(existing.id, {
+      map_name: body.map_name !== undefined ? (canonical ? canonical.canonical : body.map_name) : undefined,
+      game_mode:
+        body.game_mode !== undefined
+          ? body.game_mode
+          : canonical && body.map_name !== undefined
+            ? canonical.mode
+            : undefined,
+      queue_type: body.queue_type,
+      result: body.result,
+      notes: body.notes,
+      label_source: 'user',
+    });
+    if (updated) {
+      ctx.sse.broadcast('match.updated', { match: updated });
+    }
+    res.json({ match: updated });
+  });
+
+  router.post('/matches/:id/merge', (req, res) => {
+    const sourceMatchId = typeof req.body?.sourceMatchId === 'string' ? req.body.sourceMatchId.trim() : '';
+    if (!sourceMatchId) {
+      res.status(400).json({ error: 'sourceMatchId is required.' });
+      return;
+    }
+    const merged = ctx.db.mergeMatches(req.params.id, sourceMatchId);
+    if (!merged) {
+      res.status(404).json({ error: 'Target or source match not found.' });
+      return;
+    }
+    ctx.sse.broadcast('match.updated', { match: merged });
+    res.json({ match: merged });
+  });
+
+  router.post('/matches/:id/split', (req, res) => {
+    const clipIds = Array.isArray(req.body?.clipIds) ? req.body.clipIds.map(String) : [];
+    if (clipIds.length === 0) {
+      res.status(400).json({ error: 'clipIds must be a non-empty array.' });
+      return;
+    }
+    const created = ctx.db.splitMatch(req.params.id, clipIds);
+    if (!created) {
+      res.status(400).json({ error: 'Could not split match (select a strict subset of child clips).' });
+      return;
+    }
+    ctx.sse.broadcast('match.created', { match: created });
+    res.status(201).json({ match: created });
+  });
+
+  // ---- Server-Side Highlight Reel Candidates ----
+
+  router.get('/reels/candidates', (req, res) => {
+    const matchId = req.query.matchId ? String(req.query.matchId) : undefined;
+    const includeDeaths = String(req.query.includeDeaths ?? '') === 'true';
+    const rawKinds = req.query.kinds ? String(req.query.kinds).split(',').map((s) => s.trim()) : [];
+    const kinds = rawKinds.filter((k): k is MarkerKind => VALID_MARKER_KINDS.has(k as MarkerKind));
+
+    let scopedMatches;
+    if (matchId) {
+      const single = ctx.db.getMatchSummary(matchId);
+      scopedMatches = single ? [single] : [];
+    } else {
+      scopedMatches = ctx.db.listMatches({ limit: 20 });
+    }
+
+    const entries: Array<{
+      matchId: string | null;
+      matchLabel: string;
+      clip: (typeof scopedMatches)[number]['clips'][number];
+      markers: NonNullable<(typeof scopedMatches)[number]['clips'][number]['markers']>;
+    }> = [];
+
+    for (const m of scopedMatches) {
+      const label = m.map_name || `${m.game === 'overwatch2' ? 'Overwatch 2' : m.game.toUpperCase()} Match`;
+      for (const clip of m.clips) {
+        entries.push({
+          matchId: m.id,
+          matchLabel: label,
+          clip,
+          markers: clip.markers ?? [],
+        });
+      }
+    }
+
+    const candidates = buildReelCandidates(entries, {
+      kinds: kinds.length > 0 ? kinds : undefined,
+      includeDeaths,
+    });
+    res.json({ candidates, totalMatches: scopedMatches.length });
+  });
+
+  router.patch('/markers/:id/dismiss', (req, res) => {
+    const dismissed = req.body?.dismissed !== undefined ? Boolean(req.body.dismissed) : true;
+    const marker = ctx.db.dismissMarker(req.params.id, dismissed);
+    if (!marker) {
+      res.status(404).json({ error: `Marker not found: ${req.params.id}` });
+      return;
+    }
+    res.json({ marker });
+  });
+
+  router.get('/clips', (req, res) => {
+    const game = req.query.game ? (String(req.query.game) as GameId) : undefined;
+    const sessionId = req.query.sessionId ? String(req.query.sessionId) : undefined;
+    const sourceType = req.query.sourceType
+      ? (String(req.query.sourceType) as ClipSourceType)
+      : undefined;
+    const pinned =
+      req.query.pinned !== undefined ? String(req.query.pinned) === 'true' : undefined;
+    const limit = req.query.limit ? Number(req.query.limit) : undefined;
+
+    const clips = ctx.db.listClips({ game, sessionId, sourceType, pinned, limit });
+    res.json({ clips });
+  });
+
+  // Scan real video files from clipsDir on disk (and purge missing/stale entries)
+  router.post('/clips/scan-folder', async (_req, res) => {
+    try {
+      const clipsDir = ctx.db.getSettings().clipsDir;
+      fs.mkdirSync(clipsDir, { recursive: true });
+
+      const existing = ctx.db.listClips({ limit: 500 });
+      const byPath = new Map<string, (typeof existing)[number]>();
+      let removedMissing = 0;
+      for (const c of existing) {
+        if (!c.file_path || !fs.existsSync(c.file_path)) {
+          ctx.db.deleteClip(c.id);
+          removedMissing += 1;
+        } else {
+          const resolved = path.resolve(c.file_path);
+          byPath.set(resolved.toLowerCase(), c);
+          // Re-probe any clip with stale/hardcoded duration (e.g. 300s default or 0s) and prune accidental <3.5s stubs
+          if (c.duration_sec === 0 || c.duration_sec === 300) {
+            const stat = fs.statSync(resolved);
+            const probe = await ctx.mediaProbe.probeFile(resolved, { sizeBytes: stat.size });
+            if (probe.probed && probe.durationSec > 0 && probe.durationSec < 3.5 && !c.pinned) {
+              ctx.db.deleteClip(c.id);
+              removedMissing += 1;
+              continue;
+            }
+            if (probe.probed) {
+              ctx.db.updateClip(c.id, {
+                duration_sec: probe.durationSec,
+                width: probe.width,
+                height: probe.height,
+                fps: probe.fps,
+                codec: probe.codec,
+                audio_tracks: probe.audioTracks,
+                size_bytes: stat.size,
+              });
+            }
+          }
+        }
+      }
+
+      const entries = fs
+        .readdirSync(clipsDir, { withFileTypes: true })
+        .filter((d) => d.isFile() && /\.(mkv|mp4|mov|webm)$/i.test(d.name));
+
+      let added = 0;
+      for (const entry of entries) {
+        const fullPath = path.resolve(clipsDir, entry.name);
+        if (byPath.has(fullPath.toLowerCase())) continue;
+
+        const stat = fs.statSync(fullPath);
+        const probe = await ctx.mediaProbe.probeFile(fullPath);
+        // Skip accidental < 3.5s stub files
+        if (probe.probed && probe.durationSec > 0 && probe.durationSec < 3.5) {
+          continue;
+        }
+        const baseName = path.basename(entry.name, path.extname(entry.name));
+        const inferredSourceType: ClipSourceType = /^Replay/i.test(baseName)
+          ? 'replay'
+          : /^\d{4}-\d{2}-\d{2}[ _]\d{2}-\d{2}-\d{2}/.test(baseName)
+            ? 'segment'
+            : 'replay';
+        ctx.db.createClip({
+          title: baseName,
+          game: /overwatch|ow2/i.test(baseName)
+            ? 'overwatch2'
+            : /valorant|val/i.test(baseName)
+              ? 'valorant'
+              : 'overwatch2',
+          source_type: inferredSourceType,
+          file_path: fullPath,
+          duration_sec: probe.durationSec || 0,
+          width: probe.width || 1920,
+          height: probe.height || 1080,
+          fps: probe.fps || 60,
+          codec: probe.codec || 'hevc',
+          size_bytes: stat.size,
+          audio_tracks: probe.audioTracks,
+          tracks_probed: Boolean(probe.probed),
+          pinned: false,
+          reviewed: false,
+          tags: [],
+          created_at: stat.mtime.toISOString(),
+        });
+        added += 1;
+      }
+
+      const backfill = ctx.db.backfillOrphanMatches();
+      const clips = ctx.db.listClips({ limit: 200 });
+      ctx.sse.broadcast('clips.scanned', { added, removedMissing, total: clips.length, backfill });
+      res.json({ added, removedMissing, backfill, clips });
+    } catch (err) {
+      res.status(500).json({ error: err instanceof Error ? err.message : String(err) });
+    }
+  });
+
+  // Import a real local video file from disk into clipsDir
+  router.post('/clips/import-path', async (req, res) => {
+    try {
+      const rawPath = typeof req.body?.filePath === 'string' ? req.body.filePath.trim() : '';
+      if (!rawPath) {
+        res.status(400).json({ error: 'filePath is required.' });
+        return;
+      }
+      const resolvedSrc = path.resolve(rawPath);
+      if (!fs.existsSync(resolvedSrc) || !fs.statSync(resolvedSrc).isFile()) {
+        res.status(404).json({ error: 'Selected file does not exist on disk.' });
+        return;
+      }
+      const ext = path.extname(resolvedSrc).toLowerCase();
+      if (!['.mkv', '.mp4', '.mov', '.webm'].includes(ext)) {
+        res.status(400).json({ error: 'Only .mkv, .mp4, .mov, and .webm files are supported.' });
+        return;
+      }
+
+      const clipsDir = path.resolve(ctx.db.getSettings().clipsDir);
+      fs.mkdirSync(clipsDir, { recursive: true });
+
+      let finalPath = resolvedSrc;
+      if (!isPathInsideRoot(clipsDir, resolvedSrc)) {
+        const base = path.basename(resolvedSrc, ext).replace(/[^a-zA-Z0-9._ -]/g, '_');
+        let candidate = path.join(clipsDir, `${base}${ext}`);
+        if (fs.existsSync(candidate)) {
+          candidate = path.join(clipsDir, `${base}_${Date.now()}${ext}`);
+        }
+        fs.copyFileSync(resolvedSrc, candidate);
+        finalPath = candidate;
+      }
+
+      const stat = fs.statSync(finalPath);
+      const probe = await ctx.mediaProbe.probeFile(finalPath);
+      const title =
+        typeof req.body?.title === 'string' && req.body.title.trim()
+          ? req.body.title.trim()
+          : path.basename(finalPath, ext);
+
+      const clip = ctx.db.createClip({
+        title,
+        game: /overwatch|ow2/i.test(title)
+          ? 'overwatch2'
+          : /valorant|val/i.test(title)
+            ? 'valorant'
+            : 'aaa_generic',
+        source_type: 'replay',
+        file_path: finalPath,
+        duration_sec: probe.durationSec || 0,
+        width: probe.width || 1920,
+        height: probe.height || 1080,
+        fps: probe.fps || 60,
+        codec: probe.codec || 'h264',
+        size_bytes: stat.size,
+        audio_tracks: probe.audioTracks,
+        pinned: false,
+        reviewed: false,
+        tags: [],
+      });
+
+      ctx.sse.broadcast('clip.created', { clip });
+      res.status(201).json({ clip });
+    } catch (err) {
+      res.status(500).json({ error: err instanceof Error ? err.message : String(err) });
+    }
+  });
+
+  router.get('/clips/:id', (req, res) => {
+    const clip = ctx.db.getClip(req.params.id, true);
+    if (!clip) {
+      res.status(404).json({ error: `Clip not found: ${req.params.id}` });
+      return;
+    }
+    const exportsList = ctx.db.listExports({ clipId: clip.id });
+    res.json({ clip, markers: clip.markers ?? [], exports: exportsList });
+  });
+
+  router.delete('/clips/:id', (req, res) => {
+    const clip = ctx.db.getClip(req.params.id, false);
+    if (!clip) {
+      res.status(404).json({ error: `Clip not found: ${req.params.id}` });
+      return;
+    }
+    if (String(req.query.deleteFile) === 'true' && clip.file_path) {
+      try {
+        const clipsDir = path.resolve(ctx.db.getSettings().clipsDir);
+        const resolved = path.resolve(clip.file_path);
+        // ZF-09: Trailing-sep & Windows case-insensitive containment check (blocks sibling prefix bypass)
+        if (isPathInsideRoot(clipsDir, resolved) && fs.existsSync(resolved) && fs.statSync(resolved).isFile()) {
+          fs.unlinkSync(resolved);
+        }
+      } catch {
+        // Ignore file delete errors
+      }
+    }
+    ctx.db.deleteClip(clip.id);
+    res.json({ deleted: true, id: clip.id });
+  });
+
+  // HTTP Range video streaming for smooth browser timeline scrubbing in Clip Studio
+  router.get('/clips/:id/stream', async (req, res) => {
+    const clip = ctx.db.getClip(req.params.id, false);
+    if (!clip) {
+      res.status(404).json({ error: `Clip not found: ${req.params.id}` });
+      return;
+    }
+    if (!clip.file_path || !fs.existsSync(clip.file_path)) {
+      res.status(404).json({
+        error: 'Media file not found on disk for this clip.',
+        filePath: clip.file_path,
+      });
+      return;
+    }
+
+    // Fast-path: lossless MKV -> MP4 faststart remux ONLY while idle (P0-3: zero disk/CPU spikes mid-game!)
+    if (path.extname(clip.file_path).toLowerCase() === '.mkv' && !ctx.gameWatcher.isGameActive()) {
+      const remuxed = await ensureFaststartMp4ForMkv(
+        ctx.db.getSettings().clipsDir,
+        clip.file_path,
+        clip.codec,
+      );
+      if (remuxed && fs.existsSync(remuxed)) {
+        streamFileWithRange(req, res, remuxed, 'video/mp4');
+        return;
+      }
+    }
+
+    // Optional browser-safe H.264 proxy redirect/stream when ?compat=1 is requested
+    if (String(req.query.compat) === '1') {
+      const proxyRes = await ctx.thumbnailer.ensureProxy(clip);
+      if (proxyRes.status === 'READY' && fs.existsSync(proxyRes.filePath)) {
+        streamFileWithRange(req, res, proxyRes.filePath, 'video/mp4');
+        return;
+      }
+    }
+
+    streamFileWithRange(req, res, clip.file_path);
+  });
+
+  // Idle-only single-frame cached JPEG thumbnail for Match & Moment cards (zero GPU cost while gaming)
+  router.get('/clips/:id/thumb', async (req, res) => {
+    const clip = ctx.db.getClip(req.params.id, false);
+    if (!clip) {
+      res.status(404).json({ error: `Clip not found: ${req.params.id}` });
+      return;
+    }
+    if (!clip.file_path || !fs.existsSync(clip.file_path)) {
+      res.status(404).json({ error: 'Media file not found on disk.' });
+      return;
+    }
+    if (ctx.gameWatcher.isGameActive()) {
+      res.status(202).json({ status: 'DEFERRED_GAME_ACTIVE', clipId: clip.id });
+      return;
+    }
+    const rawT = req.query.t !== undefined ? Number(req.query.t) : Math.min(10, Math.max(1, clip.duration_sec * 0.2));
+    const sec = Number.isFinite(rawT) ? Math.max(0, Math.min(Math.max(0, clip.duration_sec - 0.5), rawT)) : 1;
+    const rawW = req.query.w !== undefined ? Number(req.query.w) : 320;
+    const width = Number.isFinite(rawW) ? rawW : 320;
+
+    const jpgPath = await ensureSingleFrameThumb(ctx.db.getSettings().clipsDir, clip.file_path, clip.id, sec, width);
+    if (!jpgPath || !fs.existsSync(jpgPath)) {
+      res.status(404).json({ error: 'Thumbnail could not be generated.' });
+      return;
+    }
+    res.setHeader('Content-Type', 'image/jpeg');
+    res.setHeader('Cache-Control', 'public, max-age=86400');
+    pipeFileSafely(res, jpgPath);
+  });
+
+  // Idle-only horizontal timeline filmstrip JPEG sprite sheet
+  router.get('/clips/:id/filmstrip', async (req, res) => {
+    const clip = ctx.db.getClip(req.params.id, false);
+    if (!clip) {
+      res.status(404).json({ error: `Clip not found: ${req.params.id}` });
+      return;
+    }
+
+    const tileCount = req.query.tiles ? Number(req.query.tiles) : undefined;
+    const result = await ctx.thumbnailer.ensureFilmstrip(clip, { tileCount });
+    const isMetaOnly = req.query.format === 'json' || String(req.query.meta) === '1';
+
+    if (result.status === 'DEFERRED_GAME_ACTIVE') {
+      res.status(202).json(result);
+      return;
+    }
+    if (isMetaOnly) {
+      res.status(200).json(result);
+      return;
+    }
+    if (result.status === 'SOURCE_MISSING') {
+      res.status(404).json(result);
+      return;
+    }
+    if (result.status === 'FFMPEG_UNAVAILABLE') {
+      res.status(503).json(result);
+      return;
+    }
+    if (result.status === 'FAILED' || !fs.existsSync(result.filePath)) {
+      res.status(500).json(result);
+      return;
+    }
+
+    res.setHeader('Content-Type', 'image/jpeg');
+    res.setHeader('Cache-Control', 'public, max-age=3600');
+    res.setHeader('X-Filmstrip-Tiles', String(result.tileCount));
+    res.setHeader('X-Filmstrip-Tile-Width', String(result.tileWidth));
+    res.setHeader('X-Filmstrip-Tile-Height', String(result.tileHeight));
+    pipeFileSafely(res, result.filePath);
+  });
+
+  // Idle-only browser-playable H.264 720p30 preview proxy for HEVC MKV clips
+  router.get('/clips/:id/proxy', async (req, res) => {
+    const clip = ctx.db.getClip(req.params.id, false);
+    if (!clip) {
+      res.status(404).json({ error: `Clip not found: ${req.params.id}` });
+      return;
+    }
+
+    const result = await ctx.thumbnailer.ensureProxy(clip);
+    const isMetaOnly = req.query.format === 'json' || String(req.query.meta) === '1';
+
+    if (result.status === 'DEFERRED_GAME_ACTIVE') {
+      res.status(202).json(result);
+      return;
+    }
+    if (isMetaOnly) {
+      res.status(200).json(result);
+      return;
+    }
+    if (result.status === 'SOURCE_MISSING') {
+      res.status(404).json(result);
+      return;
+    }
+    if (result.status === 'FFMPEG_UNAVAILABLE') {
+      res.status(503).json(result);
+      return;
+    }
+    if (result.status === 'FAILED' || !fs.existsSync(result.filePath)) {
+      res.status(500).json(result);
+      return;
+    }
+
+    streamFileWithRange(req, res, result.filePath, 'video/mp4');
+  });
+
+  // Idle-only per-stem isolated audio audition track (2=Game, 3=Discord, 4=Mic)
+  router.get('/clips/:id/audio/:track', async (req, res) => {
+    const clip = ctx.db.getClip(req.params.id, false);
+    if (!clip) {
+      res.status(404).json({ error: `Clip not found: ${req.params.id}` });
+      return;
+    }
+    const trackNum = Number(req.params.track);
+    if (trackNum !== 2 && trackNum !== 3 && trackNum !== 4) {
+      res.status(400).json({ error: 'Track must be 2 (Game), 3 (Discord), or 4 (Mic).' });
+      return;
+    }
+
+    const result = await ctx.thumbnailer.ensureAudioStem(clip, trackNum);
+    if (result.status === 'DEFERRED_GAME_ACTIVE') {
+      res.status(202).json(result);
+      return;
+    }
+    if (result.status === 'SOURCE_MISSING') {
+      res.status(404).json(result);
+      return;
+    }
+    if (result.status === 'FFMPEG_UNAVAILABLE') {
+      res.status(503).json(result);
+      return;
+    }
+    if (result.status === 'FAILED' || !fs.existsSync(result.filePath)) {
+      res.status(500).json(result);
+      return;
+    }
+
+    streamFileWithRange(req, res, result.filePath, 'audio/mp4');
+  });
+
+  // Real ffprobe media inspector endpoint
+  router.get('/clips/:id/probe', async (req, res) => {
+    const clip = ctx.db.getClip(req.params.id, false);
+    if (!clip) {
+      res.status(404).json({ error: `Clip not found: ${req.params.id}` });
+      return;
+    }
+    const info = await ctx.mediaProbe.probeFile(clip.file_path, {
+      durationSec: clip.duration_sec,
+      sizeBytes: clip.size_bytes,
+      width: clip.width,
+      height: clip.height,
+      fps: clip.fps,
+      codec: clip.codec,
+    });
+
+    let updatedClip = clip;
+    if (info.probed) {
+      updatedClip =
+        ctx.db.updateClip(clip.id, {
+          duration_sec: info.durationSec,
+          width: info.width,
+          height: info.height,
+          fps: info.fps,
+          codec: info.codec,
+          size_bytes: info.sizeBytes,
+          audio_tracks: info.audioTracks,
+        }) ?? clip;
+    }
+
+    res.json({ clipId: clip.id, probe: info, clip: updatedClip });
+  });
+
+  router.get('/clips/:id/markers', (req, res) => {
+    const clip = ctx.db.getClip(req.params.id, false);
+    if (!clip) {
+      res.status(404).json({ error: `Clip not found: ${req.params.id}` });
+      return;
+    }
+    res.json({ markers: ctx.db.listMarkers({ clipId: clip.id }) });
+  });
+
+  router.post('/clips/:id/markers', (req, res) => {
+    const clip = ctx.db.getClip(req.params.id, false);
+    if (!clip) {
+      res.status(404).json({ error: `Clip not found: ${req.params.id}` });
+      return;
+    }
+    const body = (req.body ?? {}) as {
+      timestampSec?: number;
+      kind?: MarkerKind;
+      label?: string;
+      confidence?: number;
+      source?: MarkerSource;
+    };
+
+    const timestampSec = Number(body.timestampSec);
+    if (!Number.isFinite(timestampSec) || timestampSec < 0) {
+      res.status(400).json({ error: 'Valid non-negative timestampSec is required.' });
+      return;
+    }
+
+    const kind: MarkerKind = body.kind && VALID_MARKER_KINDS.has(body.kind) ? body.kind : 'bookmark';
+    const source: MarkerSource =
+      body.source && VALID_MARKER_SOURCES.has(body.source) ? body.source : 'manual';
+
+    const marker = ctx.db.createMarker({
+      clip_id: clip.id,
+      session_id: clip.session_id,
+      timestamp_sec: timestampSec,
+      kind,
+      label: body.label?.trim() || `${kind} @ ${timestampSec.toFixed(1)}s`,
+      confidence:
+        body.confidence !== undefined && Number.isFinite(Number(body.confidence))
+          ? Math.min(1, Math.max(0, Number(body.confidence)))
+          : 1.0,
+      source,
+    });
+
+    res.status(201).json({ marker });
+  });
+
+  router.delete('/clips/:id/markers/:markerId', (req, res) => {
+    const deleted = ctx.db.deleteMarker(req.params.markerId);
+    if (!deleted) {
+      res.status(404).json({ error: `Marker not found: ${req.params.markerId}` });
+      return;
+    }
+    res.json({ deleted: true, id: req.params.markerId });
+  });
+
+  const handlePin = (req: Request, res: Response) => {
+    const clipId = String(req.params.id);
+    const clip = ctx.db.getClip(clipId, false);
+    if (!clip) {
+      res.status(404).json({ error: `Clip not found: ${clipId}` });
+      return;
+    }
+    const body = (req.body ?? {}) as { pinned?: boolean };
+    const nextPinned = body.pinned !== undefined ? Boolean(body.pinned) : !clip.pinned;
+    const updated = ctx.db.updateClip(clip.id, { pinned: nextPinned });
+    res.json({ clip: updated });
+  };
+
+  router.patch('/clips/:id/pin', handlePin);
+  router.post('/clips/:id/pin', handlePin);
+
+  const handleTags = (req: Request, res: Response) => {
+    const clipId = String(req.params.id);
+    const clip = ctx.db.getClip(clipId, false);
+    if (!clip) {
+      res.status(404).json({ error: `Clip not found: ${clipId}` });
+      return;
+    }
+    const body = (req.body ?? {}) as { tags?: unknown };
+    if (!Array.isArray(body.tags)) {
+      res.status(400).json({ error: 'tags must be an array of strings.' });
+      return;
+    }
+    const updated = ctx.db.updateClip(clip.id, { tags: body.tags.map(String) });
+    res.json({ clip: updated });
+  };
+
+  router.patch('/clips/:id/tags', handleTags);
+  router.post('/clips/:id/tags', handleTags);
+
+  router.post('/clips/:id/scan-audio', async (req, res) => {
+    const clip = ctx.db.getClip(req.params.id, false);
+    if (!clip) {
+      res.status(404).json({ error: `Clip not found: ${req.params.id}` });
+      return;
+    }
+    try {
+      const result = await ctx.audioScanner.scanClipAudio(clip);
+      res.json(result);
+    } catch (err) {
+      const statusCode = (err as Error & { statusCode?: number }).statusCode ?? 500;
+      res.status(statusCode).json({ error: err instanceof Error ? err.message : String(err) });
+    }
+  });
+
+  router.get('/clips/:id/waveform', async (req, res) => {
+    const clip = ctx.db.getClip(req.params.id, false);
+    if (!clip) {
+      res.status(404).json({ error: `Clip not found: ${req.params.id}` });
+      return;
+    }
+    const peaks = await ctx.audioScanner.getClipWaveform(clip);
+    res.json({ clipId: clip.id, peaks });
+  });
+
+  router.post('/clips/:id/scan', async (req, res) => {
+    const clip = ctx.db.getClip(req.params.id, false);
+    if (!clip) {
+      res.status(404).json({ error: `Clip not found: ${req.params.id}` });
+      return;
+    }
+    const body = (req.body ?? {}) as {
+      playerName?: string;
+      highlightMode?: ScannerHighlightMode;
+    };
+    const highlightMode =
+      body.highlightMode && VALID_HIGHLIGHT_MODES.has(body.highlightMode)
+        ? body.highlightMode
+        : undefined;
+    const playerName =
+      typeof body.playerName === 'string' && body.playerName.trim()
+        ? body.playerName.trim()
+        : undefined;
+
+    const result = await ctx.scanner.scanClip(clip, { playerName, highlightMode });
+    const statusCode =
+      result.status === 'DEFERRED_GAME_ACTIVE' ? 202 : result.status === 'FAILED' ? 500 : 200;
+    res.status(statusCode).json(result);
+  });
+
+  return router;
+}

@@ -1,0 +1,1112 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  CheckCircle2,
+  Clipboard,
+  ExternalLink,
+  FolderOpen,
+  Pause,
+  Pin,
+  Play,
+  SkipBack,
+  SkipForward,
+  Trash2,
+} from 'lucide-react';
+import { api, subscribeEvents } from './api';
+import { AudioRack } from './components/AudioRack';
+import { CaptureGuardView } from './components/CaptureGuardView';
+import { MatchSidebar } from './components/MatchSidebar';
+import { PrecisionTimeline } from './components/PrecisionTimeline';
+import { ReelBuilderView } from './components/ReelBuilderView';
+import type {
+  AudioMixConfig,
+  CaptureMode,
+  ClipRecord,
+  ExportPreset,
+  FpsGuardReport,
+  FpsSessionRecord,
+  MarkerRecord,
+  MatchDetectorStatus,
+  MatchFilterKey,
+  MatchSortKey,
+  MatchSummary,
+  Ow2MapEntry,
+  PerfLogSummary,
+  SetupCheckResponse,
+  SmartDiscordPlan,
+  StudioTab,
+  SystemStatusResponse,
+  ZeroFrameSettings,
+} from './types';
+
+function postNativeMessage(msg: Record<string, unknown>): boolean {
+  try {
+    const w = window as unknown as {
+      chrome?: { webview?: { postMessage?: (data: unknown) => void } };
+    };
+    if (w.chrome?.webview?.postMessage) {
+      w.chrome.webview.postMessage(msg);
+      return true;
+    }
+  } catch {
+    // running in standalone browser
+  }
+  return false;
+}
+
+function formatTimecodeMs(sec: number): string {
+  if (!Number.isFinite(sec) || sec < 0) return '00:00.000';
+  const m = Math.floor(sec / 60);
+  const s = Math.floor(sec % 60);
+  const ms = Math.floor((sec - Math.floor(sec)) * 1000);
+  return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}.${String(ms).padStart(3, '0')}`;
+}
+
+const DEFAULT_AUDIO_MIX: AudioMixConfig = {
+  mode: 'custom',
+  tracks: {
+    game: { enabled: true, gain: 1.0 },
+    discord: { enabled: false, gain: 0.7 },
+    mic: { enabled: true, gain: 1.05 },
+  },
+};
+
+export function App() {
+  const [tab, setTab] = useState<StudioTab>('sessions');
+  const [matches, setMatches] = useState<MatchSummary[]>([]);
+  const [mapCatalog, setMapCatalog] = useState<Ow2MapEntry[]>([]);
+  const [sort, setSort] = useState<MatchSortKey>('newest');
+  const [filter, setFilter] = useState<MatchFilterKey>('all');
+  const [search, setSearch] = useState('');
+  const [debouncedSearch, setDebouncedSearch] = useState('');
+
+  const [selectedMatchId, setSelectedMatchId] = useState<string | null>(null);
+  const [selectedClipId, setSelectedClipId] = useState<string | null>(() => {
+    try {
+      return new URLSearchParams(window.location.search).get('clip');
+    } catch {
+      return null;
+    }
+  });
+  const selectedClipIdRef = useRef<string | null>(selectedClipId);
+  selectedClipIdRef.current = selectedClipId;
+  const [reelScopeMatchId, setReelScopeMatchId] = useState<string | null>(null);
+
+  const [status, setStatus] = useState<SystemStatusResponse | null>(null);
+  const [settings, setSettings] = useState<ZeroFrameSettings | null>(null);
+  const [setup, setSetup] = useState<SetupCheckResponse | null>(null);
+  const [matchDetector, setMatchDetector] = useState<MatchDetectorStatus | null>(null);
+  const [fpsGuard, setFpsGuard] = useState<FpsGuardReport | null>(null);
+  const [fpsSessions, setFpsSessions] = useState<FpsSessionRecord[]>([]);
+  const [perfLogs, setPerfLogs] = useState<PerfLogSummary | null>(null);
+  const [videoSettings, setVideoSettings] = useState({ outputWidth: 1920, outputHeight: 1080, fps: 60 });
+  const [qualityPreset, setQualityPreset] = useState<'compact' | 'balanced' | 'high'>('balanced');
+
+  // Player, Isolated Stem Audition & Timeline state
+  const videoRef = useRef<HTMLVideoElement | null>(null);
+  const stemAudioRefs = useRef<{ game?: HTMLAudioElement; discord?: HTMLAudioElement; mic?: HTMLAudioElement }>({});
+  const [isPlaying, setIsPlaying] = useState(false);
+  const [playheadSec, setPlayheadSec] = useState(0);
+  const [videoDuration, setVideoDuration] = useState(30);
+  const [trimStart, setTrimStart] = useState(0);
+  const [trimEnd, setTrimEnd] = useState(15);
+  const [auditioning, setAuditioning] = useState(false);
+  const [waveformPeaks, setWaveformPeaks] = useState<number[]>([]);
+  const [filmstripUrl, setFilmstripUrl] = useState<string | null>(null);
+
+  // Audio Rack & Export state
+  const [audioMix, setAudioMix] = useState<AudioMixConfig>(DEFAULT_AUDIO_MIX);
+  const [exportPreset, setExportPreset] = useState<ExportPreset>('discord_10mb');
+  const [exportPlan, setExportPlan] = useState<SmartDiscordPlan | null>(null);
+  const [exporting, setExporting] = useState(false);
+  const [exportDoneCopied, setExportDoneCopied] = useState(false);
+
+  // Busy flags & toast
+  const [scanningFolder, setScanningFolder] = useState(false);
+  const [scanningAudio, setScanningAudio] = useState(false);
+  const [scanningKills, setScanningKills] = useState(false);
+  const [samplingFps, setSamplingFps] = useState(false);
+  const [optimizingFps, setOptimizingFps] = useState(false);
+  const [toast, setToast] = useState<{ msg: string; tone: 'accent' | 'mint' } | null>(null);
+  const toastTimerRef = useRef<number | null>(null);
+
+  const notify = useCallback((msg: string, tone: 'accent' | 'mint' = 'accent') => {
+    setToast({ msg, tone });
+    if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
+    toastTimerRef.current = window.setTimeout(() => setToast(null), 4200);
+  }, []);
+
+  // Derive selected match & clip cleanly
+  const selectedMatch = useMemo(
+    () => matches.find((m) => m.id === selectedMatchId) ?? matches[0] ?? null,
+    [matches, selectedMatchId],
+  );
+
+  const selectedClip: ClipRecord | null = useMemo(() => {
+    if (selectedMatch) {
+      const hit = selectedMatch.clips.find((c) => c.id === selectedClipId);
+      if (hit) return hit;
+      return selectedMatch.clips[0] ?? null;
+    }
+    return null;
+  }, [selectedMatch, selectedClipId]);
+
+  // Debounce search by 250ms so typing never hammers listMatches (Claude P1-10!)
+  useEffect(() => {
+    const t = window.setTimeout(() => setDebouncedSearch(search), 250);
+    return () => window.clearTimeout(t);
+  }, [search]);
+
+  // Fetch matches whenever sort / filter / debouncedSearch changes (no selectedClipId dep!)
+  const refreshMatches = useCallback(async () => {
+    try {
+      const res = await api.getMatches({ sort, filter, search: debouncedSearch, limit: 150 });
+      setMatches(res.matches);
+      if (res.matches.length > 0) {
+        setSelectedMatchId((prev) => {
+          if (prev && res.matches.some((m) => m.id === prev)) return prev;
+          const curClipId = selectedClipIdRef.current;
+          if (curClipId) {
+            const owner = res.matches.find((m) => m.clips.some((c) => c.id === curClipId));
+            if (owner) return owner.id;
+          }
+          return res.matches[0]!.id;
+        });
+      }
+    } catch {
+      // ignore transient network glitches
+    }
+  }, [sort, filter, debouncedSearch]);
+
+  const refreshMatchesRef = useRef(refreshMatches);
+  refreshMatchesRef.current = refreshMatches;
+
+  const refreshSystem = useCallback(async () => {
+    try {
+      const [st, cfg, chk, fpsSess, perf] = await Promise.all([
+        api.getStatus(),
+        api.getSettings(),
+        api.getSetupCheck(),
+        api.getFpsSessions(20),
+        api.getPerfLogs().catch(() => null),
+      ]);
+      setStatus(st);
+      setSettings(cfg.settings);
+      setSetup(chk);
+      if (st.matchDetector) setMatchDetector(st.matchDetector);
+      if (st.fpsGuard) setFpsGuard(st.fpsGuard);
+      setFpsSessions(fpsSess.sessions);
+      if (perf?.summary) setPerfLogs(perf.summary);
+    } catch {
+      // ignore
+    }
+  }, []);
+
+  const refreshSystemRef = useRef(refreshSystem);
+  refreshSystemRef.current = refreshSystem;
+
+  // Refresh matches when sort/filter/search change
+  useEffect(() => {
+    void refreshMatches();
+  }, [refreshMatches]);
+
+  // One-time initial load for system, map catalog, and video settings (never re-runs on clip click!)
+  useEffect(() => {
+    void refreshSystem();
+    void api
+      .getMatchCatalog()
+      .then((r) => setMapCatalog(r.maps))
+      .catch(() => {});
+    void api
+      .getVideoSettings()
+      .then((v) =>
+        setVideoSettings({
+          outputWidth: v.outputWidth || 1920,
+          outputHeight: v.outputHeight || 1080,
+          fps: v.fps || 60,
+        }),
+      )
+      .catch(() => {});
+  }, [refreshSystem]);
+
+  // Listen to native WebView2 folder picker response
+  useEffect(() => {
+    const w = window as unknown as {
+      chrome?: { webview?: { addEventListener?: (ev: string, fn: (e: { data: unknown }) => void) => void; removeEventListener?: (ev: string, fn: (e: { data: unknown }) => void) => void } };
+    };
+    const handler = (e: { data: unknown }) => {
+      const data = e.data as { type?: string; path?: string } | null;
+      if (data?.type === 'folderPicked' && data.path) {
+        void api
+          .updateSettings({ clipsDir: data.path })
+          .then(async () => {
+            await api.scanFolder();
+            await refreshMatches();
+            await refreshSystem();
+            notify(`Clips folder updated to ${data.path}`, 'mint');
+          })
+          .catch((err) => notify(err instanceof Error ? err.message : 'Folder update failed'));
+      }
+    };
+    w.chrome?.webview?.addEventListener?.('message', handler);
+    return () => w.chrome?.webview?.removeEventListener?.('message', handler);
+  }, [notify, refreshMatches, refreshSystem]);
+
+  // Real-time SSE subscription — mounted ONCE for app lifetime (zero teardown churn! Claude P1-10)
+  useEffect(() => {
+    const unsubscribe = subscribeEvents(
+      (eventName, payload) => {
+        if (eventName === 'audio.health' && payload) {
+          setStatus((prev) => (prev ? { ...prev, audioHealth: payload as SystemStatusResponse['audioHealth'] } : prev));
+        } else if (eventName === 'match.state' && payload) {
+          setMatchDetector(payload as MatchDetectorStatus);
+        } else if (eventName === 'fps.guard' && payload) {
+          setFpsGuard(payload as FpsGuardReport);
+        } else if (
+          eventName === 'replay.saved' ||
+          eventName === 'segment.created' ||
+          eventName === 'match.created' ||
+          eventName === 'match.updated' ||
+          eventName === 'clip.updated' ||
+          eventName === 'clip.deleted' ||
+          eventName === 'clips.scanned' ||
+          eventName === 'scanner.completed'
+        ) {
+          void refreshMatchesRef.current();
+          void refreshSystemRef.current();
+        } else if (eventName === 'status.changed') {
+          void refreshSystemRef.current();
+        }
+      },
+      () => {},
+    );
+    return unsubscribe;
+  }, []);
+
+  // When selectedClip changes: load duration, default trim range, waveform, and idle filmstrip
+  useEffect(() => {
+    setExportDoneCopied(false);
+    setAuditioning(false);
+    setIsPlaying(false);
+    setPlayheadSec(0);
+    setFilmstripUrl(null);
+    setWaveformPeaks([]);
+
+    if (!selectedClip) return;
+    const dur = Math.max(1, selectedClip.duration_sec || 30);
+    setVideoDuration(dur);
+
+    // Center initial trim window on the best highlight marker if present
+    const validMarkers = (selectedClip.markers ?? []).filter((m) => !m.dismissed && m.kind !== 'death');
+    if (validMarkers.length > 0) {
+      const m = validMarkers[0]!;
+      const s = Math.max(0, Number((m.timestamp_sec - 6).toFixed(1)));
+      const e = Math.min(dur, Number(Math.max(s + 5, m.timestamp_sec + 9).toFixed(1)));
+      setTrimStart(s);
+      setTrimEnd(e);
+      setPlayheadSec(s);
+    } else {
+      setTrimStart(0);
+      setTrimEnd(Math.min(dur, 15));
+    }
+
+    let cancelled = false;
+    void api
+      .getClipWaveform(selectedClip.id)
+      .then((res) => {
+        if (!cancelled && Array.isArray(res.peaks)) setWaveformPeaks(res.peaks);
+      })
+      .catch(() => {});
+
+    void api
+      .getFilmstripMeta(selectedClip.id, 16)
+      .then((meta) => {
+        if (!cancelled && meta.status === 'READY') {
+          setFilmstripUrl(`/api/clips/${encodeURIComponent(selectedClip.id)}/filmstrip?tiles=16`);
+        }
+      })
+      .catch(() => {});
+
+    return () => {
+      cancelled = true;
+    };
+  }, [selectedClip?.id]);
+
+  // Live Smart Discord export estimate whenever trim or preset changes
+  useEffect(() => {
+    const dur = Math.max(1, trimEnd - trimStart);
+    if (exportPreset !== 'discord_10mb' && exportPreset !== 'discord_25mb') {
+      setExportPlan(null);
+      return;
+    }
+    let cancelled = false;
+    const t = window.setTimeout(() => {
+      void api
+        .planExport({
+          durationSec: dur,
+          targetMb: exportPreset === 'discord_10mb' ? 10 : 25,
+          sourceWidth: selectedClip?.width ?? 1920,
+          sourceHeight: selectedClip?.height ?? 1080,
+          sourceFps: selectedClip?.fps ?? 60,
+        })
+        .then((p) => {
+          if (!cancelled) setExportPlan(p);
+        })
+        .catch(() => {});
+    }, 140);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(t);
+    };
+  }, [trimStart, trimEnd, exportPreset, selectedClip?.width, selectedClip?.height, selectedClip?.fps]);
+
+  const seekTo = useCallback((sec: number) => {
+    const clamped = Math.max(0, Math.min(videoDuration, sec));
+    setPlayheadSec(clamped);
+    if (videoRef.current) {
+      videoRef.current.currentTime = clamped;
+    }
+  }, [videoDuration]);
+
+  const togglePlay = useCallback(() => {
+    const v = videoRef.current;
+    if (!v) return;
+    if (v.paused) {
+      void v.play().catch(() => {});
+    } else {
+      v.pause();
+      setAuditioning(false);
+    }
+  }, []);
+
+  // Keyboard shortcuts in Sessions tab
+  useEffect(() => {
+    if (tab !== 'sessions') return;
+    const onKey = (e: KeyboardEvent) => {
+      const tag = (e.target as HTMLElement | null)?.tagName;
+      if (tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA') return;
+      if (e.code === 'Space') {
+        e.preventDefault();
+        togglePlay();
+      } else if (e.key === 'i' || e.key === 'I') {
+        e.preventDefault();
+        const s = Math.max(0, Math.min(playheadSec, trimEnd - 1));
+        setTrimStart(Number(s.toFixed(1)));
+      } else if (e.key === 'o' || e.key === 'O') {
+        e.preventDefault();
+        const end = Math.min(videoDuration, Math.max(playheadSec, trimStart + 1));
+        setTrimEnd(Number(end.toFixed(1)));
+      } else if (e.key === 'ArrowLeft') {
+        e.preventDefault();
+        seekTo(playheadSec - 2);
+      } else if (e.key === 'ArrowRight') {
+        e.preventDefault();
+        seekTo(playheadSec + 2);
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [tab, togglePlay, playheadSec, trimStart, trimEnd, videoDuration, seekTo]);
+
+  const stopStemAudition = useCallback(() => {
+    const refs = stemAudioRefs.current;
+    for (const k of ['game', 'discord', 'mic'] as const) {
+      const a = refs[k];
+      if (a) {
+        a.pause();
+        a.src = '';
+        delete refs[k];
+      }
+    }
+    if (videoRef.current) {
+      videoRef.current.muted = false;
+    }
+  }, []);
+
+  // Update live stem volumes instantaneously when user moves Audio Rack faders during audition!
+  useEffect(() => {
+    if (!auditioning || !audioMix.tracks) return;
+    const refs = stemAudioRefs.current;
+    for (const k of ['game', 'discord', 'mic'] as const) {
+      const a = refs[k];
+      const cfg = audioMix.tracks[k];
+      if (a && cfg) {
+        a.volume = cfg.enabled ? Math.min(1, Math.max(0, cfg.gain)) : 0;
+      }
+    }
+  }, [auditioning, audioMix]);
+
+  // Clean up stem audio on clip change or unmount
+  useEffect(() => {
+    stopStemAudition();
+    return () => stopStemAudition();
+  }, [selectedClip?.id, stopStemAudition]);
+
+  const handleToggleAudition = async () => {
+    const v = videoRef.current;
+    if (!v || !selectedClip) return;
+    if (auditioning) {
+      v.pause();
+      stopStemAudition();
+      setAuditioning(false);
+      return;
+    }
+
+    const useIsolatedStems =
+      audioMix.mode === 'custom' &&
+      exportPreset !== 'fast_trim' &&
+      (selectedClip.audio_tracks?.length ?? 0) >= 4 &&
+      Boolean(audioMix.tracks);
+
+    v.currentTime = trimStart;
+    setPlayheadSec(trimStart);
+
+    if (useIsolatedStems && audioMix.tracks) {
+      stopStemAudition();
+      const stemEntries: Array<{ key: 'game' | 'discord' | 'mic'; track: 2 | 3 | 4 }> = [
+        { key: 'game', track: 2 },
+        { key: 'discord', track: 3 },
+        { key: 'mic', track: 4 },
+      ];
+      let anyReady = false;
+      for (const s of stemEntries) {
+        const cfg = audioMix.tracks[s.key];
+        const a = new Audio(`/api/clips/${encodeURIComponent(selectedClip.id)}/audio/${s.track}`);
+        a.preload = 'auto';
+        a.volume = cfg.enabled ? Math.min(1, Math.max(0, cfg.gain)) : 0;
+        a.currentTime = trimStart;
+        stemAudioRefs.current[s.key] = a;
+        anyReady = true;
+      }
+      if (anyReady) {
+        v.muted = true;
+        setAuditioning(true);
+        await Promise.allSettled([
+          v.play(),
+          ...Object.values(stemAudioRefs.current).map((a) => {
+            a.currentTime = trimStart;
+            return a.play();
+          }),
+        ]);
+        return;
+      }
+    }
+
+    v.muted = false;
+    setAuditioning(true);
+    void v.play().catch(() => setAuditioning(false));
+  };
+
+  const handleSelectMarker = (m: MarkerRecord) => {
+    const preRoll = m.kind === 'bookmark' ? 10 : 4;
+    const start = Math.max(0, Number((m.timestamp_sec - preRoll).toFixed(1)));
+    const end = Math.min(videoDuration, Number(Math.max(start + 6, m.timestamp_sec + 4).toFixed(1)));
+    setTrimStart(start);
+    setTrimEnd(end);
+    seekTo(start);
+  };
+
+  const handleDismissMarker = async (markerId: string) => {
+    try {
+      await api.dismissMarker(markerId, true);
+      await refreshMatches();
+      notify('Marker dismissed');
+    } catch (err) {
+      notify(err instanceof Error ? err.message : 'Failed to dismiss marker');
+    }
+  };
+
+  const handleScanAudio = async () => {
+    if (!selectedClip) return;
+    setScanningAudio(true);
+    try {
+      const res = await api.scanClipAudio(selectedClip.id);
+      if (res.peaks && res.peaks.length > 0) setWaveformPeaks(res.peaks);
+      await refreshMatches();
+      const c = res.counts;
+      if (c && res.markersAdded > 0) {
+        notify(`Found ${c.laugh} Laugh · ${c.rage} Rage · ${c.hype} Hype moments`, 'mint');
+      } else {
+        notify(res.detail || 'Audio scanned — no new vocal spikes above threshold');
+      }
+    } catch (err) {
+      notify(err instanceof Error ? err.message : 'Audio scan failed');
+    } finally {
+      setScanningAudio(false);
+    }
+  };
+
+  const handleScanKills = async () => {
+    if (!selectedClip) return;
+    setScanningKills(true);
+    try {
+      const res = await api.scanClip(selectedClip.id);
+      await refreshMatches();
+      if (res.status === 'DEFERRED_GAME_ACTIVE') {
+        notify('Deferred while game is running (0% FPS impact)');
+      } else {
+        notify(res.detail || `Killfeed scan finished (${res.markersAdded} markers)`, 'mint');
+      }
+    } catch (err) {
+      notify(err instanceof Error ? err.message : 'Killfeed scan failed');
+    } finally {
+      setScanningKills(false);
+    }
+  };
+
+  const handleExportAndCopy = async () => {
+    if (!selectedClip || exporting) return;
+    setExporting(true);
+    setExportDoneCopied(false);
+    try {
+      const created = await api.createExport({
+        clipId: selectedClip.id,
+        preset: exportPreset,
+        startSec: trimStart,
+        endSec: trimEnd,
+        targetMb: exportPreset === 'discord_10mb' ? 10 : exportPreset === 'discord_25mb' ? 25 : undefined,
+        audioMix,
+      });
+
+      let record = created.export;
+      // Poll until FFmpeg finishes (stop immediately if queued-with-error or failed! Claude P1-4)
+      const deadline = Date.now() + 90_000;
+      while (
+        (record.status === 'running' || (record.status === 'queued' && !record.error)) &&
+        Date.now() < deadline
+      ) {
+        await new Promise((r) => setTimeout(r, 550));
+        const polled = await api.getExport(record.id);
+        record = polled.export;
+      }
+
+      if (record.status === 'completed') {
+        const copied = await api.copyExportToClipboard(record.id);
+        if (copied.copied) {
+          setExportDoneCopied(true);
+          notify(
+            `Exported ${record.actual_mb?.toFixed(1) ?? '?'} MB & copied — press Ctrl+V in Discord!`,
+            'mint',
+          );
+        } else {
+          notify(`Exported ${record.actual_mb?.toFixed(1) ?? '?'} MB to ${record.output_path}`, 'mint');
+        }
+      } else {
+        notify(record.error || `Export finished with status: ${record.status}`);
+      }
+    } catch (err) {
+      notify(err instanceof Error ? err.message : 'Export failed');
+    } finally {
+      setExporting(false);
+    }
+  };
+
+  const handleScanFolder = async () => {
+    setScanningFolder(true);
+    try {
+      const res = await api.scanFolder();
+      await refreshMatches();
+      await refreshSystem();
+      notify(`Scanned clips folder (+${res.added} new, ${res.clips.length} total)`, 'mint');
+    } catch (err) {
+      notify(err instanceof Error ? err.message : 'Folder scan failed');
+    } finally {
+      setScanningFolder(false);
+    }
+  };
+
+  const handleRevealFile = (filePath: string) => {
+    if (!postNativeMessage({ type: 'revealInExplorer', path: filePath })) {
+      notify(`File path: ${filePath}`);
+    }
+  };
+
+  const handleDeleteClip = async () => {
+    if (!selectedClip) return;
+    if (!window.confirm(`Delete "${selectedClip.title}" from library and disk?`)) return;
+    try {
+      await api.deleteClip(selectedClip.id, true);
+      setSelectedClipId(null);
+      await refreshMatches();
+      await refreshSystem();
+      notify('Clip deleted');
+    } catch (err) {
+      notify(err instanceof Error ? err.message : 'Delete failed');
+    }
+  };
+
+  const handleTogglePin = async () => {
+    if (!selectedClip) return;
+    try {
+      await api.togglePinClip(selectedClip.id, !selectedClip.pinned);
+      await refreshMatches();
+      notify(selectedClip.pinned ? 'Clip unpinned' : 'Clip pinned (protected from auto-purge)', 'mint');
+    } catch (err) {
+      notify(err instanceof Error ? err.message : 'Pin update failed');
+    }
+  };
+
+  const backend = status?.backend;
+  const isRecording = Boolean(backend?.recordingActive);
+  const obsConnected = Boolean(backend?.connected);
+  const totalHighlights = useMemo(
+    () => matches.reduce((sum, m) => sum + m.highlight_count, 0),
+    [matches],
+  );
+
+  const exportCtaLabel = exporting
+    ? 'Encoding…'
+    : exportDoneCopied
+      ? 'Copied · Ctrl+V in Discord'
+      : exportPreset === 'discord_10mb'
+        ? 'Export & copy <10 MB'
+        : exportPreset === 'discord_25mb'
+          ? 'Export & copy <25 MB'
+          : exportPreset === 'shorts_9x16'
+            ? 'Export & copy 9:16'
+            : 'Export & copy lossless';
+
+  const footerMeta = exportPlan
+    ? `${exportPlan.recommendedHeight}p${exportPlan.recommendedFps}  ·  est. ${exportPlan.estimatedFinalMb.toFixed(1)} MB`
+    : `${selectedClip?.height ?? 1080}p${Math.round(selectedClip?.fps ?? 60)}  ·  ${Math.max(0, trimEnd - trimStart).toFixed(1)} s selection`;
+
+  return (
+    <div className="zf-shell">
+      {/* 55px Astra Broadcast Header */}
+      <header className="zf-header">
+        <div className="zf-brand">
+          <svg className="zf-logo" viewBox="0 0 24 24" aria-hidden="true">
+            <path fill="currentColor" d="M1 3h22L11 17H5L14 7H1zM1 21l2-3h20v3z" />
+          </svg>
+          <strong>ZeroFrame</strong>
+        </div>
+
+        <nav className="zf-nav" aria-label="Primary navigation">
+          <button
+            type="button"
+            className={`zf-nav-btn ${tab === 'sessions' ? 'active' : ''}`}
+            onClick={() => setTab('sessions')}
+          >
+            Sessions
+            <span className="zf-nav-count">{matches.length}</span>
+          </button>
+          <button
+            type="button"
+            className={`zf-nav-btn ${tab === 'reels' ? 'active' : ''}`}
+            onClick={() => setTab('reels')}
+          >
+            Reel Builder
+            {totalHighlights > 0 && <span className="zf-nav-count">{totalHighlights}</span>}
+          </button>
+          <button
+            type="button"
+            className={`zf-nav-btn ${tab === 'capture' ? 'active' : ''}`}
+            onClick={() => setTab('capture')}
+          >
+            Capture
+          </button>
+        </nav>
+
+        <div className="zf-header-right">
+          <div
+            className={`zf-status-pill ${isRecording ? 'recording' : obsConnected ? '' : 'offline'}`}
+          >
+            <span className="zf-status-dot" />
+            {isRecording
+              ? 'Recording'
+              : obsConnected
+                ? 'Ready'
+                : 'OBS Offline'}
+          </div>
+        </div>
+      </header>
+
+      {/* TAB 1: SESSIONS & HIGHLIGHTS */}
+      {tab === 'sessions' && (
+        <div className="zf-workspace">
+          <MatchSidebar
+            matches={matches}
+            mapCatalog={mapCatalog}
+            selectedMatchId={selectedMatch?.id ?? null}
+            selectedClipId={selectedClip?.id ?? null}
+            sort={sort}
+            filter={filter}
+            search={search}
+            storage={status?.storage ?? null}
+            scanningFolder={scanningFolder}
+            onSortChange={setSort}
+            onFilterChange={setFilter}
+            onSearchChange={setSearch}
+            onSelectMatch={(match) => {
+              setSelectedMatchId(match.id);
+              const firstClip = match.clips[0] ?? null;
+              setSelectedClipId(firstClip?.id ?? null);
+            }}
+            onSelectClip={(match, clip) => {
+              setSelectedMatchId(match.id);
+              setSelectedClipId(clip.id);
+            }}
+            onSaveMatchMeta={async (matchId, mapName, gameMode) => {
+              await api.updateMatch(matchId, { map_name: mapName, game_mode: gameMode });
+              await refreshMatches();
+              notify(mapName ? `Match labeled: ${mapName}` : 'Match label cleared', 'mint');
+            }}
+            onBuildMatchReel={(match) => {
+              setReelScopeMatchId(match.id);
+              setTab('reels');
+            }}
+            onScanFolder={() => void handleScanFolder()}
+            onOpenFolder={() => {
+              const dir = setup?.clipsDir || settings?.clipsDir;
+              if (dir) handleRevealFile(dir);
+            }}
+          />
+
+          <main className="zf-main">
+            <div className="zf-stage">
+              {/* Video Player Stage (#111214) */}
+              <div className="zf-player-stage">
+                <div className="zf-player-topbar">
+                  <span className="zf-player-title">
+                    {selectedMatch?.map_name || (selectedClip ? selectedClip.title : 'No clip selected')}
+                  </span>
+                  {selectedMatch?.game_mode && (
+                    <span className="zf-mode-tag">{selectedMatch.game_mode}</span>
+                  )}
+                  {selectedClip && (
+                    <span className="zf-player-sub">
+                      {selectedClip.height}p{Math.round(selectedClip.fps)} ·{' '}
+                      {(selectedClip.size_bytes / (1024 * 1024)).toFixed(0)} MB
+                    </span>
+                  )}
+
+                  {selectedClip && (
+                    <div style={{ marginLeft: 'auto', display: 'flex', gap: 4 }}>
+                      <button
+                        type="button"
+                        className="zf-btn zf-btn-ghost"
+                        title="Open in default browser (useful for Discord screenshare with audio)"
+                        onClick={() => {
+                          const url = `${window.location.origin}/?clip=${encodeURIComponent(selectedClip.id)}`;
+                          if (!postNativeMessage({ type: 'openExternalUrl', url })) {
+                            window.open(url, '_blank');
+                          }
+                        }}
+                      >
+                        <ExternalLink size={12} />
+                        Browser Audio
+                      </button>
+                      <button
+                        type="button"
+                        className="zf-btn zf-btn-ghost"
+                        title="Show in Windows Explorer"
+                        onClick={() => handleRevealFile(selectedClip.file_path)}
+                      >
+                        <FolderOpen size={12} />
+                      </button>
+                      <button
+                        type="button"
+                        className="zf-btn zf-btn-ghost"
+                        title={selectedClip.pinned ? 'Unpin clip' : 'Pin clip'}
+                        style={selectedClip.pinned ? { color: 'var(--accent)' } : undefined}
+                        onClick={() => void handleTogglePin()}
+                      >
+                        <Pin size={12} />
+                      </button>
+                      <button
+                        type="button"
+                        className="zf-btn zf-btn-ghost zf-btn-danger"
+                        title="Delete clip"
+                        onClick={() => void handleDeleteClip()}
+                      >
+                        <Trash2 size={12} />
+                      </button>
+                    </div>
+                  )}
+                </div>
+
+                <div className="zf-video-wrap">
+                  {selectedClip ? (
+                    <video
+                      ref={videoRef}
+                      key={selectedClip.id}
+                      src={`/api/clips/${encodeURIComponent(selectedClip.id)}/stream`}
+                      className="zf-video"
+                      preload="metadata"
+                      onClick={togglePlay}
+                      onLoadedMetadata={(e) => {
+                        const d = e.currentTarget.duration;
+                        if (Number.isFinite(d) && d > 0) {
+                          setVideoDuration(d);
+                          setTrimEnd((prev) => Math.min(d, prev > 0 ? prev : Math.min(d, 15)));
+                        }
+                      }}
+                      onPlay={() => setIsPlaying(true)}
+                      onPause={() => {
+                        setIsPlaying(false);
+                        stopStemAudition();
+                        setAuditioning(false);
+                      }}
+                      onTimeUpdate={(e) => {
+                        const cur = e.currentTarget.currentTime;
+                        setPlayheadSec(cur);
+                        if (auditioning && cur >= trimEnd) {
+                          e.currentTarget.pause();
+                          stopStemAudition();
+                          setAuditioning(false);
+                        }
+                      }}
+                    />
+                  ) : (
+                    <div className="zf-video-empty">
+                      <b>No match clips loaded yet</b>
+                      <p style={{ marginTop: 6, fontSize: 12 }}>
+                        Record a match with OBS or click Scan clips folder in the left rail to index existing recordings.
+                      </p>
+                    </div>
+                  )}
+                </div>
+
+                {/* Custom 45px Astra Transport Bar */}
+                <div className="zf-transport">
+                  <span className="zf-timecode accent">{formatTimecodeMs(playheadSec)}</span>
+                  <button
+                    type="button"
+                    className="zf-transport-btn"
+                    title="Jump to trim In"
+                    disabled={!selectedClip}
+                    onClick={() => seekTo(trimStart)}
+                  >
+                    <SkipBack size={15} />
+                  </button>
+                  <button
+                    type="button"
+                    className="zf-transport-btn zf-transport-play"
+                    title="Play / Pause (Space)"
+                    disabled={!selectedClip}
+                    onClick={togglePlay}
+                  >
+                    {isPlaying ? <Pause size={17} /> : <Play size={17} />}
+                  </button>
+                  <button
+                    type="button"
+                    className="zf-transport-btn"
+                    title="Jump to trim Out"
+                    disabled={!selectedClip}
+                    onClick={() => seekTo(trimEnd)}
+                  >
+                    <SkipForward size={15} />
+                  </button>
+                  <span className="zf-timecode total">{formatTimecodeMs(videoDuration)}</span>
+                </div>
+              </div>
+
+              {/* Right 226px Audio Rack */}
+              <AudioRack
+                clip={selectedClip}
+                audioMix={audioMix}
+                exportPreset={exportPreset}
+                auditioning={auditioning}
+                onChange={setAudioMix}
+                onReset={() => setAudioMix(DEFAULT_AUDIO_MIX)}
+                onToggleAudition={() => void handleToggleAudition()}
+              />
+            </div>
+
+            {/* Two-Tier Precision Timeline */}
+            <PrecisionTimeline
+              match={selectedMatch}
+              clip={selectedClip}
+              durationSec={videoDuration}
+              playheadSec={playheadSec}
+              trimStart={trimStart}
+              trimEnd={trimEnd}
+              markers={selectedClip?.markers ?? []}
+              waveformPeaks={waveformPeaks}
+              filmstripUrl={filmstripUrl}
+              scanningAudio={scanningAudio}
+              scanningKills={scanningKills}
+              onSeek={seekTo}
+              onTrimChange={(s, e) => {
+                setTrimStart(s);
+                setTrimEnd(e);
+                setExportDoneCopied(false);
+              }}
+              onSelectMarker={handleSelectMarker}
+              onDismissMarker={(id) => void handleDismissMarker(id)}
+              onScanAudio={() => void handleScanAudio()}
+              onScanKills={() => void handleScanKills()}
+            />
+
+            {/* Bottom Astra Export Footer */}
+            <footer className="zf-footer">
+              <select
+                className="zf-select"
+                aria-label="Export preset"
+                style={{ fontWeight: 620, padding: '6px 10px' }}
+                value={exportPreset}
+                onChange={(e) => {
+                  setExportPreset(e.target.value as ExportPreset);
+                  setExportDoneCopied(false);
+                }}
+              >
+                <option value="discord_10mb">Discord  &lt;10 MB</option>
+                <option value="discord_25mb">Discord  &lt;25 MB</option>
+                <option value="fast_trim">Lossless Copy</option>
+                <option value="shorts_9x16">Shorts 9:16</option>
+              </select>
+
+              <span className="zf-footer-meta mono">{footerMeta}</span>
+
+              <span className="zf-footer-hint">Then Ctrl + V in Discord</span>
+
+              <button
+                type="button"
+                className="zf-cta"
+                disabled={!selectedClip || exporting}
+                onClick={() => void handleExportAndCopy()}
+              >
+                {exportDoneCopied ? <CheckCircle2 size={14} /> : <Clipboard size={14} />}
+                {exportCtaLabel}
+              </button>
+            </footer>
+          </main>
+        </div>
+      )}
+
+      {/* TAB 2: REEL BUILDER */}
+      {tab === 'reels' && (
+        <ReelBuilderView
+          matches={matches}
+          initialMatchId={reelScopeMatchId ?? selectedMatch?.id ?? null}
+          audioMix={audioMix}
+          onNotify={notify}
+          onRevealFile={handleRevealFile}
+        />
+      )}
+
+      {/* TAB 3: CAPTURE & FPS GUARD */}
+      {tab === 'capture' && (
+        <CaptureGuardView
+          status={status}
+          settings={settings}
+          setup={setup}
+          matchDetector={matchDetector}
+          fpsGuard={fpsGuard}
+          fpsSessions={fpsSessions}
+          perfLogs={perfLogs}
+          videoSettings={videoSettings}
+          qualityPreset={qualityPreset}
+          samplingFps={samplingFps}
+          optimizingFps={optimizingFps}
+          onModeChange={async (mode: CaptureMode) => {
+            try {
+              await api.setCaptureMode({ mode });
+              await refreshSystem();
+              notify(`Capture mode set to ${mode === 'full_match' ? 'Full match' : 'Replay buffer'}`, 'mint');
+            } catch (err) {
+              notify(err instanceof Error ? err.message : 'Mode change failed');
+            }
+          }}
+          onToggleMatchDetector={async (enabled) => {
+            try {
+              const res = await api.setMatchDetector(enabled);
+              setMatchDetector(res.matchDetector);
+              notify(enabled ? 'Match Auto-Detect armed (skips menus & queue)' : 'Match Auto-Detect paused');
+            } catch (err) {
+              notify(err instanceof Error ? err.message : 'Toggle failed');
+            }
+          }}
+          onToggleGameWatcher={async (enabled) => {
+            try {
+              await api.toggleGameWatcher({ enabled });
+              await refreshSystem();
+              notify(enabled ? 'Auto-arm on game launch enabled' : 'Auto-arm paused');
+            } catch (err) {
+              notify(err instanceof Error ? err.message : 'Toggle failed');
+            }
+          }}
+          onVideoChange={async (w, h, fps, quality) => {
+            setVideoSettings({ outputWidth: w, outputHeight: h, fps });
+            setQualityPreset(quality);
+            try {
+              await api.setVideoSettings({ outputWidth: w, outputHeight: h, fps, qualityPreset: quality });
+              notify(`Saved ${h}p${fps} · ${quality} preset for next match`, 'mint');
+            } catch (err) {
+              notify(err instanceof Error ? err.message : 'Could not update video settings');
+            }
+          }}
+          onSaveReplay={async () => {
+            try {
+              await api.saveReplay({ reason: 'studio_button' });
+              await refreshMatches();
+              notify('Replay saved!', 'mint');
+            } catch (err) {
+              notify(err instanceof Error ? err.message : 'Save replay failed');
+            }
+          }}
+          onMinimizeToTray={() => {
+            if (!postNativeMessage({ type: 'minimizeToTray' })) {
+              notify('Close this tab to leave ZeroFrame running in the Windows tray');
+            }
+          }}
+          onSampleFps={async () => {
+            setSamplingFps(true);
+            try {
+              const res = await api.getFpsGuard(true);
+              setFpsGuard(res.fpsGuard);
+              notify(`FPS Guard sampled: ${res.fpsGuard.grade} (${res.fpsGuard.latest?.obsSmPct.toFixed(1) ?? '0.0'}% OBS GPU)`, 'mint');
+            } catch (err) {
+              notify(err instanceof Error ? err.message : 'FPS sample failed');
+            } finally {
+              setSamplingFps(false);
+            }
+          }}
+          onOptimizeFps={async () => {
+            setOptimizingFps(true);
+            try {
+              const res = await api.optimizeFpsGuard();
+              setFpsGuard(res.fpsGuard);
+              notify(res.actions[0] || 'Zero-FPS-loss OBS optimizations applied', 'mint');
+            } catch (err) {
+              notify(err instanceof Error ? err.message : 'Optimize failed');
+            } finally {
+              setOptimizingFps(false);
+            }
+          }}
+          onReconnectObs={async () => {
+            const res = await api.reconnectObs();
+            await refreshSystem();
+            notify(res.ok ? 'Reconnected to OBS WebSocket' : res.error || 'OBS offline', res.ok ? 'mint' : 'accent');
+          }}
+          onInstallObsProfile={async () => {
+            try {
+              const res = await api.installObsProfile();
+              await refreshSystem();
+              notify(`Installed ${res.profileName} OBS profile (${res.copied.length} files)`, 'mint');
+            } catch (err) {
+              notify(err instanceof Error ? err.message : 'Profile install failed');
+            }
+          }}
+          onPickClipsFolder={() => {
+            if (!postNativeMessage({ type: 'pickFolder', currentPath: setup?.clipsDir || settings?.clipsDir })) {
+              notify('Folder picker is available inside ZeroFrame.exe desktop window');
+            }
+          }}
+          onOpenPerfLogs={(dir) => handleRevealFile(dir)}
+          onUpdateThresholdDb={async (db) => {
+            try {
+              const res = await api.updateSettings({ hypeThresholdDb: db });
+              setSettings(res.settings);
+              notify(`Vocal trigger threshold set to +${db} dB`, 'mint');
+            } catch (err) {
+              notify(err instanceof Error ? err.message : 'Setting update failed');
+            }
+          }}
+        />
+      )}
+
+      {toast && <div className={`zf-toast ${toast.tone}`}>{toast.msg}</div>}
+    </div>
+  );
+}
+export default App;

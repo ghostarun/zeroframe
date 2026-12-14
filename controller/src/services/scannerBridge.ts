@@ -1,0 +1,336 @@
+import { execFile, spawn } from 'node:child_process';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import type { ZeroFrameDB } from '../db.js';
+import type { ClipRecord, ScannerHighlightMode, ScannerState } from '../types.js';
+import type { SseHub } from './sse.js';
+import type { StreamKitBridgeService } from './streamKitBridge.js';
+
+function killProcessTree(pid: number | undefined): void {
+  if (!pid || pid <= 0) return;
+  if (process.platform === 'win32') {
+    try {
+      execFile('taskkill', ['/PID', String(pid), '/T', '/F'], {
+        timeout: 5000,
+        windowsHide: true,
+      });
+    } catch {
+      // Ignore already-exited PID
+    }
+  } else {
+    try {
+      process.kill(pid, 'SIGKILL');
+    } catch {
+      // ignore
+    }
+  }
+}
+
+function runPythonWithTreeTimeout(
+  args: string[],
+  timeoutMs: number,
+): Promise<{ stdout: string; stderr: string }> {
+  return new Promise((resolve, reject) => {
+    const child = spawn('python', args, {
+      windowsHide: true,
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
+    let stdout = '';
+    let stderr = '';
+    let settled = false;
+
+    const timer = setTimeout(() => {
+      if (settled) return;
+      settled = true;
+      killProcessTree(child.pid);
+      try {
+        child.kill('SIGKILL');
+      } catch {
+        // ignore
+      }
+      reject(new Error(`Scanner timed out after ${timeoutMs} ms (terminated python + ffmpeg process tree).`));
+    }, timeoutMs);
+    timer.unref?.();
+
+    child.stdout.on('data', (chunk) => {
+      stdout += String(chunk);
+      if (stdout.length > 2 * 1024 * 1024) {
+        stdout = stdout.slice(-2 * 1024 * 1024);
+      }
+    });
+    child.stderr.on('data', (chunk) => {
+      stderr += String(chunk);
+      if (stderr.length > 128 * 1024) {
+        stderr = stderr.slice(-128 * 1024);
+      }
+    });
+
+    child.on('error', (err) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      reject(err);
+    });
+
+    child.on('close', (code) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      if (code === 0 || stdout.trim()) {
+        resolve({ stdout, stderr });
+      } else {
+        reject(new Error(stderr.trim() || `Scanner exited with code ${code}`));
+      }
+    });
+  });
+}
+
+export interface ScanClipResult {
+  status: 'COMPLETED' | 'DEFERRED_GAME_ACTIVE' | 'FAILED';
+  clipId: string;
+  markersAdded: number;
+  activeGames: string[];
+  detail: string;
+}
+
+export class ScannerBridgeService {
+  private readonly scannerScriptPath: string;
+  private state: ScannerState = {
+    running: false,
+    idleOnlyEnforced: true,
+    activeClipId: null,
+    lastStatus: 'idle',
+    lastSummary: null,
+  };
+
+  constructor(
+    private readonly db: ZeroFrameDB,
+    private readonly sse: SseHub,
+    scannerScriptPath?: string,
+    private readonly streamKit?: StreamKitBridgeService,
+    private readonly isGameActiveFn?: () => boolean,
+  ) {
+    const currentDir = path.dirname(fileURLToPath(import.meta.url));
+    // dist/src/services -> zeroframe/scanner/ow2_killfeed_scanner.py
+    const defaultFromDist = path.resolve(
+      currentDir,
+      '..',
+      '..',
+      '..',
+      '..',
+      'scanner',
+      'ow2_killfeed_scanner.py',
+    );
+    const defaultFromSrc = path.resolve(
+      currentDir,
+      '..',
+      '..',
+      '..',
+      'scanner',
+      'ow2_killfeed_scanner.py',
+    );
+    this.scannerScriptPath =
+      scannerScriptPath ??
+      (fs.existsSync(defaultFromDist) ? defaultFromDist : defaultFromSrc);
+  }
+
+  getState(): ScannerState {
+    return { ...this.state };
+  }
+
+  /**
+   * Invokes the idle-only post-match OW2 Killfeed Auto-Tagger.
+   * Always passes --idle-only so the scanner refuses to steal frames if any
+   * competitive game (Overwatch.exe, VALORANT-Win64-Shipping.exe, Marvel-Win64-Shipping.exe) is active.
+   */
+  async scanClip(
+    clip: ClipRecord,
+    opts?: { playerName?: string; highlightMode?: ScannerHighlightMode },
+  ): Promise<ScanClipResult> {
+    if (this.isGameActiveFn?.()) {
+      if (clip.session_id) {
+        this.db.updateSession(clip.session_id, { scan_status: 'deferred_game_active' });
+      }
+      this.state = {
+        running: false,
+        idleOnlyEnforced: true,
+        activeClipId: null,
+        lastStatus: 'deferred_game_active',
+        lastSummary: { status: 'DEFERRED_GAME_ACTIVE', reason: 'gameWatcher active' },
+      };
+      const deferred: ScanClipResult = {
+        status: 'DEFERRED_GAME_ACTIVE',
+        clipId: clip.id,
+        markersAdded: 0,
+        activeGames: ['gameWatcher_active'],
+        detail: 'Deferred scan because GameWatcher reports an active competitive game.',
+      };
+      this.sse.broadcast('scanner.deferred', deferred);
+      return deferred;
+    }
+
+    if (this.state.running) {
+      return {
+        status: 'FAILED',
+        clipId: clip.id,
+        markersAdded: 0,
+        activeGames: [],
+        detail: `Scanner is already busy processing clip ${this.state.activeClipId}.`,
+      };
+    }
+
+    if (!fs.existsSync(this.scannerScriptPath)) {
+      return {
+        status: 'FAILED',
+        clipId: clip.id,
+        markersAdded: 0,
+        activeGames: [],
+        detail: `Scanner script not found at ${this.scannerScriptPath}`,
+      };
+    }
+
+    this.state = {
+      running: true,
+      idleOnlyEnforced: true,
+      activeClipId: clip.id,
+      lastStatus: 'running',
+      lastSummary: null,
+    };
+    this.sse.broadcast('scanner.started', { clipId: clip.id, game: clip.game });
+
+    const settings = this.db.getSettings();
+    const playerName = (opts?.playerName ?? settings.playerName ?? '').trim();
+    const highlightMode: ScannerHighlightMode =
+      opts?.highlightMode ?? settings.scannerHighlightMode ?? 'all';
+
+    const args = [
+      this.scannerScriptPath,
+      `--video=${clip.file_path}`,
+      `--clip-id=${clip.id}`,
+      '--idle-only',
+      `--highlight-mode=${highlightMode}`,
+      '--json',
+    ];
+    if (playerName) {
+      args.push(`--player-name=${playerName}`);
+    }
+    if (clip.session_id) {
+      args.push(`--session-id=${clip.session_id}`);
+    }
+    if (this.db.dbPath !== ':memory:') {
+      args.push(`--db=${this.db.dbPath}`);
+    }
+
+    try {
+      const { stdout } = await runPythonWithTreeTimeout(args, 120_000);
+
+      const parsed = this.parseJsonLine(stdout);
+      const status = String(parsed.status ?? 'COMPLETED');
+
+      if (status === 'DEFERRED_GAME_ACTIVE') {
+        const activeGames = Array.isArray(parsed.activeGames)
+          ? parsed.activeGames.map(String)
+          : [];
+        if (clip.session_id && this.db.isOpen()) {
+          this.db.updateSession(clip.session_id, { scan_status: 'deferred_game_active' });
+        }
+        this.state = {
+          running: false,
+          idleOnlyEnforced: true,
+          activeClipId: null,
+          lastStatus: 'deferred_game_active',
+          lastSummary: parsed,
+        };
+        const result: ScanClipResult = {
+          status: 'DEFERRED_GAME_ACTIVE',
+          clipId: clip.id,
+          markersAdded: 0,
+          activeGames,
+          detail: `Deferred scan because competitive game is active: ${activeGames.join(', ')}`,
+        };
+        this.sse.broadcast('scanner.deferred', result);
+        return result;
+      }
+
+      if (status === 'FAILED') {
+        throw new Error(String(parsed.error ?? 'Scanner reported failure'));
+      }
+
+      const markersAdded = Number(parsed.markersAdded ?? 0);
+      if (this.db.isOpen()) {
+        this.db.updateClip(clip.id, { reviewed: true });
+        if (clip.session_id) {
+          this.db.updateSession(clip.session_id, { scan_status: 'completed' });
+        }
+      }
+
+      this.state = {
+        running: false,
+        idleOnlyEnforced: true,
+        activeClipId: null,
+        lastStatus: 'completed',
+        lastSummary: parsed,
+      };
+      const result: ScanClipResult = {
+        status: 'COMPLETED',
+        clipId: clip.id,
+        markersAdded,
+        activeGames: [],
+        detail: String(parsed.detail ?? `Scan completed with ${markersAdded} markers.`),
+      };
+      this.sse.broadcast('scanner.completed', result);
+
+      const refreshedClip = this.db.isOpen() ? (this.db.getClip(clip.id, true) ?? clip) : clip;
+      const multikillCount =
+        Number(parsed.multikills ?? 0) ||
+        (refreshedClip.markers ?? []).filter((m) => m.kind === 'multikill').length;
+      this.streamKit?.notifyScannerCompleted(refreshedClip, {
+        markersAdded,
+        multikillCount,
+        detail: result.detail,
+      });
+
+      return result;
+    } catch (err) {
+      const detail = err instanceof Error ? err.message : String(err);
+      if (clip.session_id && this.db.isOpen()) {
+        this.db.updateSession(clip.session_id, { scan_status: 'failed' });
+      }
+      this.state = {
+        running: false,
+        idleOnlyEnforced: true,
+        activeClipId: null,
+        lastStatus: 'failed',
+        lastSummary: { error: detail },
+      };
+      const result: ScanClipResult = {
+        status: 'FAILED',
+        clipId: clip.id,
+        markersAdded: 0,
+        activeGames: [],
+        detail,
+      };
+      this.sse.broadcast('scanner.failed', result);
+      return result;
+    }
+  }
+
+  private parseJsonLine(stdout: string): Record<string, unknown> {
+    const lines = stdout
+      .split(/\r?\n/)
+      .map((l) => l.trim())
+      .filter(Boolean);
+    for (let i = lines.length - 1; i >= 0; i -= 1) {
+      try {
+        const parsed = JSON.parse(lines[i]);
+        if (parsed && typeof parsed === 'object') {
+          return parsed as Record<string, unknown>;
+        }
+      } catch {
+        // continue
+      }
+    }
+    return { status: 'FAILED', error: stdout.trim() || 'Empty scanner output' };
+  }
+}

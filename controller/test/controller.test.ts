@@ -1,0 +1,2728 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import http from 'node:http';
+import os from 'node:os';
+import path from 'node:path';
+import { after, before, describe, it } from 'node:test';
+import { createApp } from '../src/app.js';
+import { MockCaptureBackend } from '../src/capture/mockBackend.js';
+import { ObsWebsocketBackend, type ObsSocketLike } from '../src/capture/obsBackend.js';
+import { ResilientBackendProxy } from '../src/capture/resilientBackend.js';
+import { ControllerContext } from '../src/context.js';
+import { ZeroFrameDB } from '../src/db.js';
+import { analyzePcmForVocalEmotions } from '../src/services/audioEmotionScanner.js';
+import { classifyOw2HudLines } from '../src/services/matchDetector.js';
+import {
+  buildReelCandidates,
+  clusterOrphanClips,
+  extractOw2MatchMeta,
+} from '../src/services/matchLibrary.js';
+import {
+  buildFfmpegExportArgs,
+  computeSmartDiscordEncodePlan,
+  escapeFfmpegDrawtext,
+  formatFfmpegCommand,
+} from '../src/services/exporter.js';
+import { parseTasklistCsvOutput } from '../src/services/gameWatcher.js';
+import {
+  buildReplayTrimArgs,
+  MediaProbeService,
+  parseFfprobeJson,
+} from '../src/services/mediaProbe.js';
+import {
+  buildFfmpegMontageArgs,
+  computeMontageMetrics,
+} from '../src/services/montage.js';
+import {
+  buildPresentMonArgs,
+  parsePresentMonCsvRows,
+} from '../src/services/presentMonSidecar.js';
+import {
+  isPathInsideRoot,
+  OBS_PASSWORD_MASK,
+} from '../src/services/security.js';
+import {
+  buildStreamKitIntegrationUrl,
+  StreamKitBridgeService,
+} from '../src/services/streamKitBridge.js';
+import {
+  buildFilmstripFfmpegArgs,
+  buildProxyFfmpegArgs,
+} from '../src/services/thumbnailer.js';
+
+interface JsonResponse<T = Record<string, unknown>> {
+  status: number;
+  body: T;
+}
+
+async function api<T = Record<string, unknown>>(
+  baseUrl: string,
+  method: string,
+  urlPath: string,
+  body?: unknown,
+): Promise<JsonResponse<T>> {
+  const res = await fetch(`${baseUrl}${urlPath}`, {
+    method,
+    headers: body !== undefined ? { 'Content-Type': 'application/json' } : undefined,
+    body: body !== undefined ? JSON.stringify(body) : undefined,
+  });
+  const text = await res.text();
+  const parsed = text ? (JSON.parse(text) as T) : ({} as T);
+  return { status: res.status, body: parsed };
+}
+
+describe('ZeroFrame Controller Daemon', () => {
+  let tmpDir: string;
+  let benchDir: string;
+  let db: ZeroFrameDB;
+  let backend: MockCaptureBackend;
+  let ctx: ControllerContext;
+  let server: http.Server;
+  let baseUrl: string;
+
+  before(async () => {
+    tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'zeroframe-test-'));
+    benchDir = path.join(tmpDir, 'bench');
+    fs.mkdirSync(path.join(benchDir, 'demo-report'), { recursive: true });
+    fs.mkdirSync(path.join(benchDir, 'runs', '2026-12-12-ow2'), { recursive: true });
+
+    fs.writeFileSync(
+      path.join(benchDir, 'demo-report', 'benchmark-verdict.json'),
+      JSON.stringify({ winner: 'OBS_GameCapture_HEVC_P3', passedAllGates: true, avgFpsLossPct: 0.9 }),
+    );
+    fs.writeFileSync(
+      path.join(benchDir, 'runs', '2026-12-12-ow2', 'benchmark-verdict.json'),
+      JSON.stringify({ winner: 'OBS_WGC_HEVC_P3', passedAllGates: true, avgFpsLossPct: 1.1 }),
+    );
+
+    db = new ZeroFrameDB(':memory:');
+    db.updateSettings({ clipsDir: path.join(tmpDir, 'clips') });
+
+    backend = new MockCaptureBackend({
+      clipsDir: path.join(tmpDir, 'clips'),
+      replaySeconds: 120,
+      simulatedSaveLatencyMs: 15,
+    });
+    await backend.connect();
+
+    ctx = new ControllerContext({
+      db,
+      backend,
+      benchDir,
+      hypeAftermathDelayOverrideMs: 40, // Fast aftermath delay for deterministic tests
+    });
+
+    const app = createApp(ctx);
+    server = app.listen(0, '127.0.0.1');
+    await new Promise<void>((resolve) => server.once('listening', resolve));
+    const addr = server.address();
+    if (!addr || typeof addr === 'string') {
+      throw new Error('Failed to bind test HTTP server');
+    }
+    baseUrl = `http://127.0.0.1:${addr.port}`;
+  });
+
+  after(async () => {
+    ctx.dispose();
+    await backend.disconnect();
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+    db.close();
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  });
+
+  it('serves /api/health and /api/status with 4-track audio health & backend metadata', async () => {
+    const health = await api<{ ok: boolean; memoryRssMb: number }>(baseUrl, 'GET', '/api/health');
+    assert.equal(health.status, 200);
+    assert.equal(health.body.ok, true);
+    assert.ok(health.body.memoryRssMb > 0);
+
+    const status = await api<{
+      backend: { backendType: string; mode: string; replayBufferActive: boolean; recordingActive: boolean };
+      audioHealth: { sampleRateHz: number; overallStatus: string; tracks: Array<{ track: number }> };
+    }>(baseUrl, 'GET', '/api/status');
+    assert.equal(status.status, 200);
+    assert.equal(status.body.backend.backendType, 'mock');
+    assert.equal(status.body.backend.mode, 'competitive_replay');
+    assert.equal(status.body.backend.replayBufferActive, true);
+    assert.equal(status.body.backend.recordingActive, false);
+    assert.equal(status.body.audioHealth.sampleRateHz, 48000);
+    assert.equal(status.body.audioHealth.tracks.length, 4);
+    assert.equal(status.body.audioHealth.overallStatus, 'healthy');
+
+    // Inject Discord restart warning and verify audioHealth reports degraded state
+    backend.injectAudioWarning(3, 'Discord process restarted; re-attaching WASAPI loopback.');
+    const degraded = await api<{ audioHealth: { overallStatus: string; warnings: string[] } }>(
+      baseUrl,
+      'GET',
+      '/api/status',
+    );
+    assert.equal(degraded.body.audioHealth.overallStatus, 'degraded');
+    assert.equal(degraded.body.audioHealth.warnings.length, 1);
+    backend.injectAudioWarning(3, null);
+  });
+
+  it('switches dual capture modes (competitive_replay <-> full_match) and enforces Vanguard WGC policy', async () => {
+    // Switch to full_match
+    const fullRes = await api<{
+      mode: string;
+      status: { recordingActive: boolean; replayBufferActive: boolean };
+    }>(baseUrl, 'POST', '/api/capture/mode', { mode: 'full_match' });
+    assert.equal(fullRes.status, 200);
+    assert.equal(fullRes.body.mode, 'full_match');
+    assert.equal(fullRes.body.status.recordingActive, true);
+    assert.equal(fullRes.body.status.replayBufferActive, true);
+
+    // F10 toggle back to competitive_replay
+    const toggleRes = await api<{ mode: string; status: { recordingActive: boolean } }>(
+      baseUrl,
+      'POST',
+      '/api/capture/mode',
+      { toggle: true },
+    );
+    assert.equal(toggleRes.status, 200);
+    assert.equal(toggleRes.body.mode, 'competitive_replay');
+    assert.equal(toggleRes.body.status.recordingActive, false);
+
+    // Valorant must strictly default to WGC and refuse game_capture hook override for Vanguard safety
+    const valRes = await api<{ policy: { game: string; activeCaptureMethod: string } }>(
+      baseUrl,
+      'POST',
+      '/api/capture/game-profile',
+      { game: 'valorant', captureMethod: 'game_capture' },
+    );
+    assert.equal(valRes.status, 200);
+    assert.equal(valRes.body.policy.game, 'valorant');
+    assert.equal(valRes.body.policy.activeCaptureMethod, 'wgc');
+
+    // Overwatch 2 allows both game_capture (default) and wgc
+    const owRes = await api<{ policy: { activeCaptureMethod: string } }>(
+      baseUrl,
+      'POST',
+      '/api/capture/game-profile',
+      { game: 'overwatch2', captureMethod: 'game_capture' },
+    );
+    assert.equal(owRes.status, 200);
+    assert.equal(owRes.body.policy.activeCaptureMethod, 'game_capture');
+  });
+
+  it('saves replays asynchronously and keeps streaming independent of replay buffer', async () => {
+    const streamStart = await api<{
+      status: { streamingActive: boolean; streamTarget: string; replayBufferActive: boolean };
+    }>(baseUrl, 'POST', '/api/capture/stream/start', { target: 'lan_srt' });
+    assert.equal(streamStart.status, 200);
+    assert.equal(streamStart.body.status.streamingActive, true);
+    assert.equal(streamStart.body.status.streamTarget, 'lan_srt');
+    assert.equal(streamStart.body.status.replayBufferActive, true);
+
+    const save = await api<{
+      clip: { id: string; source_type: string; pinned: boolean };
+      saveDurationMs: number;
+    }>(baseUrl, 'POST', '/api/capture/save-replay', {
+      reason: 'manual_f8',
+      title: 'Test F8 Replay',
+    });
+    assert.equal(save.status, 200);
+    assert.equal(save.body.clip.source_type, 'replay');
+    assert.equal(save.body.clip.pinned, true);
+    assert.ok(save.body.saveDurationMs >= 1);
+
+    const streamStop = await api<{
+      status: { streamingActive: boolean; replayBufferActive: boolean };
+    }>(baseUrl, 'POST', '/api/capture/stream/stop');
+    assert.equal(streamStop.status, 200);
+    assert.equal(streamStop.body.status.streamingActive, false);
+    assert.equal(streamStop.body.status.replayBufferActive, true);
+  });
+
+  it('handles adaptive mic-hype threshold, overlapping merge, +aftermath delayed save, and cooldown', async () => {
+    // Sub-threshold keyboard click (<12 dB or <120 ms) must be rejected
+    const click = await api<{ accepted: boolean; action: string }>(
+      baseUrl,
+      'POST',
+      '/api/capture/hype-event',
+      { peakDb: -18, baselineDb: -26, deltaDb: 8, durationMs: 40 },
+    );
+    assert.equal(click.body.accepted, false);
+    assert.equal(click.body.action, 'below_threshold');
+
+    // First valid spike schedules delayed aftermath save
+    const first = await api<{ accepted: boolean; action: string; aftermathSec: number }>(
+      baseUrl,
+      'POST',
+      '/api/capture/hype-event',
+      { peakDb: -9, baselineDb: -25, deltaDb: 16, durationMs: 180 },
+    );
+    assert.equal(first.status, 202);
+    assert.equal(first.body.accepted, true);
+    assert.equal(first.body.action, 'scheduled');
+    assert.equal(first.body.aftermathSec, 8);
+
+    // Second spike inside aftermath window merges cleanly (no duplicate save!)
+    const second = await api<{ accepted: boolean; action: string; mergedCount: number }>(
+      baseUrl,
+      'POST',
+      '/api/capture/hype-event',
+      { peakDb: -6, baselineDb: -25, deltaDb: 19, durationMs: 220 },
+    );
+    assert.equal(second.status, 202);
+    assert.equal(second.body.action, 'merged');
+    assert.equal(second.body.mergedCount, 2);
+
+    // Wait for delayed aftermath save to complete and verify hype marker attached
+    const savedClip = await ctx.hype.waitForPendingSave();
+    assert.ok(savedClip, 'Expected hype aftermath replay clip to be saved');
+    assert.ok(savedClip.markers && savedClip.markers.some((m) => m.kind === 'hype'));
+
+    // Immediate spike after completion must be suppressed by cooldown
+    const suppressed = await api<{ accepted: boolean; action: string; cooldownRemainingSec: number }>(
+      baseUrl,
+      'POST',
+      '/api/capture/hype-event',
+      { peakDb: -8, baselineDb: -24, deltaDb: 16, durationMs: 200 },
+    );
+    assert.equal(suppressed.body.accepted, false);
+    assert.equal(suppressed.body.action, 'cooldown_suppressed');
+    assert.ok(suppressed.body.cooldownRemainingSec > 0);
+  });
+
+  it('enforces storage quota by purging oldest unpinned segments while ALWAYS preserving pinned clips & replays', () => {
+    const oneGb = 1024 * 1024 * 1024;
+    const clipsDir = db.getSettings().clipsDir;
+
+    const baselineGb = db.getTotalClipBytes().usedBytes / oneGb;
+
+    // Create 1 manual replay (2 GB, unpinned), 1 pinned segment (2 GB), and 3 unpinned segments (2 GB each)
+    const manualReplay = db.createClip({
+      title: 'Manual F8 Replay',
+      game: 'overwatch2',
+      source_type: 'replay',
+      file_path: path.join(clipsDir, 'manual_replay.mkv'),
+      duration_sec: 120,
+      size_bytes: 2 * oneGb,
+      pinned: false, // Even unpinned manual replays are NEVER auto-purged!
+      created_at: '2026-12-12T08:00:00.000Z',
+    });
+    const pinnedSeg = db.createClip({
+      title: 'Pinned Segment',
+      game: 'overwatch2',
+      source_type: 'segment',
+      file_path: path.join(clipsDir, 'seg_pinned.mkv'),
+      duration_sec: 300,
+      size_bytes: 2 * oneGb,
+      pinned: true,
+      created_at: '2026-12-12T08:01:00.000Z',
+    });
+    const oldReviewedSeg = db.createClip({
+      title: 'Old Reviewed Segment',
+      game: 'overwatch2',
+      source_type: 'segment',
+      file_path: path.join(clipsDir, 'seg_old_reviewed.mkv'),
+      duration_sec: 300,
+      size_bytes: 2 * oneGb,
+      pinned: false,
+      reviewed: true,
+      created_at: '2026-12-12T08:05:00.000Z',
+    });
+    const olderUnreviewedSeg = db.createClip({
+      title: 'Older Unreviewed Segment',
+      game: 'overwatch2',
+      source_type: 'segment',
+      file_path: path.join(clipsDir, 'seg_unreviewed_1.mkv'),
+      duration_sec: 300,
+      size_bytes: 2 * oneGb,
+      pinned: false,
+      reviewed: false,
+      created_at: '2026-12-12T08:02:00.000Z',
+    });
+    const newestSeg = db.createClip({
+      title: 'Newest Segment',
+      game: 'overwatch2',
+      source_type: 'segment',
+      file_path: path.join(clipsDir, 'seg_newest.mkv'),
+      duration_sec: 300,
+      size_bytes: 2 * oneGb,
+      pinned: false,
+      reviewed: false,
+      created_at: '2026-12-12T08:10:00.000Z',
+    });
+
+    // Set quota tight enough to force purging of exactly 2 segments (keep baseline + 6.5 GB)
+    db.updateSettings({ maxStorageGb: baselineGb + 6.5 });
+    const purge = ctx.quota.enforceQuota();
+
+    // Reviewed segment should be purged FIRST, then oldest unreviewed segment!
+    assert.deepEqual(purge.purgedIds, [oldReviewedSeg.id, olderUnreviewedSeg.id]);
+    assert.ok(!purge.purgedIds.includes(manualReplay.id), 'Manual replay must be preserved');
+    assert.ok(!purge.purgedIds.includes(pinnedSeg.id), 'Pinned segment must be preserved');
+    assert.ok(db.getClip(manualReplay.id), 'Manual replay still in DB');
+    assert.ok(db.getClip(pinnedSeg.id), 'Pinned segment still in DB');
+    assert.ok(db.getClip(newestSeg.id), 'Newest segment preserved once under quota');
+
+    // Restore 30 GB default
+    db.updateSettings({ maxStorageGb: 30 });
+  });
+
+  it('computes exact Smart Discord Bitrate plans across 10MB/25MB/60s and builds valid FFmpeg args', async () => {
+    // 60s @ 10 MB -> Astra's exact 1.33 Mbps observation -> steps down from 1080p60 to 720p30
+    const plan60s10mb = computeSmartDiscordEncodePlan({
+      durationSec: 60,
+      targetMb: 10,
+      sourceWidth: 1920,
+      sourceHeight: 1080,
+      sourceFps: 60,
+    });
+    assert.equal(plan60s10mb.theoreticalTotalKbps, 1333);
+    assert.equal(plan60s10mb.recommendedWidth, 1280);
+    assert.equal(plan60s10mb.recommendedHeight, 720);
+    assert.equal(plan60s10mb.recommendedFps, 30);
+    assert.equal(plan60s10mb.steppedDown, true);
+    assert.ok(plan60s10mb.estimatedFinalMb <= 10.05);
+
+    // 20s @ 10 MB -> 720p60
+    const plan20s10mb = computeSmartDiscordEncodePlan({
+      durationSec: 20,
+      targetMb: 10,
+      sourceWidth: 1920,
+      sourceHeight: 1080,
+      sourceFps: 60,
+    });
+    assert.equal(plan20s10mb.recommendedWidth, 1280);
+    assert.equal(plan20s10mb.recommendedHeight, 720);
+    assert.equal(plan20s10mb.recommendedFps, 60);
+
+    // 20s @ 25 MB -> preserves full 1080p60
+    const plan20s25mb = computeSmartDiscordEncodePlan({
+      durationSec: 20,
+      targetMb: 25,
+      sourceWidth: 1920,
+      sourceHeight: 1080,
+      sourceFps: 60,
+    });
+    assert.equal(plan20s25mb.recommendedWidth, 1920);
+    assert.equal(plan20s25mb.recommendedHeight, 1080);
+    assert.equal(plan20s25mb.recommendedFps, 60);
+    assert.equal(plan20s25mb.steppedDown, false);
+
+    // Verify REST /api/exports/plan matches
+    const planApi = await api<{ videoKbps: number; recommendedHeight: number }>(
+      baseUrl,
+      'POST',
+      '/api/exports/plan',
+      { durationSec: 60, targetMb: 10 },
+    );
+    assert.equal(planApi.status, 200);
+    assert.equal(planApi.body.recommendedHeight, 720);
+    assert.equal(planApi.body.videoKbps, plan60s10mb.videoKbps);
+
+    // Verify FFmpeg 4-track isolated audio mix (Game + Mic ON, Discord MUTED)
+    const discordArgs = buildFfmpegExportArgs({
+      inputPath: 'C:\\clips\\in.mkv',
+      outputPath: 'C:\\clips\\out.mp4',
+      preset: 'discord_10mb',
+      startSec: 10,
+      endSec: 70,
+      smartPlan: plan60s10mb,
+      useNvenc: true,
+      audioMix: {
+        mode: 'custom',
+        tracks: {
+          game: { enabled: true, gain: 1.0 },
+          discord: { enabled: false, gain: 0.0 },
+          mic: { enabled: true, gain: 1.25 },
+        },
+      },
+    });
+    const filterIdx = discordArgs.indexOf('-filter_complex');
+    assert.ok(filterIdx > -1, 'Expected -filter_complex for custom 4-track mix');
+    const filterGraph = discordArgs[filterIdx + 1];
+    assert.ok(filterGraph.includes('[0:a:1]volume=1.00[a_game]'));
+    assert.ok(filterGraph.includes('[0:a:3]volume=1.25[a_mic]'));
+    assert.ok(!filterGraph.includes('[0:a:2]'), 'Muted Discord track must be excluded');
+    assert.ok(filterGraph.includes('amix=inputs=2'));
+
+    // Verify 9:16 Vertical Shorts with killfeed zoom overlay
+    const shortsArgs = buildFfmpegExportArgs({
+      inputPath: 'C:\\clips\\in.mkv',
+      outputPath: 'C:\\clips\\shorts.mp4',
+      preset: 'shorts_9x16',
+      killfeedZoom: true,
+      audioMix: { mode: 'passthrough_track1' },
+    });
+    const shortsFilter = shortsArgs[shortsArgs.indexOf('-filter_complex') + 1];
+    assert.ok(shortsFilter.includes('boxblur=24:6'));
+    assert.ok(shortsFilter.includes('crop=iw*0.31:ih*0.29:iw*0.68:ih*0.05'));
+  });
+
+  it('supports markers CRUD, pin toggle, HTTP Range video streaming, SSE events, benchmarks & demo seeding', async () => {
+    // Seed demo data
+    const seed = await api<{ seeded: boolean; counts: { sessions: number; clips: number; markers: number } }>(
+      baseUrl,
+      'POST',
+      '/api/dev/seed-demo?force=true',
+    );
+    assert.equal(seed.status, 200);
+    assert.equal(seed.body.seeded, true);
+    assert.ok(seed.body.counts.clips >= 4);
+    assert.ok(seed.body.counts.markers >= 9);
+
+    // Create a real temp video file and test HTTP Range streaming (206 Partial Content)
+    const sampleFile = path.join(tmpDir, 'sample_clip.mp4');
+    fs.writeFileSync(sampleFile, Buffer.from('0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ'));
+    const streamClip = db.createClip({
+      title: 'Range Stream Test Clip',
+      game: 'overwatch2',
+      source_type: 'replay',
+      file_path: sampleFile,
+      duration_sec: 15,
+      size_bytes: 36,
+      pinned: false,
+    });
+
+    const rangeRes = await fetch(`${baseUrl}/api/clips/${streamClip.id}/stream`, {
+      headers: { Range: 'bytes=10-19' },
+    });
+    assert.equal(rangeRes.status, 206);
+    assert.equal(rangeRes.headers.get('content-range'), 'bytes 10-19/36');
+    assert.equal(await rangeRes.text(), 'ABCDEFGHIJ');
+
+    // Pin toggle
+    const pinRes = await api<{ clip: { pinned: boolean } }>(
+      baseUrl,
+      'PATCH',
+      `/api/clips/${streamClip.id}/pin`,
+      { pinned: true },
+    );
+    assert.equal(pinRes.status, 200);
+    assert.equal(pinRes.body.clip.pinned, true);
+
+    // Markers CRUD
+    const createdMarker = await api<{ marker: { id: string; kind: string; label: string } }>(
+      baseUrl,
+      'POST',
+      `/api/clips/${streamClip.id}/markers`,
+      { timestampSec: 7.5, kind: 'kill', label: 'Headshot Pick', confidence: 0.96, source: 'manual' },
+    );
+    assert.equal(createdMarker.status, 201);
+    assert.equal(createdMarker.body.marker.kind, 'kill');
+
+    const listedMarkers = await api<{ markers: Array<{ id: string }> }>(
+      baseUrl,
+      'GET',
+      `/api/clips/${streamClip.id}/markers`,
+    );
+    assert.equal(listedMarkers.body.markers.length, 1);
+
+    const delMarker = await api<{ deleted: boolean }>(
+      baseUrl,
+      'DELETE',
+      `/api/clips/${streamClip.id}/markers/${createdMarker.body.marker.id}`,
+    );
+    assert.equal(delMarker.status, 200);
+    assert.equal(delMarker.body.deleted, true);
+
+    // Benchmarks endpoint reads both runs/* and demo-report/ verdicts
+    const bench = await api<{ verdicts: Array<{ id: string; isDemo: boolean }> }>(
+      baseUrl,
+      'GET',
+      '/api/benchmarks',
+    );
+    assert.equal(bench.status, 200);
+    assert.equal(bench.body.verdicts.length, 2);
+    assert.equal(bench.body.verdicts[0].id, '2026-12-12-ow2');
+    assert.equal(bench.body.verdicts[0].isDemo, false);
+    assert.equal(bench.body.verdicts[1].id, 'demo-report');
+    assert.equal(bench.body.verdicts[1].isDemo, true);
+
+    // SSE live events stream receives 'connected' and 'bookmark.created'
+    const sseController = new AbortController();
+    const ssePromise = fetch(`${baseUrl}/api/events`, { signal: sseController.signal });
+    const sseRes = await ssePromise;
+    assert.equal(sseRes.status, 200);
+    const reader = sseRes.body!.getReader();
+    const decoder = new TextDecoder();
+
+    const firstChunk = await reader.read();
+    const firstText = decoder.decode(firstChunk.value);
+    assert.ok(firstText.includes('event: connected'));
+
+    // Trigger bookmark and verify SSE receives it
+    await api(baseUrl, 'POST', '/api/capture/bookmark', {
+      clipId: streamClip.id,
+      timestampSec: 5.0,
+      label: 'SSE Live Bookmark',
+    });
+
+    const secondChunk = await reader.read();
+    const secondText = decoder.decode(secondChunk.value);
+    assert.ok(secondText.includes('event: bookmark.created'));
+    assert.ok(secondText.includes('SSE Live Bookmark'));
+
+    sseController.abort();
+  });
+
+  it('builds valid multi-input FFmpeg concat & 0.4s xfade montage filtergraphs via buildFfmpegMontageArgs', () => {
+    const segments = [
+      { filePath: 'C:\\clips\\ow2_3k.mkv', startSec: 40, endSec: 52, label: 'Tracer 3K' },
+      { filePath: 'C:\\clips\\val_clutch.mkv', startSec: 30, endSec: 42, label: 'Sheriff Clutch' },
+      { filePath: 'C:\\clips\\ow2_seg1.mkv', startSec: 108, endSec: 116, label: 'Opening Pick' },
+    ];
+
+    // 1. Hard-cut concat mode (youtube_1080p60)
+    const concatArgs = buildFfmpegMontageArgs({
+      segments,
+      outputPath: 'C:\\clips\\exports\\montage_yt.mp4',
+      preset: 'youtube_1080p60',
+      crossfade: false,
+      useNvenc: true,
+    });
+    assert.equal(concatArgs.filter((a) => a === '-i').length, 3, 'Expected 3 FFmpeg inputs');
+    const concatFilter = concatArgs[concatArgs.indexOf('-filter_complex') + 1];
+    assert.ok(concatFilter.includes('concat=n=3:v=1:a=1[vout][aout]'));
+    assert.ok(!concatFilter.includes('xfade='));
+    assert.ok(concatArgs.includes('18000k'));
+
+    // 2. Smooth 0.4s xfade + acrossfade mode with Discord muted (discord_25mb)
+    const metrics = computeMontageMetrics({
+      segments,
+      preset: 'discord_25mb',
+      crossfade: true,
+      crossfadeDurationSec: 0.4,
+    });
+    // Raw = 12 + 12 + 8 = 32s; 2 transitions * 0.4s = 0.8s overlap -> 31.2s total
+    assert.equal(metrics.rawDurationSec, 32);
+    assert.equal(metrics.totalDurationSec, 31.2);
+    assert.equal(metrics.crossfadeDurationSec, 0.4);
+    assert.equal(metrics.targetMb, 25);
+
+    const xfadeArgs = buildFfmpegMontageArgs({
+      segments,
+      outputPath: 'C:\\clips\\exports\\montage_discord.mp4',
+      preset: 'discord_25mb',
+      crossfade: true,
+      crossfadeDurationSec: 0.4,
+      useNvenc: false,
+      audioMix: {
+        mode: 'custom',
+        tracks: {
+          game: { enabled: true, gain: 1.0 },
+          discord: { enabled: false, gain: 0.0 },
+          mic: { enabled: true, gain: 1.1 },
+        },
+      },
+    });
+    const xfadeFilter = xfadeArgs[xfadeArgs.indexOf('-filter_complex') + 1];
+    assert.ok(xfadeFilter.includes('xfade=transition=fade:duration=0.40:offset=11.60[vx1]'));
+    assert.ok(xfadeFilter.includes('xfade=transition=fade:duration=0.40:offset=23.20[vout]'));
+    assert.ok(xfadeFilter.includes('acrossfade=d=0.40:c1=tri:c2=tri[ax1]'));
+    assert.ok(xfadeFilter.includes('acrossfade=d=0.40:c1=tri:c2=tri[aout]'));
+    assert.ok(xfadeFilter.includes('[0:a:1]volume=1.00[a_0_game]'));
+    assert.ok(xfadeFilter.includes('[0:a:3]volume=1.10[a_0_mic]'));
+    assert.ok(!xfadeFilter.includes(':a:2]'), 'Muted Discord track must be excluded across all segments');
+    assert.ok(xfadeArgs.includes('libx264'));
+
+    // 3. 9:16 Shorts montage includes blurred vertical framing per input
+    const shortsMontageArgs = buildFfmpegMontageArgs({
+      segments: segments.slice(0, 2),
+      outputPath: 'C:\\clips\\exports\\montage_shorts.mp4',
+      preset: 'shorts_9x16',
+      crossfade: true,
+    });
+    const shortsFilter = shortsMontageArgs[shortsMontageArgs.indexOf('-filter_complex') + 1];
+    assert.ok(shortsFilter.includes('boxblur=24:6[bg_0]'));
+    assert.ok(shortsFilter.includes('boxblur=24:6[bg_1]'));
+    assert.ok(shortsFilter.includes('xfade=transition=fade:duration=0.40:offset=11.60[vout]'));
+  });
+
+  it('plans and records multi-clip highlight montages via /api/exports/montage/plan and /api/exports/montage', async () => {
+    const allClips = db.listClips({ limit: 10 });
+    assert.ok(allClips.length >= 2, 'Expected at least 2 clips in DB');
+    const c1 = allClips[0];
+    const c2 = allClips[1];
+
+    const payload = {
+      title: 'OW2 + Val Hype Reel',
+      preset: 'discord_25mb',
+      crossfade: true,
+      segments: [
+        { clipId: c1.id, startSec: 2, endSec: 12, label: 'Opening 3K' },
+        { clipId: c2.id, startSec: 5, endSec: 15, label: 'Clutch Finish' },
+      ],
+    };
+
+    // POST /api/exports/montage/plan
+    const postPlan = await api<{
+      plan: {
+        preset: string;
+        segmentCount: number;
+        totalDurationSec: number;
+        crossfade: boolean;
+        crossfadeDurationSec: number;
+        videoKbps: number;
+        ffmpegArgs: string[];
+        ffmpegCommand: string;
+      };
+      segments: Array<{ clipId: string; durationSec: number }>;
+    }>(baseUrl, 'POST', '/api/exports/montage/plan', payload);
+
+    assert.equal(postPlan.status, 200);
+    assert.equal(postPlan.body.plan.preset, 'discord_25mb');
+    assert.equal(postPlan.body.plan.segmentCount, 2);
+    assert.equal(postPlan.body.plan.crossfade, true);
+    assert.equal(postPlan.body.plan.crossfadeDurationSec, 0.4);
+    assert.equal(postPlan.body.plan.totalDurationSec, 19.6);
+    assert.ok(postPlan.body.plan.videoKbps > 1000);
+    assert.ok(postPlan.body.plan.ffmpegCommand.startsWith('ffmpeg '));
+    assert.ok(postPlan.body.plan.ffmpegCommand.includes('xfade=transition=fade:duration=0.40'));
+
+    // GET /api/exports/montage/plan (with query-encoded segments)
+    const encodedSegs = encodeURIComponent(JSON.stringify(payload.segments));
+    const getPlan = await api<{
+      plan: { preset: string; totalDurationSec: number; crossfade: boolean };
+    }>(
+      baseUrl,
+      'GET',
+      `/api/exports/montage/plan?preset=youtube_1080p60&crossfade=false&segments=${encodedSegs}`,
+    );
+    assert.equal(getPlan.status, 200);
+    assert.equal(getPlan.body.plan.preset, 'youtube_1080p60');
+    assert.equal(getPlan.body.plan.crossfade, false);
+    assert.equal(getPlan.body.plan.totalDurationSec, 20);
+
+    // POST /api/exports/montage -> creates SQLite exports row and returns command
+    const created = await api<{
+      export: {
+        id: string;
+        clip_id: string;
+        preset: string;
+        target_mb: number | null;
+        video_kbps: number | null;
+        ffmpeg_args?: string[];
+        ffmpeg_command?: string;
+      };
+      plan: { totalDurationSec: number; segmentCount: number };
+    }>(baseUrl, 'POST', '/api/exports/montage', { ...payload, dryRun: true });
+
+    assert.equal(created.status, 201);
+    assert.equal(created.body.export.clip_id, c1.id);
+    assert.equal(created.body.export.preset, 'discord_25mb');
+    assert.equal(created.body.export.target_mb, 25);
+    assert.ok((created.body.export.video_kbps ?? 0) > 1000);
+    assert.ok(Array.isArray(created.body.export.ffmpeg_args));
+    assert.ok(created.body.export.ffmpeg_command?.includes('acrossfade='));
+
+    // Verify persisted in SQLite exports table
+    const persisted = db.getExport(created.body.export.id);
+    assert.ok(persisted, 'Montage export must be persisted in SQLite exports table');
+    assert.equal(persisted.preset, 'discord_25mb');
+    assert.equal(persisted.clip_id, c1.id);
+
+    // Verify validation errors (400 on empty segments, 404 on unknown clipId)
+    const emptyErr = await api<{ error: string }>(baseUrl, 'POST', '/api/exports/montage', {
+      preset: 'youtube_1080p60',
+      segments: [],
+    });
+    assert.equal(emptyErr.status, 400);
+
+    const missingClipErr = await api<{ error: string }>(baseUrl, 'POST', '/api/exports/montage', {
+      preset: 'youtube_1080p60',
+      segments: [{ clipId: 'clip_does_not_exist', startSec: 0, endSec: 5 }],
+    });
+    assert.equal(missingClipErr.status, 404);
+
+    // Verify POST /api/exports/preview-command for 1-click Copy FFmpeg Command in Clip Studio
+    const previewCmd = await api<{ ffmpegArgs: string[]; ffmpegCommand: string }>(
+      baseUrl,
+      'POST',
+      '/api/exports/preview-command',
+      { clipId: c1.id, preset: 'discord_10mb', startSec: 1, endSec: 11 },
+    );
+    assert.equal(previewCmd.status, 200);
+    assert.ok(previewCmd.body.ffmpegCommand.startsWith('ffmpeg '));
+  });
+
+  it('generates cleanly escaped drawtext burn-in watermark FFmpeg args across presets and preview API', async () => {
+    const escaped = escapeFfmpegDrawtext("OW2 3K: Tracer's 100% [King's Row], Top;1");
+    assert.ok(escaped.includes("\\:"));
+    assert.ok(escaped.includes("'\\\\\\''"), 'Apostrophe must use safe av_get_token quote-break');
+    assert.ok(escaped.includes("\\%"));
+    assert.ok(escaped.includes("\\["));
+    assert.ok(escaped.includes("\\]"));
+    assert.ok(escaped.includes("\\,"));
+    assert.ok(escaped.includes("\\;"));
+
+    // 1. Discord 10 MB smart plan + watermark chains [vpre] -> drawtext -> [vout] with :expansion=none
+    const plan = computeSmartDiscordEncodePlan({
+      durationSec: 20,
+      targetMb: 10,
+      sourceWidth: 1920,
+      sourceHeight: 1080,
+      sourceFps: 60,
+    });
+    const discordWmArgs = buildFfmpegExportArgs({
+      inputPath: 'C:\\clips\\in.mkv',
+      outputPath: 'C:\\clips\\out_wm.mp4',
+      preset: 'discord_10mb',
+      smartPlan: plan,
+      watermarkText: "ZeroFrame: Tracer's 3K (100%)",
+      audioMix: { mode: 'passthrough_track1' },
+    });
+    const discordFilter = discordWmArgs[discordWmArgs.indexOf('-filter_complex') + 1];
+    assert.ok(discordFilter.includes('[vpre]'));
+    assert.ok(
+      discordFilter.includes("[vpre]drawtext=text='ZeroFrame\\: Tracer'\\\\\\''s 3K (100\\%)':expansion=none"),
+    );
+    assert.ok(discordFilter.includes('[vout]'));
+
+    // 2. Exact trim with watermark builds [0:v:0]drawtext=...:expansion=none...[vout]
+    const exactWmArgs = buildFfmpegExportArgs({
+      inputPath: 'C:\\clips\\in.mkv',
+      outputPath: 'C:\\clips\\exact_wm.mp4',
+      preset: 'exact_trim',
+      watermarkText: 'Pulse Bomb 3K',
+      audioMix: { mode: 'passthrough_track1' },
+    });
+    const exactFilter = exactWmArgs[exactWmArgs.indexOf('-filter_complex') + 1];
+    assert.ok(exactFilter.startsWith("[0:v:0]drawtext=text='Pulse Bomb 3K':expansion=none"));
+    assert.ok(exactWmArgs.includes('[vout]'));
+
+    // 3. Shorts 9:16 + killfeed zoom + watermark chains cleanly
+    const shortsWmArgs = buildFfmpegExportArgs({
+      inputPath: 'C:\\clips\\in.mkv',
+      outputPath: 'C:\\clips\\shorts_wm.mp4',
+      preset: 'shorts_9x16',
+      killfeedZoom: true,
+      watermarkText: '#OW2 #ZeroFrame',
+      audioMix: { mode: 'passthrough_track1' },
+    });
+    const shortsFilter = shortsWmArgs[shortsWmArgs.indexOf('-filter_complex') + 1];
+    assert.ok(shortsFilter.includes('[main916][kf]overlay=(W-w)/2:110[vpre]'));
+    assert.ok(shortsFilter.includes("[vpre]drawtext=text='#OW2 #ZeroFrame':expansion=none"));
+
+    // 4. End-to-end preview-command API passes watermarkText cleanly
+    const clip = db.listClips({ limit: 1 })[0];
+    assert.ok(clip, 'Expected at least 1 clip in DB');
+    const previewRes = await api<{ ffmpegArgs: string[]; ffmpegCommand: string }>(
+      baseUrl,
+      'POST',
+      '/api/exports/preview-command',
+      {
+        clipId: clip.id,
+        preset: 'discord_10mb',
+        startSec: 2,
+        endSec: 18,
+        watermarkText: 'OW2: 3K Pulse Bomb',
+      },
+    );
+    assert.equal(previewRes.status, 200);
+    assert.ok(previewRes.body.ffmpegCommand.includes('drawtext='));
+    assert.ok(previewRes.body.ffmpegCommand.includes('OW2\\: 3K Pulse Bomb'));
+    assert.ok(previewRes.body.ffmpegCommand.includes(':expansion=none'));
+  });
+
+  it('persists custom clip tags via PATCH /api/clips/:id/tags', async () => {
+    const clip = db.listClips({ limit: 1 })[0];
+    assert.ok(clip);
+
+    const res = await api<{ clip: { id: string; tags: string[] } }>(
+      baseUrl,
+      'PATCH',
+      `/api/clips/${clip.id}/tags`,
+      { tags: ['Pulse Bomb', '#MultiKill', 'pulse bomb', 'Ranked 320Hz'] },
+    );
+    assert.equal(res.status, 200);
+    assert.deepEqual(res.body.clip.tags, ['pulse-bomb', 'multikill', 'ranked-320hz']);
+
+    const fetched = await api<{ clip: { tags: string[] } }>(baseUrl, 'GET', `/api/clips/${clip.id}`);
+    assert.equal(fetched.status, 200);
+    assert.deepEqual(fetched.body.clip.tags, ['pulse-bomb', 'multikill', 'ranked-320hz']);
+  });
+
+  it('delivers non-blocking Stream Kit alerts, enforces 500ms timeout safety, and exposes /api/integrations/streamkit/test', async () => {
+    const receivedAlerts: Array<{
+      path: string;
+      method: string;
+      body: { event?: string; title?: string; game?: string; count?: number; eventId?: string };
+    }> = [];
+
+    // Local mock Grand Line Stream Kit v4 HTTP receiver
+    const mockStreamKit = http.createServer((req, res) => {
+      let raw = '';
+      req.on('data', (chunk) => {
+        raw += String(chunk);
+      });
+      req.on('end', () => {
+        receivedAlerts.push({
+          path: req.url || '',
+          method: req.method || '',
+          body: raw ? JSON.parse(raw) : {},
+        });
+        res.writeHead(201, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ record: { id: 'zf_mock_1' }, ok: true }));
+      });
+    });
+
+    await new Promise<void>((resolve) => mockStreamKit.listen(0, '127.0.0.1', resolve));
+    const mockAddr = mockStreamKit.address();
+    if (!mockAddr || typeof mockAddr === 'string') {
+      throw new Error('Failed to bind mock Stream Kit server');
+    }
+    const mockUrl = `http://127.0.0.1:${mockAddr.port}`;
+
+    // Local hanging server that never responds to verify 500ms timeout safety
+    const openSockets = new Set<import('node:net').Socket>();
+    const hangingServer = http.createServer((_req, _res) => {
+      // Intentionally hang without sending response
+    });
+    hangingServer.on('connection', (sock) => {
+      openSockets.add(sock);
+      sock.on('close', () => openSockets.delete(sock));
+    });
+    await new Promise<void>((resolve) => hangingServer.listen(0, '127.0.0.1', resolve));
+    const hangAddr = hangingServer.address();
+    if (!hangAddr || typeof hangAddr === 'string') {
+      throw new Error('Failed to bind hanging server');
+    }
+    const hangingUrl = `http://127.0.0.1:${hangAddr.port}`;
+
+    try {
+      // 1. Default setting must be streamKitSyncEnabled = false (no outbound call on replay save)
+      const defaultSettings = db.getSettings();
+      assert.equal(defaultSettings.streamKitSyncEnabled, false);
+      db.updateSettings({ streamKitUrl: mockUrl, streamKitSyncEnabled: false });
+
+      await api(baseUrl, 'POST', '/api/capture/save-replay', {
+        reason: 'manual_f8',
+        title: 'Silent Replay While Sync Disabled',
+      });
+      await new Promise((r) => setTimeout(r, 60));
+      assert.equal(receivedAlerts.length, 0, 'Sync disabled must NOT send outbound alerts');
+
+      // 2. 1-click Test Stream Kit Alert endpoint hits POST /api/integrations/zeroframe
+      const testRes = await api<{
+        ok: boolean;
+        delivered: boolean;
+        statusCode: number | null;
+        latencyMs: number;
+        url: string;
+        payload: { event: string; title: string; game: string; count: number; eventId: string };
+      }>(baseUrl, 'POST', '/api/integrations/streamkit/test', { url: mockUrl });
+      assert.equal(testRes.status, 200);
+      assert.equal(testRes.body.ok, true);
+      assert.equal(testRes.body.delivered, true);
+      assert.equal(testRes.body.statusCode, 201);
+      assert.equal(testRes.body.url, `${mockUrl}/api/integrations/zeroframe`);
+      assert.equal(receivedAlerts.length, 1);
+      assert.equal(receivedAlerts[0].path, '/api/integrations/zeroframe');
+      assert.equal(receivedAlerts[0].method, 'POST');
+      assert.equal(receivedAlerts[0].body.event, 'replay_saved');
+      assert.equal(receivedAlerts[0].body.title, 'ZeroFrame v4 Link Online');
+      assert.equal(receivedAlerts[0].body.game, 'Overwatch 2');
+      assert.equal(receivedAlerts[0].body.count, 1);
+      assert.ok(typeof receivedAlerts[0].body.eventId === 'string' && receivedAlerts[0].body.eventId.length > 0);
+
+      // 3. Enable sync -> F8 Replay Save triggers non-blocking POST /api/integrations/zeroframe
+      const toggleSettings = await api<{ settings: { streamKitSyncEnabled: boolean; streamKitUrl: string } }>(
+        baseUrl,
+        'PUT',
+        '/api/settings',
+        { streamKitUrl: mockUrl, streamKitSyncEnabled: true },
+      );
+      assert.equal(toggleSettings.status, 200);
+      assert.equal(toggleSettings.body.settings.streamKitSyncEnabled, true);
+
+      await api(baseUrl, 'POST', '/api/capture/save-replay', {
+        reason: 'manual_f8',
+        title: "OW2 King's Row 4K",
+      });
+
+      // Wait briefly for fire-and-forget delivery
+      for (let i = 0; i < 20 && receivedAlerts.length < 2; i += 1) {
+        await new Promise((r) => setTimeout(r, 25));
+      }
+      assert.equal(receivedAlerts.length, 2);
+      assert.equal(receivedAlerts[1].path, '/api/integrations/zeroframe');
+      assert.equal(receivedAlerts[1].body.event, 'replay_saved');
+      assert.equal(receivedAlerts[1].body.title, "OW2 King's Row 4K");
+      assert.equal(receivedAlerts[1].body.count, 1);
+      assert.ok(receivedAlerts[1].body.eventId);
+
+      // 4. Timeout safety: hanging server must abort cleanly near 250ms without throwing
+      const bridge = new StreamKitBridgeService(db, undefined, 250);
+      const t0 = Date.now();
+      const timeoutRes = await bridge.sendTestAlert({ url: hangingUrl, timeoutMs: 250 });
+      const elapsed = Date.now() - t0;
+      assert.equal(timeoutRes.ok, false);
+      assert.equal(timeoutRes.delivered, false);
+      assert.ok(timeoutRes.error?.toLowerCase().includes('timed out'));
+      assert.ok(elapsed < 1200, `Expected fast abort near 250ms, took ${elapsed}ms`);
+
+      // Also verify POST /api/integrations/streamkit/test against hanging server returns cleanly
+      const apiTimeoutRes = await api<{ ok: boolean; error: string | null }>(
+        baseUrl,
+        'POST',
+        '/api/integrations/streamkit/test',
+        { url: hangingUrl, timeoutMs: 200 },
+      );
+      assert.equal(apiTimeoutRes.status, 200);
+      assert.equal(apiTimeoutRes.body.ok, false);
+      assert.ok(apiTimeoutRes.body.error);
+
+      // Verify /api/status exposes streamKit bridge telemetry
+      const statusRes = await api<{
+        streamKit: { enabled: boolean; url: string; deliveriesCount: number; timeoutMs: number };
+      }>(baseUrl, 'GET', '/api/status');
+      assert.equal(statusRes.status, 200);
+      assert.equal(statusRes.body.streamKit.enabled, true);
+      assert.equal(statusRes.body.streamKit.timeoutMs, 500);
+      assert.ok(statusRes.body.streamKit.deliveriesCount >= 2);
+    } finally {
+      // Restore default disabled state
+      db.updateSettings({ streamKitSyncEnabled: false, streamKitUrl: 'http://127.0.0.1:4246' });
+      for (const sock of openSockets) {
+        sock.destroy();
+      }
+      await new Promise<void>((resolve) => hangingServer.close(() => resolve()));
+      await new Promise<void>((resolve) => mockStreamKit.close(() => resolve()));
+    }
+  });
+
+  // =========================================================================
+  // v4 Wave 1 (Track W1-C) Core Upgrades Verification Suite
+  // =========================================================================
+
+  it('verifies OBS profiles remove duplicate OBS_KEY_F8 hotkey and enable 5-minute SplitFile MKV segments', () => {
+    const profilesRoot = path.resolve(process.cwd(), '..', 'profiles');
+    const compIni = fs.readFileSync(
+      path.join(profilesRoot, 'ZeroFrame-Competitive', 'basic.ini'),
+      'utf-8',
+    );
+    assert.ok(!compIni.includes('OBS_KEY_F8'), 'Competitive basic.ini must not bind OBS_KEY_F8');
+    assert.ok(compIni.includes('SplitFile=true'), 'Competitive basic.ini must enable SplitFile=true');
+    assert.ok(compIni.includes('SplitFileType=Time'), 'Competitive basic.ini must set SplitFileType=Time');
+    assert.ok(compIni.includes('SplitFileTime=5'), 'Competitive basic.ini must set SplitFileTime=5');
+
+    const streamIni = fs.readFileSync(
+      path.join(profilesRoot, 'ZeroFrame-Stream', 'basic.ini'),
+      'utf-8',
+    );
+    assert.ok(!streamIni.includes('OBS_KEY_F8'), 'Stream basic.ini must not bind OBS_KEY_F8');
+    assert.ok(streamIni.includes('SplitFile=true'));
+    assert.ok(streamIni.includes('SplitFileTime=5'));
+
+    const masterScenes = JSON.parse(
+      fs.readFileSync(path.join(profilesRoot, 'scenes', 'ZeroFrame-Master.json'), 'utf-8'),
+    ) as { name: string; scene_order: Array<{ name: string }> };
+    assert.equal(masterScenes.name, 'ZeroFrame-Master');
+    assert.deepEqual(
+      masterScenes.scene_order.map((s) => s.name),
+      ['ZeroFrame OW2', 'ZeroFrame Valorant'],
+    );
+  });
+
+  it('switches OBS scene collections cleanly via SetCurrentSceneCollection in ObsWebsocketBackend', async () => {
+    const calls: Array<{ req: string; data?: Record<string, unknown> }> = [];
+    let activeCollection = 'ZeroFrame-OW2';
+    let activeScene = 'ZeroFrame OW2';
+
+    const fakeObs: ObsSocketLike = {
+      connect: async () => ({}),
+      disconnect: async () => {},
+      on: () => {},
+      call: async (req: string, data?: Record<string, unknown>) => {
+        calls.push({ req, data });
+        if (req === 'GetProfileList') {
+          return { currentProfileName: 'ZeroFrame-Competitive', profiles: ['ZeroFrame-Competitive'] };
+        }
+        if (req === 'GetSceneCollectionList') {
+          return {
+            currentSceneCollectionName: activeCollection,
+            sceneCollections: ['ZeroFrame-OW2', 'ZeroFrame-Valorant'],
+          };
+        }
+        if (req === 'SetCurrentSceneCollection') {
+          activeCollection = String(data?.sceneCollectionName ?? activeCollection);
+          activeScene =
+            activeCollection === 'ZeroFrame-Valorant' ? 'ZeroFrame Valorant' : 'ZeroFrame OW2';
+          return {};
+        }
+        if (req === 'GetSceneList') {
+          return {
+            currentProgramSceneName: 'Placeholder Scene',
+            scenes: [{ sceneName: activeScene }],
+          };
+        }
+        if (req === 'SetCurrentProgramScene') {
+          activeScene = String(data?.sceneName ?? activeScene);
+          return {};
+        }
+        if (req === 'GetInputList') {
+          return {
+            inputs: [
+              { inputName: 'Audio - Valorant Game' },
+              { inputName: 'Audio - Discord' },
+              { inputName: 'Audio - Microphone' },
+            ],
+          };
+        }
+        if (req === 'GetInputMute') return { inputMuted: false };
+        if (req === 'GetStats') {
+          return {
+            activeFps: 60,
+            averageFrameRenderTime: 0.45,
+            renderSkippedFrames: 0,
+            renderTotalFrames: 10000,
+            outputSkippedFrames: 0,
+            outputTotalFrames: 10000,
+            memoryUsage: 180,
+            cpuUsage: 1.2,
+          };
+        }
+        return { outputActive: true };
+      },
+    };
+
+    const obs = new ObsWebsocketBackend({
+      wsUrl: 'ws://127.0.0.1:4455',
+      obsClient: fakeObs,
+      collectionSwitchDelayMs: 5,
+      statsPollIntervalMs: 0,
+    });
+    await obs.connect();
+
+    const policy = await obs.switchGameProfile('valorant', 'game_capture');
+    assert.equal(policy.game, 'valorant');
+    assert.equal(policy.activeCaptureMethod, 'wgc', 'Valorant must strictly enforce WGC');
+
+    const collectionSwitch = calls.find((c) => c.req === 'SetCurrentSceneCollection');
+    assert.ok(collectionSwitch, 'Expected SetCurrentSceneCollection to be invoked');
+    assert.equal(collectionSwitch.data?.sceneCollectionName, 'ZeroFrame-Valorant');
+
+    const sceneSwitch = calls.find((c) => c.req === 'SetCurrentProgramScene');
+    assert.ok(sceneSwitch, 'Expected SetCurrentProgramScene to be invoked');
+    assert.equal(sceneSwitch.data?.sceneName, 'ZeroFrame Valorant');
+
+    await obs.disconnect();
+  });
+
+  it('fast-switches scenes without collection teardown when unified ZeroFrame-Master collection is active', async () => {
+    const calls: string[] = [];
+    const fakeObs: ObsSocketLike = {
+      connect: async () => ({}),
+      disconnect: async () => {},
+      on: () => {},
+      call: async (req: string) => {
+        calls.push(req);
+        if (req === 'GetProfileList') {
+          return { currentProfileName: 'ZeroFrame-Competitive', profiles: ['ZeroFrame-Competitive'] };
+        }
+        if (req === 'GetSceneList') {
+          return {
+            currentProgramSceneName: 'ZeroFrame OW2',
+            scenes: [{ sceneName: 'ZeroFrame OW2' }, { sceneName: 'ZeroFrame Valorant' }],
+          };
+        }
+        if (req === 'GetInputList') return { inputs: [] };
+        if (req === 'GetStats') return { activeFps: 60, renderTotalFrames: 100, outputTotalFrames: 100 };
+        return { outputActive: true };
+      },
+    };
+
+    const obs = new ObsWebsocketBackend({
+      wsUrl: 'ws://127.0.0.1:4455',
+      obsClient: fakeObs,
+      statsPollIntervalMs: 0,
+    });
+    await obs.connect();
+    calls.length = 0;
+
+    await obs.switchGameProfile('valorant');
+    assert.ok(
+      !calls.includes('SetCurrentSceneCollection'),
+      'Unified collection must avoid SetCurrentSceneCollection audio teardown',
+    );
+    assert.ok(calls.includes('SetCurrentProgramScene'));
+    await obs.disconnect();
+  });
+
+  it('polls OBS GetStats lag telemetry and flags >=0.1% render/encode lag gate', async () => {
+    let renderSkipped = 2;
+    let outputSkipped = 0;
+    const fakeObs: ObsSocketLike = {
+      connect: async () => ({}),
+      disconnect: async () => {},
+      on: () => {},
+      call: async (req: string) => {
+        if (req === 'GetStats') {
+          return {
+            activeFps: 59.98,
+            averageFrameRenderTime: 0.68,
+            renderSkippedFrames: renderSkipped,
+            renderTotalFrames: 10_000,
+            outputSkippedFrames: outputSkipped,
+            outputTotalFrames: 10_000,
+            memoryUsage: 212.4,
+            cpuUsage: 1.85,
+          };
+        }
+        if (req === 'GetInputList') return { inputs: [] };
+        return { outputActive: true };
+      },
+    };
+
+    const obs = new ObsWebsocketBackend({
+      wsUrl: 'ws://127.0.0.1:4455',
+      obsClient: fakeObs,
+      statsPollIntervalMs: 0,
+    });
+    await obs.connect();
+
+    // 2 / 10000 = 0.02% (< 0.1% Astra gate -> healthy, no warning)
+    const healthyStats = await obs.pollObsStats();
+    assert.ok(healthyStats);
+    assert.equal(healthyStats.renderLagPct, 0.02);
+    assert.equal(healthyStats.lagWarning, false);
+
+    // 18 / 10000 = 0.18% (>= 0.1% Astra gate -> lagWarning true!)
+    renderSkipped = 18;
+    outputSkipped = 12;
+    const laggedStats = await obs.pollObsStats();
+    assert.ok(laggedStats);
+    assert.equal(laggedStats.renderLagPct, 0.18);
+    assert.equal(laggedStats.encodeLagPct, 0.12);
+    assert.equal(laggedStats.lagWarning, true);
+
+    await obs.disconnect();
+  });
+
+  it('monitors InputVolumeMeters 4-track levels and triggers WASAPI dead-stream watchdog bounce', async () => {
+    const handlers = new Map<string, (data: unknown) => void>();
+    const bouncedInputs: string[] = [];
+
+    const fakeObs: ObsSocketLike = {
+      connect: async () => ({}),
+      disconnect: async () => {},
+      on: (event: string, cb: (data: unknown) => void) => {
+        handlers.set(event, cb);
+      },
+      call: async (req: string, data?: Record<string, unknown>) => {
+        if (req === 'GetInputList') {
+          return {
+            inputs: [
+              { inputName: 'Audio - OW2 Game' },
+              { inputName: 'Audio - Discord' },
+              { inputName: 'Audio - Microphone' },
+            ],
+          };
+        }
+        if (req === 'GetInputMute') return { inputMuted: false };
+        if (req === 'GetInputSettings') {
+          return { inputSettings: { window: 'Overwatch:TankWindowClass:Overwatch.exe' } };
+        }
+        if (req === 'SetInputSettings') {
+          bouncedInputs.push(String(data?.inputName ?? ''));
+          return {};
+        }
+        if (req === 'GetStats') return { activeFps: 60, renderTotalFrames: 100, outputTotalFrames: 100 };
+        return { outputActive: true };
+      },
+    };
+
+    const obs = new ObsWebsocketBackend({
+      wsUrl: 'ws://127.0.0.1:4455',
+      obsClient: fakeObs,
+      statsPollIntervalMs: 0,
+      volumeMeterThrottleMs: 0,
+      deadStreamTimeoutMs: 40, // Fast timeout for deterministic watchdog test
+      wasapiBounceCooldownMs: 10,
+    });
+    await obs.connect();
+
+    const meterHandler = handlers.get('InputVolumeMeters');
+    assert.ok(meterHandler, 'Expected InputVolumeMeters listener');
+
+    // 1. Healthy audio signal on all 3 sources
+    meterHandler({
+      inputs: [
+        { inputName: 'Audio - OW2 Game', inputLevelsMul: [[0.25, 0.35, 0.35]] },
+        { inputName: 'Audio - Discord', inputLevelsMul: [[0.12, 0.18, 0.18]] },
+        { inputName: 'Audio - Microphone', inputLevelsMul: [[0.15, 0.22, 0.22]] },
+      ],
+    });
+    const activeHealth = await obs.getAudioHealth();
+    assert.equal(activeHealth.overallStatus, 'healthy');
+    const gameTrack = activeHealth.tracks.find((t) => t.track === 2)!;
+    assert.ok(gameTrack.peakDb !== null && gameTrack.peakDb > -20);
+
+    // 2. Game audio goes completely silent (0.000 / -inf dB) past deadStreamTimeoutMs
+    meterHandler({
+      inputs: [{ inputName: 'Audio - OW2 Game', inputLevelsMul: [[0, 0, 0]] }],
+    });
+    await new Promise((r) => setTimeout(r, 55));
+    meterHandler({
+      inputs: [{ inputName: 'Audio - OW2 Game', inputLevelsMul: [[0, 0, 0]] }],
+    });
+    await new Promise((r) => setTimeout(r, 15));
+
+    const deadHealth = await obs.getAudioHealth();
+    assert.equal(deadHealth.overallStatus, 'error');
+    const deadGameTrack = deadHealth.tracks.find((t) => t.track === 2)!;
+    assert.equal(deadGameTrack.status, 'error');
+    assert.ok(bouncedInputs.includes('Audio - OW2 Game'), 'Expected automatic WASAPI bounce call');
+
+    // 3. Signal returns after WASAPI bounce -> recovers automatically to healthy!
+    meterHandler({
+      inputs: [{ inputName: 'Audio - OW2 Game', inputLevelsMul: [[0.2, 0.3, 0.3]] }],
+    });
+    const recovered = await obs.getAudioHealth();
+    assert.equal(recovered.overallStatus, 'healthy');
+    assert.equal(recovered.tracks.find((t) => t.track === 2)?.status, 'ok');
+
+    await obs.disconnect();
+  });
+
+  it('auto-reconnects ResilientBackendProxy on exponential backoff and replays desired game & mode', async () => {
+    let connectAttempts = 0;
+    let allowObsConnect = false;
+    const obsCalls: string[] = [];
+
+    const fakeObs: ObsSocketLike = {
+      connect: async () => {
+        connectAttempts += 1;
+        if (!allowObsConnect) {
+          throw new Error('ECONNREFUSED 127.0.0.1:4455');
+        }
+        return {};
+      },
+      disconnect: async () => {},
+      on: () => {},
+      call: async (req: string, data?: Record<string, unknown>) => {
+        obsCalls.push(`${req}:${JSON.stringify(data ?? {})}`);
+        if (req === 'GetProfileList') {
+          return { currentProfileName: 'ZeroFrame-Competitive', profiles: ['ZeroFrame-Competitive'] };
+        }
+        if (req === 'GetSceneList') {
+          return {
+            currentProgramSceneName: 'ZeroFrame OW2',
+            scenes: [{ sceneName: 'ZeroFrame OW2' }, { sceneName: 'ZeroFrame Valorant' }],
+          };
+        }
+        if (req === 'GetInputList') return { inputs: [] };
+        if (req === 'GetStats') return { activeFps: 60, renderTotalFrames: 100, outputTotalFrames: 100 };
+        return { outputActive: false };
+      },
+    };
+
+    const obsBackend = new ObsWebsocketBackend({
+      wsUrl: 'ws://127.0.0.1:4455',
+      obsClient: fakeObs,
+      statsPollIntervalMs: 0,
+    });
+    const proxy = new ResilientBackendProxy({
+      primary: obsBackend,
+      initialRetryDelayMs: 25,
+      maxRetryDelayMs: 80,
+      initialMode: 'competitive_replay',
+    });
+
+    // Boot ZeroFrame BEFORE OBS launches -> must NOT get stuck in MockBackend!
+    await proxy.connect();
+    const offlineStatus = await proxy.getStatus();
+    assert.equal(offlineStatus.backendType, 'obs');
+    assert.equal(offlineStatus.connected, false);
+    assert.equal(offlineStatus.reconnecting, true);
+
+    // User / GameWatcher selects Valorant + full_match while OBS is still starting
+    await proxy.switchGameProfile('valorant');
+    await proxy.setMode('full_match');
+
+    // Now simulate OBS launching!
+    await new Promise((r) => setTimeout(r, 35));
+    allowObsConnect = true;
+    for (let i = 0; i < 15; i += 1) {
+      const st = await proxy.getStatus();
+      if (st.connected) break;
+      await new Promise((r) => setTimeout(r, 25));
+    }
+
+    const onlineStatus = await proxy.getStatus();
+    assert.equal(onlineStatus.connected, true);
+    assert.equal(onlineStatus.reconnecting, false);
+    assert.equal(onlineStatus.game, 'valorant');
+    assert.equal(onlineStatus.captureMethod, 'wgc');
+    assert.equal(onlineStatus.mode, 'full_match');
+    assert.ok(connectAttempts >= 2, 'Expected automatic retry attempts');
+    assert.ok(
+      obsCalls.some((c) => c.includes('StartRecord')),
+      'Desired full_match mode must be replayed onto OBS upon hot-connect',
+    );
+
+    await proxy.disconnect();
+  });
+
+  it('re-arms ResilientBackendProxy reconnect loop automatically when OBS closes mid-session', async () => {
+    const handlers = new Map<string, (data: unknown) => void>();
+    let allowConnect = true;
+
+    const fakeObs: ObsSocketLike = {
+      connect: async () => {
+        if (!allowConnect) throw new Error('OBS restarting');
+        return {};
+      },
+      disconnect: async () => {},
+      on: (ev: string, cb: (data: unknown) => void) => {
+        handlers.set(ev, cb);
+      },
+      call: async (req: string) => {
+        if (req === 'GetInputList') return { inputs: [] };
+        if (req === 'GetStats') return { activeFps: 60, renderTotalFrames: 100, outputTotalFrames: 100 };
+        return { outputActive: true };
+      },
+    };
+
+    const obs = new ObsWebsocketBackend({
+      wsUrl: 'ws://127.0.0.1:4455',
+      obsClient: fakeObs,
+      statsPollIntervalMs: 0,
+    });
+    const proxy = new ResilientBackendProxy({
+      primary: obs,
+      initialRetryDelayMs: 25,
+      maxRetryDelayMs: 60,
+    });
+    await proxy.connect();
+    assert.equal((await proxy.getStatus()).connected, true);
+
+    // Simulate OBS closing mid-session
+    allowConnect = false;
+    handlers.get('ConnectionClosed')?.({});
+    const dropped = await proxy.getStatus();
+    assert.equal(dropped.connected, false);
+    assert.equal(dropped.reconnecting, true);
+
+    // OBS re-opens -> proxy hot-attaches again
+    allowConnect = true;
+    for (let i = 0; i < 15; i += 1) {
+      if ((await proxy.getStatus()).connected) break;
+      await new Promise((r) => setTimeout(r, 25));
+    }
+    assert.equal((await proxy.getStatus()).connected, true);
+
+    await proxy.disconnect();
+  });
+
+  it('exposes GET /api/capture/game-watcher and POST /api/capture/game-watcher/toggle', async () => {
+    const initial = await api<{
+      enabled: boolean;
+      state: string;
+      autoScanOnExit: boolean;
+    }>(baseUrl, 'GET', '/api/capture/game-watcher');
+    assert.equal(initial.status, 200);
+    assert.equal(initial.body.enabled, true);
+    assert.equal(initial.body.state, 'IDLE');
+
+    const toggledOff = await api<{
+      enabled: boolean;
+      autoScanOnExit: boolean;
+      watcher: { enabled: boolean };
+    }>(baseUrl, 'POST', '/api/capture/game-watcher/toggle', {
+      enabled: false,
+      autoScanOnExit: false,
+    });
+    assert.equal(toggledOff.status, 200);
+    assert.equal(toggledOff.body.enabled, false);
+    assert.equal(toggledOff.body.autoScanOnExit, false);
+    assert.equal(toggledOff.body.watcher.enabled, false);
+
+    // Restore enabled
+    const toggledOn = await api<{ enabled: boolean; autoScanOnExit: boolean }>(
+      baseUrl,
+      'POST',
+      '/api/capture/game-watcher/toggle',
+      { enabled: true, autoScanOnExit: true },
+    );
+    assert.equal(toggledOn.status, 200);
+    assert.equal(toggledOn.body.enabled, true);
+    assert.equal(toggledOn.body.autoScanOnExit, true);
+  });
+
+  it('transitions GameWatcher across Valorant (WGC Vanguard safe) and OW2 start/exit with idle pause & post-match auto-scan', async () => {
+    let fakeProcesses: string[] = ['explorer.exe', 'Discord.exe'];
+    const localDb = new ZeroFrameDB(':memory:');
+    localDb.updateSettings({ clipsDir: path.join(tmpDir, 'watcher-clips') });
+    const localBackend = new MockCaptureBackend({
+      clipsDir: path.join(tmpDir, 'watcher-clips'),
+      simulatedSaveLatencyMs: 5,
+    });
+    await localBackend.connect();
+
+    const localCtx = new ControllerContext({
+      db: localDb,
+      backend: localBackend,
+      gameWatcherOptions: {
+        processFetcher: () => fakeProcesses,
+        cooldownMs: 0, // Immediate finalize for deterministic transition assertions
+      },
+    });
+
+    const receivedSseEvents: Array<{ event: string; data: unknown }> = [];
+    const origBroadcast = localCtx.sse.broadcast.bind(localCtx.sse);
+    localCtx.sse.broadcast = (ev: string, data: unknown) => {
+      receivedSseEvents.push({ event: ev, data });
+      origBroadcast(ev, data);
+    };
+
+    try {
+      // 1. Initial idle poll
+      const s0 = await localCtx.gameWatcher.pollNow();
+      assert.equal(s0.state, 'IDLE');
+      assert.equal(s0.idleWorkersPaused, false);
+
+      // 2. Valorant launches -> auto-switches to Valorant WGC-only & pauses idle workers!
+      fakeProcesses = ['explorer.exe', 'VALORANT-Win64-Shipping.exe'];
+      const sVal = await localCtx.gameWatcher.pollNow();
+      assert.equal(sVal.state, 'GAME_ACTIVE');
+      assert.equal(sVal.activeGame, 'valorant');
+      assert.equal(sVal.idleWorkersPaused, true);
+      const valBackendStatus = await localBackend.getStatus();
+      assert.equal(valBackendStatus.game, 'valorant');
+      assert.equal(valBackendStatus.captureMethod, 'wgc');
+      assert.ok(receivedSseEvents.some((e) => e.event === 'game.started'));
+
+      // 3. User switches to Overwatch 2 and saves a replay clip during the active session
+      fakeProcesses = ['explorer.exe', 'Overwatch.exe'];
+      const sOw = await localCtx.gameWatcher.pollNow();
+      assert.equal(sOw.state, 'GAME_ACTIVE');
+      assert.equal(sOw.activeGame, 'overwatch2');
+      const saved = await localCtx.saveAndPersistReplay({
+        reason: 'manual_f8',
+        title: 'OW2 Match Clip Pending Auto-Scan',
+      });
+      assert.equal(saved.clip.reviewed, false);
+
+      // 4. Overwatch 2 exits -> completes session, resumes idle workers, emits game.exited & triggers scan!
+      fakeProcesses = ['explorer.exe'];
+      const sExit = await localCtx.gameWatcher.pollNow();
+      assert.equal(sExit.state, 'IDLE');
+      assert.equal(sExit.activeGame, null);
+      assert.equal(sExit.idleWorkersPaused, false);
+
+      const exitEvent = receivedSseEvents.find((e) => e.event === 'game.exited');
+      assert.ok(exitEvent, 'Expected game.exited SSE event');
+      assert.equal(
+        (exitEvent.data as { autoScanTriggered: boolean }).autoScanTriggered,
+        true,
+      );
+      assert.deepEqual(localCtx.lastAutoScannedClipIds, [saved.clip.id]);
+      await localCtx.waitForPendingAutoScan();
+    } finally {
+      localCtx.dispose();
+      await localBackend.disconnect();
+      localDb.close();
+    }
+  });
+
+  it('parses tasklist CSV output accurately via parseTasklistCsvOutput', () => {
+    const sample = [
+      '"System Idle Process","0","Services","0","8 K"',
+      '"Overwatch.exe","14920","Console","1","2,845,120 K"',
+      '"Discord.exe","8812","Console","1","312,400 K"',
+    ].join('\r\n');
+    const names = parseTasklistCsvOutput(sample);
+    assert.deepEqual(names, ['System Idle Process', 'Overwatch.exe', 'Discord.exe']);
+  });
+
+  it('parses real ffprobe multi-track JSON, updates clip metadata via GET /api/clips/:id/probe, and degrades gracefully when ffprobe is absent', async () => {
+    const sampleFfprobeJson = JSON.stringify({
+      streams: [
+        {
+          codec_type: 'video',
+          codec_name: 'hevc',
+          width: 2560,
+          height: 1440,
+          avg_frame_rate: '120/1',
+        },
+        {
+          codec_type: 'audio',
+          codec_name: 'aac',
+          channels: 2,
+          sample_rate: '48000',
+          bit_rate: '160000',
+          tags: { title: 'Mix (Game + Discord + Mic)' },
+        },
+        {
+          codec_type: 'audio',
+          codec_name: 'aac',
+          channels: 2,
+          sample_rate: '48000',
+          bit_rate: '160000',
+          tags: { title: 'Game Only' },
+        },
+        {
+          codec_type: 'audio',
+          codec_name: 'aac',
+          channels: 2,
+          sample_rate: '48000',
+          bit_rate: '160000',
+          tags: { title: 'Discord Only' },
+        },
+        {
+          codec_type: 'audio',
+          codec_name: 'aac',
+          channels: 1,
+          sample_rate: '48000',
+          bit_rate: '160000',
+          tags: { title: 'Microphone Only' },
+        },
+      ],
+      format: {
+        format_name: 'matroska,webm',
+        duration: '59.84',
+        size: '153200000',
+      },
+    });
+
+    const parsed = parseFfprobeJson(sampleFfprobeJson, { filePath: 'C:\\clips\\test.mkv' });
+    assert.equal(parsed.probed, true);
+    assert.equal(parsed.width, 2560);
+    assert.equal(parsed.height, 1440);
+    assert.equal(parsed.fps, 120);
+    assert.equal(parsed.codec, 'hevc');
+    assert.equal(parsed.durationSec, 59.84);
+    assert.equal(parsed.sizeBytes, 153200000);
+    assert.equal(parsed.audioTracks.length, 4);
+    assert.equal(parsed.audioTracks[1].name, 'Game Only');
+    assert.equal(parsed.audioTracks[3].channels, 1);
+
+    // Graceful degradation when ffprobe is not installed
+    const missingProbe = new MediaProbeService({
+      execRunner: async () => {
+        throw new Error('spawn ffprobe ENOENT');
+      },
+    });
+    const fallback = await missingProbe.probeFile('C:\\clips\\nonexistent.mkv', {
+      durationSec: 120,
+      sizeBytes: 1024,
+    });
+    assert.equal(fallback.probed, false);
+    assert.equal(fallback.durationSec, 120);
+    assert.equal(fallback.width, 1920);
+    assert.equal(fallback.audioTracks.length, 4);
+
+    // Test GET /api/clips/:id/probe endpoint with injected ffprobe runner on dedicated server
+    const localDb = new ZeroFrameDB(':memory:');
+    const probeClipFile = path.join(tmpDir, 'probe_real.mkv');
+    fs.writeFileSync(probeClipFile, Buffer.alloc(128, 1));
+    const createdClip = localDb.createClip({
+      title: 'Unprobed Clip',
+      game: 'overwatch2',
+      source_type: 'replay',
+      file_path: probeClipFile,
+      duration_sec: 120,
+      size_bytes: 128,
+    });
+    const localBackend = new MockCaptureBackend({ clipsDir: tmpDir });
+    await localBackend.connect();
+    const localCtx = new ControllerContext({
+      db: localDb,
+      backend: localBackend,
+      mediaProbe: new MediaProbeService({
+        execRunner: async () => ({ stdout: sampleFfprobeJson, stderr: '' }),
+      }),
+    });
+    const localServer = createApp(localCtx).listen(0, '127.0.0.1');
+    await new Promise<void>((r) => localServer.once('listening', r));
+    const port = (localServer.address() as { port: number }).port;
+
+    try {
+      const probeRes = await api<{
+        probe: { probed: boolean; width: number; fps: number; durationSec: number };
+        clip: { width: number; fps: number; duration_sec: number };
+      }>(`http://127.0.0.1:${port}`, 'GET', `/api/clips/${createdClip.id}/probe`);
+      assert.equal(probeRes.status, 200);
+      assert.equal(probeRes.body.probe.probed, true);
+      assert.equal(probeRes.body.clip.width, 2560);
+      assert.equal(probeRes.body.clip.fps, 120);
+      assert.equal(probeRes.body.clip.duration_sec, 59.84);
+    } finally {
+      localCtx.dispose();
+      await localBackend.disconnect();
+      await new Promise<void>((r) => localServer.close(() => r()));
+      localDb.close();
+    }
+  });
+
+  it('trims 30s and 60s replays asynchronously via keyframe stream-copy (-sseof) and prevents leading-hyphen argument injection', async () => {
+    // Leading-hyphen filename must resolve to absolute path so FFmpeg never parses it as a CLI flag
+    const safeArgs = buildReplayTrimArgs('-malicious.mkv', 'trimmed.mkv', 30);
+    const inputArg = safeArgs[safeArgs.indexOf('-i') + 1];
+    assert.ok(!inputArg.startsWith('-'), 'Input path must be resolved to absolute path');
+    assert.ok(safeArgs.includes('-sseof'));
+    assert.ok(safeArgs.includes('-30'));
+    assert.ok(safeArgs.includes('copy'));
+
+    const rawReplayPath = path.join(tmpDir, 'Raw_120s_Buffer.mkv');
+    fs.writeFileSync(rawReplayPath, Buffer.from('RAW_120S_CONTENT'));
+
+    const capturedCmds: Array<{ cmd: string; args: string[] }> = [];
+    const probeService = new MediaProbeService({
+      execRunner: async (cmd, args) => {
+        capturedCmds.push({ cmd, args });
+        if (cmd === 'ffmpeg') {
+          const outPath = args[args.length - 1];
+          fs.writeFileSync(outPath, Buffer.from('TRIMMED_60S'));
+        }
+        return { stdout: '', stderr: '' };
+      },
+    });
+
+    const trimRes = await probeService.trimReplayStreamCopy(rawReplayPath, 60, 120);
+    assert.equal(trimRes.trimmed, true);
+    assert.equal(trimRes.durationSec, 60);
+    assert.ok(trimRes.filePath.endsWith('Raw_120s_Buffer_60s.mkv'));
+    assert.equal(fs.existsSync(trimRes.filePath), true);
+    assert.equal(fs.existsSync(rawReplayPath), false, 'Raw 120s buffer file should be unlinked after swap');
+    assert.equal(capturedCmds[0].cmd, 'ffmpeg');
+    assert.ok(capturedCmds[0].args.includes('-60'));
+  });
+
+  it('enforces strict idle-only refusal on /api/clips/:id/filmstrip and /api/clips/:id/proxy while GameWatcher reports gameplay', async () => {
+    let activeProcs: string[] = ['Overwatch.exe'];
+    let ffmpegInvocations = 0;
+
+    const localDb = new ZeroFrameDB(':memory:');
+    const localClipsDir = path.join(tmpDir, 'thumb-guard-clips');
+    fs.mkdirSync(localClipsDir, { recursive: true });
+    localDb.updateSettings({ clipsDir: localClipsDir });
+
+    const clipMediaPath = path.join(localClipsDir, 'live_match_clip.mkv');
+    fs.writeFileSync(clipMediaPath, Buffer.from('FAKE_HEVC_MKV_BYTES_0123456789'));
+
+    const clip = localDb.createClip({
+      title: 'OW2 Mid-Match Clip',
+      game: 'overwatch2',
+      source_type: 'replay',
+      file_path: clipMediaPath,
+      duration_sec: 96,
+      codec: 'hevc',
+      size_bytes: 30,
+    });
+
+    const localBackend = new MockCaptureBackend({ clipsDir: localClipsDir });
+    await localBackend.connect();
+
+    const localCtx = new ControllerContext({
+      db: localDb,
+      backend: localBackend,
+      gameWatcherOptions: {
+        processFetcher: () => activeProcs,
+        cooldownMs: 0,
+      },
+      thumbnailerOptions: {
+        detectFfmpegFn: async () => ({ installed: true, nvenc: false }),
+        execRunner: async (_cmd, args) => {
+          ffmpegInvocations += 1;
+          const outPath = args[args.length - 1];
+          fs.mkdirSync(path.dirname(outPath), { recursive: true });
+          fs.writeFileSync(outPath, Buffer.from('GENERATED_MEDIA_ARTIFACT_0123456789'));
+          return { stdout: '', stderr: '' };
+        },
+      },
+    });
+
+    const localServer = createApp(localCtx).listen(0, '127.0.0.1');
+    await new Promise<void>((r) => localServer.once('listening', r));
+    const localUrl = `http://127.0.0.1:${(localServer.address() as { port: number }).port}`;
+
+    try {
+      // Transition GameWatcher into GAME_ACTIVE
+      await localCtx.gameWatcher.pollNow();
+      assert.equal(localCtx.gameWatcher.isGameActive(), true);
+
+      // Both filmstrip and proxy MUST refuse to spawn FFmpeg during gameplay (HTTP 202 DEFERRED_GAME_ACTIVE)
+      const stripDeferred = await api<{ status: string; idleOnlyEnforced: boolean }>(
+        localUrl,
+        'GET',
+        `/api/clips/${clip.id}/filmstrip`,
+      );
+      assert.equal(stripDeferred.status, 202);
+      assert.equal(stripDeferred.body.status, 'DEFERRED_GAME_ACTIVE');
+      assert.equal(stripDeferred.body.idleOnlyEnforced, true);
+
+      const proxyDeferred = await api<{ status: string; idleOnlyEnforced: boolean }>(
+        localUrl,
+        'GET',
+        `/api/clips/${clip.id}/proxy`,
+      );
+      assert.equal(proxyDeferred.status, 202);
+      assert.equal(proxyDeferred.body.status, 'DEFERRED_GAME_ACTIVE');
+      assert.equal(ffmpegInvocations, 0, 'Zero FFmpeg processes may run while a game is active!');
+
+      // Now exit Overwatch.exe -> system returns to IDLE
+      activeProcs = ['explorer.exe'];
+      await localCtx.gameWatcher.pollNow();
+      assert.equal(localCtx.gameWatcher.isGameActive(), false);
+
+      // Filmstrip generates & serves image/jpeg cleanly while idle
+      const stripReady = await fetch(`${localUrl}/api/clips/${clip.id}/filmstrip`);
+      assert.equal(stripReady.status, 200);
+      assert.equal(stripReady.headers.get('content-type'), 'image/jpeg');
+      assert.ok(Number(stripReady.headers.get('x-filmstrip-tiles')) >= 12);
+      const stripBuf = await stripReady.arrayBuffer();
+      assert.ok(stripBuf.byteLength > 0);
+
+      // Proxy generates & supports HTTP 206 Partial Content Range scrubbing
+      const proxyRange = await fetch(`${localUrl}/api/clips/${clip.id}/proxy`, {
+        headers: { Range: 'bytes=0-8' },
+      });
+      assert.equal(proxyRange.status, 206);
+      assert.equal(proxyRange.headers.get('content-type'), 'video/mp4');
+      assert.equal(await proxyRange.text(), 'GENERATED');
+    } finally {
+      localCtx.dispose();
+      await localBackend.disconnect();
+      await new Promise<void>((r) => localServer.close(() => r()));
+      localDb.close();
+    }
+  });
+
+  it('generates safe absolute-path FFmpeg arguments for filmstrip and H.264 preview proxy', () => {
+    const stripArgs = buildFilmstripFfmpegArgs({
+      inputPath: '-tricky.mkv',
+      outputPath: 'strip.jpg',
+      durationSec: 120,
+      tileCount: 15,
+      useCuda: true,
+    });
+    assert.ok(stripArgs.includes('-hwaccel'));
+    assert.ok(stripArgs.includes('cuda'));
+    const stripIn = stripArgs[stripArgs.indexOf('-i') + 1];
+    assert.ok(!stripIn.startsWith('-'), 'Leading-hyphen input must be resolved to absolute path');
+    const vf = stripArgs[stripArgs.indexOf('-vf') + 1];
+    assert.ok(vf.includes('scale=160:90'));
+    assert.ok(vf.includes('tile=15x1'));
+
+    const proxyArgs = buildProxyFfmpegArgs({
+      inputPath: '-tricky.mkv',
+      outputPath: 'proxy.mp4',
+      useNvenc: true,
+      useCuda: true,
+    });
+    assert.ok(proxyArgs.includes('h264_nvenc'));
+    assert.ok(proxyArgs.includes('yuv420p'));
+    assert.ok(proxyArgs.includes('+faststart'));
+  });
+
+  it('parses PresentMon CSV rows across healthy 320 Hz Independent Flip, 160 Hz half-refresh lock, and Composed Flip regressions', () => {
+    const header = 'Application,TimeInSeconds,PresentMode,Dropped,MsBetweenPresents,MsGPUBusy';
+
+    // 1. Healthy 320 Hz (~3.125 ms) in Hardware: Independent Flip
+    const healthyRows = [header];
+    for (let i = 1; i <= 40; i += 1) {
+      healthyRows.push(
+        `Overwatch.exe,${(i * 0.003125).toFixed(6)},Hardware: Independent Flip,0,3.125,2.35`,
+      );
+    }
+    const healthy = parsePresentMonCsvRows(healthyRows.join('\n'));
+    assert.equal(healthy.sampleCount, 40);
+    assert.equal(healthy.avgFps, 320.0);
+    assert.equal(healthy.independentFlipPct, 100.0);
+    assert.equal(healthy.halfRefreshLockDetected, false);
+    assert.equal(healthy.verdict, 'HEALTHY_320HZ');
+
+    // 2. 160 FPS Half-Refresh Lock (~6.25 ms)
+    const halfRows = [header];
+    for (let i = 1; i <= 30; i += 1) {
+      halfRows.push(
+        `Overwatch.exe,${(i * 0.00625).toFixed(6)},Hardware: Independent Flip,0,6.25,2.40`,
+      );
+    }
+    const halfLocked = parsePresentMonCsvRows(halfRows.join('\n'));
+    assert.equal(halfLocked.halfRefreshLockDetected, true);
+    assert.equal(halfLocked.verdict, 'HALF_REFRESH_LOCK');
+
+    // 3. Overlay regression knocking game into Composed: Flip
+    const composedRows = [header];
+    for (let i = 1; i <= 25; i += 1) {
+      composedRows.push(`Overwatch.exe,${(i * 0.0033).toFixed(6)},Composed: Flip,0,3.30,2.50`);
+    }
+    const composed = parsePresentMonCsvRows(composedRows.join('\n'));
+    assert.equal(composed.independentFlipPct, 0);
+    assert.equal(composed.verdict, 'DEGRADED_COMPOSED_FLIP');
+
+    // Headless CLI args must include --no_top & --output_stdout (never onscreen overlay)
+    const pmArgs = buildPresentMonArgs('Overwatch.exe', 20);
+    assert.ok(pmArgs.includes('--no_top'));
+    assert.ok(pmArgs.includes('--output_stdout'));
+  });
+
+  it('serves POST /api/benchmarks/quick-check & GET /api/benchmarks/live-health in both unavailable mock mode and live headless CSV stream mode', async () => {
+    // 1. Validate processName sanitization rejects invalid/injected names
+    const badProc = await api<{ error: string }>(
+      baseUrl,
+      'POST',
+      '/api/benchmarks/quick-check',
+      { processName: 'Overwatch.exe --evil-flag' },
+    );
+    assert.equal(badProc.status, 400);
+
+    // 2. Test clean unavailable/mock fallback when PresentMon binary is absent
+    const unavailDb = new ZeroFrameDB(':memory:');
+    const unavailBackend = new MockCaptureBackend({ clipsDir: tmpDir });
+    await unavailBackend.connect();
+    const unavailCtx = new ControllerContext({
+      db: unavailDb,
+      backend: unavailBackend,
+      presentMonOptions: {
+        binaryFinder: () => null,
+      },
+    });
+    const unavailServer = createApp(unavailCtx).listen(0, '127.0.0.1');
+    await new Promise<void>((r) => unavailServer.once('listening', r));
+    const unavailUrl = `http://127.0.0.1:${(unavailServer.address() as { port: number }).port}`;
+
+    try {
+      const quickRes = await api<{
+        status: string;
+        available: boolean;
+        overlayDisabled: boolean;
+        metrics: { isMock: boolean; avgFps: number; verdict: string };
+      }>(unavailUrl, 'POST', '/api/benchmarks/quick-check', {
+        processName: 'Overwatch.exe',
+        durationSec: 20,
+      });
+      assert.equal(quickRes.status, 200);
+      assert.equal(quickRes.body.status, 'unavailable');
+      assert.equal(quickRes.body.available, false);
+      assert.equal(quickRes.body.overlayDisabled, true);
+      assert.equal(quickRes.body.metrics.isMock, true);
+      assert.ok(quickRes.body.metrics.avgFps > 300);
+
+      const liveHealth = await api<{
+        status: string;
+        obsStats: { activeFps: number; lagWarning: boolean };
+      }>(unavailUrl, 'GET', '/api/benchmarks/live-health');
+      assert.equal(liveHealth.status, 200);
+      assert.equal(liveHealth.body.status, 'unavailable');
+      assert.equal(liveHealth.body.obsStats.activeFps, 60);
+    } finally {
+      unavailCtx.dispose();
+      await unavailBackend.disconnect();
+      await new Promise<void>((r) => unavailServer.close(() => r()));
+      unavailDb.close();
+    }
+
+    // 3. Test live headless PresentMon CSV streaming with injected probeExecutor
+    const liveDb = new ZeroFrameDB(':memory:');
+    const liveBackend = new MockCaptureBackend({ clipsDir: tmpDir });
+    await liveBackend.connect();
+    const liveCtx = new ControllerContext({
+      db: liveDb,
+      backend: liveBackend,
+      presentMonOptions: {
+        binaryFinder: () => 'C:\\PresentMon\\PresentMon.exe',
+        probeExecutor: async (_bin, _args, onChunk) => {
+          const rows = [
+            'Application,TimeInSeconds,PresentMode,Dropped,MsBetweenPresents,MsGPUBusy',
+          ];
+          for (let i = 1; i <= 25; i += 1) {
+            rows.push(`Overwatch.exe,${i * 0.0031},Hardware: Independent Flip,0,3.10,2.28`);
+          }
+          onChunk(rows.join('\n'));
+          return 0;
+        },
+      },
+    });
+    const liveServer = createApp(liveCtx).listen(0, '127.0.0.1');
+    await new Promise<void>((r) => liveServer.once('listening', r));
+    const liveUrl = `http://127.0.0.1:${(liveServer.address() as { port: number }).port}`;
+
+    try {
+      const completed = await api<{
+        status: string;
+        available: boolean;
+        metrics: { isMock: boolean; sampleCount: number; verdict: string; independentFlipPct: number };
+      }>(liveUrl, 'POST', '/api/benchmarks/quick-check', {
+        processName: 'Overwatch.exe',
+        durationSec: 20,
+        waitForCompletion: true,
+      });
+      assert.equal(completed.status, 200);
+      assert.equal(completed.body.status, 'completed');
+      assert.equal(completed.body.available, true);
+      assert.equal(completed.body.metrics.isMock, false);
+      assert.equal(completed.body.metrics.sampleCount, 25);
+      assert.equal(completed.body.metrics.independentFlipPct, 100);
+      assert.equal(completed.body.metrics.verdict, 'HEALTHY_320HZ');
+    } finally {
+      liveCtx.dispose();
+      await liveBackend.disconnect();
+      await new Promise<void>((r) => liveServer.close(() => r()));
+      liveDb.close();
+    }
+  });
+
+  // =========================================================================
+  // v4 Wave 2 (Track W2-C) Security, Filtergraph, Bridge & Lifecycle Suite
+  // =========================================================================
+
+  it('rejects untrusted cross-origin POST/PUT/PATCH/DELETE with 403 and allows loopback CORS origins (ZF-01)', async () => {
+    const evilOrigin = 'https://evil-driveby.example';
+
+    // Untrusted cross-origin mutating requests MUST be rejected with 403
+    for (const [method, urlPath, payload] of [
+      ['POST', '/api/capture/save-replay', { reason: 'evil' }],
+      ['PUT', '/api/settings', { maxStorageGb: 1 }],
+      ['PATCH', '/api/settings', { maxStorageGb: 1 }],
+      ['DELETE', '/api/clips/clip_nonexistent', undefined],
+    ] as const) {
+      const res = await fetch(`${baseUrl}${urlPath}`, {
+        method,
+        headers: {
+          Origin: evilOrigin,
+          ...(payload ? { 'Content-Type': 'application/json' } : {}),
+        },
+        body: payload ? JSON.stringify(payload) : undefined,
+      });
+      assert.equal(res.status, 403, `Expected 403 for untrusted cross-origin ${method} ${urlPath}`);
+      assert.equal(res.headers.get('access-control-allow-origin'), null);
+    }
+
+    // Origin: null (sandboxed iframe / file://) on POST must also be rejected with 403
+    const nullOriginRes = await fetch(`${baseUrl}/api/settings`, {
+      method: 'PUT',
+      headers: { Origin: 'null', 'Content-Type': 'application/json' },
+      body: JSON.stringify({ maxStorageGb: 1 }),
+    });
+    assert.equal(nullOriginRes.status, 403);
+
+    // Untrusted GET must NOT reflect Access-Control-Allow-Origin
+    const evilGet = await fetch(`${baseUrl}/api/settings`, {
+      headers: { Origin: evilOrigin },
+    });
+    assert.equal(evilGet.status, 200);
+    assert.equal(evilGet.headers.get('access-control-allow-origin'), null);
+
+    // Loopback Vite dev origin is allowed cleanly
+    const goodOrigin = 'http://127.0.0.1:5173';
+    const goodGet = await fetch(`${baseUrl}/api/health`, {
+      headers: { Origin: goodOrigin },
+    });
+    assert.equal(goodGet.status, 200);
+    assert.equal(goodGet.headers.get('access-control-allow-origin'), goodOrigin);
+  });
+
+  it('redacts obsWsPassword from GET /api/settings, enforces SSRF allowlist on streamKitUrl, and validates srtHost (ZF-01)', async () => {
+    // 1. Store real OBS password -> GET /api/settings MUST redact plaintext and set obsWsPasswordSet = true
+    const setPass = await api<{ settings: { obsWsPassword: string; obsWsPasswordSet: boolean } }>(
+      baseUrl,
+      'PUT',
+      '/api/settings',
+      { obsWsPassword: 'TopSecretObsWsPassword!99' },
+    );
+    assert.equal(setPass.status, 200);
+    assert.equal(setPass.body.settings.obsWsPasswordSet, true);
+    assert.equal(setPass.body.settings.obsWsPassword, OBS_PASSWORD_MASK);
+    assert.ok(!JSON.stringify(setPass.body).includes('TopSecretObsWsPassword!99'));
+
+    const getRes = await api<{ settings: { obsWsPassword: string; obsWsPasswordSet: boolean } }>(
+      baseUrl,
+      'GET',
+      '/api/settings',
+    );
+    assert.equal(getRes.status, 200);
+    assert.equal(getRes.body.settings.obsWsPasswordSet, true);
+    assert.equal(getRes.body.settings.obsWsPassword, OBS_PASSWORD_MASK);
+    assert.equal(db.getSettings().obsWsPassword, 'TopSecretObsWsPassword!99');
+
+    // Sending back the masked placeholder while updating another setting must preserve the real password
+    const updateOther = await api<{ settings: { obsWsPasswordSet: boolean; replaySeconds: number } }>(
+      baseUrl,
+      'PUT',
+      '/api/settings',
+      { obsWsPassword: OBS_PASSWORD_MASK, replaySeconds: 90 },
+    );
+    assert.equal(updateOther.status, 200);
+    assert.equal(updateOther.body.settings.replaySeconds, 90);
+    assert.equal(db.getSettings().obsWsPassword, 'TopSecretObsWsPassword!99');
+    db.updateSettings({ obsWsPassword: '', replaySeconds: 120 });
+
+    // 2. SSRF allowlist blocks cloud metadata & public internet hosts on /api/integrations/streamkit/test & PUT /api/settings
+    for (const badUrl of [
+      'http://169.254.169.254/latest/meta-data/',
+      'https://evil.example/api/integrations/zeroframe',
+      'http://8.8.8.8:4246',
+      'http://2852039166/latest/meta-data/',
+    ]) {
+      const testBlocked = await api<{ ok: boolean; error: string }>(
+        baseUrl,
+        'POST',
+        '/api/integrations/streamkit/test',
+        { url: badUrl, timeoutMs: 99999 },
+      );
+      assert.equal(testBlocked.status, 400, `Expected 400 SSRF block for ${badUrl}`);
+      assert.equal(testBlocked.body.ok, false);
+
+      const settingsBlocked = await api<{ error: string }>(baseUrl, 'PUT', '/api/settings', {
+        streamKitUrl: badUrl,
+      });
+      assert.equal(settingsBlocked.status, 400, `Expected 400 on PUT /api/settings for ${badUrl}`);
+    }
+
+    // 3. srtHost validation blocks external public IPs & query/userinfo injection unless explicitly allowed
+    for (const badHost of ['8.8.8.8', 'attacker.example.com', '192.168.1.50?passphrase=leak', 'user@192.168.1.50']) {
+      const srtBlocked = await api<{ error: string }>(baseUrl, 'POST', '/api/capture/stream/start', {
+        target: 'lan_srt',
+        srtHost: badHost,
+        srtPort: 9998,
+      });
+      assert.equal(srtBlocked.status, 400, `Expected 400 for untrusted srtHost ${badHost}`);
+    }
+
+    // Private LAN, Tailscale CGNAT, and single-label homelab hosts succeed cleanly
+    const validSrt = await api<{ status: { streamingActive: boolean } }>(
+      baseUrl,
+      'POST',
+      '/api/capture/stream/start',
+      { target: 'lan_srt', srtHost: '100.80.12.5', srtPort: 9998 },
+    );
+    assert.equal(validSrt.status, 200);
+    assert.equal(validSrt.body.status.streamingActive, true);
+    await api(baseUrl, 'POST', '/api/capture/stream/stop');
+  });
+
+  it("safely escapes King's Row 100% drawtext with :expansion=none, hardens PowerShell formatFfmpegCommand, and emits hvc1/avoid_negative_ts (ZF-01/ZF-02/ZF-13)", () => {
+    const rawWatermark = "King's Row 100% \\ %{localtime}";
+    const escaped = escapeFfmpegDrawtext(rawWatermark);
+    assert.ok(escaped.includes("'\\\\\\''"), 'Apostrophe must use safe FFmpeg quote-break idiom');
+    assert.ok(escaped.includes('\\\\\\\\'), 'Backslash must be escaped across multi-pass parsing');
+    assert.ok(escaped.includes('\\%'), 'Percent must be escaped');
+
+    const args = buildFfmpegExportArgs({
+      inputPath: 'C:\\clips\\$(calc.exe)_clip.mkv',
+      outputPath: 'C:\\clips\\exact_out.mp4',
+      preset: 'exact_trim',
+      useNvenc: true,
+      watermarkText: rawWatermark,
+      audioMix: { mode: 'passthrough_track1' },
+    });
+    const filterGraph = args[args.indexOf('-filter_complex') + 1];
+    assert.ok(filterGraph.includes("drawtext=text='King'\\\\\\''s Row 100\\%"), 'King\'s Row must not break single quotes');
+    assert.ok(filterGraph.includes(':expansion=none:'), 'drawtext must ALWAYS disable % macro expansion via :expansion=none');
+
+    // ZF-13: hevc_nvenc in MP4 must carry -tag:v hvc1
+    const tagIdx = args.indexOf('-tag:v');
+    assert.ok(tagIdx > -1 && args[tagIdx + 1] === 'hvc1', 'hevc_nvenc MP4 must include -tag:v hvc1');
+
+    // ZF-13: fast_trim stream-copy must include -avoid_negative_ts make_zero
+    const fastArgs = buildFfmpegExportArgs({
+      inputPath: 'C:\\clips\\in.mkv',
+      outputPath: 'C:\\clips\\fast.mp4',
+      preset: 'fast_trim',
+      startSec: 5,
+      endSec: 20,
+      audioMix: { mode: 'passthrough_track1' },
+    });
+    const tsIdx = fastArgs.indexOf('-avoid_negative_ts');
+    assert.ok(tsIdx > -1 && fastArgs[tsIdx + 1] === 'make_zero');
+
+    // ZF-01: PowerShell copy-paste quoting MUST use inert single-quoted literals (zero $() evaluation!)
+    const psCmd = formatFfmpegCommand([
+      '-i',
+      "C:\\clips\\$(Start-Process calc) 'King's Row' $env:USERNAME.mkv",
+      '-vf',
+      "drawtext=text='King'\\\\\\''s Row':expansion=none",
+    ]);
+    assert.ok(
+      psCmd.includes("'C:\\clips\\$(Start-Process calc) ''King''s Row'' $env:USERNAME.mkv'"),
+      `Expected PowerShell single-quoted literal with doubled quotes, got: ${psCmd}`,
+    );
+    assert.ok(!psCmd.includes('"$(Start-Process'), 'Must never double-quote $() subexpressions');
+  });
+
+  it('posts exact { event, title, game, count, eventId } payloads to /api/integrations/zeroframe and normalizes URLs cleanly (ZF-03)', async () => {
+    // URL normalization: strip trailing slash, never blindly append /api/alert
+    assert.equal(
+      buildStreamKitIntegrationUrl('http://127.0.0.1:4246/'),
+      'http://127.0.0.1:4246/api/integrations/zeroframe',
+    );
+    assert.equal(
+      buildStreamKitIntegrationUrl('http://127.0.0.1:4246/api/integrations/zeroframe/'),
+      'http://127.0.0.1:4246/api/integrations/zeroframe',
+    );
+    assert.equal(
+      buildStreamKitIntegrationUrl('http://127.0.0.1:4246/api/alert?bypass=/api/alert'),
+      'http://127.0.0.1:4246/api/integrations/zeroframe',
+    );
+
+    const captured: Array<{
+      url: string;
+      body: { event: string; title: string; game: string; count: number; eventId: string };
+    }> = [];
+
+    const receiver = http.createServer((req, res) => {
+      let raw = '';
+      req.on('data', (c) => {
+        raw += String(c);
+      });
+      req.on('end', () => {
+        captured.push({ url: req.url || '', body: JSON.parse(raw) });
+        res.writeHead(201, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ ok: true }));
+      });
+    });
+    await new Promise<void>((r) => receiver.listen(0, '127.0.0.1', r));
+    const port = (receiver.address() as { port: number }).port;
+    const localDb = new ZeroFrameDB(':memory:');
+    localDb.updateSettings({
+      streamKitUrl: `http://127.0.0.1:${port}/api/integrations/zeroframe/`,
+      streamKitSyncEnabled: true,
+    });
+
+    try {
+      const bridge = new StreamKitBridgeService(localDb);
+      const dummyClip = localDb.createClip({
+        title: "King's Row 4K",
+        game: 'overwatch2',
+        source_type: 'replay',
+        file_path: 'C:\\clips\\kr.mkv',
+        duration_sec: 45,
+        size_bytes: 1024,
+      });
+
+      bridge.notifyReplaySaved(dummyClip, 120);
+      bridge.notifyHypeAutoSave(dummyClip, { peakDb: -6, deltaDb: 18.2, mergedCount: 2 });
+      bridge.notifyScannerCompleted(dummyClip, { markersAdded: 5, multikillCount: 4, detail: '4K' });
+
+      for (let i = 0; i < 30 && captured.length < 3; i += 1) {
+        await new Promise((r) => setTimeout(r, 20));
+      }
+      assert.equal(captured.length, 3);
+      for (const req of captured) {
+        assert.equal(req.url, '/api/integrations/zeroframe');
+        assert.deepEqual(Object.keys(req.body).sort(), ['count', 'event', 'eventId', 'game', 'title']);
+        assert.equal(req.body.game, 'Overwatch 2');
+        assert.ok(req.body.eventId.length > 4);
+      }
+      const events = captured.map((c) => c.body.event).sort();
+      assert.deepEqual(events, ['hype_detected', 'multikill', 'replay_saved']);
+      const mkEvent = captured.find((c) => c.body.event === 'multikill')!;
+      assert.equal(mkEvent.body.count, 4);
+    } finally {
+      await new Promise<void>((r) => receiver.close(() => r()));
+      localDb.close();
+    }
+  });
+
+  it('locks montage segment durations via tpad/trim + apad/atrim, guards 0/1-track clips, and avoids upscaling (ZF-04/ZF-05/ZF-10)', () => {
+    const args = buildFfmpegMontageArgs({
+      segments: [
+        { filePath: 'C:\\clips\\one_track.mp4', startSec: 2, endSec: 8, audioTrackCount: 1 },
+        { filePath: 'C:\\clips\\silent_clip.mp4', startSec: 0, endSec: 6, audioTrackCount: 0 },
+      ],
+      outputPath: 'C:\\clips\\montage_safe.mp4',
+      preset: 'discord_25mb',
+      crossfade: true,
+      crossfadeDurationSec: 0.4,
+      sourceWidth: 1280,
+      sourceHeight: 720,
+      sourceFps: 30,
+      audioMix: {
+        mode: 'custom',
+        tracks: {
+          game: { enabled: true, gain: 1.0 },
+          discord: { enabled: false, gain: 0.0 },
+          mic: { enabled: true, gain: 1.1 },
+        },
+      },
+    });
+    const filter = args[args.indexOf('-filter_complex') + 1];
+    // ZF-04: Exact duration locking prevents xfade vs acrossfade A/V drift
+    assert.ok(filter.includes('tpad=stop_mode=clone:stop_duration=0.5,trim=0:6.000,setpts=PTS-STARTPTS[v0]'));
+    assert.ok(filter.includes('apad=pad_dur=0.5,atrim=0:6.000,asetpts=PTS-STARTPTS[a0]'));
+    // ZF-05: 1-track falls back to [0:a:0] and 0-track synthesizes silence via anullsrc (never referencing missing :a:1..3)
+    assert.ok(filter.includes('[0:a:0]'));
+    assert.ok(filter.includes('anullsrc=r=48000:cl=stereo:d=6.000'));
+    assert.ok(!filter.includes(':a:1]'));
+    assert.ok(!filter.includes(':a:3]'));
+    // ZF-10: Never upscale 720p30 source on discord_25mb
+    assert.ok(filter.includes('scale=1280:720:'));
+    assert.ok(!filter.includes('scale=1920:1080:'));
+  });
+
+  it('tracks completed full-match segments cleanly across RecordFileChanged splits without 0-byte or duplicate rows (ZF-07)', async () => {
+    const handlers = new Map<string, (data: unknown) => void>();
+    const fakeObs: ObsSocketLike = {
+      connect: async () => ({}),
+      disconnect: async () => {},
+      on: (ev, cb) => {
+        handlers.set(ev, cb);
+      },
+      call: async (req) => {
+        if (req === 'GetInputList') return { inputs: [] };
+        if (req === 'GetStats') return { activeFps: 60, renderTotalFrames: 100, outputTotalFrames: 100 };
+        return { outputActive: false };
+      },
+    };
+
+    const seg1Path = path.join(tmpDir, 'fullmatch_seg1.mkv');
+    const seg2Path = path.join(tmpDir, 'fullmatch_seg2.mkv');
+    fs.writeFileSync(seg1Path, Buffer.alloc(4096, 1));
+    fs.writeFileSync(seg2Path, Buffer.alloc(0)); // New split opens at 0 bytes initially!
+
+    const emitted: Array<{ filePath: string; sizeBytes: number }> = [];
+    const obs = new ObsWebsocketBackend({
+      wsUrl: 'ws://127.0.0.1:4455',
+      obsClient: fakeObs,
+      initialMode: 'full_match',
+      statsPollIntervalMs: 0,
+      mediaProbe: new MediaProbeService({
+        execRunner: async () => {
+          throw new Error('ffprobe skipped in unit test');
+        },
+      }),
+    });
+    obs.onEvent((ev) => {
+      if (ev.type === 'segment_created') {
+        emitted.push({ filePath: ev.filePath, sizeBytes: ev.sizeBytes });
+      }
+    });
+
+    await obs.connect();
+
+    // 1. StartRecord opens seg1
+    handlers.get('RecordStateChanged')?.({ outputActive: true, outputPath: seg1Path });
+    await new Promise((r) => setTimeout(r, 20));
+    assert.equal(emitted.length, 0, 'Must not emit segment while recording starts');
+
+    // 2. RecordFileChanged splits to seg2 -> MUST finalize & emit completed seg1 (4096 bytes), NOT 0-byte seg2!
+    handlers.get('RecordFileChanged')?.({ newOutputPath: seg2Path });
+    await new Promise((r) => setTimeout(r, 30));
+    assert.equal(emitted.length, 1);
+    assert.equal(emitted[0].filePath, seg1Path);
+    assert.equal(emitted[0].sizeBytes, 4096);
+
+    // 3. seg2 finishes writing before StopRecord
+    fs.writeFileSync(seg2Path, Buffer.alloc(8192, 2));
+    handlers.get('RecordStateChanged')?.({ outputActive: false, outputPath: seg2Path });
+    await new Promise((r) => setTimeout(r, 30));
+    assert.equal(emitted.length, 2);
+    assert.equal(emitted[1].filePath, seg2Path);
+    assert.equal(emitted[1].sizeBytes, 8192);
+
+    // Duplicate StopRecord event for same path must not emit a duplicate segment
+    handlers.get('RecordStateChanged')?.({ outputActive: false, outputPath: seg2Path });
+    await new Promise((r) => setTimeout(r, 20));
+    assert.equal(emitted.length, 2);
+
+    await obs.disconnect();
+  });
+
+  it('prevents sibling-directory prefix bypass on path containment and DELETE ?deleteFile=true (ZF-09)', async () => {
+    const clipsRoot = path.join(tmpDir, 'clips');
+    const siblingDir = path.join(tmpDir, 'clips-backup');
+    fs.mkdirSync(clipsRoot, { recursive: true });
+    fs.mkdirSync(siblingDir, { recursive: true });
+
+    const siblingFile = path.join(siblingDir, 'important_backup.mkv');
+    fs.writeFileSync(siblingFile, Buffer.from('DO_NOT_DELETE'));
+
+    assert.equal(isPathInsideRoot(clipsRoot, siblingFile), false);
+    assert.equal(isPathInsideRoot(clipsRoot, path.join(clipsRoot, 'valid.mkv')), true);
+    if (process.platform === 'win32') {
+      const lowerRoot = clipsRoot[0].toLowerCase() + clipsRoot.slice(1);
+      const upperTarget = clipsRoot[0].toUpperCase() + clipsRoot.slice(1) + '\\valid.mkv';
+      assert.equal(isPathInsideRoot(lowerRoot, upperTarget), true);
+    }
+
+    const clip = db.createClip({
+      title: 'Sibling Dir Attack Clip',
+      game: 'overwatch2',
+      source_type: 'segment',
+      file_path: siblingFile,
+      duration_sec: 10,
+      size_bytes: 13,
+    });
+
+    const delRes = await api<{ deleted: boolean }>(
+      baseUrl,
+      'DELETE',
+      `/api/clips/${clip.id}?deleteFile=true`,
+    );
+    assert.equal(delRes.status, 200);
+    assert.equal(fs.existsSync(siblingFile), true, 'Sibling folder file MUST NOT be unlinked!');
+  });
+
+  it('classifies real synthesized 16 kHz PCM into Laugh (rhythmic bursts), Rage (clipped shout), and Hype with 120-bin waveform', () => {
+    const sr = 16000;
+    const totalSec = 22;
+    const pcm = new Int16Array(sr * totalSec);
+
+    // 1. Steady quiet room baseline (~-42 dBFS ambient hum)
+    for (let i = 0; i < pcm.length; i++) {
+      pcm[i] = Math.round(Math.sin((2 * Math.PI * 180 * i) / sr) * 260);
+    }
+
+    // 2. Rhythmic LAUGH @ t = 3.0s..4.2s: 5 distinct 100ms voiced syllables separated by 140ms troughs
+    for (let b = 0; b < 5; b++) {
+      const startSample = Math.round((3.0 + b * 0.24) * sr);
+      const len = Math.round(0.1 * sr);
+      for (let i = 0; i < len && startSample + i < pcm.length; i++) {
+        const env = Math.sin((Math.PI * i) / len);
+        const tone = Math.sin((2 * Math.PI * 320 * i) / sr) * 0.7 + Math.sin((2 * Math.PI * 640 * i) / sr) * 0.3;
+        pcm[startSample + i] = Math.round(tone * env * 9500);
+      }
+    }
+
+    // 3. Sustained clipped RAGE shout @ t = 11.0s..11.8s: hard-clipped broadband yell
+    const rageStart = Math.round(11.0 * sr);
+    const rageLen = Math.round(0.8 * sr);
+    for (let i = 0; i < rageLen; i++) {
+      const harsh = Math.sin((2 * Math.PI * 1350 * i) / sr) * 48000 + Math.sin((2 * Math.PI * 2400 * i) / sr) * 22000;
+      pcm[rageStart + i] = Math.max(-32767, Math.min(32767, Math.round(harsh)));
+    }
+
+    // 4. Short clean HYPE pop-off @ t = 18.0s..18.32s: single unclipped burst
+    const hypeStart = Math.round(18.0 * sr);
+    const hypeLen = Math.round(0.32 * sr);
+    for (let i = 0; i < hypeLen; i++) {
+      const env = Math.sin((Math.PI * i) / hypeLen);
+      pcm[hypeStart + i] = Math.round(Math.sin((2 * Math.PI * 440 * i) / sr) * env * 11500);
+    }
+
+    const res = analyzePcmForVocalEmotions(pcm, sr, { trackLabel: 'Mic', waveformBins: 120 });
+    assert.equal(res.waveformPeaks.length, 120);
+    assert.ok(res.waveformPeaks.every((p) => p >= 0 && p <= 1));
+
+    const laugh = res.detections.find((d) => d.kind === 'laugh');
+    const rage = res.detections.find((d) => d.kind === 'rage');
+    const hype = res.detections.find((d) => d.kind === 'hype');
+
+    assert.ok(laugh, `Expected a laugh detection, got: ${JSON.stringify(res.detections)}`);
+    assert.ok(laugh.burstCount >= 3, `Expected >=3 laugh bursts, got ${laugh.burstCount}`);
+    assert.ok(laugh.timestampSec >= 2.8 && laugh.timestampSec <= 4.4);
+
+    assert.ok(rage, `Expected a rage detection, got: ${JSON.stringify(res.detections)}`);
+    assert.ok(rage.clipRatio >= 0.03, `Expected clipped rage ratio >= 0.03, got ${rage.clipRatio}`);
+    assert.ok(rage.timestampSec >= 10.8 && rage.timestampSec <= 12.0);
+
+    assert.ok(hype, `Expected a hype detection, got: ${JSON.stringify(res.detections)}`);
+    assert.ok(hype.timestampSec >= 17.8 && hype.timestampSec <= 18.5);
+  });
+
+  it('persists live Laugh & Rage vocal events through /api/capture/hype-event with grace threshold & status metadata', async () => {
+    await api(baseUrl, 'PUT', '/api/settings', { hypeThresholdDb: 12, hypeCooldownSec: 0 });
+    const laughRes = await api<{ accepted: boolean; action: string; kind: string }>(
+      baseUrl,
+      'POST',
+      '/api/capture/hype-event',
+      {
+        kind: 'laugh',
+        peakDb: -12,
+        baselineDb: -22.5,
+        deltaDb: 10.5, // Below 12 dB shout threshold, but accepted via 2 dB rhythmic-laugh grace!
+        durationMs: 650,
+        burstCount: 4,
+        clipRatio: 0.002,
+        confidence: 0.89,
+      },
+    );
+    assert.equal(laughRes.status, 202);
+    assert.equal(laughRes.body.accepted, true);
+    assert.equal(laughRes.body.kind, 'laugh');
+
+    const savedClip = await ctx.hype.waitForPendingSave();
+    assert.ok(savedClip);
+    assert.match(savedClip.title, /Laugh Clip/i);
+
+    const statusRes = await api<{ hype: { lastKind: string | null; lastLabel: string | null } }>(
+      baseUrl,
+      'GET',
+      '/api/status',
+    );
+    assert.equal(statusRes.status, 200);
+    assert.equal(statusRes.body.hype.lastKind, 'laugh');
+    assert.match(String(statusRes.body.hype.lastLabel), /Laugh/i);
+  });
+
+  it('classifies OW2 HUD screens accurately without chopping live matches on bright skies, killcams, or ESC/TAB overlays', () => {
+    // 1. Bright sky hides top timer, ONLY bottom-left HP bar visible -> MUST stay in_match!
+    const hpOnly = classifyOw2HudLines([{ text: '250 / 250', xPct: 12, yPct: 86 }]);
+    assert.equal(hpOnly.classification, 'in_match');
+
+    // 2. Killcam / Respawn -> MUST stay in_match!
+    const killcam = classifyOw2HudLines([{ text: 'KILLCAM', xPct: 50, yPct: 15 }]);
+    assert.equal(killcam.classification, 'in_match');
+
+    // 3. TAB / ESC overlay words like COMPETITIVE / LEAVE GAME / CONTINUE -> MUST NOT classify as menu_or_queue!
+    const escMenu = classifyOw2HudLines([
+      { text: 'COMPETITIVE', xPct: 20, yPct: 10 },
+      { text: 'CONTINUE', xPct: 50, yPct: 50 },
+      { text: 'LEAVE GAME', xPct: 50, yPct: 60 },
+    ]);
+    assert.equal(escMenu.classification, 'unknown');
+
+    // 4. True queue / main menu -> menu_or_queue
+    const queue = classifyOw2HudLines([{ text: 'SEARCHING FOR GAME', xPct: 50, yPct: 8 }]);
+    assert.equal(queue.classification, 'menu_or_queue');
+    const requeue = classifyOw2HudLines([{ text: 'REQUEUE', xPct: 82, yPct: 90 }]);
+    assert.equal(requeue.classification, 'menu_or_queue');
+
+    // 5. Practice range takes precedence over HP bar
+    const pr = classifyOw2HudLines([
+      { text: 'PRACTICE RANGE', xPct: 50, yPct: 10 },
+      { text: '250 / 250', xPct: 12, yPct: 86 },
+    ]);
+    assert.equal(pr.classification, 'practice_range');
+
+    // 6. Victory / Defeat / POTG -> match_end
+    const potg = classifyOw2HudLines([{ text: 'PLAY OF THE GAME', xPct: 50, yPct: 20 }]);
+    assert.equal(potg.classification, 'match_end');
+  });
+
+  it('extracts canonical OW2 map, game mode, queue type, and result from OCR lines via extractOw2MatchMeta', () => {
+    const exact = extractOw2MatchMeta([
+      { text: 'COMPETITIVE', xPct: 12, yPct: 10 },
+      { text: "KING'S ROW", xPct: 14, yPct: 16 },
+    ]);
+    assert.equal(exact.mapName, "King's Row");
+    assert.equal(exact.gameMode, 'hybrid');
+    assert.equal(exact.queueType, 'competitive');
+    assert.equal(exact.distance, 0);
+
+    const fuzzy = extractOw2MatchMeta([
+      { text: 'E1CHENWALDE', xPct: 16, yPct: 18 },
+      { text: 'VICTORY', xPct: 50, yPct: 45 },
+    ]);
+    assert.equal(fuzzy.mapName, 'Eichenwalde');
+    assert.equal(fuzzy.gameMode, 'hybrid');
+    assert.equal(fuzzy.result, 'victory');
+
+    // Bottom-right noise / unrelated chat must not falsely match a map
+    const noise = extractOw2MatchMeta([
+      { text: 'gg nice pulse bomb', xPct: 10, yPct: 55 },
+      { text: 'DORADO', xPct: 80, yPct: 85 },
+    ]);
+    assert.equal(noise.mapName, undefined);
+  });
+
+  it('clusters OBS segments into distinct Match parents without merging across a 2-minute queue gap', () => {
+    const drafts = clusterOrphanClips([
+      {
+        id: 'seg_m1_1',
+        game: 'overwatch2',
+        session_id: 'sess_q',
+        source_type: 'segment',
+        file_path: 'C:\\clips\\2026-12-14 04-00-00.mp4',
+        created_at: '2026-12-14T04:05:00.000Z',
+        duration_sec: 300,
+      },
+      {
+        id: 'seg_m1_2',
+        game: 'overwatch2',
+        session_id: 'sess_q',
+        source_type: 'segment',
+        file_path: 'C:\\clips\\2026-12-14 04-05-02.mp4', // 2s OBS split gap -> SAME match
+        created_at: '2026-12-14T04:10:02.000Z',
+        duration_sec: 300,
+      },
+      {
+        id: 'rep_m1',
+        game: 'overwatch2',
+        session_id: 'sess_q',
+        source_type: 'replay',
+        file_path: 'C:\\clips\\Replay 2026-12-14 04-03-00.mp4', // Inside Match 1 -> attaches as child!
+        created_at: '2026-12-14T04:04:00.000Z',
+        duration_sec: 60,
+      },
+      {
+        id: 'seg_m2_1',
+        game: 'overwatch2',
+        session_id: 'sess_q',
+        source_type: 'segment',
+        file_path: 'C:\\clips\\2026-12-14 04-12-30.mp4', // 2m28s queue gap -> NEW match!
+        created_at: '2026-12-14T04:17:30.000Z',
+        duration_sec: 300,
+      },
+    ]);
+
+    assert.equal(drafts.length, 2, `Expected 2 distinct matches, got ${drafts.length}`);
+    // Sorted newest first: Match 2 has 1 clip, Match 1 has 3 clips (2 segments + 1 replay)
+    assert.deepEqual(
+      drafts[0]!.clips.map((c) => c.clipId),
+      ['seg_m2_1'],
+    );
+    assert.equal(drafts[1]!.clips.length, 3);
+    assert.ok(drafts[1]!.clips.some((c) => c.clipId === 'rep_m1'));
+  });
+
+  it('builds merged Reel Builder candidates with F10 -12/+2 lookback and dismissed marker exclusion', () => {
+    const clip = db.createClip({
+      title: 'Reel Candidate Source',
+      game: 'overwatch2',
+      source_type: 'segment',
+      file_path: path.join(tmpDir, 'reel_src.mp4'),
+      duration_sec: 120,
+      size_bytes: 1024,
+    });
+
+    const m1 = db.createMarker({
+      clip_id: clip.id,
+      timestamp_sec: 30,
+      kind: 'kill',
+      label: 'Elimination',
+      confidence: 0.9,
+      source: 'ow2_scanner',
+    });
+    const m2 = db.createMarker({
+      clip_id: clip.id,
+      timestamp_sec: 33,
+      kind: 'laugh',
+      label: 'Mic Laugh · 4 bursts',
+      confidence: 0.95,
+      source: 'hype_audio',
+    });
+    const m3 = db.createMarker({
+      clip_id: clip.id,
+      timestamp_sec: 90,
+      kind: 'bookmark',
+      label: 'F10 Bookmark',
+      confidence: 1.0,
+      source: 'manual',
+    });
+    const m4 = db.createMarker({
+      clip_id: clip.id,
+      timestamp_sec: 60,
+      kind: 'rage',
+      label: 'False Positive Rage',
+      confidence: 0.7,
+      source: 'hype_audio',
+      dismissed: true,
+    });
+
+    const candidates = buildReelCandidates([
+      {
+        matchId: 'match_test',
+        matchLabel: "King's Row",
+        clip,
+        markers: [m1, m2, m3, m4],
+      },
+    ]);
+
+    assert.equal(candidates.length, 2, 'Expected overlapping kill+laugh merged into 1 and dismissed rage excluded');
+    const mergedKillLaugh = candidates.find((c) => c.kinds.includes('kill') && c.kinds.includes('laugh'));
+    assert.ok(mergedKillLaugh, 'Expected kill + laugh merged into a single moment');
+    assert.equal(mergedKillLaugh!.startSec, 26); // min(30-4, 33-6) = 26
+    assert.equal(mergedKillLaugh!.endSec, 37); // max(30+2, 33+4) = 37
+
+    const f10 = candidates.find((c) => c.primaryKind === 'bookmark');
+    assert.ok(f10);
+    assert.equal(f10!.startSec, 78); // 90 - 12
+    assert.equal(f10!.endSec, 92); // 90 + 2
+  });
+
+  it('supports Match-Parent APIs (GET/PATCH/merge/split), marker dismiss, pending live marker attach, and discord_10mb reel stream', async () => {
+    const matchRes = await api<{ matches: Array<{ id: string; clips: Array<{ id: string }> }> }>(
+      baseUrl,
+      'GET',
+      '/api/matches?sort=newest',
+    );
+    assert.equal(matchRes.status, 200);
+    assert.ok(Array.isArray(matchRes.body.matches));
+    assert.ok(matchRes.body.matches.length >= 1);
+
+    const firstMatch = matchRes.body.matches[0]!;
+    const patchRes = await api<{ match: { map_name: string; game_mode: string; label_source: string } }>(
+      baseUrl,
+      'PATCH',
+      `/api/matches/${firstMatch.id}`,
+      { map_name: 'Dorado' },
+    );
+    assert.equal(patchRes.status, 200);
+    assert.equal(patchRes.body.match.map_name, 'Dorado');
+    assert.equal(patchRes.body.match.game_mode, 'escort');
+    assert.equal(patchRes.body.match.label_source, 'user');
+
+    // Pending live marker attaches to segment via wall-clock occurred_at
+    const liveMatch = db.createMatch({ game: 'overwatch2', status: 'recording' });
+    const segStart = new Date('2026-12-14T06:00:00.000Z');
+    const markerTime = new Date('2026-12-14T06:01:45.000Z');
+    const pendingMrk = db.createMarker({
+      clip_id: null,
+      match_id: liveMatch.id,
+      timestamp_sec: 0,
+      occurred_at: markerTime.toISOString(),
+      kind: 'bookmark',
+      label: 'Live F10',
+      source: 'manual',
+    });
+    const segClip = db.createClip({
+      match_id: liveMatch.id,
+      title: 'Live Seg',
+      game: 'overwatch2',
+      source_type: 'segment',
+      file_path: path.join(tmpDir, 'live_seg.mp4'),
+      duration_sec: 300,
+      size_bytes: 2048,
+      created_at: new Date(segStart.getTime() + 300_000).toISOString(),
+    });
+    const attachedCount = db.attachPendingLiveMarkers(segClip);
+    assert.equal(attachedCount, 1);
+    const resolvedMrk = db.getMarker(pendingMrk.id)!;
+    assert.equal(resolvedMrk.clip_id, segClip.id);
+    assert.equal(resolvedMrk.timestamp_sec, 105);
+
+    // Dismiss marker via PATCH /api/markers/:id/dismiss
+    const dismissRes = await api<{ marker: { dismissed: boolean } }>(
+      baseUrl,
+      'PATCH',
+      `/api/markers/${pendingMrk.id}/dismiss`,
+      { dismissed: true },
+    );
+    assert.equal(dismissRes.status, 200);
+    assert.equal(dismissRes.body.marker.dismissed, true);
+
+    // Reel candidates endpoint + discord_10mb montage plan + GET /api/exports/:id/stream
+    const candRes = await api<{ candidates: unknown[] }>(baseUrl, 'GET', '/api/reels/candidates');
+    assert.equal(candRes.status, 200);
+    assert.ok(Array.isArray(candRes.body.candidates));
+
+    const plan10 = await api<{ plan: { preset: string; targetMb: number } }>(
+      baseUrl,
+      'POST',
+      '/api/exports/montage/plan',
+      {
+        preset: 'discord_10mb',
+        segments: [{ clipId: segClip.id, startSec: 10, endSec: 25 }],
+      },
+    );
+    assert.equal(plan10.status, 200);
+    assert.equal(plan10.body.plan.preset, 'discord_10mb');
+    assert.equal(plan10.body.plan.targetMb, 10);
+
+    // Stream export via HTTP 206 Range
+    const expFile = path.join(tmpDir, 'test_reel_stream.mp4');
+    fs.writeFileSync(expFile, Buffer.from('FAKE_REEL_MP4_BYTES_1234567890'));
+    const expRec = db.createExport({
+      clip_id: segClip.id,
+      preset: 'discord_10mb',
+      output_path: expFile,
+      status: 'completed',
+      target_mb: 10,
+      actual_mb: 4.2,
+      audio_mix: { mode: 'passthrough_track1' },
+    });
+    const getExp = await api<{ export: { id: string; status: string } }>(
+      baseUrl,
+      'GET',
+      `/api/exports/${expRec.id}`,
+    );
+    assert.equal(getExp.status, 200);
+    assert.equal(getExp.body.export.status, 'completed');
+
+    const streamRes = await fetch(`${baseUrl}/api/exports/${expRec.id}/stream`, {
+      headers: { Range: 'bytes=0-8' },
+    });
+    assert.equal(streamRes.status, 206);
+    assert.equal(await streamRes.text(), 'FAKE_REEL');
+  });
+});

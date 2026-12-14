@@ -1,0 +1,156 @@
+{
+  "name": "ZeroFrame-OW2",
+  "current_scene": "ZeroFrame OW2",
+  "current_program_scene": "ZeroFrame OW2",
+  "scene_order": [
+    {
+      "name": "ZeroFrame OW2"
+    }
+  ],
+  "sources": [
+    {
+      "name": "ZeroFrame OW2",
+      "id": "scene",
+      "versioned_id": "scene",
+      "enabled": true,
+      "settings": {
+        "id_counter": 5,
+        "custom_size": false,
+        "items": [
+          {
+            "id": 1,
+            "name": "OW2 Game Capture",
+            "visible": true,
+            "locked": true,
+            "pos": { "x": 0.0, "y": 0.0 },
+            "scale": { "x": 1.0, "y": 1.0 },
+            "bounds_type": 0
+          },
+          {
+            "id": 2,
+            "name": "OW2 WGC Fallback",
+            "visible": false,
+            "locked": true,
+            "pos": { "x": 0.0, "y": 0.0 },
+            "scale": { "x": 1.0, "y": 1.0 },
+            "bounds_type": 0
+          },
+          {
+            "id": 3,
+            "name": "Audio - OW2 Game",
+            "visible": true,
+            "locked": true,
+            "pos": { "x": 0.0, "y": 0.0 },
+            "scale": { "x": 1.0, "y": 1.0 },
+            "bounds_type": 0
+          },
+          {
+            "id": 4,
+            "name": "Audio - Discord",
+            "visible": true,
+            "locked": true,
+            "pos": { "x": 0.0, "y": 0.0 },
+            "scale": { "x": 1.0, "y": 1.0 },
+            "bounds_type": 0
+          },
+          {
+            "id": 5,
+            "name": "Audio - Microphone",
+            "visible": true,
+            "locked": true,
+            "pos": { "x": 0.0, "y": 0.0 },
+            "scale": { "x": 1.0, "y": 1.0 },
+            "bounds_type": 0
+          }
+        ]
+      }
+    },
+    {
+      "name": "OW2 Game Capture",
+      "id": "game_capture",
+      "versioned_id": "game_capture",
+      "enabled": true,
+      "filters": [],
+      "settings": {
+        "capture_mode": "window",
+        "window": "Overwatch:TankWindowClass:Overwatch.exe",
+        "priority": 2,
+        "limit_framerate": true,
+        "capture_overlays": false,
+        "anti_cheat_hook": true,
+        "allow_transparency": false,
+        "capture_cursor": false,
+        "force_scaling": false,
+        "hook_rate": 1
+      }
+    },
+    {
+      "name": "OW2 WGC Fallback",
+      "id": "window_capture",
+      "versioned_id": "window_capture",
+      "enabled": false,
+      "filters": [],
+      "settings": {
+        "window": "Overwatch:TankWindowClass:Overwatch.exe",
+        "priority": 2,
+        "method": 2,
+        "cursor": false,
+        "client_area": true,
+        "force_sdr": false
+      }
+    },
+    {
+      "name": "Audio - OW2 Game",
+      "id": "wasapi_process_output_capture",
+      "versioned_id": "wasapi_process_output_capture",
+      "enabled": true,
+      "mixers": 3,
+      "muted": false,
+      "volume": 1.0,
+      "filters": [],
+      "settings": {
+        "window": "Overwatch:TankWindowClass:Overwatch.exe",
+        "priority": 2
+      }
+    },
+    {
+      "name": "Audio - Discord",
+      "id": "wasapi_process_output_capture",
+      "versioned_id": "wasapi_process_output_capture",
+      "enabled": true,
+      "mixers": 5,
+      "muted": false,
+      "volume": 1.0,
+      "filters": [],
+      "settings": {
+        "window": "Discord:Chrome_WidgetWin_1:Discord.exe",
+        "priority": 2
+      }
+    },
+    {
+      "name": "Audio - Microphone",
+      "id": "wasapi_input_capture",
+      "versioned_id": "wasapi_input_capture",
+      "enabled": true,
+      "mixers": 9,
+      "muted": false,
+      "volume": 1.0,
+      "filters": [],
+      "settings": {
+        "device_id": "default",
+        "use_device_timing": false
+      }
+    }
+  ],
+  "zeroframe_metadata": {
+    "game": "Overwatch 2",
+    "executable": "Overwatch.exe",
+    "global_desktop_audio_disabled": true,
+    "audio_track_map": {
+      "track_1_bitmask_1": "Mix (Game + Discord + Microphone)",
+      "track_2_bitmask_2": "OW2 Game Only (mixers=3 -> tracks 1+2)",
+      "track_3_bitmask_4": "Discord Only (mixers=5 -> tracks 1+3)",
+      "track_4_bitmask_8": "Microphone Only (mixers=9 -> tracks 1+4)"
+    }
+  }
+}

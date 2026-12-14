@@ -1,0 +1,47 @@
+{
+  "profile_name": "ZeroFrame-Stream",
+  "spec_reference": "zeroframe-astra-review.md Section 5 - Streaming Profile",
+  "video": {
+    "base_resolution": "1920x1080",
+    "output_resolution": "1920x1080",
+    "fps": 60,
+    "color_format": "NV12",
+    "color_space": "Rec. 709",
+    "color_range": "Limited"
+  },
+  "stream_encoder": {
+    "obs_encoder_id": "obs_nvenc_h264_tex",
+    "codec": "H.264",
+    "rate_control": "CBR",
+    "twitch_bitrate_kbps": 6000,
+    "youtube_bitrate_kbps": 10000,
+    "preset": "p4",
+    "tuning": "hq",
+    "multipass": "disabled",
+    "keyframe_interval_sec": 2,
+    "lookahead": false,
+    "adaptive_quantization_pvt": false,
+    "b_frames": 2
+  },
+  "local_replay_encoder": {
+    "obs_encoder_id": "obs_nvenc_hevc_tex",
+    "codec": "HEVC",
+    "bitrate_kbps": 20000,
+    "preset": "p3",
+    "duration_sec": 120,
+    "container": "mkv",
+    "qualification_order": [
+      "1. Shared H.264 encoder (set RecEncoder=none in basic.ini)",
+      "2. Dedicated local HEVC replay + H.264 stream (default in this profile)",
+      "3. Production scene with alerts/webcam",
+      "4. ZeroFrame-LAN-SRT offload if production scene violates <=5% / <=5% / <=8% streaming gates"
+    ]
+  },
+  "audio": {
+    "codec": "AAC",
+    "sample_rate_hz": 48000,
+    "bitrate_kbps_per_track": 160,
+    "stream_track": 1,
+    "replay_tracks": [1, 2, 3, 4]
+  }
+}

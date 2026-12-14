@@ -1,0 +1,735 @@
+export type CaptureMode = 'competitive_replay' | 'full_match';
+
+export type GameId = 'overwatch2' | 'valorant' | 'marvel_rivals' | 'aaa_generic';
+
+export type CaptureMethod = 'game_capture' | 'wgc' | 'desktop_duplication';
+
+export type BackendType = 'obs' | 'mock';
+
+export type SessionStatus = 'active' | 'completed' | 'aborted';
+
+export type ScanStatus =
+  | 'idle'
+  | 'queued'
+  | 'running'
+  | 'completed'
+  | 'deferred_game_active'
+  | 'failed';
+
+export type ClipSourceType = 'replay' | 'segment' | 'export';
+
+export type VocalEmotionKind = 'hype' | 'laugh' | 'rage';
+
+export type MarkerKind = 'kill' | 'multikill' | 'death' | 'hype' | 'laugh' | 'rage' | 'bookmark';
+
+export type MarkerSource = 'manual' | 'hype_audio' | 'ow2_scanner';
+
+export type ExportPreset =
+  | 'fast_trim'
+  | 'exact_trim'
+  | 'discord_10mb'
+  | 'discord_25mb'
+  | 'discord_50mb'
+  | 'shorts_9x16'
+  | 'youtube_1080p60';
+
+export type MontagePreset = 'discord_10mb' | 'discord_25mb' | 'shorts_9x16' | 'youtube_1080p60';
+
+export type ExportStatus = 'queued' | 'running' | 'completed' | 'failed' | 'ffmpeg_missing';
+
+export type StreamTarget = 'twitch' | 'youtube' | 'lan_srt';
+
+export type StudioTab = 'sessions' | 'reels' | 'capture';
+
+export interface AudioTrackMeta {
+  track: 1 | 2 | 3 | 4;
+  name: string;
+  channels: number;
+  sampleRate: number;
+  bitrateKbps: number;
+}
+
+export interface AudioTrackHealth {
+  track: 1 | 2 | 3 | 4;
+  name: string;
+  sourceName: string;
+  status: 'ok' | 'warning' | 'error';
+  muted: boolean;
+  peakDb: number | null;
+  lastActiveAt: string | null;
+  warnings: string[];
+}
+
+export interface AudioHealthReport {
+  sampleRateHz: number;
+  overallStatus: 'healthy' | 'degraded' | 'error';
+  tracks: AudioTrackHealth[];
+  warnings: string[];
+}
+
+export interface GameProfilePolicy {
+  game: GameId;
+  displayName: string;
+  defaultCaptureMethod: CaptureMethod;
+  allowedCaptureMethods: CaptureMethod[];
+  activeCaptureMethod: CaptureMethod;
+  obsProfile: string;
+  obsScene: string;
+  processName: string;
+  antiCheatNote: string;
+}
+
+export interface ObsTelemetryStats {
+  activeFps: number;
+  averageFrameTimeMs: number;
+  renderSkippedFrames: number;
+  renderTotalFrames: number;
+  outputSkippedFrames: number;
+  outputTotalFrames: number;
+  renderLagPct: number;
+  encodeLagPct: number;
+  memoryUsageMb: number;
+  cpuUsagePct: number;
+  lagWarning: boolean;
+  updatedAt: string;
+}
+
+export type GameWatcherLifecycleState = 'IDLE' | 'GAME_ACTIVE' | 'POST_MATCH_COOLDOWN';
+
+export interface GameWatcherStatus {
+  enabled: boolean;
+  polling: boolean;
+  pollIntervalMs: number;
+  cooldownMs: number;
+  autoScanOnExit: boolean;
+  state: GameWatcherLifecycleState;
+  activeGame: GameId | null;
+  activeProcess: string | null;
+  detectedProcesses: string[];
+  idleWorkersPaused: boolean;
+  lastTransitionAt: string | null;
+  lastPollAt: string | null;
+  transitionsCount: number;
+}
+
+export interface PresentMonLiveMetrics {
+  sampleCount: number;
+  avgFps: number;
+  low1PctFps: number;
+  low01PctFps: number;
+  p99FrameMs: number;
+  p999FrameMs: number;
+  dominantPresentMode: string;
+  independentFlipPct: number;
+  halfRefreshLockDetected: boolean;
+  stallCountOver20ms: number;
+  gpuBusyMs: number | null;
+  verdict:
+    | 'HEALTHY_320HZ'
+    | 'DEGRADED_COMPOSED_FLIP'
+    | 'HALF_REFRESH_LOCK'
+    | 'STALL_WARNING'
+    | 'NO_FRAMES';
+  isMock: boolean;
+}
+
+export interface PresentMonHealthStatus {
+  status: 'idle' | 'running' | 'completed' | 'unavailable' | 'failed';
+  available: boolean;
+  binaryPath: string | null;
+  overlayDisabled: boolean;
+  processName: string;
+  durationSec: number;
+  startedAt: string | null;
+  completedAt: string | null;
+  message: string;
+  metrics: PresentMonLiveMetrics | null;
+}
+
+export type ScannerHighlightMode = 'all' | 'personal_only' | 'weighted';
+
+export interface FilmstripArtifactMeta {
+  status: 'READY' | 'DEFERRED_GAME_ACTIVE' | 'FFMPEG_UNAVAILABLE' | 'SOURCE_MISSING' | 'FAILED';
+  clipId: string;
+  idleOnlyEnforced: boolean;
+  tileCount: number;
+  tileWidth: number;
+  tileHeight: number;
+  durationSec: number;
+  cached: boolean;
+  detail: string;
+}
+
+export interface ProxyArtifactMeta {
+  status: 'READY' | 'DEFERRED_GAME_ACTIVE' | 'FFMPEG_UNAVAILABLE' | 'SOURCE_MISSING' | 'FAILED';
+  clipId: string;
+  idleOnlyEnforced: boolean;
+  cached: boolean;
+  detail: string;
+}
+
+export interface CaptureStatus {
+  backendType: BackendType;
+  connected: boolean;
+  mode: CaptureMode;
+  game: GameId;
+  captureMethod: CaptureMethod;
+  obsProfile: string;
+  replayBufferActive: boolean;
+  replaySeconds: number;
+  recordingActive: boolean;
+  streamingActive: boolean;
+  streamTarget: StreamTarget | null;
+  lastSaveDurationMs: number | null;
+  activeSessionId: string | null;
+  lastError: string | null;
+  reconnecting?: boolean;
+  reconnectAttempt?: number;
+  obsStats?: ObsTelemetryStats | null;
+}
+
+export interface StorageQuotaStatus {
+  clipsDir: string;
+  usedBytes: number;
+  usedGb: number;
+  maxStorageGb: number;
+  usagePercent: number;
+  pinnedCount: number;
+  segmentCount: number;
+  purgeableSegmentCount: number;
+}
+
+export interface ScannerState {
+  running: boolean;
+  idleOnlyEnforced: boolean;
+  activeClipId: string | null;
+  lastStatus: string;
+  lastSummary: Record<string, unknown> | null;
+}
+
+export interface HypeState {
+  pendingAftermathSave: boolean;
+  inCooldown: boolean;
+  mergedCount: number;
+  lastTriggeredAt: string | null;
+  lastKind?: VocalEmotionKind | null;
+  lastLabel?: string | null;
+}
+
+export interface HealthResponse {
+  ok: boolean;
+  service: string;
+  version: string;
+  uptimeSec: number;
+  memoryRssMb: number;
+  timestamp: string;
+}
+
+export interface StreamKitBridgeStatus {
+  enabled: boolean;
+  url: string;
+  timeoutMs: number;
+  deliveriesCount: number;
+  failuresCount: number;
+  lastAttemptAt: string | null;
+  lastSuccess: boolean | null;
+  lastStatusCode: number | null;
+  lastLatencyMs: number | null;
+  lastEventType: string | null;
+  lastError: string | null;
+}
+
+export interface StreamKitDeliveryResult {
+  ok: boolean;
+  delivered: boolean;
+  url: string;
+  statusCode: number | null;
+  latencyMs: number;
+  error: string | null;
+  payload?: {
+    event: 'replay_saved' | 'hype_detected' | 'multikill';
+    title: string;
+    game: string;
+    count: number;
+    eventId: string;
+  };
+}
+
+export interface MatchDetectorStatus {
+  enabled: boolean;
+  running: boolean;
+  state: 'idle' | 'menu_or_queue' | 'practice_range' | 'in_match' | 'match_ending';
+  lastClassification: string;
+  reason: string;
+  lastCheckedAt: string | null;
+  recordingTriggered: boolean;
+  detectedMapName?: string | null;
+  detectedGameMode?: string | null;
+  detectedQueueType?: string | null;
+}
+
+export interface FpsCulpritItem {
+  id: string;
+  severity: 'high' | 'medium' | 'info';
+  title: string;
+  detail: string;
+  action: string;
+}
+
+export interface FpsGuardReport {
+  enabled: boolean;
+  monitoring: boolean;
+  grade: 'A+' | 'B' | 'C' | 'D';
+  gradeLabel: string;
+  latest: {
+    timestamp: string;
+    gameSmPct: number;
+    obsSmPct: number;
+    obsEncPct: number;
+    discordClipsEncPct: number;
+    totalGpuPct: number;
+    gpuTempC: number;
+    gpuPowerW: number;
+    obsRenderLagPct: number;
+    obsEncodeLagPct: number;
+  } | null;
+  history?: Array<{
+    timestamp: string;
+    obsSmPct: number;
+    totalGpuPct: number;
+    gameSmPct: number;
+  }>;
+  averages: {
+    sampleCount: number;
+    avgGameSmPct: number;
+    avgObsSmPct: number;
+    maxObsSmPct: number;
+    avgObsEncPct: number;
+  };
+  culprits: FpsCulpritItem[];
+  obsPreviewEnabled: boolean | null;
+  zeroFrameUiProcesses: number;
+  updatedAt: string | null;
+}
+
+export interface FpsSessionRecord {
+  id: string;
+  game: string;
+  source: string;
+  recOnAvgFps: number;
+  recOffAvgFps: number | null;
+  low1PctFps: number;
+  deltaPct: number | null;
+  obsRenderLagPct: number;
+  sampleCount: number;
+  durationSec: number;
+  createdAt: string;
+}
+
+export interface PerfCulpritInfo {
+  Name: string;
+  CpuPct: number;
+  RamMb: number;
+}
+
+export interface PerfDropEvent {
+  Timestamp: string;
+  Game: string;
+  BaselineFps: number;
+  DropFps: number;
+  DropPct: number;
+  FrameTimeMs: number;
+  RecordingActive: boolean;
+  ObsRenderLagPct: number;
+  SysCpuPct: number;
+  RamUsedPct: number;
+  TopCulprits: PerfCulpritInfo[];
+}
+
+export interface FocusStealEvent {
+  Timestamp: string;
+  FromGame: string;
+  StolenByProcess: string;
+  WindowTitle: string;
+}
+
+export interface PerfLogSummary {
+  Active: boolean;
+  LogDir: string;
+  CurrentLogFile: string | null;
+  SamplesLogged: number;
+  DropCount: number;
+  FocusStealCount?: number;
+  LastFps: number | null;
+  BaselineFps: number | null;
+  SysCpuPct: number;
+  RamUsedPct: number;
+  ActiveGame: string | null;
+  RecordingActive: boolean;
+  UpdatedAt: string | null;
+  RecentDrops: PerfDropEvent[];
+  RecentFocusSteals?: FocusStealEvent[];
+}
+
+export interface SetupCheckResponse {
+  ffmpegPath: string | null;
+  ffprobePath: string | null;
+  obsPath: string | null;
+  obsRunning?: boolean;
+  obsWebsocketEnabled?: boolean | null;
+  obsWebsocketPort?: number | null;
+  obsLastError?: string | null;
+  obsConnected: boolean;
+  obsProfileInstalled: boolean;
+  clipsDir: string;
+  clipsOnDiskCount: number;
+  overwatchRunning: boolean;
+  activeGame: string | null;
+  activeProcess: string | null;
+}
+
+export interface SystemStatusResponse {
+  backend: CaptureStatus;
+  audioHealth: AudioHealthReport;
+  obsStats?: ObsTelemetryStats | null;
+  storage: StorageQuotaStatus;
+  scanner: ScannerState;
+  hype: HypeState;
+  streamKit?: StreamKitBridgeStatus;
+  gameWatcher?: GameWatcherStatus;
+  liveHealth?: PresentMonHealthStatus;
+  matchDetector?: MatchDetectorStatus;
+  fpsGuard?: FpsGuardReport;
+}
+
+export interface SessionRecord {
+  id: string;
+  game: GameId;
+  mode: CaptureMode;
+  started_at: string;
+  ended_at: string | null;
+  status: SessionStatus;
+  obs_profile: string;
+  segment_count: number;
+  total_bytes: number;
+  scan_status: ScanStatus;
+}
+
+export type MatchStatus = 'recording' | 'completed';
+export type MatchLabelSource = 'inferred' | 'ocr' | 'user';
+export type MatchSortKey = 'newest' | 'longest' | 'highlights' | 'largest';
+export type MatchFilterKey = 'all' | 'laugh' | 'rage' | 'hype' | 'kill' | 'pinned';
+
+export interface Ow2MapEntry {
+  canonical: string;
+  mode: 'escort' | 'hybrid' | 'control' | 'push' | 'flashpoint' | 'clash';
+  aliases: string[];
+}
+
+export interface MatchMarkerCounts {
+  kill: number;
+  multikill: number;
+  death: number;
+  laugh: number;
+  rage: number;
+  hype: number;
+  bookmark: number;
+  total: number;
+}
+
+export interface MatchRecord {
+  id: string;
+  session_id: string | null;
+  game: GameId;
+  map_name: string | null;
+  game_mode: string | null;
+  queue_type: string | null;
+  result: string | null;
+  started_at: string;
+  ended_at: string | null;
+  duration_sec: number;
+  status: MatchStatus;
+  label_source: MatchLabelSource;
+  notes: string | null;
+}
+
+export interface MatchSummary extends MatchRecord {
+  clip_count: number;
+  total_size_bytes: number;
+  has_pinned: boolean;
+  highlight_count: number;
+  marker_counts: MatchMarkerCounts;
+  hero_clip_id: string | null;
+  hero_thumb_sec: number;
+  clips: ClipRecord[];
+}
+
+export interface ReelMomentCandidate {
+  momentId: string;
+  matchId: string | null;
+  matchLabel: string;
+  clipId: string;
+  clipTitle: string;
+  startSec: number;
+  endSec: number;
+  peakSec: number;
+  durationSec: number;
+  kinds: MarkerKind[];
+  primaryKind: MarkerKind;
+  label: string;
+  score: number;
+  markerIds: string[];
+  audioTrackCount: number;
+}
+
+export interface MarkerRecord {
+  id: string;
+  clip_id: string | null;
+  session_id: string | null;
+  match_id?: string | null;
+  occurred_at?: string | null;
+  dismissed?: boolean;
+  timestamp_sec: number;
+  kind: MarkerKind;
+  label: string;
+  confidence: number;
+  source: MarkerSource;
+  created_at: string;
+}
+
+export interface ClipRecord {
+  id: string;
+  session_id: string | null;
+  match_id?: string | null;
+  match_offset_sec?: number | null;
+  tracks_probed?: boolean;
+  title: string;
+  game: GameId;
+  source_type: ClipSourceType;
+  file_path: string;
+  duration_sec: number;
+  width: number;
+  height: number;
+  fps: number;
+  codec: string;
+  audio_tracks: AudioTrackMeta[];
+  size_bytes: number;
+  pinned: boolean;
+  reviewed: boolean;
+  tags?: string[];
+  created_at: string;
+  media_available?: boolean;
+  markers?: MarkerRecord[];
+}
+
+export interface AudioMixTrackConfig {
+  enabled: boolean;
+  gain: number;
+}
+
+export interface AudioMixConfig {
+  mode: 'passthrough_track1' | 'custom';
+  tracks?: {
+    game: AudioMixTrackConfig;
+    discord: AudioMixTrackConfig;
+    mic: AudioMixTrackConfig;
+  };
+}
+
+export interface ExportRecord {
+  id: string;
+  clip_id: string;
+  preset: ExportPreset;
+  output_path: string;
+  status: ExportStatus;
+  target_mb: number | null;
+  actual_mb: number | null;
+  video_kbps: number | null;
+  resolution: string | null;
+  fps: number | null;
+  audio_mix: AudioMixConfig;
+  created_at: string;
+  error: string | null;
+  ffmpeg_args?: string[];
+  ffmpeg_command?: string;
+}
+
+export interface MontageSegmentInput {
+  clipId: string;
+  startSec: number;
+  endSec: number;
+  label?: string;
+}
+
+export interface ResolvedMontageSegment {
+  clipId: string;
+  clipTitle: string;
+  filePath: string;
+  game: GameId;
+  startSec: number;
+  endSec: number;
+  durationSec: number;
+  label: string;
+}
+
+export interface MontagePlan {
+  preset: MontagePreset;
+  segmentCount: number;
+  rawDurationSec: number;
+  totalDurationSec: number;
+  crossfade: boolean;
+  crossfadeDurationSec: number;
+  width: number;
+  height: number;
+  fps: number;
+  videoKbps: number;
+  audioKbps: number;
+  targetMb: number | null;
+  estimatedFinalMb: number;
+  steppedDown: boolean;
+  qualityRating: 'ultra' | 'crisp' | 'acceptable' | 'tight';
+  rationale: string;
+  smartDiscordPlan: SmartDiscordPlan | null;
+  ffmpegArgs: string[];
+  ffmpegCommand: string;
+}
+
+export interface SmartDiscordPlan {
+  durationSec: number;
+  targetMb: number;
+  theoreticalTotalKbps: number;
+  containerOverheadPct: number;
+  usableTotalKbps: number;
+  audioKbps: number;
+  videoKbps: number;
+  recommendedWidth: number;
+  recommendedHeight: number;
+  recommendedFps: number;
+  bitsPerPixel: number;
+  estimatedFinalMb: number;
+  steppedDown: boolean;
+  qualityRating: 'ultra' | 'crisp' | 'acceptable' | 'tight';
+  rationale: string;
+}
+
+export interface ZeroFrameSettings {
+  mode: CaptureMode;
+  replaySeconds: number;
+  maxStorageGb: number;
+  obsWsUrl: string;
+  obsWsPassword: string;
+  obsWsPasswordSet?: boolean;
+  clipsDir: string;
+  hypeThresholdDb: number;
+  hypeBaselineSec: number;
+  hypeMinMs: number;
+  hypeCooldownSec: number;
+  hypeAftermathSec: number;
+  streamTarget: StreamTarget;
+  lanSrtHost: string;
+  lanSrtPort: number;
+  lanSrtBitrateKbps: number;
+  streamKitUrl: string;
+  streamKitSyncEnabled: boolean;
+  gameWatcherEnabled?: boolean;
+  autoScanOnExit?: boolean;
+  playerName?: string;
+  scannerHighlightMode?: ScannerHighlightMode;
+}
+
+export interface ScanClipResult {
+  status: 'COMPLETED' | 'DEFERRED_GAME_ACTIVE' | 'FAILED';
+  clipId: string;
+  markersAdded: number;
+  activeGames: string[];
+  detail: string;
+}
+
+export interface BenchmarkGateCheck {
+  name: string;
+  metric_label: string;
+  measured: number | null;
+  threshold_desc: string;
+  status: 'PASS' | 'FAIL' | 'WARN' | 'NA';
+  detail: string;
+}
+
+export interface BenchmarkTestResult {
+  test_id: string;
+  name: string;
+  description: string;
+  gate_profile: string;
+  baseline_id: string;
+  verdict: 'BASELINE' | 'PASS' | 'FAIL' | 'INVESTIGATE' | string;
+  verdict_reasons: string[];
+  run_count_total: number;
+  run_count_valid: number;
+  paired_runs_total: number;
+  paired_runs_passed: number;
+  paired_runs_required: number;
+  avg_fps: number;
+  low_1pct_fps: number;
+  low_0_1pct_fps: number;
+  median_frame_ms: number;
+  p95_frame_ms: number;
+  p99_frame_ms: number;
+  p99_9_frame_ms: number;
+  stalls_gt_20ms_median: number;
+  new_stalls_gt_20ms_runs_affected: number;
+  display_latency_median_ms: number | null;
+  pc_latency_available: boolean;
+  pc_latency_note: string;
+  pc_latency_median_ms: number | null;
+  pc_latency_p99_ms: number | null;
+  gpu_busy_median_ms: number | null;
+  cpu_busy_median_ms: number | null;
+  present_mode_pct: Record<string, number>;
+  independent_flip_pct: number;
+  presentation_mode_changed: boolean;
+  half_refresh_detected: boolean;
+  half_refresh_severity: 'NONE' | 'WARNING' | 'CRITICAL' | string;
+  half_refresh_cluster_pct: number;
+  half_refresh_reason: string;
+  avg_fps_loss_pct: number;
+  low_1pct_loss_pct: number;
+  low_0_1pct_loss_pct: number;
+  pc_latency_median_delta_ms: number | null;
+  pc_latency_p99_delta_ms: number | null;
+  obs_present: boolean;
+  obs_render_lag_pct: number | null;
+  obs_encode_lag_pct: number | null;
+  obs_network_dropped_pct: number | null;
+  obs_replay_save_ms_p95: number | null;
+  obs_audio_dropouts_total: number | null;
+  gate_checks: BenchmarkGateCheck[];
+}
+
+export interface BenchmarkReportData {
+  schema_version: string;
+  generated_at_utc: string;
+  target_refresh_hz: number;
+  frame_budget_ms: number;
+  half_refresh_hz: number;
+  half_refresh_interval_ms: number;
+  primary_baseline_id: string;
+  phase0_exit_condition_met: boolean;
+  recommended_winner: string | null;
+  baseline_warnings: string[];
+  gates: Record<string, Record<string, number>>;
+  results: Record<string, BenchmarkTestResult>;
+}
+
+export interface BenchmarkVerdictEntry {
+  id: string;
+  sourcePath: string;
+  isDemo: boolean;
+  modifiedAt: string;
+  data: BenchmarkReportData;
+}
+
+export interface ToastItem {
+  id: string;
+  kind: 'info' | 'success' | 'warning' | 'error';
+  title: string;
+  detail?: string;
+}

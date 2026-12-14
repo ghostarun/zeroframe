@@ -1,0 +1,728 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import type { CaptureBackend } from './capture/backend.js';
+import type { ZeroFrameDB } from './db.js';
+import { AudioEmotionScannerService } from './services/audioEmotionScanner.js';
+import { ExportService } from './services/exporter.js';
+import { FpsGuardService } from './services/fpsGuard.js';
+import { GameWatcherService, type GameWatcherOptions } from './services/gameWatcher.js';
+import { HypeCoordinator } from './services/hype.js';
+import { MatchDetectorService } from './services/matchDetector.js';
+import { MediaProbeService } from './services/mediaProbe.js';
+import { MontageService } from './services/montage.js';
+import {
+  PresentMonSidecarService,
+  type PresentMonSidecarOptions,
+} from './services/presentMonSidecar.js';
+import { StorageQuotaService } from './services/quota.js';
+import { ScannerBridgeService } from './services/scannerBridge.js';
+import { SseHub } from './services/sse.js';
+import { StreamKitBridgeService } from './services/streamKitBridge.js';
+import { ThumbnailerService, type ThumbnailerOptions } from './services/thumbnailer.js';
+import type { CaptureMode, ClipRecord, GameId, SessionRecord } from './types.js';
+
+export interface ControllerContextOptions {
+  db: ZeroFrameDB;
+  backend: CaptureBackend;
+  benchDir?: string;
+  studioDistDir?: string;
+  scannerScriptPath?: string;
+  ocrWorkerScriptPath?: string;
+  enableMatchDetector?: boolean;
+  hypeAftermathDelayOverrideMs?: number;
+  mediaProbe?: MediaProbeService;
+  gameWatcherOptions?: Partial<
+    Omit<GameWatcherOptions, 'sse' | 'onGameStarted' | 'onGameExited' | 'onIdleStateChanged'>
+  >;
+  thumbnailerOptions?: Partial<Omit<ThumbnailerOptions, 'db' | 'sse' | 'isGameActive'>>;
+  presentMonOptions?: Partial<Omit<PresentMonSidecarOptions, 'sse'>>;
+}
+
+export class ControllerContext {
+  public readonly db: ZeroFrameDB;
+  public readonly backend: CaptureBackend;
+  public readonly sse: SseHub;
+  public readonly quota: StorageQuotaService;
+  public readonly hype: HypeCoordinator;
+  public readonly exporter: ExportService;
+  public readonly montage: MontageService;
+  public readonly mediaProbe: MediaProbeService;
+  public readonly gameWatcher: GameWatcherService;
+  public readonly thumbnailer: ThumbnailerService;
+  public readonly presentMon: PresentMonSidecarService;
+  public readonly scanner: ScannerBridgeService;
+  public readonly audioScanner: AudioEmotionScannerService;
+  public readonly streamKit: StreamKitBridgeService;
+  public readonly matchDetector: MatchDetectorService;
+  public readonly fpsGuard: FpsGuardService;
+  public readonly benchDir?: string;
+  public readonly studioDistDir?: string;
+
+  public activeSessionId: string | null = null;
+  public activeMatchId: string | null = null;
+  public activeMatchStartedMs: number | null = null;
+  private finalizingMatchId: string | null = null;
+  private finalizingMatchStartedMs: number | null = null;
+  private finalizingSessionId: string | null = null;
+  private finalizingTimer: NodeJS.Timeout | null = null;
+  public lastAutoScannedClipIds: string[] = [];
+  private disposed = false;
+  private pendingAutoScanPromise: Promise<void> | null = null;
+  private readonly handledReplayPaths = new Set<string>();
+  private readonly unsubscribeBackend: () => void;
+
+  constructor(opts: ControllerContextOptions) {
+    this.db = opts.db;
+    this.backend = opts.backend;
+    this.benchDir = opts.benchDir;
+    this.studioDistDir = opts.studioDistDir;
+
+    const initialSettings = this.db.getSettings();
+
+    this.sse = new SseHub();
+    this.mediaProbe = opts.mediaProbe ?? new MediaProbeService();
+    this.streamKit = new StreamKitBridgeService(this.db, this.sse);
+    this.quota = new StorageQuotaService(this.db, this.sse);
+    this.exporter = new ExportService(this.db, this.sse);
+    this.montage = new MontageService(this.db, this.sse, this.exporter);
+
+    this.gameWatcher = new GameWatcherService({
+      sse: this.sse,
+      enabled: opts.gameWatcherOptions?.enabled ?? initialSettings.gameWatcherEnabled ?? true,
+      autoScanOnExit:
+        opts.gameWatcherOptions?.autoScanOnExit ?? initialSettings.autoScanOnExit ?? true,
+      pollIntervalMs: opts.gameWatcherOptions?.pollIntervalMs,
+      cooldownMs: opts.gameWatcherOptions?.cooldownMs,
+      autoStartPolling: opts.gameWatcherOptions?.autoStartPolling ?? false,
+      processFetcher: opts.gameWatcherOptions?.processFetcher,
+      onGameStarted: async ({ game, forcedCaptureMethod }) => {
+        await this.backend.switchGameProfile(game, forcedCaptureMethod);
+        const settings = this.db.getSettings();
+        if (
+          game === 'overwatch2' &&
+          settings.mode === 'full_match' &&
+          this.matchDetector.getStatus().enabled &&
+          this.matchDetector.getStatus().running
+        ) {
+          // Wait in 0%-GPU standby until MatchDetector sees an actual OW2 match start (skip menu/queue/practice range)
+          const standby = this.backend as unknown as { enterIdleStandby?: () => Promise<void> };
+          if (typeof standby.enterIdleStandby === 'function') {
+            await standby.enterIdleStandby();
+          }
+        } else {
+          await this.backend.setMode(settings.mode);
+        }
+        await this.ensureActiveSession({ game, mode: settings.mode });
+      },
+      onGameExited: async ({ game, autoScanOnExit }) => {
+        const endedSessionId = this.activeSessionId;
+        const endedMatchId = this.activeMatchId;
+        // P0-1 & P0-2: Hold finalizing match/session IDs across OBS StopRecord flush so final segment & pending markers attach cleanly!
+        if (endedMatchId) {
+          this.beginMatchFinalizing(endedMatchId, this.activeMatchStartedMs, endedSessionId);
+          this.activeMatchId = null;
+          this.activeMatchStartedMs = null;
+        } else if (endedSessionId) {
+          this.finalizingSessionId = endedSessionId;
+        }
+        if (endedSessionId) {
+          this.db.updateSession(endedSessionId, {
+            status: 'completed',
+            ended_at: new Date().toISOString(),
+          });
+          this.activeSessionId = null;
+        }
+
+        const currentStatus = await this.backend.getStatus();
+        const settings = this.db.getSettings();
+        if (settings.mode === 'full_match') {
+          // Drop OBS straight to true 0%-GPU idle standby on game exit (never re-arm Replay Buffer!)
+          const standby = this.backend as unknown as { enterIdleStandby?: () => Promise<void> };
+          if (typeof standby.enterIdleStandby === 'function') {
+            await standby.enterIdleStandby();
+          } else if (currentStatus.recordingActive) {
+            await this.backend.stopFullMatch();
+          }
+        } else if (currentStatus.recordingActive) {
+          await this.backend.stopFullMatch();
+        }
+
+        // Resume any deferred idle filmstrip/proxy jobs in background
+        void this.thumbnailer.flushDeferredQueue();
+
+        if (!autoScanOnExit || game !== 'overwatch2') {
+          return false;
+        }
+
+        const candidateClips = endedSessionId
+          ? this.db
+              .listClips({ sessionId: endedSessionId, limit: 25 })
+              .filter((c) => !c.reviewed && c.game === 'overwatch2')
+          : this.db
+              .listClips({ game: 'overwatch2', limit: 5 })
+              .filter((c) => !c.reviewed);
+
+        if (candidateClips.length === 0) {
+          return false;
+        }
+
+        this.lastAutoScannedClipIds = candidateClips.map((c) => c.id);
+        this.pendingAutoScanPromise = (async () => {
+          try {
+            for (const clip of candidateClips) {
+              if (this.disposed || !this.db.isOpen() || this.gameWatcher.isGameActive()) break;
+              await this.scanner.scanClip(clip);
+              if (this.disposed || !this.db.isOpen() || this.gameWatcher.isGameActive()) break;
+              await this.audioScanner.scanClipAudio(clip).catch(() => {});
+            }
+          } catch {
+            // Isolate background auto-scan errors across shutdown boundaries
+          } finally {
+            this.pendingAutoScanPromise = null;
+          }
+        })();
+        return true;
+      },
+    });
+
+    this.thumbnailer = new ThumbnailerService({
+      db: this.db,
+      sse: this.sse,
+      isGameActive: () => this.gameWatcher.isGameActive(),
+      execRunner: opts.thumbnailerOptions?.execRunner,
+      detectFfmpegFn: opts.thumbnailerOptions?.detectFfmpegFn,
+    });
+
+    this.presentMon = new PresentMonSidecarService({
+      sse: this.sse,
+      binaryFinder: opts.presentMonOptions?.binaryFinder,
+      probeExecutor: opts.presentMonOptions?.probeExecutor,
+    });
+
+    this.scanner = new ScannerBridgeService(
+      this.db,
+      this.sse,
+      opts.scannerScriptPath,
+      this.streamKit,
+      () => this.gameWatcher.isGameActive(),
+    );
+
+    this.audioScanner = new AudioEmotionScannerService(
+      this.db,
+      this.sse,
+      () => this.gameWatcher.isGameActive(),
+    );
+
+    const zeroframeRoot = opts.benchDir ? path.resolve(opts.benchDir, '..') : process.cwd();
+    const ocrWorkerScriptPath =
+      opts.ocrWorkerScriptPath ?? path.join(zeroframeRoot, 'scripts', 'ow2-ocr-worker.ps1');
+
+    this.matchDetector = new MatchDetectorService({
+      sse: this.sse,
+      workerScriptPath: ocrWorkerScriptPath,
+      captureScreenshot: async () => {
+        const cap = this.backend as unknown as {
+          captureSourceScreenshot?: (s?: string, small?: boolean) => Promise<Buffer | null>;
+        };
+        if (typeof cap.captureSourceScreenshot === 'function') {
+          const inMatch = this.matchDetector.getStatus().recordingTriggered;
+          return cap.captureSourceScreenshot('OW2 Game Capture', inMatch);
+        }
+        return null;
+      },
+      isEligibleToPoll: () => {
+        const settings = this.db.getSettings();
+        if (settings.mode !== 'full_match') return false;
+        const gw = this.gameWatcher.getStatus();
+        return gw.activeGame === 'overwatch2';
+      },
+      onMatchStarted: async (_reason, meta) => {
+        await this.backend.setMode('full_match');
+        const session = await this.ensureActiveSession({ game: 'overwatch2', mode: 'full_match' });
+        const nowIso = new Date().toISOString();
+        const match = this.db.createMatch({
+          session_id: session.id,
+          game: 'overwatch2',
+          map_name: meta?.mapName ?? null,
+          game_mode: meta?.gameMode ?? null,
+          queue_type: meta?.queueType ?? null,
+          started_at: nowIso,
+          status: 'recording',
+          label_source: meta?.mapName ? 'ocr' : 'inferred',
+        });
+        this.activeMatchId = match.id;
+        this.activeMatchStartedMs = Date.parse(nowIso);
+        this.sse.broadcast('match.created', { match });
+      },
+      onMatchMetaDetected: (meta) => {
+        if (!this.activeMatchId) return;
+        const updated = this.db.updateMatch(this.activeMatchId, {
+          map_name: meta.mapName,
+          game_mode: meta.gameMode,
+          queue_type: meta.queueType,
+          result: meta.result,
+          label_source: meta.mapName ? 'ocr' : undefined,
+        });
+        if (updated) {
+          this.sse.broadcast('match.updated', { match: updated });
+        }
+      },
+      onMatchEnded: async (_reason, meta) => {
+        // P0-1: Capture finalizing match BEFORE stopping OBS so the delayed final segment_created attaches to this labeled match!
+        const finishedId = this.activeMatchId;
+        const finishedStartedMs = this.activeMatchStartedMs;
+        const finishedSessionId = this.activeSessionId;
+        if (finishedId) {
+          this.db.updateMatch(finishedId, {
+            map_name: meta?.mapName,
+            game_mode: meta?.gameMode,
+            queue_type: meta?.queueType,
+            result: meta?.result,
+            ended_at: new Date().toISOString(),
+            status: 'finalizing',
+          });
+          this.beginMatchFinalizing(finishedId, finishedStartedMs, finishedSessionId);
+          this.activeMatchId = null;
+          this.activeMatchStartedMs = null;
+        }
+        // Drop OBS straight to true 0%-GPU idle standby (NEVER re-arm Replay Buffer in full_match mode!)
+        const standby = this.backend as unknown as { enterIdleStandby?: () => Promise<void> };
+        if (typeof standby.enterIdleStandby === 'function') {
+          await standby.enterIdleStandby();
+        } else {
+          const st = await this.backend.getStatus();
+          if (st.recordingActive) {
+            await this.backend.stopFullMatch();
+          }
+        }
+      },
+    });
+    if (opts.enableMatchDetector) {
+      this.matchDetector.start();
+    } else {
+      this.matchDetector.setEnabled(false);
+    }
+
+    // FpsGuard runs strictly on-demand (Sample Now) — NEVER spawns nvidia-smi/PowerShell during gameplay!
+    this.fpsGuard = new FpsGuardService({
+      sse: this.sse,
+      isGameActive: () => this.gameWatcher.isGameActive(),
+      getCaptureStatus: () => this.backend.getStatus(),
+      getObsStats: () =>
+        this.backend.getObsStats ? this.backend.getObsStats() : Promise.resolve(null),
+    });
+
+    this.hype = new HypeCoordinator(
+      this.db,
+      this.sse,
+      async ({ kind, peakDb, deltaDb, burstCount, clipRatio, confidence, mergedCount, aftermathSec }) => {
+        const curStatus = await this.backend.getStatus();
+        const kindTag = kind === 'laugh' ? 'Laugh' : kind === 'rage' ? 'Rage' : 'Hype';
+        const detailSuffix =
+          kind === 'laugh' && burstCount >= 3
+            ? ` · ${burstCount} bursts`
+            : kind === 'rage' && clipRatio >= 0.03
+              ? ' · clipped'
+              : '';
+        const markerLabel = `Mic ${kindTag} (+${deltaDb.toFixed(1)} dB${detailSuffix}${mergedCount > 1 ? ` x${mergedCount}` : ''}, peak ${peakDb.toFixed(1)} dBFS)`;
+
+        // In full_match mode with active recording, drop a LAUGH / RAGE / HYPE marker on the active session
+        // instead of starting a second OBS Replay Buffer output mid-match!
+        if (curStatus.mode === 'full_match' && curStatus.recordingActive && !curStatus.replayBufferActive) {
+          const session = await this.ensureActiveSession({ mode: 'full_match' });
+          const nowIso = new Date().toISOString();
+          const marker = this.db.createMarker({
+            clip_id: null,
+            session_id: session.id,
+            match_id: this.activeMatchId,
+            timestamp_sec: 0,
+            occurred_at: nowIso,
+            kind,
+            label: markerLabel,
+            confidence,
+            source: 'hype_audio',
+          });
+          this.sse.broadcast('bookmark.created', { marker, clip: null });
+          return null;
+        }
+
+        const { clip } = await this.saveAndPersistReplay({
+          reason: 'hype_audio',
+          title: `${kindTag} Clip (+${deltaDb.toFixed(1)} dB${mergedCount > 1 ? ` x${mergedCount}` : ''})`,
+          pin: true,
+        });
+        const markerTs = Math.max(0, Number((clip.duration_sec - aftermathSec).toFixed(2)));
+        this.db.createMarker({
+          clip_id: clip.id,
+          session_id: clip.session_id,
+          timestamp_sec: markerTs,
+          kind,
+          label: markerLabel,
+          confidence,
+          source: 'hype_audio',
+        });
+        const refreshed = this.db.getClip(clip.id) ?? clip;
+        this.sse.broadcast('replay.saved', { clip: refreshed, reason: 'hype_audio', kind });
+        this.streamKit.notifyHypeAutoSave(refreshed, { peakDb, deltaDb, mergedCount });
+        return refreshed;
+      },
+      opts.hypeAftermathDelayOverrideMs,
+    );
+
+    this.unsubscribeBackend = this.backend.onEvent((event) => {
+      switch (event.type) {
+        case 'connected':
+        case 'mode_changed':
+        case 'stream_changed':
+          this.sse.broadcast('status.changed', event.status);
+          break;
+        case 'disconnected':
+          this.sse.broadcast('status.changed', { connected: false, reason: event.reason });
+          break;
+        case 'replay_saving':
+          this.sse.broadcast('replay.saving', {
+            reason: event.reason,
+            requestedAt: event.requestedAt,
+          });
+          break;
+        case 'replay_saved':
+          // Persist replays triggered directly inside OBS (outside controller HTTP call)
+          if (event.reason === 'obs_external' && !this.handledReplayPaths.has(event.result.filePath)) {
+            this.rememberHandledReplayPath(event.result.filePath);
+            void this.persistExternalReplay(event.result);
+          }
+          break;
+        case 'segment_created':
+          this.persistSegment(event);
+          break;
+        case 'audio_health_changed':
+          this.sse.broadcast('audio.health', event.health);
+          break;
+        case 'obs_stats_updated':
+          this.sse.broadcast('obs.stats', event.stats);
+          break;
+        case 'profile_changed':
+          this.sse.broadcast('status.changed', { profile: event.policy });
+          break;
+      }
+    });
+  }
+
+  async ensureActiveSession(override?: { game?: GameId; mode?: CaptureMode }): Promise<SessionRecord> {
+    const status = await this.backend.getStatus();
+    const game = override?.game ?? status.game;
+    const mode = override?.mode ?? status.mode;
+
+    if (this.activeSessionId) {
+      const existing = this.db.getSession(this.activeSessionId);
+      if (existing && existing.status === 'active' && existing.game === game && existing.mode === mode) {
+        return existing;
+      }
+      if (existing && existing.status === 'active') {
+        this.db.updateSession(existing.id, {
+          status: 'completed',
+          ended_at: new Date().toISOString(),
+        });
+      }
+    }
+
+    const session = this.db.createSession({
+      game,
+      mode,
+      obsProfile: status.obsProfile,
+    });
+    this.activeSessionId = session.id;
+    return session;
+  }
+
+  async saveAndPersistReplay(opts?: {
+    reason?: string;
+    title?: string;
+    pin?: boolean;
+    trimSec?: number;
+  }): Promise<{ clip: ClipRecord; saveDurationMs: number; feedbackMs: number }> {
+    const t0 = Date.now();
+    const session = await this.ensureActiveSession();
+    const status = await this.backend.getStatus();
+    const feedbackMs = Math.max(1, Date.now() - t0);
+
+    const saved = await this.backend.saveReplay({
+      reason: opts?.reason ?? 'manual',
+      trimSec: opts?.trimSec,
+    });
+
+    let finalPath = saved.filePath;
+    let finalDuration = saved.durationSec;
+    let finalSize = saved.sizeBytes;
+    let finalWidth = saved.width;
+    let finalHeight = saved.height;
+    let finalFps = saved.fps;
+    let finalCodec = saved.codec;
+    let finalAudioTracks = saved.audioTracks;
+
+    // If backend wrote a real file on disk without already trimming/probing, apply mediaProbe
+    if (finalPath && fs.existsSync(finalPath) && !saved.probed) {
+      if (
+        opts?.trimSec &&
+        Number.isFinite(opts.trimSec) &&
+        opts.trimSec > 0 &&
+        opts.trimSec < status.replaySeconds &&
+        !saved.trimmed
+      ) {
+        const trimRes = await this.mediaProbe.trimReplayStreamCopy(
+          finalPath,
+          opts.trimSec,
+          status.replaySeconds,
+        );
+        finalPath = trimRes.filePath;
+        finalDuration = trimRes.durationSec;
+        finalSize = trimRes.sizeBytes || finalSize;
+      }
+      const probed = await this.mediaProbe.probeFile(finalPath, {
+        durationSec: finalDuration,
+        sizeBytes: finalSize,
+        width: finalWidth,
+        height: finalHeight,
+        fps: finalFps,
+        codec: finalCodec,
+      });
+      if (probed.probed) {
+        finalDuration = probed.durationSec || finalDuration;
+        finalSize = probed.sizeBytes || finalSize;
+        finalWidth = probed.width;
+        finalHeight = probed.height;
+        finalFps = probed.fps;
+        finalCodec = probed.codec;
+        finalAudioTracks = probed.audioTracks;
+      }
+    }
+
+    this.rememberHandledReplayPath(finalPath);
+    if (saved.filePath) {
+      this.rememberHandledReplayPath(saved.filePath);
+    }
+
+    const baseName = path.basename(finalPath, path.extname(finalPath));
+    const replayOffsetSec =
+      this.activeMatchId && this.activeMatchStartedMs
+        ? Number(Math.max(0, (Date.now() - this.activeMatchStartedMs) / 1000 - finalDuration).toFixed(2))
+        : 0;
+    const clip = this.db.createClip({
+      session_id: session.id,
+      match_id: this.activeMatchId,
+      match_offset_sec: replayOffsetSec,
+      tracks_probed: Boolean(saved.probed),
+      title: opts?.title || `${status.game.toUpperCase()} Replay — ${baseName}`,
+      game: status.game,
+      source_type: 'replay',
+      file_path: finalPath,
+      duration_sec: finalDuration,
+      width: finalWidth,
+      height: finalHeight,
+      fps: finalFps,
+      codec: finalCodec,
+      audio_tracks: finalAudioTracks,
+      size_bytes: finalSize,
+      pinned: opts?.pin ?? true,
+      reviewed: false,
+      created_at: saved.createdAt,
+    });
+
+    const reason = opts?.reason ?? 'manual';
+    this.quota.enforceQuota();
+    this.sse.broadcast('replay.saved', {
+      clip,
+      saveDurationMs: saved.saveDurationMs,
+      feedbackMs,
+      reason,
+    });
+    if (reason !== 'hype_audio') {
+      this.streamKit.notifyReplaySaved(clip, saved.saveDurationMs);
+    }
+
+    return { clip, saveDurationMs: saved.saveDurationMs, feedbackMs };
+  }
+
+  private async persistExternalReplay(saved: {
+    filePath: string;
+    saveDurationMs: number;
+    durationSec: number;
+    sizeBytes: number;
+    width: number;
+    height: number;
+    fps: number;
+    codec: string;
+    createdAt: string;
+    audioTracks?: import('./types.js').AudioTrackMeta[];
+  }): Promise<void> {
+    const session = await this.ensureActiveSession();
+    const status = await this.backend.getStatus();
+    const clip = this.db.createClip({
+      session_id: session.id,
+      title: `${status.game.toUpperCase()} OBS Replay`,
+      game: status.game,
+      source_type: 'replay',
+      file_path: saved.filePath,
+      duration_sec: saved.durationSec,
+      width: saved.width,
+      height: saved.height,
+      fps: saved.fps,
+      codec: saved.codec,
+      audio_tracks: saved.audioTracks,
+      size_bytes: saved.sizeBytes,
+      pinned: true,
+      created_at: saved.createdAt,
+    });
+    this.sse.broadcast('replay.saved', {
+      clip,
+      saveDurationMs: saved.saveDurationMs,
+      reason: 'obs_external',
+    });
+    this.streamKit.notifyReplaySaved(clip, saved.saveDurationMs);
+  }
+
+  private beginMatchFinalizing(matchId: string, startedMs: number | null, sessionId: string | null): void {
+    if (this.finalizingTimer) {
+      clearTimeout(this.finalizingTimer);
+      this.finalizingTimer = null;
+    }
+    if (this.finalizingMatchId && this.finalizingMatchId !== matchId) {
+      this.completeFinalizingMatch(this.finalizingMatchId);
+    }
+    this.finalizingMatchId = matchId;
+    this.finalizingMatchStartedMs = startedMs;
+    this.finalizingSessionId = sessionId;
+    this.db.updateMatch(matchId, { status: 'finalizing', ended_at: new Date().toISOString() });
+    this.finalizingTimer = setTimeout(() => {
+      this.finalizingTimer = null;
+      if (this.finalizingMatchId) {
+        this.completeFinalizingMatch(this.finalizingMatchId);
+      }
+    }, 30_000);
+    this.finalizingTimer.unref?.();
+  }
+
+  private completeFinalizingMatch(matchId: string): void {
+    if (this.finalizingTimer) {
+      clearTimeout(this.finalizingTimer);
+      this.finalizingTimer = null;
+    }
+    if (this.finalizingMatchId === matchId) {
+      this.finalizingMatchId = null;
+      this.finalizingMatchStartedMs = null;
+      this.finalizingSessionId = null;
+    }
+    if (!this.db.isOpen()) return;
+    const updated = this.db.updateMatch(matchId, { status: 'completed' });
+    this.db.refreshMatchAggregates(matchId);
+    if (updated) {
+      this.sse.broadcast('match.updated', { match: updated });
+    }
+  }
+
+  private persistSegment(ev: {
+    filePath: string;
+    durationSec: number;
+    sizeBytes: number;
+    game: GameId;
+    createdAt: string;
+  }): void {
+    const sessionId = this.activeSessionId ?? this.finalizingSessionId;
+    const matchId = this.activeMatchId ?? this.finalizingMatchId;
+    const matchStartMs = this.activeMatchId ? this.activeMatchStartedMs : this.finalizingMatchStartedMs;
+    const wasFinalizing = !this.activeMatchId && Boolean(this.finalizingMatchId);
+    const baseName = path.basename(ev.filePath, path.extname(ev.filePath));
+    const existsOnDisk = Boolean(ev.filePath && fs.existsSync(ev.filePath));
+    const realSize = existsOnDisk ? fs.statSync(ev.filePath).size : ev.sizeBytes;
+    const segOffsetSec =
+      matchId && matchStartMs
+        ? Number(Math.max(0, (Date.parse(ev.createdAt) - matchStartMs) / 1000 - ev.durationSec).toFixed(2))
+        : 0;
+
+    // Immediately insert segment (preserves synchronous unit test semantics)
+    const clip = this.db.createClip({
+      session_id: sessionId,
+      match_id: matchId,
+      match_offset_sec: segOffsetSec,
+      title: `${ev.game.toUpperCase()} Match — ${baseName}`,
+      game: ev.game,
+      source_type: 'segment',
+      file_path: ev.filePath,
+      duration_sec: ev.durationSec,
+      size_bytes: realSize,
+      pinned: false,
+      reviewed: false,
+      created_at: ev.createdAt,
+    });
+    // Attach any pending live F10 / Laugh / Rage / Hype markers that fired during this segment
+    this.db.attachPendingLiveMarkers(clip);
+    if (wasFinalizing && matchId) {
+      this.completeFinalizingMatch(matchId);
+    }
+    this.quota.enforceQuota();
+    this.sse.broadcast('segment.created', { clip: this.db.getClip(clip.id) ?? clip });
+
+    // For real files on disk, probe exact duration/fps/tracks asynchronously and auto-prune accidental < 3.5s stubs
+    if (existsOnDisk) {
+      void this.mediaProbe
+        .probeFile(ev.filePath, { durationSec: ev.durationSec, sizeBytes: realSize })
+        .then((probe) => {
+          if (this.disposed || !this.db.isOpen()) return;
+          if (probe.probed && probe.durationSec > 0 && probe.durationSec < 3.5) {
+            this.db.deleteClip(clip.id);
+            this.sse.broadcast('clip.deleted', { id: clip.id, reason: 'short_stub' });
+            return;
+          }
+          if (probe.probed) {
+            const updated = this.db.updateClip(clip.id, {
+              duration_sec: probe.durationSec,
+              width: probe.width,
+              height: probe.height,
+              fps: probe.fps,
+              codec: probe.codec,
+              audio_tracks: probe.audioTracks,
+              tracks_probed: true,
+              size_bytes: probe.sizeBytes || realSize,
+            });
+            if (updated) {
+              this.db.attachPendingLiveMarkers(updated);
+              this.sse.broadcast('clip.updated', { clip: this.db.getClip(updated.id) ?? updated });
+            }
+          }
+        })
+        .catch(() => {});
+    }
+  }
+
+  private rememberHandledReplayPath(filePath: string): void {
+    if (!filePath) return;
+    this.handledReplayPaths.add(filePath);
+    if (this.handledReplayPaths.size > 500) {
+      const oldest = this.handledReplayPaths.values().next().value;
+      if (oldest !== undefined) {
+        this.handledReplayPaths.delete(oldest);
+      }
+    }
+  }
+
+  async waitForPendingAutoScan(): Promise<void> {
+    if (this.pendingAutoScanPromise) {
+      await this.pendingAutoScanPromise;
+    }
+  }
+
+  dispose(): void {
+    this.disposed = true;
+    if (this.finalizingTimer) {
+      clearTimeout(this.finalizingTimer);
+      this.finalizingTimer = null;
+    }
+    this.unsubscribeBackend();
+    this.fpsGuard.dispose();
+    this.matchDetector.dispose();
+    this.gameWatcher.dispose();
+    this.presentMon.dispose();
+    this.hype.dispose();
+    this.sse.closeAll();
+  }
+}
