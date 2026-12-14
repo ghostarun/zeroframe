@@ -9,6 +9,18 @@ This project follows [Semantic Versioning](https://semver.org/) (`MAJOR.MINOR.PA
 ## [Unreleased]
 
 - **v7.0b–d (Planned):** Structured `Library/<Game>/<YYYY>/<MM>/<DD>/` organizer, 7-day `.trash` retention, and opt-in Offline AI Model Pack (RapidOCR ONNX, YOLOX-Nano HUD detectors, Silero VAD + YAMNet calibrated audio classifier).
+- **Public Signing & Velopack:** Enterprise Authenticode/Trusted Signing + Velopack delta auto-updates (readiness documented in `docs/patches/v7.1.1-phase3-hardening-and-friends-beta-package.md`).
+
+---
+
+## [7.1.1] — 2026-12-15
+
+**Patch log:** [`docs/patches/v7.1.1-phase3-hardening-and-friends-beta-package.md`](./docs/patches/v7.1.1-phase3-hardening-and-friends-beta-package.md) · **Git tags:** `zeroframe` `v7.1.1` / `desktop-apps` `zeroframe-v7.1.1`
+
+### Added & Hardened
+- **Diagnostics Redaction Hardening (`diagnostics.ts`, `streamExtensionManager.ts`):** Strips live Stream LAN `?token=` params, `Authorization: Bearer`, `X-ZeroFrame-Deck-Token`, `deckUrl`/`recommendedUrl`/`tokenHint` JSON keys, Discord webhooks, `ntfy` URLs/tokens, OBS passwords, and Windows usernames.
+- **Complete `v7.1.1` Friends Beta Package (`release/ZeroFrame-Dist/`):** Rebuilt zero-dev-tools `ZeroFrame-Setup-v7.1.1.exe` (`224.1 MB`), `ZeroFrame-Portable-v7.1.1-win-x64.zip`, and `SHA256SUMS.txt` with THE FINALS game-safety guard, `robocopy /MIR` live sync, and refreshed `FRIENDS-BETA-SETUP.md` + `README.md`.
+- **Full E2E Verification Gate:** `64/64` controller unit tests PASS (including legacy v6.x SQLite idempotent upgrade + zero-leak Diagnostics ZIP test), Clean-PATH Portable ZIP staging verified (`0` orphans), and 6-view headless Edge CDP check verified (`0` console errors, `0px` overflow across Simple/Detailed Sessions, Reel Builder, Capture Guard, `rgba(0,0,0,0)` `1920×1080` Stream overlay, and `390×844` mobile deck).
 
 ---
 

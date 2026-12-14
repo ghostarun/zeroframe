@@ -106,7 +106,7 @@ async function main(): Promise<void> {
 
   const server = app.listen(port, host, () => {
     const rssMb = (process.memoryUsage().rss / (1024 * 1024)).toFixed(1);
-    console.log(`[ZeroFrame] v7.1.0 Controller daemon listening at http://${host}:${port} (RSS ${rssMb} MB)`);
+    console.log(`[ZeroFrame] v7.1.1 Controller daemon listening at http://${host}:${port} (RSS ${rssMb} MB)`);
     console.log(
       `[ZeroFrame] Studio UI hosting: ${fs.existsSync(studioDistDir) ? studioDistDir : 'not built yet (API-only mode)'}`,
     );

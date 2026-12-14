@@ -61,6 +61,10 @@ export class StreamExtensionManager {
     return this.runtime !== null;
   }
 
+  public getActiveLanDeckToken(): string | null {
+    return this.runtime ? this.runtime.lanDeck.getToken() : null;
+  }
+
   public getStatus(): StreamExtensionStatus {
     const enabled = Boolean(this.ctx.db.getSettings().streamExtensionEnabled);
     return {

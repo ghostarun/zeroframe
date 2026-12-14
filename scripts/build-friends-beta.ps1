@@ -9,16 +9,16 @@
   - Integrity checksums:   release\ZeroFrame-Dist\SHA256SUMS.txt
 #>
 param(
-    [string]$Version = "6.6.0",
+    [string]$Version = "7.1.1",
     [switch]$SkipInstaller,
     [switch]$UpdateLiveRelease
 )
 
 $ErrorActionPreference = 'Stop'
 
-# 1. Gaming safety gate: NEVER build while Overwatch 2 or Valorant is running
+# 1. Gaming safety gate: NEVER build while Overwatch 2, Valorant, THE FINALS, or Marvel Rivals is running
 $activeGames = Get-Process -ErrorAction SilentlyContinue | Where-Object {
-    $_.ProcessName -match '^(Overwatch|VALORANT-Win64-Shipping|Marvel-Win64-Shipping)$'
+    $_.ProcessName -match '^(Overwatch|VALORANT-Win64-Shipping|Discovery|Discovery-e|Discovery-d|Discovery-Win64-Shipping|Marvel-Win64-Shipping)$'
 }
 if ($activeGames) {
     throw "Refusing to build while a competitive game is running: $($activeGames.ProcessName -join ', ')"
@@ -216,8 +216,10 @@ if ($UpdateLiveRelease) {
         Where-Object { $_.CommandLine -match 'zeroframe.*controller' } |
         ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
     Start-Sleep -Milliseconds 400
-    if (Test-Path $liveDir) { Remove-Item $liveDir -Recurse -Force }
-    Copy-Item $stageDir $liveDir -Recurse -Force
+    New-Item -ItemType Directory -Path $liveDir -Force | Out-Null
+    robocopy $stageDir $liveDir /MIR /NFL /NDL /NJH /NJS | Out-Null
+    if ($LASTEXITCODE -gt 7) { throw "Failed to mirror staged build into $liveDir (robocopy exit $LASTEXITCODE)" }
+    $global:LASTEXITCODE = 0
     Write-Host "Updated $liveDir"
 }
 

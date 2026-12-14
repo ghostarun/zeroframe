@@ -64,7 +64,7 @@ export async function checkForZeroFrameUpdates(opts?: {
   forceRefresh?: boolean;
   fetchFn?: typeof fetch;
 }): Promise<ReleaseUpdateInfo> {
-  const currentVersion = opts?.currentVersion || process.env.ZEROFRAME_APP_VERSION || '7.1.0';
+  const currentVersion = opts?.currentVersion || process.env.ZEROFRAME_APP_VERSION || '7.1.1';
   const repo = opts?.repo || DEFAULT_UPDATES_REPO;
   const fetchFn = opts?.fetchFn ?? globalThis.fetch.bind(globalThis);
   const nowMs = Date.now();

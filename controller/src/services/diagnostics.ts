@@ -114,12 +114,12 @@ export function redactSensitiveText(input: string, extraTokens: string[] = []): 
   out = out.replace(/([A-Za-z]:\\+Users\\+)[^\\/\s"'<>|]+/gi, '$1<REDACTED>');
   out = out.replace(/([A-Za-z]:\/+Users\/+)[^\\/\s"'<>|]+/gi, '$1<REDACTED>');
 
-  // 2. Redact secret JSON fields
+  // 2. Redact secret JSON fields (including Stream LAN deck tokens & URLs)
   out = out.replace(
-    /("(?:obsWsPassword|password|secret|token|apiKey|api_key|webhookUrl|authorization|queueAlertNtfyUrl|queueAlertNtfyToken|queueAlertDiscordWebhookUrl)"\s*:\s*)"[^"]*"/gi,
+    /("(?:obsWsPassword|password|secret|token|tokenHint|apiKey|api_key|webhookUrl|authorization|queueAlertNtfyUrl|queueAlertNtfyToken|queueAlertDiscordWebhookUrl|deckUrl|recommendedUrl)"\s*:\s*)"[^"]*"/gi,
     '$1"<REDACTED>"',
   );
-  // Redact Discord webhook URLs & ntfy.sh topic URLs if ever present in logs
+  // Redact Discord webhook URLs, ntfy.sh URLs, Stream LAN deck ?token= params & Bearer/Deck headers
   out = out.replace(
     /https:\/\/(?:ptb\.|canary\.)?discord(?:app)?\.com\/api(?:\/v\d+)?\/webhooks\/[^\s"'<>]+/gi,
     'https://discord.com/api/webhooks/<REDACTED>',
@@ -127,6 +127,18 @@ export function redactSensitiveText(input: string, extraTokens: string[] = []): 
   out = out.replace(
     /https?:\/\/ntfy\.sh\/[^\s"'<>]+/gi,
     'https://ntfy.sh/<REDACTED>',
+  );
+  out = out.replace(
+    /([?&]token=)[^&\s"'<>]+/gi,
+    '$1<REDACTED>',
+  );
+  out = out.replace(
+    /(Authorization\s*:\s*Bearer\s+)[^\s"'<>]+/gi,
+    '$1<REDACTED>',
+  );
+  out = out.replace(
+    /(X-ZeroFrame-Deck-Token\s*:\s*)[^\s"'<>]+/gi,
+    '$1<REDACTED>',
   );
 
   // 3. Redact any explicit caller-provided secret strings (e.g. live obsWsPassword)
@@ -301,7 +313,7 @@ export async function runPreflightChecks(
   ctx: ControllerContext,
   opts?: { forceRefresh?: boolean; skipHostProbe?: boolean },
 ): Promise<PreflightReport> {
-  const version = process.env.ZEROFRAME_APP_VERSION || '7.1.0';
+  const version = process.env.ZEROFRAME_APP_VERSION || '7.1.1';
   const settings = ctx.db.getSettings();
   const backendStatus = await ctx.backend.getStatus();
   const gameActive = ctx.gameWatcher.isGameActive();
@@ -473,11 +485,13 @@ export async function exportRedactedDiagnosticsZip(
   const includedFiles: string[] = [];
 
   const rawSettings = ctx.db.getSettings();
+  const activeLanToken = ctx.streamExtension.getActiveLanDeckToken();
   const secretsToRedact = [
     rawSettings.obsWsPassword,
     rawSettings.queueAlertNtfyUrl,
     rawSettings.queueAlertNtfyToken,
     rawSettings.queueAlertDiscordWebhookUrl,
+    activeLanToken,
   ].filter((s): s is string => typeof s === 'string' && s.trim().length >= 3);
   const redact = (txt: string) => redactSensitiveText(txt, secretsToRedact);
 
@@ -492,7 +506,7 @@ export async function exportRedactedDiagnosticsZip(
 
     const summary = {
       generatedAt: now.toISOString(),
-      appVersion: process.env.ZEROFRAME_APP_VERSION || '7.1.0',
+      appVersion: process.env.ZEROFRAME_APP_VERSION || '7.1.1',
       nodeVersion: process.version,
       system: {
         platform: process.platform,

@@ -4575,4 +4575,83 @@ describe('ZeroFrame Controller Daemon', () => {
     assert.equal(ctx.sse.getInternalListenerCount(), 0, 'Disabling extension must restore 0 bus listeners');
     assert.equal(ctx.streamExtension.isLoaded(), false);
   });
+
+  it('v7.1.1: Phase 3 hardening — redacts Stream LAN pairing tokens, ntfy/Discord secrets & usernames, and upgrades legacy v6.x SQLite idempotently with zero data loss', async () => {
+    // 1. Secret redaction across all sensitive surfaces
+    const rawLog = [
+      'Path: C:\\Users\\TarunGamer\\AppData\\Local\\ZeroFrame\\zeroframe.sqlite',
+      'Webhook: https://discord.com/api/webhooks/1234567890/SuperSecretDiscordTokenXYZ',
+      'Ntfy: https://ntfy.sh/zf-private-topic-9999',
+      'DeckURL: http://192.168.1.42:4412/deck?token=LAN_PAIRING_TOKEN_SECRET_ABC',
+      'Authorization: Bearer BEARER_SECRET_12345',
+      'X-ZeroFrame-Deck-Token: HEADER_SECRET_98765',
+      '{"queueAlertNtfyToken":"tk_secret_ntfy","deckUrl":"http://192.168.1.42:4412/deck?token=XYZ","tokenHint":"abc...xyz"}',
+    ].join('\n');
+
+    const redacted = redactSensitiveText(rawLog, ['LAN_PAIRING_TOKEN_SECRET_ABC', 'tk_secret_ntfy']);
+    for (const leaked of [
+      'TarunGamer',
+      'SuperSecretDiscordTokenXYZ',
+      'zf-private-topic-9999',
+      'LAN_PAIRING_TOKEN_SECRET_ABC',
+      'BEARER_SECRET_12345',
+      'HEADER_SECRET_98765',
+      'tk_secret_ntfy',
+    ]) {
+      assert.ok(!redacted.includes(leaked), `Redactor leaked secret: ${leaked}`);
+    }
+
+    // 2. Real Diagnostics ZIP export with Stream LAN Deck active leaks zero secrets
+    await api(baseUrl, 'POST', '/api/stream/extension/toggle', { enabled: true });
+    const deckRes = await api<{ lanDeck: { recommendedUrl: string } }>(
+      baseUrl,
+      'POST',
+      '/api/stream/lan-deck/toggle',
+      { enabled: true, port: 0 },
+    );
+    const liveLanTok = new URL(deckRes.body.lanDeck.recommendedUrl).searchParams.get('token')!;
+    const diagRes = await api<{ ok: boolean; zipPath: string; redacted: boolean }>(
+      baseUrl,
+      'POST',
+      '/api/system/diagnostics/export',
+      { outputDir: tmpDir, fast: true },
+    );
+    assert.equal(diagRes.status, 200);
+    assert.equal(diagRes.body.ok, true);
+    assert.equal(diagRes.body.redacted, true);
+    const rawZipBuf = fs.readFileSync(diagRes.body.zipPath);
+    assert.ok(!rawZipBuf.includes(Buffer.from(liveLanTok)), 'Live Stream LAN token must never appear in Diagnostics ZIP');
+    await api(baseUrl, 'POST', '/api/stream/extension/toggle', { enabled: false });
+
+    // 3. Idempotent SQLite upgrade from a legacy v6.x schema preserves all existing clips/matches/markers
+    const legacyPath = path.join(tmpDir, 'legacy_v6_upgrade.sqlite');
+    const { DatabaseSync } = await import('node:sqlite');
+    const rawLegacy = new DatabaseSync(legacyPath);
+    rawLegacy.exec(`
+      CREATE TABLE sessions (id TEXT PRIMARY KEY, game TEXT NOT NULL, mode TEXT NOT NULL, started_at TEXT NOT NULL, ended_at TEXT, status TEXT NOT NULL DEFAULT 'active', obs_profile TEXT NOT NULL, segment_count INTEGER NOT NULL DEFAULT 0, total_bytes INTEGER NOT NULL DEFAULT 0, scan_status TEXT NOT NULL DEFAULT 'idle');
+      CREATE TABLE matches (id TEXT PRIMARY KEY, session_id TEXT, game TEXT NOT NULL, map_name TEXT, game_mode TEXT, queue_type TEXT, result TEXT, started_at TEXT NOT NULL, ended_at TEXT, duration_sec REAL NOT NULL DEFAULT 0, status TEXT NOT NULL DEFAULT 'completed', label_source TEXT NOT NULL DEFAULT 'inferred', notes TEXT);
+      CREATE TABLE clips (id TEXT PRIMARY KEY, session_id TEXT, title TEXT NOT NULL, game TEXT NOT NULL, source_type TEXT NOT NULL, file_path TEXT NOT NULL, duration_sec REAL NOT NULL DEFAULT 0, width INTEGER NOT NULL DEFAULT 1920, height INTEGER NOT NULL DEFAULT 1080, fps REAL NOT NULL DEFAULT 60, codec TEXT NOT NULL DEFAULT 'hevc', audio_tracks_json TEXT NOT NULL DEFAULT '[]', size_bytes INTEGER NOT NULL DEFAULT 0, pinned INTEGER NOT NULL DEFAULT 0, reviewed INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL);
+      CREATE TABLE markers (id TEXT PRIMARY KEY, clip_id TEXT, session_id TEXT, timestamp_sec REAL NOT NULL, kind TEXT NOT NULL, label TEXT NOT NULL, confidence REAL NOT NULL DEFAULT 1.0, source TEXT NOT NULL, created_at TEXT NOT NULL);
+      CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+      INSERT INTO matches (id, game, map_name, started_at, duration_sec) VALUES ('m_legacy_1', 'overwatch2', 'King''s Row', '2026-12-10T10:00:00.000Z', 600);
+      INSERT INTO clips (id, title, game, source_type, file_path, duration_sec, size_bytes, pinned, reviewed, created_at) VALUES ('c_legacy_1', 'Legacy Clutch', 'overwatch2', 'replay', 'C:\\clips\\legacy.mp4', 45, 50000000, 1, 1, '2026-12-10T10:05:00.000Z');
+      INSERT INTO markers (id, clip_id, timestamp_sec, kind, label, confidence, source, created_at) VALUES ('mk_legacy_1', 'c_legacy_1', 20, 'bookmark', 'Legacy F10', 1.0, 'manual', '2026-12-10T10:05:00.000Z');
+    `);
+    rawLegacy.close();
+
+    // Open twice with v7.1.1 ZeroFrameDB to prove full idempotency and zero data loss
+    const upgraded1 = new ZeroFrameDB(legacyPath);
+    assert.equal(upgraded1.getClip('c_legacy_1')?.title, 'Legacy Clutch');
+    assert.equal(upgraded1.getClip('c_legacy_1')?.pinned, true);
+    assert.equal(upgraded1.listMarkers({ clipId: 'c_legacy_1' }).length, 1);
+    assert.equal(upgraded1.getSettings().streamExtensionEnabled, false, 'Stream extension must default OFF');
+    assert.equal(upgraded1.getSettings().autoAudioHighlightsEnabled, false, 'Auto audio highlights must default OFF');
+    upgraded1.createFavorite({ clip_id: 'c_legacy_1', target_type: 'clip' });
+    upgraded1.close();
+
+    const upgraded2 = new ZeroFrameDB(legacyPath);
+    assert.equal(upgraded2.getClip('c_legacy_1')?.favorited, true, 'v7 favorites persist across reopen');
+    assert.equal(upgraded2.listMarkers({ clipId: 'c_legacy_1' }).length, 1);
+    upgraded2.close();
+  });
 });
