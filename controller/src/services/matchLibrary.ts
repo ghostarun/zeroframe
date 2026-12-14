@@ -4,11 +4,52 @@ import type { OcrHudLine } from './matchDetector.js';
 
 export type Ow2GameMode = 'escort' | 'hybrid' | 'control' | 'push' | 'flashpoint' | 'clash';
 
+export type ValorantGameMode =
+  | 'competitive'
+  | 'unrated'
+  | 'swiftplay'
+  | 'spike_rush'
+  | 'deathmatch'
+  | 'team_deathmatch'
+  | 'premier'
+  | 'escalation'
+  | 'custom';
+
 export interface Ow2MapEntry {
   canonical: string;
   mode: Ow2GameMode;
   aliases: string[];
 }
+
+export interface ValorantMapEntry {
+  canonical: string;
+  mode: 'standard' | 'team_deathmatch';
+  aliases: string[];
+}
+
+export const VALORANT_MAP_CATALOG: readonly ValorantMapEntry[] = [
+  // Standard Tactical Maps
+  { canonical: 'Abyss', mode: 'standard', aliases: ['ABYSS'] },
+  { canonical: 'Ascent', mode: 'standard', aliases: ['ASCENT'] },
+  { canonical: 'Bind', mode: 'standard', aliases: ['BIND'] },
+  { canonical: 'Breeze', mode: 'standard', aliases: ['BREEZE'] },
+  { canonical: 'Corrode', mode: 'standard', aliases: ['CORRODE'] },
+  { canonical: 'Fracture', mode: 'standard', aliases: ['FRACTURE'] },
+  { canonical: 'Haven', mode: 'standard', aliases: ['HAVEN'] },
+  { canonical: 'Icebox', mode: 'standard', aliases: ['ICEBOX'] },
+  { canonical: 'Lotus', mode: 'standard', aliases: ['LOTUS'] },
+  { canonical: 'Pearl', mode: 'standard', aliases: ['PEARL'] },
+  { canonical: 'Split', mode: 'standard', aliases: ['SPLIT'] },
+  { canonical: 'Sunset', mode: 'standard', aliases: ['SUNSET'] },
+  // Team Deathmatch Maps
+  { canonical: 'District', mode: 'team_deathmatch', aliases: ['DISTRICT'] },
+  { canonical: 'Drift', mode: 'team_deathmatch', aliases: ['DRIFT'] },
+  { canonical: 'Glitch', mode: 'team_deathmatch', aliases: ['GLITCH'] },
+  { canonical: 'Kasbah', mode: 'team_deathmatch', aliases: ['KASBAH'] },
+  { canonical: 'Piazza', mode: 'team_deathmatch', aliases: ['PIAZZA'] },
+];
+
+export const VALORANT_MAP_NAMES: readonly string[] = VALORANT_MAP_CATALOG.map((m) => m.canonical);
 
 export const OW2_MAP_CATALOG: readonly Ow2MapEntry[] = [
   // Escort
@@ -95,13 +136,40 @@ export function lookupCanonicalOw2Map(name: string): Ow2MapEntry | null {
   return null;
 }
 
+export function lookupCanonicalValorantMap(name: string): ValorantMapEntry | null {
+  const norm = normalizeOcrText(name);
+  if (!norm) return null;
+  for (const entry of VALORANT_MAP_CATALOG) {
+    if (normalizeOcrText(entry.canonical) === norm) return entry;
+    if (entry.aliases.some((a) => normalizeOcrText(a) === norm)) return entry;
+  }
+  return null;
+}
+
+export function lookupCanonicalMapForGame(
+  game: GameId,
+  name: string,
+): { canonical: string; mode: string } | null {
+  if (game === 'valorant') {
+    const val = lookupCanonicalValorantMap(name);
+    return val ? { canonical: val.canonical, mode: val.mode === 'team_deathmatch' ? 'team_deathmatch' : 'competitive' } : null;
+  }
+  if (game === 'overwatch2') {
+    const ow = lookupCanonicalOw2Map(name);
+    return ow ? { canonical: ow.canonical, mode: ow.mode } : null;
+  }
+  return null;
+}
+
 export interface ExtractedOw2Meta {
   mapName?: string;
-  gameMode?: Ow2GameMode;
-  queueType?: 'competitive' | 'quick_play' | 'arcade' | 'custom';
-  result?: 'victory' | 'defeat';
+  gameMode?: Ow2GameMode | ValorantGameMode | string;
+  queueType?: 'competitive' | 'quick_play' | 'unrated' | 'swiftplay' | 'premier' | 'arcade' | 'custom' | string;
+  result?: 'victory' | 'defeat' | 'draw';
   distance?: number;
 }
+
+export type ExtractedMatchMeta = ExtractedOw2Meta;
 
 /**
  * Pure zero-latency OW2 map / mode / result extractor operating on existing OCR HUD lines.
@@ -157,6 +225,96 @@ export function extractOw2MatchMeta(lines: OcrHudLine[]): ExtractedOw2Meta {
   }
 
   return out;
+}
+
+/**
+ * Pure zero-latency Valorant map / mode / result extractor operating on OBS WGC OCR lines.
+ * Strictly Vanguard-safe: operates only on captured frames, never reads game memory.
+ */
+export function extractValorantMatchMeta(lines: OcrHudLine[]): ExtractedMatchMeta {
+  if (!lines || lines.length === 0) return {};
+
+  const fullText = lines.map((l) => l.text).join(' | ');
+  const out: ExtractedMatchMeta = {};
+
+  if (/\bVICTORY\b/i.test(fullText)) out.result = 'victory';
+  else if (/\bDEFEAT\b/i.test(fullText)) out.result = 'defeat';
+  else if (/\bDRAW\b/i.test(fullText)) out.result = 'draw';
+
+  if (/\bTEAM\s+DEATHMATCH\b/i.test(fullText)) {
+    out.gameMode = 'team_deathmatch';
+    out.queueType = 'team_deathmatch';
+  } else if (/\bCOMPETITIVE\b/i.test(fullText)) {
+    out.gameMode = 'competitive';
+    out.queueType = 'competitive';
+  } else if (/\bSWIFTPLAY\b/i.test(fullText)) {
+    out.gameMode = 'swiftplay';
+    out.queueType = 'swiftplay';
+  } else if (/\bSPIKE\s+RUSH\b/i.test(fullText)) {
+    out.gameMode = 'spike_rush';
+    out.queueType = 'spike_rush';
+  } else if (/\bPREMIER\b/i.test(fullText)) {
+    out.gameMode = 'premier';
+    out.queueType = 'premier';
+  } else if (/\bDEATHMATCH\b/i.test(fullText)) {
+    out.gameMode = 'deathmatch';
+    out.queueType = 'deathmatch';
+  } else if (/\bESCALATION\b/i.test(fullText)) {
+    out.gameMode = 'escalation';
+    out.queueType = 'escalation';
+  } else if (/\bUNRATED\b/i.test(fullText)) {
+    out.gameMode = 'unrated';
+    out.queueType = 'unrated';
+  } else if (/\bCUSTOM\s+GAME\b/i.test(fullText)) {
+    out.gameMode = 'custom';
+    out.queueType = 'custom';
+  }
+
+  let bestEntry: ValorantMapEntry | null = null;
+  let bestDist = 99;
+
+  for (const line of lines) {
+    // Map names appear on loading screen (top-left/center), agent select (top-left), and TAB scoreboard (top-left).
+    // Exclude killfeed (top-right) and bottom-right weapon HUD.
+    if (line.yPct > 72 && line.xPct > 45) continue;
+    if (line.xPct > 65 && line.yPct < 30) continue;
+    const norm = normalizeOcrText(line.text);
+    if (norm.length < 4 || norm.length > 24) continue;
+    const folded = foldOcrAmbiguous(norm);
+
+    for (const entry of VALORANT_MAP_CATALOG) {
+      for (const alias of entry.aliases) {
+        const target = normalizeOcrText(alias);
+        // Short 4-5 char Valorant map names (BIND, ABYSS, HAVEN, LOTUS, PEARL, SPLIT, DRIFT) require strict <=1 distance
+        const maxDist = target.length <= 5 ? 0 : target.length <= 7 ? 1 : 2;
+        if (Math.abs(norm.length - target.length) > maxDist) continue;
+        const d1 = levenshtein(norm, target);
+        const d2 = levenshtein(folded, foldOcrAmbiguous(target));
+        const d = Math.min(d1, d2);
+        if (d <= maxDist && d < bestDist) {
+          bestDist = d;
+          bestEntry = entry;
+        }
+      }
+    }
+  }
+
+  if (bestEntry) {
+    out.mapName = bestEntry.canonical;
+    if (!out.gameMode && bestEntry.mode === 'team_deathmatch') {
+      out.gameMode = 'team_deathmatch';
+    }
+    out.distance = bestDist;
+  }
+
+  return out;
+}
+
+export function extractMatchMetaForGame(game: GameId, lines: OcrHudLine[]): ExtractedMatchMeta {
+  if (game === 'valorant') {
+    return extractValorantMatchMeta(lines);
+  }
+  return extractOw2MatchMeta(lines);
 }
 
 /**

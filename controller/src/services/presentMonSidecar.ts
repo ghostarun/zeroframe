@@ -400,8 +400,137 @@ export class PresentMonSidecarService {
     };
     this.sse.broadcast('telemetry.live', this.state);
 
-    let accumulatedCsv = '';
+    // Incremental streaming parser: avoids reparsing and sorting the full 120s CSV every 900ms during capture.
+    // Computes exact P99/P99.9/GPU-Busy percentiles once on completion!
+    let lineRemainder = '';
+    let headerParsed = false;
+    let frameMsIdx = -1;
+    let modeIdx = -1;
+    let gpuBusyIdx = -1;
+    const frameTimes: number[] = [];
+    const gpuBusies: number[] = [];
+    const modeCounts = new Map<string, number>();
+    let sumFrameMs = 0;
+    let independentFlipCount = 0;
+    let halfRefreshBandCount = 0;
+    let stallCountOver20ms = 0;
     let lastEmitMs = 0;
+
+    const ingestLine = (rawLine: string): void => {
+      const line = rawLine.trim();
+      if (!line) return;
+      if (!headerParsed) {
+        headerParsed = true;
+        const headers = line.split(',').map((h) => h.trim().toLowerCase());
+        frameMsIdx = headers.findIndex(
+          (h) => h === 'msbetweenpresents' || h === 'frametime' || h === 'msframetime',
+        );
+        modeIdx = headers.findIndex((h) => h === 'presentmode');
+        gpuBusyIdx = headers.findIndex((h) => h === 'msgpubusy' || h === 'gpubusy');
+        return;
+      }
+      if (frameMsIdx < 0) return;
+      const cols = line.split(',');
+      if (cols.length <= frameMsIdx) return;
+      const ms = Number(cols[frameMsIdx]);
+      if (!Number.isFinite(ms) || ms <= 0) return;
+
+      frameTimes.push(ms);
+      sumFrameMs += ms;
+      if (ms > 20.0) stallCountOver20ms += 1;
+      if (ms >= 5.85 && ms <= 6.65) halfRefreshBandCount += 1;
+
+      if (modeIdx >= 0 && cols[modeIdx] !== undefined) {
+        const mode = cols[modeIdx].trim() || 'Unknown';
+        modeCounts.set(mode, (modeCounts.get(mode) ?? 0) + 1);
+        if (mode.toLowerCase().includes('independent flip')) {
+          independentFlipCount += 1;
+        }
+      }
+      if (gpuBusyIdx >= 0 && cols[gpuBusyIdx] !== undefined) {
+        const gb = Number(cols[gpuBusyIdx]);
+        if (Number.isFinite(gb) && gb >= 0) {
+          gpuBusies.push(gb);
+        }
+      }
+    };
+
+    const buildMetrics = (includePercentiles: boolean): PresentMonLiveMetrics => {
+      const sampleCount = frameTimes.length;
+      if (sampleCount === 0) {
+        return {
+          sampleCount: 0,
+          avgFps: 0,
+          low1PctFps: 0,
+          low01PctFps: 0,
+          p99FrameMs: 0,
+          p999FrameMs: 0,
+          dominantPresentMode: 'None',
+          independentFlipPct: 0,
+          halfRefreshLockDetected: false,
+          stallCountOver20ms: 0,
+          gpuBusyMs: null,
+          verdict: 'NO_FRAMES',
+          isMock: false,
+        };
+      }
+      const meanMs = sumFrameMs / sampleCount;
+      const avgFps = Number((1000 / meanMs).toFixed(1));
+      let p99Ms = 0;
+      let p999Ms = 0;
+      let low1PctFps = 0;
+      let low01PctFps = 0;
+      let gpuBusyMs: number | null = null;
+
+      if (includePercentiles) {
+        const sortedMs = [...frameTimes].sort((a, b) => a - b);
+        p99Ms = computePercentile(sortedMs, 99);
+        p999Ms = computePercentile(sortedMs, 99.9);
+        low1PctFps = p99Ms > 0 ? Number((1000 / p99Ms).toFixed(1)) : 0;
+        low01PctFps = p999Ms > 0 ? Number((1000 / p999Ms).toFixed(1)) : 0;
+        if (gpuBusies.length > 0) {
+          const sortedGpu = [...gpuBusies].sort((a, b) => a - b);
+          gpuBusyMs = Number(computePercentile(sortedGpu, 50).toFixed(3));
+        }
+      }
+
+      let dominantPresentMode = 'Unknown';
+      let topModeCount = -1;
+      for (const [mode, count] of modeCounts.entries()) {
+        if (count > topModeCount) {
+          topModeCount = count;
+          dominantPresentMode = mode;
+        }
+      }
+      const independentFlipPct =
+        modeCounts.size > 0 ? Number(((independentFlipCount / sampleCount) * 100).toFixed(1)) : 0;
+      const halfRefreshLockDetected = sampleCount >= 10 && halfRefreshBandCount / sampleCount >= 0.45;
+
+      let verdict: PresentMonLiveMetrics['verdict'] = 'HEALTHY_320HZ';
+      if (halfRefreshLockDetected) {
+        verdict = 'HALF_REFRESH_LOCK';
+      } else if (modeCounts.size > 0 && independentFlipPct < 80) {
+        verdict = 'DEGRADED_COMPOSED_FLIP';
+      } else if (stallCountOver20ms >= 2) {
+        verdict = 'STALL_WARNING';
+      }
+
+      return {
+        sampleCount,
+        avgFps,
+        low1PctFps,
+        low01PctFps,
+        p99FrameMs: Number(p99Ms.toFixed(3)),
+        p999FrameMs: Number(p999Ms.toFixed(3)),
+        dominantPresentMode,
+        independentFlipPct,
+        halfRefreshLockDetected,
+        stallCountOver20ms,
+        gpuBusyMs,
+        verdict,
+        isMock: false,
+      };
+    };
 
     this.activePromise = (async (): Promise<PresentMonHealthStatus> => {
       try {
@@ -409,14 +538,19 @@ export class PresentMonSidecarService {
           binaryPath,
           args,
           (chunk) => {
-            accumulatedCsv += chunk;
+            lineRemainder += chunk;
+            const parts = lineRemainder.split(/\r?\n/);
+            lineRemainder = parts.pop() ?? '';
+            for (const part of parts) {
+              ingestLine(part);
+            }
             const now = Date.now();
-            if (now - lastEmitMs >= 900) {
+            if (now - lastEmitMs >= 1000) {
               lastEmitMs = now;
-              const liveMetrics = parsePresentMonCsvRows(accumulatedCsv, false);
+              // Lightweight live update (no full-array percentile sort mid-capture)
               this.state = {
                 ...this.state,
-                metrics: liveMetrics,
+                metrics: buildMetrics(false),
               };
               this.sse.broadcast('telemetry.live', this.state);
             }
@@ -424,7 +558,10 @@ export class PresentMonSidecarService {
           controller.signal,
         );
 
-        const finalMetrics = parsePresentMonCsvRows(accumulatedCsv, false);
+        if (lineRemainder.trim()) {
+          ingestLine(lineRemainder);
+        }
+        const finalMetrics = buildMetrics(true);
         const doneIso = new Date().toISOString();
         this.state = {
           status: 'completed',

@@ -289,6 +289,7 @@ export interface ZeroFrameSettings {
   streamKitSyncEnabled: boolean;
   gameWatcherEnabled?: boolean;
   autoScanOnExit?: boolean;
+  maxFpsSuspendOcrInMatch?: boolean;
   playerName?: string;
   scannerHighlightMode?: ScannerHighlightMode;
 }
@@ -304,6 +305,7 @@ export interface GameWatcherStatus {
   state: GameWatcherLifecycleState;
   activeGame: GameId | null;
   activeProcess: string | null;
+  activePid?: number | null;
   detectedProcesses: string[];
   idleWorkersPaused: boolean;
   lastTransitionAt: string | null;

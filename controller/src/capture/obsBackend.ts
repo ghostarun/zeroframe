@@ -46,9 +46,11 @@ export interface ObsBackendOptions {
   lanSrtPort?: number;
   collectionSwitchDelayMs?: number;
   statsPollIntervalMs?: number;
+  reconcileIntervalMs?: number;
   volumeMeterThrottleMs?: number;
   deadStreamTimeoutMs?: number;
   wasapiBounceCooldownMs?: number;
+  isGameActive?: () => boolean;
   mediaProbe?: MediaProbeService;
   obsClient?: ObsSocketLike;
 }
@@ -137,10 +139,22 @@ export class ObsWebsocketBackend implements CaptureBackend {
     lanSrtPort: number;
     collectionSwitchDelayMs: number;
     statsPollIntervalMs: number;
+    reconcileIntervalMs: number;
     volumeMeterThrottleMs: number;
     deadStreamTimeoutMs: number;
     wasapiBounceCooldownMs: number;
   };
+  private isGameActiveFn?: () => boolean;
+  private lastStatusSyncMs = 0;
+  private lastAudioSyncMs = 0;
+  private statusSyncInFlight: Promise<void> | null = null;
+  private audioSyncInFlight: Promise<void> | null = null;
+  private readonly audioRepairLog: Array<{
+    timestamp: string;
+    track: number;
+    inputName: string;
+    succeeded: boolean;
+  }> = [];
 
   private connected = false;
   private mode: CaptureMode;
@@ -175,11 +189,13 @@ export class ObsWebsocketBackend implements CaptureBackend {
       lanSrtHost: opts.lanSrtHost ?? '192.168.1.50',
       lanSrtPort: opts.lanSrtPort ?? 9998,
       collectionSwitchDelayMs: opts.collectionSwitchDelayMs ?? 600,
-      statsPollIntervalMs: opts.statsPollIntervalMs ?? 2000,
-      volumeMeterThrottleMs: opts.volumeMeterThrottleMs ?? 400,
+      statsPollIntervalMs: opts.statsPollIntervalMs ?? 5000,
+      reconcileIntervalMs: opts.reconcileIntervalMs ?? 45_000,
+      volumeMeterThrottleMs: opts.volumeMeterThrottleMs ?? 1000,
       deadStreamTimeoutMs: opts.deadStreamTimeoutMs ?? 45_000,
       wasapiBounceCooldownMs: opts.wasapiBounceCooldownMs ?? 30_000,
     };
+    this.isGameActiveFn = opts.isGameActive;
     this.mode = opts.initialMode ?? 'competitive_replay';
     this.policy = resolveGameProfilePolicy(opts.initialGame ?? 'overwatch2');
 
@@ -230,6 +246,19 @@ export class ObsWebsocketBackend implements CaptureBackend {
     });
   }
 
+  public setGameActiveProvider(fn: () => boolean): void {
+    this.isGameActiveFn = fn;
+  }
+
+  public getAudioRepairLog(): Array<{
+    timestamp: string;
+    track: number;
+    inputName: string;
+    succeeded: boolean;
+  }> {
+    return [...this.audioRepairLog];
+  }
+
   private emit(event: CaptureBackendEvent): void {
     for (const listener of this.listeners) {
       try {
@@ -251,12 +280,24 @@ export class ObsWebsocketBackend implements CaptureBackend {
     this.obs.on('ConnectionClosed', () => {
       this.stopStatsPolling();
       this.connected = false;
+      this.lastStatusSyncMs = 0;
+      this.lastAudioSyncMs = 0;
       this.replayBufferActive = false;
       this.recordingActive = false;
       this.streamingActive = false;
       this.currentRecordingPath = null;
       this.rejectAllPendingSaves('OBS WebSocket connection closed before ReplayBufferSaved arrived.');
       this.emit({ type: 'disconnected', reason: 'OBS WebSocket connection closed' });
+    });
+
+    this.obs.on('InputCreated', () => {
+      this.lastAudioSyncMs = 0;
+    });
+    this.obs.on('InputRemoved', () => {
+      this.lastAudioSyncMs = 0;
+    });
+    this.obs.on('InputNameChanged', () => {
+      this.lastAudioSyncMs = 0;
     });
 
     this.obs.on('ReplayBufferStateChanged', (data) => {
@@ -396,8 +437,12 @@ export class ObsWebsocketBackend implements CaptureBackend {
           entry.warnings = [];
           healthChanged = true;
         }
-      } else if (matchedSpec.isWasapiProcess && matchedSpec.track === 2) {
-        // Dead-stream watchdog on primary WASAPI Game Audio track during capture
+      } else if (
+        matchedSpec.isWasapiProcess &&
+        matchedSpec.track === 2 &&
+        (this.recordingActive || this.replayBufferActive)
+      ) {
+        // Dead-stream watchdog on primary WASAPI Game Audio track during active capture only
         const startedSilent = this.silentSinceMs.get(matchedSpec.track) ?? nowMs;
         if (!this.silentSinceMs.has(matchedSpec.track)) {
           this.silentSinceMs.set(matchedSpec.track, startedSilent);
@@ -456,7 +501,21 @@ export class ObsWebsocketBackend implements CaptureBackend {
         inputSettings: { ...inputSettings },
         overlay: true,
       });
+      this.audioRepairLog.unshift({
+        timestamp: new Date(nowMs).toISOString(),
+        track,
+        inputName,
+        succeeded: true,
+      });
+      if (this.audioRepairLog.length > 30) this.audioRepairLog.pop();
     } catch {
+      this.audioRepairLog.unshift({
+        timestamp: new Date(nowMs).toISOString(),
+        track,
+        inputName,
+        succeeded: false,
+      });
+      if (this.audioRepairLog.length > 30) this.audioRepairLog.pop();
       // Non-fatal if source does not support settings bounce
     }
   }
@@ -553,6 +612,18 @@ export class ObsWebsocketBackend implements CaptureBackend {
       }
     } catch {
       sizeBytes = 0;
+    }
+    // Defer ffprobe subprocess spawning while a game is actively running; post-game flush probes exact metadata
+    if (this.isGameActiveFn?.()) {
+      this.emit({
+        type: 'segment_created',
+        filePath,
+        durationSec: 300,
+        sizeBytes,
+        game: this.policy.game,
+        createdAt: new Date().toISOString(),
+      });
+      return;
     }
     const probed = await this.mediaProbe.probeFile(filePath, {
       durationSec: 300,
@@ -915,7 +986,7 @@ export class ObsWebsocketBackend implements CaptureBackend {
       this.connected = true;
       this.lastError = null;
 
-      await this.syncStateFromObs();
+      await this.syncStateFromObs(true);
       await this.pollObsStats();
       this.startStatsPolling();
       this.emit({ type: 'connected', status: this.snapshotStatus() });
@@ -938,76 +1009,118 @@ export class ObsWebsocketBackend implements CaptureBackend {
     this.connected = false;
   }
 
-  private async syncStateFromObs(): Promise<void> {
+  private async syncStateFromObs(force = false): Promise<void> {
     if (!this.connected) return;
-    try {
-      const replay = await this.obs.call('GetReplayBufferStatus');
-      this.replayBufferActive = Boolean(replay?.outputActive);
-    } catch {
-      this.replayBufferActive = false;
+    const nowMs = Date.now();
+    if (
+      !force &&
+      this.lastStatusSyncMs > 0 &&
+      nowMs - this.lastStatusSyncMs < this.options.reconcileIntervalMs
+    ) {
+      return;
     }
-    try {
-      const record = await this.obs.call('GetRecordStatus');
-      this.recordingActive = Boolean(record?.outputActive);
-    } catch {
-      this.recordingActive = false;
+    if (this.statusSyncInFlight) {
+      return this.statusSyncInFlight;
     }
-    try {
-      const stream = await this.obs.call('GetStreamStatus');
-      this.streamingActive = Boolean(stream?.outputActive);
-    } catch {
-      this.streamingActive = false;
-    }
-    await this.refreshAudioInputsFromObs();
-  }
-
-  private async refreshAudioInputsFromObs(): Promise<void> {
-    if (!this.connected) return;
-    try {
-      const { inputs } = await this.obs.call('GetInputList');
-      const inputList = Array.isArray(inputs) ? inputs : [];
-      const inputNames = inputList.map((i: Record<string, unknown>) => ({
-        name: String(i.inputName ?? ''),
-        lower: String(i.inputName ?? '').toLowerCase(),
-        kind: String(i.inputKind ?? ''),
-      }));
-
-      for (const spec of EXPECTED_AUDIO_SOURCES) {
-        const entry = this.trackHealth.get(spec.track)!;
-        const matched = inputNames.find((i) => spec.keywords.some((kw) => i.lower.includes(kw)));
-        if (!matched) {
-          entry.status = 'error';
-          entry.warnings = [
-            `${spec.name} source missing in active OBS scene (verify WASAPI Application Audio Capture / Mic source).`,
-          ];
-          continue;
-        }
-        entry.sourceName = matched.name;
+    this.statusSyncInFlight = (async () => {
+      try {
         try {
-          const muteResp = await this.obs.call('GetInputMute', { inputName: matched.name });
-          entry.muted = Boolean(muteResp?.inputMuted);
-          if (entry.muted) {
-            entry.status = 'warning';
-            entry.warnings = [`${spec.name} (${matched.name}) is muted.`];
-          } else if (entry.status !== 'error' || !this.silentSinceMs.has(spec.track)) {
-            // Preserve active dead-stream watchdog error if silent timer already tripped
-            entry.status = 'ok';
-            entry.warnings = [];
-            entry.lastActiveAt = entry.lastActiveAt ?? new Date().toISOString();
-          }
+          const replay = await this.obs.call('GetReplayBufferStatus');
+          this.replayBufferActive = Boolean(replay?.outputActive);
         } catch {
-          entry.status = 'warning';
-          entry.warnings = [`Unable to query mute state for ${matched.name}.`];
+          this.replayBufferActive = false;
         }
+        try {
+          const record = await this.obs.call('GetRecordStatus');
+          this.recordingActive = Boolean(record?.outputActive);
+        } catch {
+          this.recordingActive = false;
+        }
+        try {
+          const stream = await this.obs.call('GetStreamStatus');
+          this.streamingActive = Boolean(stream?.outputActive);
+        } catch {
+          this.streamingActive = false;
+        }
+        await this.refreshAudioInputsFromObs(force);
+        this.lastStatusSyncMs = Date.now();
+      } finally {
+        this.statusSyncInFlight = null;
       }
-    } catch (err) {
-      this.lastError = err instanceof Error ? err.message : String(err);
-    }
+    })();
+    return this.statusSyncInFlight;
   }
 
-  async getStatus(): Promise<CaptureStatus> {
+  private async refreshAudioInputsFromObs(force = false): Promise<void> {
+    if (!this.connected) return;
+    const nowMs = Date.now();
+    if (
+      !force &&
+      this.lastAudioSyncMs > 0 &&
+      nowMs - this.lastAudioSyncMs < this.options.reconcileIntervalMs
+    ) {
+      return;
+    }
+    if (this.audioSyncInFlight) {
+      return this.audioSyncInFlight;
+    }
+    this.audioSyncInFlight = (async () => {
+      try {
+        const { inputs } = await this.obs.call('GetInputList');
+        const inputList = Array.isArray(inputs) ? inputs : [];
+        const inputNames = inputList.map((i: Record<string, unknown>) => ({
+          name: String(i.inputName ?? ''),
+          lower: String(i.inputName ?? '').toLowerCase(),
+          kind: String(i.inputKind ?? ''),
+        }));
+
+        for (const spec of EXPECTED_AUDIO_SOURCES) {
+          const entry = this.trackHealth.get(spec.track)!;
+          const matched = inputNames.find((i) => spec.keywords.some((kw) => i.lower.includes(kw)));
+          if (!matched) {
+            entry.status = 'error';
+            entry.warnings = [
+              `${spec.name} source missing in active OBS scene (verify WASAPI Application Audio Capture / Mic source).`,
+            ];
+            continue;
+          }
+          entry.sourceName = matched.name;
+          try {
+            const muteResp = await this.obs.call('GetInputMute', { inputName: matched.name });
+            entry.muted = Boolean(muteResp?.inputMuted);
+            if (entry.muted) {
+              entry.status = 'warning';
+              entry.warnings = [`${spec.name} (${matched.name}) is muted.`];
+            } else if (entry.status !== 'error' || !this.silentSinceMs.has(spec.track)) {
+              // Preserve active dead-stream watchdog error if silent timer already tripped
+              entry.status = 'ok';
+              entry.warnings = [];
+              entry.lastActiveAt = entry.lastActiveAt ?? new Date().toISOString();
+            }
+          } catch {
+            entry.status = 'warning';
+            entry.warnings = [`Unable to query mute state for ${matched.name}.`];
+          }
+        }
+        this.lastAudioSyncMs = Date.now();
+      } catch (err) {
+        this.lastError = err instanceof Error ? err.message : String(err);
+      } finally {
+        this.audioSyncInFlight = null;
+      }
+    })();
+    return this.audioSyncInFlight;
+  }
+
+  async getStatus(opts?: { forceRefresh?: boolean }): Promise<CaptureStatus> {
     if (this.connected) {
-      await this.syncStateFromObs();
+      const stale =
+        opts?.forceRefresh ||
+        this.lastStatusSyncMs === 0 ||
+        Date.now() - this.lastStatusSyncMs >= this.options.reconcileIntervalMs;
+      if (stale) {
+        await this.syncStateFromObs(Boolean(opts?.forceRefresh));
+      }
     }
     return this.snapshotStatus();
   }
@@ -1204,7 +1317,7 @@ export class ObsWebsocketBackend implements CaptureBackend {
         }
       }
 
-      await this.refreshAudioInputsFromObs();
+      await this.refreshAudioInputsFromObs(true);
     }
 
     this.emit({ type: 'profile_changed', policy });
@@ -1236,9 +1349,15 @@ export class ObsWebsocketBackend implements CaptureBackend {
     };
   }
 
-  async getAudioHealth(): Promise<AudioHealthReport> {
+  async getAudioHealth(opts?: { forceRefresh?: boolean }): Promise<AudioHealthReport> {
     if (this.connected) {
-      await this.refreshAudioInputsFromObs();
+      const stale =
+        opts?.forceRefresh ||
+        this.lastAudioSyncMs === 0 ||
+        Date.now() - this.lastAudioSyncMs >= this.options.reconcileIntervalMs;
+      if (stale) {
+        await this.refreshAudioInputsFromObs(Boolean(opts?.forceRefresh));
+      }
     }
     return this.buildAudioHealthSnapshot();
   }

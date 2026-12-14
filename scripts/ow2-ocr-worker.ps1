@@ -1,6 +1,21 @@
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 
+# Lower worker priority and pin to the last physical core (top 2 logical threads on >=6-thread CPUs)
+# so background OCR never preempts OW2's main game threads on Ryzen 5 5600 (6C/12T).
+try {
+    $selfProc = [System.Diagnostics.Process]::GetCurrentProcess()
+    $selfProc.PriorityClass = [System.Diagnostics.ProcessPriorityClass]::BelowNormal
+    $cpuCount = [Environment]::ProcessorCount
+    if ($cpuCount -ge 6 -and $cpuCount -le 64) {
+        $mask = ([int64]1 -shl ($cpuCount - 1)) -bor ([int64]1 -shl ($cpuCount - 2))
+        $selfProc.ProcessorAffinity = [IntPtr]$mask
+    }
+}
+catch {
+    # Non-fatal if OS restricts affinity/priority
+}
+
 Add-Type -AssemblyName System.Runtime.WindowsRuntime
 $asTaskGeneric = ([System.WindowsRuntimeSystemExtensions].GetMethods() |
     Where-Object {
@@ -18,6 +33,7 @@ function Await-WinRt($WinRtTask, $ResultType) {
 
 [Windows.Storage.StorageFile,Windows.Storage,ContentType=WindowsRuntime] | Out-Null
 [Windows.Graphics.Imaging.BitmapDecoder,Windows.Graphics.Imaging,ContentType=WindowsRuntime] | Out-Null
+[Windows.Graphics.Imaging.BitmapBounds,Windows.Graphics.Imaging,ContentType=WindowsRuntime] | Out-Null
 [Windows.Media.Ocr.OcrEngine,Windows.Media.Ocr,ContentType=WindowsRuntime] | Out-Null
 
 $ocr = [Windows.Media.Ocr.OcrEngine]::TryCreateFromUserProfileLanguages()
@@ -27,19 +43,94 @@ if (-not $ocr) {
     exit 1
 }
 
-[Console]::Out.WriteLine('{"ready":true}')
+function Invoke-OcrRegion {
+    param(
+        $Decoder,
+        [uint32]$ScaledW,
+        [uint32]$ScaledH,
+        [uint32]$CropX,
+        [uint32]$CropY,
+        [uint32]$CropW,
+        [uint32]$CropH,
+        $OutLines
+    )
+    if ($CropW -lt 16 -or $CropH -lt 16) { return }
+    $transform = New-Object Windows.Graphics.Imaging.BitmapTransform
+    $transform.ScaledWidth = $ScaledW
+    $transform.ScaledHeight = $ScaledH
+    $transform.InterpolationMode = [Windows.Graphics.Imaging.BitmapInterpolationMode]::Linear
+
+    $bounds = New-Object Windows.Graphics.Imaging.BitmapBounds
+    $bounds.X = $CropX
+    $bounds.Y = $CropY
+    $bounds.Width = $CropW
+    $bounds.Height = $CropH
+    $transform.Bounds = $bounds
+
+    $bitmap = Await-WinRt ($Decoder.GetSoftwareBitmapAsync(
+        $Decoder.BitmapPixelFormat,
+        $Decoder.BitmapAlphaMode,
+        $transform,
+        [Windows.Graphics.Imaging.ExifOrientationMode]::IgnoreExifOrientation,
+        [Windows.Graphics.Imaging.ColorManagementMode]::DoNotColorManage
+    )) ([Windows.Graphics.Imaging.SoftwareBitmap])
+    try {
+        $res = Await-WinRt ($ocr.RecognizeAsync($bitmap)) ([Windows.Media.Ocr.OcrResult])
+        $fullW = [double]$ScaledW
+        $fullH = [double]$ScaledH
+        foreach ($ocrLine in $res.Lines) {
+            $firstWord = $null
+            foreach ($wd in $ocrLine.Words) { $firstWord = $wd; break }
+            $xPct = 0.0
+            $yPct = 0.0
+            if ($null -ne $firstWord) {
+                $rect = $firstWord.BoundingRect
+                $xPct = [math]::Round((([double]$CropX + [double]$rect.X) / $fullW) * 100.0, 1)
+                $yPct = [math]::Round((([double]$CropY + [double]$rect.Y) / $fullH) * 100.0, 1)
+            }
+            $OutLines.Add(@{
+                text = [string]$ocrLine.Text
+                xPct = $xPct
+                yPct = $yPct
+            })
+        }
+    }
+    finally {
+        $bitmap.Dispose()
+    }
+}
+
+$readyJson = @{ ready = $true; pid = $PID } | ConvertTo-Json -Compress
+[Console]::Out.WriteLine($readyJson)
 [Console]::Out.Flush()
 
 while ($true) {
     $line = [Console]::In.ReadLine()
     if ($null -eq $line) { break }
-    $imgPath = $line.Trim()
-    if (-not $imgPath) { continue }
-    if ($imgPath -eq 'EXIT') { break }
+    $trimmed = $line.Trim()
+    if (-not $trimmed) { continue }
+    if ($trimmed -eq 'EXIT') { break }
 
+    # Protocol: "reqId|mode|filePath" OR "filePath|mode" OR plain "filePath"
+    $reqId = 0
+    $mode = 'full'
+    $imgPath = $trimmed
+    $parts = $trimmed.Split('|')
+    if ($parts.Length -ge 3 -and ($parts[0] -match '^\d+$')) {
+        $reqId = [int]$parts[0]
+        $mode = $parts[1].Trim().ToLowerInvariant()
+        $imgPath = ($parts[2..($parts.Length - 1)] -join '|').Trim()
+    }
+    elseif ($parts.Length -eq 2) {
+        $imgPath = $parts[0].Trim()
+        $mode = $parts[1].Trim().ToLowerInvariant()
+    }
+
+    $sw = [System.Diagnostics.Stopwatch]::StartNew()
     try {
         if (-not (Test-Path -LiteralPath $imgPath)) {
-            [Console]::Out.WriteLine('{"ok":false,"error":"File not found","lines":[]}')
+            $nfJson = @{ ok = $false; reqId = $reqId; mode = $mode; pid = $PID; error = 'File not found'; lines = @() } | ConvertTo-Json -Compress
+            [Console]::Out.WriteLine($nfJson)
             [Console]::Out.Flush()
             continue
         }
@@ -53,55 +144,69 @@ while ($true) {
             if ($srcW -le 0) { $srcW = 800 }
             if ($srcH -le 0) { $srcH = 450 }
 
-            # Upscale small OBS screenshots (<1280px wide) 2x in memory so WinRT OCR reliably reads 9px OW2 HUD numbers
-            $scale = if ($srcW -lt 1280) { 2 } else { 1 }
-            $wPx = [double]($srcW * $scale)
-            $hPx = [double]($srcH * $scale)
-            $transform = New-Object Windows.Graphics.Imaging.BitmapTransform
-            $transform.ScaledWidth = [uint32]($srcW * $scale)
-            $transform.ScaledHeight = [uint32]($srcH * $scale)
-            $transform.InterpolationMode = [Windows.Graphics.Imaging.BitmapInterpolationMode]::Linear
+            # In-match modes ("match" / "full1x") run strictly at 1x native resolution (no 2x CPU upscale!).
+            # Pre-match ("pre" / "full") upscales <1280px 2x so 9px OW2 HUD numbers read cleanly.
+            $scale = if ($mode -eq 'match' -or $mode -eq 'full1x') { 1 } elseif ($srcW -lt 1280) { 2 } else { 1 }
+            $scaledW = [uint32]($srcW * $scale)
+            $scaledH = [uint32]($srcH * $scale)
 
-            $bitmap = Await-WinRt ($decoder.GetSoftwareBitmapAsync(
-                $decoder.BitmapPixelFormat,
-                $decoder.BitmapAlphaMode,
-                $transform,
-                [Windows.Graphics.Imaging.ExifOrientationMode]::IgnoreExifOrientation,
-                [Windows.Graphics.Imaging.ColorManagementMode]::DoNotColorManage
-            )) ([Windows.Graphics.Imaging.SoftwareBitmap])
-            try {
-                $res = Await-WinRt ($ocr.RecognizeAsync($bitmap)) ([Windows.Media.Ocr.OcrResult])
-                $outLines = New-Object System.Collections.Generic.List[object]
-                foreach ($ocrLine in $res.Lines) {
-                    $firstWord = $null
-                    foreach ($wd in $ocrLine.Words) { $firstWord = $wd; break }
-                    $xPct = 0.0
-                    $yPct = 0.0
-                    if ($null -ne $firstWord) {
-                        $rect = $firstWord.BoundingRect
-                        $xPct = [math]::Round(([double]$rect.X / $wPx) * 100.0, 1)
-                        $yPct = [math]::Round(([double]$rect.Y / $hPx) * 100.0, 1)
-                    }
-                    $outLines.Add(@{
-                        text = [string]$ocrLine.Text
-                        xPct = $xPct
-                        yPct = $yPct
-                    })
-                }
-                $json = @{ ok = $true; lines = $outLines } | ConvertTo-Json -Compress -Depth 4
-                [Console]::Out.WriteLine($json)
-                [Console]::Out.Flush()
+            $outLines = New-Object System.Collections.Generic.List[object]
+
+            if ($mode -eq 'match') {
+                # 1) Top strip (y 0..20%): top nav menu, queue banner, objective timer
+                $topH = [uint32][math]::Max(16, [math]::Floor($scaledH * 0.20))
+                Invoke-OcrRegion -Decoder $decoder -ScaledW $scaledW -ScaledH $scaledH -CropX 0 -CropY 0 -CropW $scaledW -CropH $topH -OutLines $outLines
+
+                # 2) Center band (y 32..68%, x 10..90%): VICTORY / DEFEAT / POTG / MATCH COMPLETE / QUEUE
+                $midX = [uint32][math]::Floor($scaledW * 0.10)
+                $midY = [uint32][math]::Floor($scaledH * 0.32)
+                $midW = [uint32][math]::Max(16, [math]::Floor($scaledW * 0.80))
+                $midH = [uint32][math]::Max(16, [math]::Floor($scaledH * 0.36))
+                Invoke-OcrRegion -Decoder $decoder -ScaledW $scaledW -ScaledH $scaledH -CropX $midX -CropY $midY -CropW $midW -CropH $midH -OutLines $outLines
             }
-            finally {
-                $bitmap.Dispose()
+            elseif ($mode -eq 'pre') {
+                # 1) Top strip (y 0..24%): map name, hero select, queue, practice range, main menu nav
+                $topH = [uint32][math]::Max(16, [math]::Floor($scaledH * 0.24))
+                Invoke-OcrRegion -Decoder $decoder -ScaledW $scaledW -ScaledH $scaledH -CropX 0 -CropY 0 -CropW $scaledW -CropH $topH -OutLines $outLines
+
+                # 2) Bottom-left + center HUD (y 68..98%, x 0..64%): HP bar + Ult % readout
+                $botY = [uint32][math]::Floor($scaledH * 0.68)
+                $botW = [uint32][math]::Max(16, [math]::Floor($scaledW * 0.64))
+                $botH = [uint32][math]::Max(16, $scaledH - $botY)
+                Invoke-OcrRegion -Decoder $decoder -ScaledW $scaledW -ScaledH $scaledH -CropX 0 -CropY $botY -CropW $botW -CropH $botH -OutLines $outLines
             }
+            else {
+                # Full frame ("full1x" at 1x safety net, or legacy "full")
+                Invoke-OcrRegion -Decoder $decoder -ScaledW $scaledW -ScaledH $scaledH -CropX 0 -CropY 0 -CropW $scaledW -CropH $scaledH -OutLines $outLines
+            }
+
+            $sw.Stop()
+            $json = @{
+                ok = $true
+                reqId = $reqId
+                mode = $mode
+                pid = $PID
+                ocrMs = [int]$sw.ElapsedMilliseconds
+                lines = $outLines
+            } | ConvertTo-Json -Compress -Depth 4
+            [Console]::Out.WriteLine($json)
+            [Console]::Out.Flush()
         }
         finally {
             $stream.Dispose()
         }
     }
     catch {
-        $errJson = @{ ok = $false; error = $_.Exception.Message; lines = @() } | ConvertTo-Json -Compress
+        $sw.Stop()
+        $errJson = @{
+            ok = $false
+            reqId = $reqId
+            mode = $mode
+            pid = $PID
+            ocrMs = [int]$sw.ElapsedMilliseconds
+            error = $_.Exception.Message
+            lines = @()
+        } | ConvertTo-Json -Compress
         [Console]::Out.WriteLine($errJson)
         [Console]::Out.Flush()
     }

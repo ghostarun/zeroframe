@@ -11,16 +11,20 @@ import {
 } from 'lucide-react';
 import type {
   ClipRecord,
+  GameId,
   MatchFilterKey,
   MatchSortKey,
   MatchSummary,
   Ow2MapEntry,
   StorageQuotaStatus,
+  ValorantMapEntry,
 } from '../types';
 
 interface MatchSidebarProps {
   matches: MatchSummary[];
   mapCatalog: Ow2MapEntry[];
+  valorantMapCatalog?: ValorantMapEntry[];
+  gameFilter?: 'all' | GameId;
   selectedMatchId: string | null;
   selectedClipId: string | null;
   sort: MatchSortKey;
@@ -30,6 +34,7 @@ interface MatchSidebarProps {
   scanningFolder: boolean;
   onSortChange: (sort: MatchSortKey) => void;
   onFilterChange: (filter: MatchFilterKey) => void;
+  onGameFilterChange?: (game: 'all' | GameId) => void;
   onSearchChange: (q: string) => void;
   onSelectMatch: (match: MatchSummary) => void;
   onSelectClip: (match: MatchSummary, clip: ClipRecord) => void;
@@ -84,6 +89,23 @@ function formatChildLabel(clip: ClipRecord, index: number): string {
 }
 
 const OW2_MODES = ['escort', 'hybrid', 'control', 'push', 'flashpoint', 'clash'] as const;
+const VALORANT_MODES = [
+  'competitive',
+  'unrated',
+  'swiftplay',
+  'spike_rush',
+  'team_deathmatch',
+  'deathmatch',
+  'premier',
+  'custom',
+] as const;
+
+function formatModeLabel(mode: string): string {
+  return mode
+    .split('_')
+    .map((w) => w.charAt(0).toUpperCase() + w.slice(1))
+    .join(' ');
+}
 
 export function MatchSidebar(props: MatchSidebarProps) {
   const [expandedIds, setExpandedIds] = useState<Record<string, boolean>>({});
@@ -92,6 +114,11 @@ export function MatchSidebar(props: MatchSidebarProps) {
   const [draftMode, setDraftMode] = useState('');
   const [savingMeta, setSavingMeta] = useState(false);
   const [failedThumbs, setFailedThumbs] = useState<Record<string, boolean>>({});
+
+  const hasMultipleGames = useMemo(() => {
+    const games = new Set(props.matches.map((m) => m.game));
+    return games.size > 1 || (props.gameFilter && props.gameFilter !== 'all');
+  }, [props.matches, props.gameFilter]);
 
   const grouped = useMemo(() => {
     if (props.sort !== 'newest') {
@@ -215,6 +242,27 @@ export function MatchSidebar(props: MatchSidebarProps) {
             </button>
           ))}
         </div>
+
+        {hasMultipleGames && props.onGameFilterChange && (
+          <div className="zf-filter-row" role="group" aria-label="Filter by game" style={{ marginTop: 4 }}>
+            {(
+              [
+                ['all', 'All Games'],
+                ['overwatch2', 'OW2'],
+                ['valorant', 'Valorant'],
+              ] as Array<['all' | GameId, string]>
+            ).map(([gKey, label]) => (
+              <button
+                key={gKey}
+                type="button"
+                className={`zf-filter-chip ${(props.gameFilter ?? 'all') === gKey ? 'active' : ''}`}
+                onClick={() => props.onGameFilterChange?.(gKey)}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+        )}
       </div>
 
       <div className="zf-match-list">
@@ -276,7 +324,7 @@ export function MatchSidebar(props: MatchSidebarProps) {
                           />
                         ) : (
                           <span className="zf-thumb-placeholder">
-                            {match.game === 'overwatch2' ? 'OW2' : 'CLIP'}
+                            {match.game === 'overwatch2' ? 'OW2' : match.game === 'valorant' ? 'VAL' : 'CLIP'}
                           </span>
                         )}
                         <span className="zf-match-dur-tag">{formatDuration(match.duration_sec)}</span>
@@ -369,17 +417,28 @@ export function MatchSidebar(props: MatchSidebarProps) {
                       <div className="zf-map-editor" onClick={(e) => e.stopPropagation()}>
                         <input
                           type="text"
-                          list="zf-ow2-map-list"
+                          list={match.game === 'valorant' ? 'zf-valorant-map-list' : 'zf-ow2-map-list'}
                           className="zf-input"
-                          placeholder="Map name (e.g. King's Row, Dorado)"
+                          placeholder={
+                            match.game === 'valorant'
+                              ? 'Map name (e.g. Ascent, Bind, Haven)'
+                              : "Map name (e.g. King's Row, Dorado)"
+                          }
                           value={draftMap}
                           onChange={(e) => {
                             const val = e.target.value;
                             setDraftMap(val);
-                            const hit = props.mapCatalog.find(
-                              (m) => m.canonical.toLowerCase() === val.trim().toLowerCase(),
-                            );
-                            if (hit) setDraftMode(hit.mode);
+                            if (match.game === 'valorant') {
+                              const hit = (props.valorantMapCatalog ?? []).find(
+                                (m) => m.canonical.toLowerCase() === val.trim().toLowerCase(),
+                              );
+                              if (hit && hit.mode === 'team_deathmatch') setDraftMode('team_deathmatch');
+                            } else {
+                              const hit = props.mapCatalog.find(
+                                (m) => m.canonical.toLowerCase() === val.trim().toLowerCase(),
+                              );
+                              if (hit) setDraftMode(hit.mode);
+                            }
                           }}
                         />
                         <div className="zf-map-editor-row">
@@ -390,9 +449,9 @@ export function MatchSidebar(props: MatchSidebarProps) {
                             onChange={(e) => setDraftMode(e.target.value)}
                           >
                             <option value="">Mode (auto)</option>
-                            {OW2_MODES.map((mode) => (
+                            {(match.game === 'valorant' ? VALORANT_MODES : OW2_MODES).map((mode) => (
                               <option key={mode} value={mode}>
-                                {mode.charAt(0).toUpperCase() + mode.slice(1)}
+                                {formatModeLabel(mode)}
                               </option>
                             ))}
                           </select>
@@ -472,6 +531,12 @@ export function MatchSidebar(props: MatchSidebarProps) {
 
       <datalist id="zf-ow2-map-list">
         {props.mapCatalog.map((m) => (
+          <option key={m.canonical} value={m.canonical} />
+        ))}
+      </datalist>
+
+      <datalist id="zf-valorant-map-list">
+        {(props.valorantMapCatalog ?? []).map((m) => (
           <option key={m.canonical} value={m.canonical} />
         ))}
       </datalist>

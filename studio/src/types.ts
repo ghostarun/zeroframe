@@ -258,6 +258,7 @@ export interface StreamKitDeliveryResult {
 export interface MatchDetectorStatus {
   enabled: boolean;
   running: boolean;
+  activeGame?: GameId | null;
   state: 'idle' | 'menu_or_queue' | 'practice_range' | 'in_match' | 'match_ending';
   lastClassification: string;
   reason: string;
@@ -266,6 +267,12 @@ export interface MatchDetectorStatus {
   detectedMapName?: string | null;
   detectedGameMode?: string | null;
   detectedQueueType?: string | null;
+  suspendInMatch?: boolean;
+  workerPid?: number | null;
+  lastOcrMode?: string | null;
+  lastScreenshotMs?: number | null;
+  lastOcrMs?: number | null;
+  timeoutCount?: number;
 }
 
 export interface FpsCulpritItem {
@@ -279,17 +286,18 @@ export interface FpsCulpritItem {
 export interface FpsGuardReport {
   enabled: boolean;
   monitoring: boolean;
-  grade: 'A+' | 'B' | 'C' | 'D';
+  deferredDuringGame?: boolean;
+  grade: 'A+' | 'B' | 'C' | 'D' | 'N/A';
   gradeLabel: string;
   latest: {
     timestamp: string;
-    gameSmPct: number;
-    obsSmPct: number;
-    obsEncPct: number;
-    discordClipsEncPct: number;
-    totalGpuPct: number;
-    gpuTempC: number;
-    gpuPowerW: number;
+    gameSmPct: number | null;
+    obsSmPct: number | null;
+    obsEncPct: number | null;
+    discordClipsEncPct: number | null;
+    totalGpuPct: number | null;
+    gpuTempC: number | null;
+    gpuPowerW: number | null;
     obsRenderLagPct: number;
     obsEncodeLagPct: number;
   } | null;
@@ -381,11 +389,34 @@ export interface SetupCheckResponse {
   obsLastError?: string | null;
   obsConnected: boolean;
   obsProfileInstalled: boolean;
+  valorantSceneInstalled?: boolean;
   clipsDir: string;
   clipsOnDiskCount: number;
   overwatchRunning: boolean;
+  valorantRunning?: boolean;
   activeGame: string | null;
   activeProcess: string | null;
+}
+
+export interface GameConfigAuditFinding {
+  id: string;
+  game: 'overwatch2' | 'valorant';
+  severity: 'high' | 'medium' | 'ok';
+  title: string;
+  detail: string;
+  recommendation: string;
+}
+
+export interface GameConfigAuditResponse {
+  ow2: { found: boolean; path: string | null };
+  valorant: {
+    found: boolean;
+    path: string | null;
+    capturePolicy: string;
+    vanguardSafe: boolean;
+    sceneInstalled: boolean;
+  };
+  findings: GameConfigAuditFinding[];
 }
 
 export interface SystemStatusResponse {
@@ -423,6 +454,12 @@ export type MatchFilterKey = 'all' | 'laugh' | 'rage' | 'hype' | 'kill' | 'pinne
 export interface Ow2MapEntry {
   canonical: string;
   mode: 'escort' | 'hybrid' | 'control' | 'push' | 'flashpoint' | 'clash';
+  aliases: string[];
+}
+
+export interface ValorantMapEntry {
+  canonical: string;
+  mode: 'standard' | 'team_deathmatch';
   aliases: string[];
 }
 
@@ -633,6 +670,7 @@ export interface ZeroFrameSettings {
   streamKitSyncEnabled: boolean;
   gameWatcherEnabled?: boolean;
   autoScanOnExit?: boolean;
+  maxFpsSuspendOcrInMatch?: boolean;
   playerName?: string;
   scannerHighlightMode?: ScannerHighlightMode;
 }

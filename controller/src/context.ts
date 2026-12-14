@@ -68,6 +68,7 @@ export class ControllerContext {
   public lastAutoScannedClipIds: string[] = [];
   private disposed = false;
   private pendingAutoScanPromise: Promise<void> | null = null;
+  private readonly deferredProbeClipIds = new Set<string>();
   private readonly handledReplayPaths = new Set<string>();
   private readonly unsubscribeBackend: () => void;
 
@@ -99,12 +100,12 @@ export class ControllerContext {
         await this.backend.switchGameProfile(game, forcedCaptureMethod);
         const settings = this.db.getSettings();
         if (
-          game === 'overwatch2' &&
+          (game === 'overwatch2' || game === 'valorant') &&
           settings.mode === 'full_match' &&
           this.matchDetector.getStatus().enabled &&
           this.matchDetector.getStatus().running
         ) {
-          // Wait in 0%-GPU standby until MatchDetector sees an actual OW2 match start (skip menu/queue/practice range)
+          // Wait in 0%-GPU standby until MatchDetector sees an actual OW2 / Valorant match start (skip menu/queue/range)
           const standby = this.backend as unknown as { enterIdleStandby?: () => Promise<void> };
           if (typeof standby.enterIdleStandby === 'function') {
             await standby.enterIdleStandby();
@@ -147,19 +148,20 @@ export class ControllerContext {
           await this.backend.stopFullMatch();
         }
 
-        // Resume any deferred idle filmstrip/proxy jobs in background
+        // Resume any deferred idle filmstrip/proxy & ffprobe jobs in background
+        void this.flushDeferredSegmentProbes();
         void this.thumbnailer.flushDeferredQueue();
 
-        if (!autoScanOnExit || game !== 'overwatch2') {
+        if (!autoScanOnExit || (game !== 'overwatch2' && game !== 'valorant')) {
           return false;
         }
 
         const candidateClips = endedSessionId
           ? this.db
               .listClips({ sessionId: endedSessionId, limit: 25 })
-              .filter((c) => !c.reviewed && c.game === 'overwatch2')
+              .filter((c) => !c.reviewed && c.game === game)
           : this.db
-              .listClips({ game: 'overwatch2', limit: 5 })
+              .listClips({ game, limit: 5 })
               .filter((c) => !c.reviewed);
 
         if (candidateClips.length === 0) {
@@ -171,8 +173,11 @@ export class ControllerContext {
           try {
             for (const clip of candidateClips) {
               if (this.disposed || !this.db.isOpen() || this.gameWatcher.isGameActive()) break;
-              await this.scanner.scanClip(clip);
+              if (clip.game === 'overwatch2') {
+                await this.scanner.scanClip(clip);
+              }
               if (this.disposed || !this.db.isOpen() || this.gameWatcher.isGameActive()) break;
+              // Audio Emotion DSP (Laugh / Rage / Hype) works cleanly across both Overwatch 2 & Valorant
               await this.audioScanner.scanClipAudio(clip).catch(() => {});
             }
           } catch {
@@ -184,6 +189,13 @@ export class ControllerContext {
         return true;
       },
     });
+
+    const gameAwareBackend = this.backend as unknown as {
+      setGameActiveProvider?: (fn: () => boolean) => void;
+    };
+    if (typeof gameAwareBackend.setGameActiveProvider === 'function') {
+      gameAwareBackend.setGameActiveProvider(() => this.gameWatcher.isGameActive());
+    }
 
     this.thumbnailer = new ThumbnailerService({
       db: this.db,
@@ -220,13 +232,18 @@ export class ControllerContext {
     this.matchDetector = new MatchDetectorService({
       sse: this.sse,
       workerScriptPath: ocrWorkerScriptPath,
+      suspendInMatch: Boolean(initialSettings.maxFpsSuspendOcrInMatch),
+      getActiveGame: () => this.gameWatcher.getStatus().activeGame,
       captureScreenshot: async () => {
         const cap = this.backend as unknown as {
           captureSourceScreenshot?: (s?: string, small?: boolean) => Promise<Buffer | null>;
         };
         if (typeof cap.captureSourceScreenshot === 'function') {
           const inMatch = this.matchDetector.getStatus().recordingTriggered;
-          return cap.captureSourceScreenshot('OW2 Game Capture', inMatch);
+          const activeGame = this.gameWatcher.getStatus().activeGame;
+          const sourceName =
+            activeGame === 'valorant' ? 'Valorant WGC Capture' : 'OW2 Game Capture';
+          return cap.captureSourceScreenshot(sourceName, inMatch);
         }
         return null;
       },
@@ -234,15 +251,16 @@ export class ControllerContext {
         const settings = this.db.getSettings();
         if (settings.mode !== 'full_match') return false;
         const gw = this.gameWatcher.getStatus();
-        return gw.activeGame === 'overwatch2';
+        return gw.activeGame === 'overwatch2' || gw.activeGame === 'valorant';
       },
       onMatchStarted: async (_reason, meta) => {
+        const activeGame: GameId = this.gameWatcher.getStatus().activeGame ?? 'overwatch2';
         await this.backend.setMode('full_match');
-        const session = await this.ensureActiveSession({ game: 'overwatch2', mode: 'full_match' });
+        const session = await this.ensureActiveSession({ game: activeGame, mode: 'full_match' });
         const nowIso = new Date().toISOString();
         const match = this.db.createMatch({
           session_id: session.id,
-          game: 'overwatch2',
+          game: activeGame,
           map_name: meta?.mapName ?? null,
           game_mode: meta?.gameMode ?? null,
           queue_type: meta?.queueType ?? null,
@@ -662,35 +680,68 @@ export class ControllerContext {
     this.quota.enforceQuota();
     this.sse.broadcast('segment.created', { clip: this.db.getClip(clip.id) ?? clip });
 
-    // For real files on disk, probe exact duration/fps/tracks asynchronously and auto-prune accidental < 3.5s stubs
+    // For real files on disk, probe exact duration/fps/tracks asynchronously and auto-prune accidental < 3.5s stubs.
+    // Defer ffprobe subprocess spawning while a game is actively running so 5-min splits never spike CPU!
     if (existsOnDisk) {
-      void this.mediaProbe
-        .probeFile(ev.filePath, { durationSec: ev.durationSec, sizeBytes: realSize })
-        .then((probe) => {
-          if (this.disposed || !this.db.isOpen()) return;
-          if (probe.probed && probe.durationSec > 0 && probe.durationSec < 3.5) {
-            this.db.deleteClip(clip.id);
-            this.sse.broadcast('clip.deleted', { id: clip.id, reason: 'short_stub' });
-            return;
-          }
-          if (probe.probed) {
-            const updated = this.db.updateClip(clip.id, {
-              duration_sec: probe.durationSec,
-              width: probe.width,
-              height: probe.height,
-              fps: probe.fps,
-              codec: probe.codec,
-              audio_tracks: probe.audioTracks,
-              tracks_probed: true,
-              size_bytes: probe.sizeBytes || realSize,
-            });
-            if (updated) {
-              this.db.attachPendingLiveMarkers(updated);
-              this.sse.broadcast('clip.updated', { clip: this.db.getClip(updated.id) ?? updated });
-            }
-          }
-        })
-        .catch(() => {});
+      if (this.gameWatcher.isGameActive()) {
+        this.deferredProbeClipIds.add(clip.id);
+      } else {
+        void this.probePersistedSegment(clip.id, ev.filePath, ev.durationSec, realSize);
+      }
+    }
+  }
+
+  private async probePersistedSegment(
+    clipId: string,
+    filePath: string,
+    fallbackDurationSec: number,
+    realSize: number,
+  ): Promise<void> {
+    try {
+      const probe = await this.mediaProbe.probeFile(filePath, {
+        durationSec: fallbackDurationSec,
+        sizeBytes: realSize,
+      });
+      if (this.disposed || !this.db.isOpen()) return;
+      if (probe.probed && probe.durationSec > 0 && probe.durationSec < 3.5) {
+        this.db.deleteClip(clipId);
+        this.sse.broadcast('clip.deleted', { id: clipId, reason: 'short_stub' });
+        return;
+      }
+      if (probe.probed) {
+        const updated = this.db.updateClip(clipId, {
+          duration_sec: probe.durationSec,
+          width: probe.width,
+          height: probe.height,
+          fps: probe.fps,
+          codec: probe.codec,
+          audio_tracks: probe.audioTracks,
+          tracks_probed: true,
+          size_bytes: probe.sizeBytes || realSize,
+        });
+        if (updated) {
+          this.db.attachPendingLiveMarkers(updated);
+          this.sse.broadcast('clip.updated', { clip: this.db.getClip(updated.id) ?? updated });
+        }
+      }
+    } catch {
+      // Non-fatal probe failure
+    }
+  }
+
+  private async flushDeferredSegmentProbes(): Promise<void> {
+    if (this.deferredProbeClipIds.size === 0) return;
+    const ids = [...this.deferredProbeClipIds];
+    this.deferredProbeClipIds.clear();
+    for (const clipId of ids) {
+      if (this.disposed || !this.db.isOpen() || this.gameWatcher.isGameActive()) {
+        this.deferredProbeClipIds.add(clipId);
+        continue;
+      }
+      const clip = this.db.getClip(clipId);
+      if (!clip || !clip.file_path || !fs.existsSync(clip.file_path)) continue;
+      const diskSize = fs.statSync(clip.file_path).size;
+      await this.probePersistedSegment(clip.id, clip.file_path, clip.duration_sec, diskSize);
     }
   }
 

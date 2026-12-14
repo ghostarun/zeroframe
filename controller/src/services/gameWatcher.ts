@@ -10,7 +10,31 @@ import type { SseHub } from './sse.js';
 
 const execFileAsync = promisify(execFile);
 
-export type ProcessListFetcher = () => Promise<string[]> | string[];
+export type ProcessListFetcher = () => Promise<string[] | null> | string[] | null;
+
+export interface TasklistProcessEntry {
+  name: string;
+  pid: number;
+}
+
+export type ProcessEntryFetcher = () =>
+  | Promise<TasklistProcessEntry[] | null>
+  | TasklistProcessEntry[]
+  | null;
+
+export type PidAliveChecker = (pid: number) => boolean;
+
+export function isProcessPidAlive(pid: number): boolean {
+  if (!Number.isInteger(pid) || pid <= 0) return false;
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (err) {
+    const code = (err as NodeJS.ErrnoException | undefined)?.code;
+    // EPERM means process exists (elevated/anti-cheat protected); ESRCH means process exited
+    return code === 'EPERM';
+  }
+}
 
 export interface WatchedGameDescriptor {
   processName: string;
@@ -34,40 +58,60 @@ export const WATCHED_COMPETITIVE_GAMES: readonly WatchedGameDescriptor[] = [
   },
 ];
 
-export function parseTasklistCsvOutput(stdout: string): string[] {
-  const names: string[] = [];
+export function parseTasklistCsvWithPids(stdout: string): TasklistProcessEntry[] {
+  const entries: TasklistProcessEntry[] = [];
   const lines = stdout.split(/\r?\n/);
   for (const rawLine of lines) {
     const line = rawLine.trim();
-    if (!line) continue;
+    if (!line || line.toLowerCase().startsWith('info:')) continue;
     if (line.startsWith('"')) {
       const endQuote = line.indexOf('"', 1);
       if (endQuote > 1) {
         const procName = line.slice(1, endQuote).trim();
-        if (procName) names.push(procName);
+        let pid = 0;
+        const afterName = line.slice(endQuote + 1);
+        const pidMatch = /^,\s*"?(\d+)"?/.exec(afterName);
+        if (pidMatch) {
+          pid = Number.parseInt(pidMatch[1], 10) || 0;
+        }
+        if (procName) entries.push({ name: procName, pid });
       }
     } else {
-      const firstComma = line.indexOf(',');
-      const procName = (firstComma >= 0 ? line.slice(0, firstComma) : line).trim();
+      const parts = line.split(',');
+      const procName = (parts[0] ?? '').trim();
+      const pid = parts[1] ? Number.parseInt(parts[1].trim(), 10) || 0 : 0;
       if (procName && !procName.toLowerCase().startsWith('info:')) {
-        names.push(procName);
+        entries.push({ name: procName, pid });
       }
     }
   }
-  return names;
+  return entries;
 }
 
-export async function listWindowsTasklistProcesses(): Promise<string[]> {
+export function parseTasklistCsvOutput(stdout: string): string[] {
+  return parseTasklistCsvWithPids(stdout).map((e) => e.name);
+}
+
+/**
+ * Returns process entries with PIDs, or `null` on enumeration failure so callers
+ * treat errors as unknown state instead of falsely assuming the game exited.
+ */
+export async function listWindowsTasklistEntries(): Promise<TasklistProcessEntry[] | null> {
   try {
     const { stdout } = await execFileAsync('tasklist', ['/FO', 'CSV', '/NH'], {
       timeout: 4000,
       windowsHide: true,
       maxBuffer: 2 * 1024 * 1024,
     });
-    return parseTasklistCsvOutput(String(stdout ?? ''));
+    return parseTasklistCsvWithPids(String(stdout ?? ''));
   } catch {
-    return [];
+    return null;
   }
+}
+
+export async function listWindowsTasklistProcesses(): Promise<string[]> {
+  const entries = await listWindowsTasklistEntries();
+  return entries ? entries.map((e) => e.name) : [];
 }
 
 export interface GameStartedCallbackInfo {
@@ -90,6 +134,8 @@ export interface GameWatcherOptions {
   cooldownMs?: number;
   autoStartPolling?: boolean;
   processFetcher?: ProcessListFetcher;
+  processEntryFetcher?: ProcessEntryFetcher;
+  pidAliveChecker?: PidAliveChecker;
   onGameStarted?: (info: GameStartedCallbackInfo) => Promise<void>;
   onGameExited?: (info: GameExitedCallbackInfo) => Promise<boolean | void>;
   onIdleStateChanged?: (idleSafe: boolean) => void;
@@ -104,7 +150,8 @@ export interface GameWatcherOptions {
  */
 export class GameWatcherService {
   private readonly sse: SseHub;
-  private readonly processFetcher: ProcessListFetcher;
+  private readonly processEntryFetcher: ProcessEntryFetcher;
+  private readonly pidAliveChecker: PidAliveChecker;
   private readonly pollIntervalMs: number;
   private readonly cooldownMs: number;
   private readonly onGameStarted?: (info: GameStartedCallbackInfo) => Promise<void>;
@@ -116,6 +163,7 @@ export class GameWatcherService {
   private state: GameWatcherLifecycleState = 'IDLE';
   private activeGame: GameId | null = null;
   private activeProcess: string | null = null;
+  private activePid: number | null = null;
   private detectedProcesses: string[] = [];
   private idleWorkersPaused = false;
   private lastTransitionAt: string | null = null;
@@ -133,7 +181,19 @@ export class GameWatcherService {
     this.autoScanOnExit = opts.autoScanOnExit ?? true;
     this.pollIntervalMs = Math.max(50, opts.pollIntervalMs ?? 5000);
     this.cooldownMs = Math.max(0, opts.cooldownMs ?? 15_000);
-    this.processFetcher = opts.processFetcher ?? listWindowsTasklistProcesses;
+    if (opts.processEntryFetcher) {
+      this.processEntryFetcher = opts.processEntryFetcher;
+    } else if (opts.processFetcher) {
+      const customFetcher = opts.processFetcher;
+      this.processEntryFetcher = async () => {
+        const list = await customFetcher();
+        if (list === null) return null;
+        return list.map((name) => ({ name, pid: 0 }));
+      };
+    } else {
+      this.processEntryFetcher = listWindowsTasklistEntries;
+    }
+    this.pidAliveChecker = opts.pidAliveChecker ?? isProcessPidAlive;
     this.onGameStarted = opts.onGameStarted;
     this.onGameExited = opts.onGameExited;
     this.onIdleStateChanged = opts.onIdleStateChanged;
@@ -161,6 +221,7 @@ export class GameWatcherService {
       state: this.state,
       activeGame: this.activeGame,
       activeProcess: this.activeProcess,
+      activePid: this.activePid,
       detectedProcesses: [...this.detectedProcesses],
       idleWorkersPaused: this.idleWorkersPaused,
       lastTransitionAt: this.lastTransitionAt,
@@ -181,9 +242,10 @@ export class GameWatcherService {
       clearTimeout(this.pollTimer);
       this.pollTimer = null;
     }
-    // Slow down tasklist.exe polling to 15s while a game is actively running to prevent CPU micro-stutter
+    // While a game is active with a known PID, zero-spawn process.kill(pid, 0) checks run cleanly at 5s;
+    // without a PID (e.g. injected name-only fetcher), throttle full scans to 15s to avoid CPU stutter.
     const delayMs =
-      this.state === 'GAME_ACTIVE' && this.pollIntervalMs >= 1000
+      this.state === 'GAME_ACTIVE' && this.activePid === null && this.pollIntervalMs >= 1000
         ? Math.max(this.pollIntervalMs, 15_000)
         : this.pollIntervalMs;
     this.pollTimer = setTimeout(() => {
@@ -225,6 +287,7 @@ export class GameWatcherService {
         this.state = 'IDLE';
         this.activeGame = null;
         this.activeProcess = null;
+        this.activePid = null;
         this.detectedProcesses = [];
         this.idleWorkersPaused = false;
         this.onIdleStateChanged?.(true);
@@ -255,13 +318,36 @@ export class GameWatcherService {
 
     this.pollInFlight = true;
     try {
-      const runningList = await this.processFetcher();
       const nowIso = new Date().toISOString();
       this.lastPollAt = nowIso;
 
-      const lowerSet = new Set(runningList.map((p) => String(p).trim().toLowerCase()));
+      // Fast zero-subprocess path: while a game is active with a known PID, check liveness via OS signal 0.
+      // Eliminates ~72 tasklist.exe + conhost.exe spawns per match!
+      if (this.state === 'GAME_ACTIVE' && this.activePid !== null && this.activePid > 0) {
+        if (this.pidAliveChecker(this.activePid)) {
+          return this.getStatus();
+        }
+        // PID exited — clear it and fall through to a single tasklist verification scan
+        this.activePid = null;
+      }
+
+      const runningEntries = await this.processEntryFetcher();
+      // Enumeration error -> treat as unknown state so we NEVER falsely trigger game exit!
+      if (runningEntries === null) {
+        return this.getStatus();
+      }
+
+      const pidByLowerName = new Map<string, number>();
+      for (const entry of runningEntries) {
+        const lower = String(entry.name).trim().toLowerCase();
+        if (!lower) continue;
+        if (!pidByLowerName.has(lower) || (pidByLowerName.get(lower) === 0 && entry.pid > 0)) {
+          pidByLowerName.set(lower, entry.pid);
+        }
+      }
+
       const matchedDescriptors = WATCHED_COMPETITIVE_GAMES.filter((desc) =>
-        lowerSet.has(desc.processName.toLowerCase()),
+        pidByLowerName.has(desc.processName.toLowerCase()),
       );
       this.detectedProcesses = matchedDescriptors.map((d) => d.processName);
 
@@ -270,6 +356,8 @@ export class GameWatcherService {
       if (primary) {
         // Cancel any pending exit cooldown if game returned (e.g. fast crash recovery)
         this.clearCooldownTimer();
+        const detectedPid = pidByLowerName.get(primary.processName.toLowerCase()) ?? 0;
+        this.activePid = detectedPid > 0 ? detectedPid : null;
 
         const isNewActivation = this.state !== 'GAME_ACTIVE';
         const isGameSwitch = this.activeGame !== primary.game;
@@ -335,6 +423,7 @@ export class GameWatcherService {
     this.state = 'IDLE';
     this.activeGame = null;
     this.activeProcess = null;
+    this.activePid = null;
     this.detectedProcesses = [];
     this.idleWorkersPaused = false;
     this.lastTransitionAt = nowIso;

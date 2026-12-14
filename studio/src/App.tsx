@@ -24,6 +24,8 @@ import type {
   ExportPreset,
   FpsGuardReport,
   FpsSessionRecord,
+  GameConfigAuditResponse,
+  GameId,
   MarkerRecord,
   MatchDetectorStatus,
   MatchFilterKey,
@@ -35,6 +37,7 @@ import type {
   SmartDiscordPlan,
   StudioTab,
   SystemStatusResponse,
+  ValorantMapEntry,
   ZeroFrameSettings,
 } from './types';
 
@@ -74,6 +77,8 @@ export function App() {
   const [tab, setTab] = useState<StudioTab>('sessions');
   const [matches, setMatches] = useState<MatchSummary[]>([]);
   const [mapCatalog, setMapCatalog] = useState<Ow2MapEntry[]>([]);
+  const [valorantMapCatalog, setValorantMapCatalog] = useState<ValorantMapEntry[]>([]);
+  const [gameFilter, setGameFilter] = useState<'all' | GameId>('all');
   const [sort, setSort] = useState<MatchSortKey>('newest');
   const [filter, setFilter] = useState<MatchFilterKey>('all');
   const [search, setSearch] = useState('');
@@ -90,10 +95,12 @@ export function App() {
   const selectedClipIdRef = useRef<string | null>(selectedClipId);
   selectedClipIdRef.current = selectedClipId;
   const [reelScopeMatchId, setReelScopeMatchId] = useState<string | null>(null);
+  const [reelScopeNonce, setReelScopeNonce] = useState(0);
 
   const [status, setStatus] = useState<SystemStatusResponse | null>(null);
   const [settings, setSettings] = useState<ZeroFrameSettings | null>(null);
   const [setup, setSetup] = useState<SetupCheckResponse | null>(null);
+  const [configAudit, setConfigAudit] = useState<GameConfigAuditResponse | null>(null);
   const [matchDetector, setMatchDetector] = useState<MatchDetectorStatus | null>(null);
   const [fpsGuard, setFpsGuard] = useState<FpsGuardReport | null>(null);
   const [fpsSessions, setFpsSessions] = useState<FpsSessionRecord[]>([]);
@@ -156,10 +163,16 @@ export function App() {
     return () => window.clearTimeout(t);
   }, [search]);
 
-  // Fetch matches whenever sort / filter / debouncedSearch changes (no selectedClipId dep!)
+  // Fetch matches whenever sort / filter / gameFilter / debouncedSearch changes (no selectedClipId dep!)
   const refreshMatches = useCallback(async () => {
     try {
-      const res = await api.getMatches({ sort, filter, search: debouncedSearch, limit: 150 });
+      const res = await api.getMatches({
+        sort,
+        filter,
+        game: gameFilter === 'all' ? undefined : gameFilter,
+        search: debouncedSearch,
+        limit: 150,
+      });
       setMatches(res.matches);
       if (res.matches.length > 0) {
         setSelectedMatchId((prev) => {
@@ -175,7 +188,7 @@ export function App() {
     } catch {
       // ignore transient network glitches
     }
-  }, [sort, filter, debouncedSearch]);
+  }, [sort, filter, gameFilter, debouncedSearch]);
 
   const refreshMatchesRef = useRef(refreshMatches);
   refreshMatchesRef.current = refreshMatches;
@@ -209,12 +222,19 @@ export function App() {
     void refreshMatches();
   }, [refreshMatches]);
 
-  // One-time initial load for system, map catalog, and video settings (never re-runs on clip click!)
+  // One-time initial load for system, map catalog, game config audit, and video settings (never re-runs on clip click!)
   useEffect(() => {
     void refreshSystem();
     void api
       .getMatchCatalog()
-      .then((r) => setMapCatalog(r.maps))
+      .then((r) => {
+        setMapCatalog(r.maps);
+        if (Array.isArray(r.valorantMaps)) setValorantMapCatalog(r.valorantMaps);
+      })
+      .catch(() => {});
+    void api
+      .getGameConfigAudit()
+      .then((audit) => setConfigAudit(audit))
       .catch(() => {});
     void api
       .getVideoSettings()
@@ -726,6 +746,8 @@ export function App() {
           <MatchSidebar
             matches={matches}
             mapCatalog={mapCatalog}
+            valorantMapCatalog={valorantMapCatalog}
+            gameFilter={gameFilter}
             selectedMatchId={selectedMatch?.id ?? null}
             selectedClipId={selectedClip?.id ?? null}
             sort={sort}
@@ -735,6 +757,7 @@ export function App() {
             scanningFolder={scanningFolder}
             onSortChange={setSort}
             onFilterChange={setFilter}
+            onGameFilterChange={setGameFilter}
             onSearchChange={setSearch}
             onSelectMatch={(match) => {
               setSelectedMatchId(match.id);
@@ -752,6 +775,7 @@ export function App() {
             }}
             onBuildMatchReel={(match) => {
               setReelScopeMatchId(match.id);
+              setReelScopeNonce((n) => n + 1);
               setTab('reels');
             }}
             onScanFolder={() => void handleScanFolder()}
@@ -973,16 +997,18 @@ export function App() {
         </div>
       )}
 
-      {/* TAB 2: REEL BUILDER */}
-      {tab === 'reels' && (
+      {/* TAB 2: REEL BUILDER (kept mounted across tab switches so curated reel state is never lost!) */}
+      <div style={{ display: tab === 'reels' ? 'contents' : 'none' }}>
         <ReelBuilderView
+          active={tab === 'reels'}
           matches={matches}
           initialMatchId={reelScopeMatchId ?? selectedMatch?.id ?? null}
+          explicitScopeNonce={reelScopeNonce}
           audioMix={audioMix}
           onNotify={notify}
           onRevealFile={handleRevealFile}
         />
-      )}
+      </div>
 
       {/* TAB 3: CAPTURE & FPS GUARD */}
       {tab === 'capture' && (
@@ -990,6 +1016,7 @@ export function App() {
           status={status}
           settings={settings}
           setup={setup}
+          configAudit={configAudit}
           matchDetector={matchDetector}
           fpsGuard={fpsGuard}
           fpsSessions={fpsSessions}
@@ -1007,6 +1034,18 @@ export function App() {
               notify(err instanceof Error ? err.message : 'Mode change failed');
             }
           }}
+          onSwitchGameProfile={async (game: GameId) => {
+            try {
+              const res = await api.switchGameProfile(game, game === 'valorant' ? 'wgc' : undefined);
+              await refreshSystem();
+              notify(
+                `Armed ${res.policy.displayName} (${res.policy.activeCaptureMethod.toUpperCase()})`,
+                'mint',
+              );
+            } catch (err) {
+              notify(err instanceof Error ? err.message : 'Profile switch failed');
+            }
+          }}
           onToggleMatchDetector={async (enabled) => {
             try {
               const res = await api.setMatchDetector(enabled);
@@ -1014,6 +1053,21 @@ export function App() {
               notify(enabled ? 'Match Auto-Detect armed (skips menus & queue)' : 'Match Auto-Detect paused');
             } catch (err) {
               notify(err instanceof Error ? err.message : 'Toggle failed');
+            }
+          }}
+          onToggleSuspendOcrInMatch={async (suspend) => {
+            try {
+              const res = await api.updateSettings({ maxFpsSuspendOcrInMatch: suspend });
+              setSettings(res.settings);
+              await refreshSystem();
+              notify(
+                suspend
+                  ? 'Max-FPS Mode ON: gameplay OCR suspended after match start (stops on exit / F9)'
+                  : 'Automatic match-end OCR detection restored',
+                'mint',
+              );
+            } catch (err) {
+              notify(err instanceof Error ? err.message : 'Setting update failed');
             }
           }}
           onToggleGameWatcher={async (enabled) => {
@@ -1054,7 +1108,10 @@ export function App() {
             try {
               const res = await api.getFpsGuard(true);
               setFpsGuard(res.fpsGuard);
-              notify(`FPS Guard sampled: ${res.fpsGuard.grade} (${res.fpsGuard.latest?.obsSmPct.toFixed(1) ?? '0.0'}% OBS GPU)`, 'mint');
+              notify(
+                `FPS Guard sampled: ${res.fpsGuard.grade} (${(res.fpsGuard.latest?.obsSmPct ?? 0).toFixed(1)}% OBS GPU)`,
+                'mint',
+              );
             } catch (err) {
               notify(err instanceof Error ? err.message : 'FPS sample failed');
             } finally {

@@ -2,8 +2,13 @@ import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import type { GameId } from '../types.js';
 import type { SseHub } from './sse.js';
-import { extractOw2MatchMeta, type ExtractedOw2Meta } from './matchLibrary.js';
+import {
+  extractMatchMetaForGame,
+  extractOw2MatchMeta,
+  type ExtractedOw2Meta,
+} from './matchLibrary.js';
 
 export interface OcrHudLine {
   text: string;
@@ -26,9 +31,12 @@ export type MatchLifecycleState =
   | 'in_match'
   | 'match_ending';
 
+export type OcrProbeMode = 'match' | 'pre' | 'full1x' | 'full';
+
 export interface MatchDetectorStatus {
   enabled: boolean;
   running: boolean;
+  activeGame?: GameId | null;
   state: MatchLifecycleState;
   lastClassification: Ow2ScreenClassification;
   reason: string;
@@ -37,6 +45,12 @@ export interface MatchDetectorStatus {
   detectedMapName: string | null;
   detectedGameMode: string | null;
   detectedQueueType: string | null;
+  suspendInMatch?: boolean;
+  workerPid?: number | null;
+  lastOcrMode?: OcrProbeMode | null;
+  lastScreenshotMs?: number | null;
+  lastOcrMs?: number | null;
+  timeoutCount?: number;
 }
 
 // Strictly menu/queue/post-match phrases that NEVER appear on mid-match HUD, TAB scoreboard, or ESC menu
@@ -218,13 +232,177 @@ export function classifyOw2HudLines(lines: OcrHudLine[]): {
   return { classification: 'unknown', reason: 'Transitional frame (killcam / loading / HUD hidden)' };
 }
 
+// ---- Riot Vanguard-Safe Valorant HUD Classifier (pure OCR on OBS WGC capture frames) ----
+
+const VALORANT_RANGE_PATTERNS = [
+  /\bTHE\s+RANGE\b/i,
+  /\bOPEN\s+RANGE\b/i,
+  /\bSHOOTING\s+TEST\b/i,
+  /\bSPIKE\s+PLANT\s+PRACTICE\b/i,
+  /\bSPIKE\s+DEFUSE\s+PRACTICE\b/i,
+];
+
+const VALORANT_MATCH_END_PATTERNS = [
+  /\bVICTORY\b/i,
+  /\bDEFEAT\b/i,
+  /\bMATCH\s+MVP\b/i,
+  /\bTEAM\s+MVP\b/i,
+  /\bMATCH\s+TIMELINE\b/i,
+];
+
+const VALORANT_MENU_QUEUE_PATTERNS = [
+  /\bFIND\s+MATCH\b/i,
+  /\bIN\s+QUEUE\b/i,
+  /\bMATCH\s+FOUND\b/i,
+  /\bBATTLEPASS\b/i,
+  /\bNIGHT\.?\s*MARKET\b/i,
+  /\bCOLLECTION\b/i,
+  /\bCAREER\b/i,
+  /\bCUSTOM\s+GAME\b/i,
+  /\bPARTY\s+CODE\b/i,
+];
+
+const VALORANT_MATCH_START_PATTERNS = [
+  /\bSELECT\s+AGENT\b/i,
+  /\bLOCK\s+IN\b/i,
+  /\bWAITING\s+FOR\s+PLAYERS\b/i,
+  /\bSWITCHING\s+SIDES\b/i,
+  /\bROUND\s+1\b/i,
+];
+
+const VALORANT_TOP_HUD_PATTERNS = [
+  /\b[01]:\d{2}\b/,
+  /\bBUY\s+PHASE\b/i,
+  /\bSPIKE\s+PLANTED\b/i,
+  /\bOVERTIME\b/i,
+  /\bMATCH\s+POINT\b/i,
+  /\bFLAWLESS\b/i,
+  /\bTHRIFTY\b/i,
+  /\bCLUTCH\b/i,
+  /\bTEAM\s+ACE\b/i,
+  /\bROUND\s+(?:WON|LOST)\b/i,
+];
+
+const VALORANT_COMBAT_PATTERNS = [
+  /\bSPIKE\s+PLANTED\b/i,
+  /\bSPIKE\s+DEFUSED\b/i,
+  /\bLAST\s+PLAYER\s+STANDING\b/i,
+  /\bCOMBAT\s+REPORT\b/i,
+  /\bPRESS\s+B\s+TO\s+BUY\b/i,
+  /\bPLANTING\s+SPIKE\b/i,
+  /\bDEFUSING\s+SPIKE\b/i,
+  /\bSPECTATING\b/i,
+];
+
+/**
+ * Pure, deterministic Valorant HUD classifier operating on OBS WGC OCR lines.
+ * Zero memory hooks, zero DLL injection — 100% Riot Vanguard compliant.
+ */
+export function classifyValorantHudLines(lines: OcrHudLine[]): {
+  classification: Ow2ScreenClassification;
+  reason: string;
+} {
+  if (!lines || lines.length === 0) {
+    return { classification: 'unknown', reason: 'No OCR text on frame' };
+  }
+
+  const fullText = lines.map((l) => l.text).join(' | ');
+
+  // 1. The Range guard
+  for (const re of VALORANT_RANGE_PATTERNS) {
+    if (re.test(fullText)) {
+      return { classification: 'practice_range', reason: `Valorant Range detected (${re.source})` };
+    }
+  }
+  if (/\bPRACTICE\b/i.test(fullText) && /\bBOTS?\b/i.test(fullText)) {
+    return { classification: 'practice_range', reason: 'Valorant Range bots menu visible' };
+  }
+
+  // 2. Match End (Victory / Defeat / Match MVP / Post-match Summary)
+  for (const re of VALORANT_MATCH_END_PATTERNS) {
+    if (re.test(fullText)) {
+      return { classification: 'match_end', reason: `Valorant match end (${re.source})` };
+    }
+  }
+  if (/\bDRAW\b/i.test(fullText) && lines.some((l) => l.yPct >= 28 && l.yPct <= 68 && /\bDRAW\b/i.test(l.text))) {
+    return { classification: 'match_end', reason: 'Valorant match end (DRAW banner)' };
+  }
+
+  // 3. Lobby / Main Menu / Queue
+  const hasTopNavMenu =
+    /\bPLAY\b/i.test(fullText) &&
+    (/\bAGENTS\b/i.test(fullText) || /\bSTORE\b/i.test(fullText) || /\bPREMIER\b/i.test(fullText));
+  if (hasTopNavMenu || VALORANT_MENU_QUEUE_PATTERNS.some((re) => re.test(fullText))) {
+    return {
+      classification: 'menu_or_queue',
+      reason: hasTopNavMenu ? 'Valorant main menu navigation visible' : 'Valorant lobby / queue visible',
+    };
+  }
+
+  // 4. Agent Select / Match Start
+  for (const re of VALORANT_MATCH_START_PATTERNS) {
+    if (re.test(fullText)) {
+      return { classification: 'match_start', reason: `Valorant match starting (${re.source})` };
+    }
+  }
+
+  // 5. Live In-Match HUD: top-center round timer / scoreboard (y <= 20%, x 20..80%)
+  const topCenterLines = lines.filter((l) => l.yPct <= 20 && l.xPct >= 20 && l.xPct <= 80);
+  const topCenterText = topCenterLines.map((l) => l.text).join(' ');
+  const hasTopRoundHud = VALORANT_TOP_HUD_PATTERNS.some((re) => re.test(topCenterText));
+
+  // Bottom HUD: ammo counter (e.g. "25 / 75"), credits, or buy prompt
+  const bottomText = lines
+    .filter((l) => l.yPct >= 68)
+    .map((l) => l.text)
+    .join(' ');
+  const hasAmmoCounter = /\b\d{1,3}\s*\/\s*\d{1,3}\b/.test(bottomText);
+  const hasCreditsHud = /\bCREDITS\b/i.test(bottomText) || /\bPRESS\s+B\s+TO\s+BUY\b/i.test(fullText);
+
+  if (hasTopRoundHud && (hasAmmoCounter || hasCreditsHud)) {
+    return {
+      classification: 'in_match',
+      reason: 'Active Valorant round HUD (round clock + weapon/buy HUD)',
+    };
+  }
+
+  if (hasTopRoundHud) {
+    return {
+      classification: 'in_match',
+      reason: `Active Valorant round clock (${topCenterText.slice(0, 40).trim()})`,
+    };
+  }
+
+  if (hasAmmoCounter || VALORANT_COMBAT_PATTERNS.some((re) => re.test(fullText))) {
+    return {
+      classification: 'in_match',
+      reason: hasAmmoCounter ? 'Active Valorant weapon HUD visible' : 'Active Valorant combat/spike HUD visible',
+    };
+  }
+
+  return { classification: 'unknown', reason: 'Transitional frame (loading / round transition / HUD hidden)' };
+}
+
+export function classifyHudLinesForGame(
+  game: GameId,
+  lines: OcrHudLine[],
+): { classification: Ow2ScreenClassification; reason: string } {
+  if (game === 'valorant') {
+    return classifyValorantHudLines(lines);
+  }
+  return classifyOw2HudLines(lines);
+}
+
 export interface MatchDetectorOptions {
   sse: SseHub;
   workerScriptPath: string;
   pollIntervalMs?: number;
   potgGraceMs?: number;
+  noHudTimeoutMs?: number;
+  suspendInMatch?: boolean;
   captureScreenshot: () => Promise<Buffer | null>;
   isEligibleToPoll: () => boolean;
+  getActiveGame?: () => GameId | null;
   onMatchStarted: (reason: string, meta?: ExtractedOw2Meta) => Promise<void>;
   onMatchMetaDetected?: (meta: ExtractedOw2Meta) => Promise<void> | void;
   onMatchEnded: (reason: string, meta?: ExtractedOw2Meta) => Promise<void>;
@@ -233,43 +411,59 @@ export interface MatchDetectorOptions {
 export class MatchDetectorService {
   private readonly opts: MatchDetectorOptions;
   private readonly pollIntervalMs: number;
-  private readonly inMatchPollIntervalMs: number;
+  private readonly menuPollIntervalMs = 5000;
+  private readonly practiceRangePollIntervalMs = 10_000;
+  private readonly inMatchPollIntervalMs = 14_000;
   private readonly potgGraceMs: number;
+  private readonly noHudTimeoutMs: number;
   private readonly tempImagePath: string;
 
   private worker: ChildProcessWithoutNullStreams | null = null;
   private workerReady = false;
-  private pendingResolve: ((lines: OcrHudLine[]) => void) | null = null;
+  private workerPid: number | null = null;
+  private nextReqId = 1;
+  private pendingReqId: number | null = null;
+  private pendingResolve: ((res: { lines: OcrHudLine[]; ocrMs: number | null }) => void) | null = null;
   private stdoutBuffer = '';
 
   private timer: NodeJS.Timeout | null = null;
   private potgTimer: NodeJS.Timeout | null = null;
   private pollInFlight = false;
   private enabled = true;
+  private suspendInMatch = false;
   private disposed = false;
 
   private state: MatchLifecycleState = 'idle';
+  private activeGame: GameId | null = null;
   private lastClassification: Ow2ScreenClassification = 'unknown';
-  private reason = 'Waiting for Overwatch 2';
+  private reason = 'Waiting for Overwatch 2 / Valorant';
   private lastCheckedAt: string | null = null;
   private recordingTriggered = false;
 
   private consecutiveInMatch = 0;
   private consecutiveNotInMatch = 0;
-  private consecutiveNoHud = 0;
+  private noHudSinceMs: number | null = null;
+  private inMatchTickCount = 0;
+  private preMatchTickCount = 0;
+
+  // Diagnostic instrumentation
+  private lastOcrMode: OcrProbeMode | null = null;
+  private lastScreenshotMs: number | null = null;
+  private lastOcrMs: number | null = null;
+  private timeoutCount = 0;
 
   private detectedMapName: string | null = null;
   private detectedGameMode: string | null = null;
   private detectedQueueType: string | null = null;
-  private detectedResult: 'victory' | 'defeat' | null = null;
+  private detectedResult: 'victory' | 'defeat' | 'draw' | null = null;
   private mapVotes = new Map<string, number>();
 
   constructor(opts: MatchDetectorOptions) {
     this.opts = opts;
     this.pollIntervalMs = Math.max(1500, opts.pollIntervalMs ?? 3000);
-    // 14s in-match cadence cuts GPU readbacks in half while still catching match end / requeue promptly
-    this.inMatchPollIntervalMs = 14000;
     this.potgGraceMs = Math.max(3000, opts.potgGraceMs ?? 12_000);
+    this.noHudTimeoutMs = Math.max(30_000, opts.noHudTimeoutMs ?? 180_000);
+    this.suspendInMatch = Boolean(opts.suspendInMatch);
     this.tempImagePath = path.join(os.tmpdir(), `zeroframe_match_probe_${process.pid}.jpg`);
   }
 
@@ -277,6 +471,7 @@ export class MatchDetectorService {
     return {
       enabled: this.enabled,
       running: this.timer !== null,
+      activeGame: this.activeGame,
       state: this.state,
       lastClassification: this.lastClassification,
       reason: this.reason,
@@ -285,7 +480,19 @@ export class MatchDetectorService {
       detectedMapName: this.detectedMapName,
       detectedGameMode: this.detectedGameMode,
       detectedQueueType: this.detectedQueueType,
+      suspendInMatch: this.suspendInMatch,
+      workerPid: this.workerPid,
+      lastOcrMode: this.lastOcrMode,
+      lastScreenshotMs: this.lastScreenshotMs,
+      lastOcrMs: this.lastOcrMs,
+      timeoutCount: this.timeoutCount,
     };
+  }
+
+  public setSuspendInMatch(suspend: boolean): MatchDetectorStatus {
+    this.suspendInMatch = Boolean(suspend);
+    this.broadcast();
+    return this.getStatus();
   }
 
   public setEnabled(enabled: boolean): MatchDetectorStatus {
@@ -305,12 +512,21 @@ export class MatchDetectorService {
   private scheduleNextTick(): void {
     if (this.disposed) return;
     if (this.timer) clearTimeout(this.timer);
-    // When recording: steady 7s poll, or fast 3s confirm when menu/queue was just spotted
-    const delay = this.recordingTriggered
-      ? this.consecutiveNotInMatch > 0
-        ? 3000
-        : this.inMatchPollIntervalMs
-      : this.pollIntervalMs;
+    // Smart adaptive cadence:
+    // - Confirmed in-match: 14s steady (or fast 3s confirm when menu/queue was just spotted)
+    // - Practice Range: 10s (eliminates 7x warmup OCR load)
+    // - Menu / Queue: 5s
+    // - Initial / Loading: pollIntervalMs (3s)
+    let delay: number;
+    if (this.recordingTriggered) {
+      delay = this.consecutiveNotInMatch > 0 ? 3000 : this.inMatchPollIntervalMs;
+    } else if (this.state === 'practice_range') {
+      delay = this.practiceRangePollIntervalMs;
+    } else if (this.state === 'menu_or_queue') {
+      delay = this.menuPollIntervalMs;
+    } else {
+      delay = this.pollIntervalMs;
+    }
     this.timer = setTimeout(() => {
       this.timer = null;
       void this.tick().finally(() => {
@@ -348,7 +564,9 @@ export class MatchDetectorService {
     this.recordingTriggered = false;
     this.consecutiveInMatch = 0;
     this.consecutiveNotInMatch = 0;
-    this.consecutiveNoHud = 0;
+    this.noHudSinceMs = null;
+    this.inMatchTickCount = 0;
+    this.preMatchTickCount = 0;
     this.clearMatchMeta();
   }
 
@@ -412,12 +630,21 @@ export class MatchDetectorService {
     }
 
     this.workerReady = false;
+    this.workerPid = null;
     this.stdoutBuffer = '';
     const child = spawn(
       'powershell.exe',
       ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', this.opts.workerScriptPath],
       { windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] },
     );
+    if (child.pid) {
+      this.workerPid = child.pid;
+      try {
+        os.setPriority(child.pid, os.constants.priority.PRIORITY_BELOW_NORMAL);
+      } catch {
+        // Non-fatal if OS restricts priority adjustment
+      }
+    }
 
     child.stdout.on('data', (chunk: Buffer) => {
       this.stdoutBuffer += chunk.toString('utf8');
@@ -427,19 +654,41 @@ export class MatchDetectorService {
         this.stdoutBuffer = this.stdoutBuffer.slice(nl + 1);
         if (line) {
           try {
-            const parsed = JSON.parse(line) as { ready?: boolean; lines?: OcrHudLine[] };
+            const parsed = JSON.parse(line) as {
+              ready?: boolean;
+              pid?: number;
+              reqId?: number;
+              ocrMs?: number;
+              lines?: OcrHudLine[];
+            };
             if (parsed.ready) {
               this.workerReady = true;
+              if (typeof parsed.pid === 'number') this.workerPid = parsed.pid;
             } else if (this.pendingResolve) {
+              // Discard stale OCR responses from previously timed-out requests
+              if (
+                typeof parsed.reqId === 'number' &&
+                parsed.reqId > 0 &&
+                this.pendingReqId !== null &&
+                parsed.reqId !== this.pendingReqId
+              ) {
+                nl = this.stdoutBuffer.indexOf('\n');
+                continue;
+              }
               const resolve = this.pendingResolve;
               this.pendingResolve = null;
-              resolve(Array.isArray(parsed.lines) ? parsed.lines : []);
+              this.pendingReqId = null;
+              resolve({
+                lines: Array.isArray(parsed.lines) ? parsed.lines : [],
+                ocrMs: typeof parsed.ocrMs === 'number' ? parsed.ocrMs : null,
+              });
             }
           } catch {
             if (this.pendingResolve) {
               const resolve = this.pendingResolve;
               this.pendingResolve = null;
-              resolve([]);
+              this.pendingReqId = null;
+              resolve({ lines: [], ocrMs: null });
             }
           }
         }
@@ -450,10 +699,12 @@ export class MatchDetectorService {
     child.on('exit', () => {
       this.workerReady = false;
       this.worker = null;
+      this.workerPid = null;
       if (this.pendingResolve) {
         const resolve = this.pendingResolve;
         this.pendingResolve = null;
-        resolve([]);
+        this.pendingReqId = null;
+        resolve({ lines: [], ocrMs: null });
       }
     });
 
@@ -474,50 +725,89 @@ export class MatchDetectorService {
       // ignore
     }
     this.worker = null;
+    this.workerPid = null;
     this.workerReady = false;
+    this.pendingReqId = null;
   }
 
-  private runOcrOnFile(filePath: string): Promise<OcrHudLine[]> {
+  private runOcrOnFile(
+    filePath: string,
+    mode: OcrProbeMode,
+  ): Promise<{ lines: OcrHudLine[]; ocrMs: number | null }> {
     return new Promise((resolve) => {
       if (!this.worker || !this.workerReady) {
-        resolve([]);
+        resolve({ lines: [], ocrMs: null });
         return;
       }
+      const reqId = this.nextReqId++;
+      this.pendingReqId = reqId;
+      const t0 = Date.now();
       const timeout = setTimeout(() => {
-        if (this.pendingResolve) {
+        if (this.pendingReqId === reqId && this.pendingResolve) {
+          this.timeoutCount += 1;
           this.pendingResolve = null;
-          resolve([]);
+          this.pendingReqId = null;
+          resolve({ lines: [], ocrMs: Date.now() - t0 });
         }
       }, 2500);
 
-      this.pendingResolve = (lines) => {
+      this.pendingResolve = (res) => {
         clearTimeout(timeout);
-        resolve(lines);
+        resolve({
+          lines: res.lines,
+          ocrMs: res.ocrMs ?? Date.now() - t0,
+        });
       };
 
       try {
-        this.worker.stdin.write(`${filePath}\n`);
+        this.worker.stdin.write(`${reqId}|${mode}|${filePath}\n`);
       } catch {
         clearTimeout(timeout);
         this.pendingResolve = null;
-        resolve([]);
+        this.pendingReqId = null;
+        resolve({ lines: [], ocrMs: null });
       }
     });
+  }
+
+  private chooseOcrMode(): OcrProbeMode {
+    if (this.recordingTriggered) {
+      this.inMatchTickCount += 1;
+      // Use 1x full-frame safety net on every 4th tick (or first 2 ticks when map name is still unknown)
+      if ((!this.detectedMapName && this.inMatchTickCount <= 2) || this.inMatchTickCount % 4 === 0) {
+        return 'full1x';
+      }
+      return 'match';
+    }
+    this.preMatchTickCount += 1;
+    // Use 2x cropped HUD/header strip pre-match, with a full-frame check every 5th tick
+    return this.preMatchTickCount % 5 === 0 ? 'full' : 'pre';
   }
 
   private async tick(): Promise<void> {
     if (this.disposed || this.pollInFlight || !this.enabled) return;
 
     if (!this.opts.isEligibleToPoll()) {
-      if (this.state !== 'idle') {
+      if (this.state !== 'idle' || this.activeGame !== null) {
         if (this.recordingTriggered) {
           this.recordingTriggered = false;
           await this.opts.onMatchEnded('Game exited or mode changed').catch(() => {});
         }
         this.stopWorker();
-        this.resetState('Waiting for Overwatch 2');
+        this.activeGame = null;
+        this.resetState('Waiting for Overwatch 2 / Valorant');
         this.broadcast();
       }
+      return;
+    }
+
+    const currentGame: GameId = this.opts.getActiveGame?.() ?? 'overwatch2';
+    this.activeGame = currentGame;
+
+    // Optional Max-FPS Mode: suspend all OCR & screenshots once recording is confirmed active
+    // (recording still stops cleanly on game exit or manual F9 stop).
+    if (this.recordingTriggered && this.suspendInMatch) {
+      this.reason = 'In match (Max-FPS Mode: gameplay OCR suspended until exit/manual stop)';
       return;
     }
 
@@ -528,15 +818,21 @@ export class MatchDetectorService {
         return;
       }
 
+      const shotStart = Date.now();
       const jpg = await this.opts.captureScreenshot();
+      this.lastScreenshotMs = Date.now() - shotStart;
       if (!jpg || jpg.length < 100) {
         return;
       }
 
-      fs.writeFileSync(this.tempImagePath, jpg);
-      const lines = await this.runOcrOnFile(this.tempImagePath);
-      const { classification, reason } = classifyOw2HudLines(lines);
-      const meta = extractOw2MatchMeta(lines);
+      await fs.promises.writeFile(this.tempImagePath, jpg);
+      const mode = this.chooseOcrMode();
+      this.lastOcrMode = mode;
+      const ocrRes = await this.runOcrOnFile(this.tempImagePath, mode);
+      this.lastOcrMs = ocrRes.ocrMs;
+      const lines = ocrRes.lines;
+      const { classification, reason } = classifyHudLinesForGame(currentGame, lines);
+      const meta = extractMatchMetaForGame(currentGame, lines);
       const metaChanged = this.ingestMeta(meta);
 
       this.lastClassification = classification;
@@ -561,7 +857,7 @@ export class MatchDetectorService {
     if (classification === 'match_start' || classification === 'in_match') {
       this.clearPotgTimer();
       this.consecutiveNotInMatch = 0;
-      this.consecutiveNoHud = 0;
+      this.noHudSinceMs = null;
       const isStrongMatchSignal =
         classification === 'match_start' || reason.includes('HP bar') || reason.includes('ult meter');
       this.consecutiveInMatch += isStrongMatchSignal ? 2 : 1;
@@ -569,6 +865,7 @@ export class MatchDetectorService {
       if (!this.recordingTriggered && this.consecutiveInMatch >= 2) {
         this.state = 'in_match';
         this.recordingTriggered = true;
+        this.inMatchTickCount = 0;
         await this.opts.onMatchStarted(reason, this.currentMeta());
       } else if (this.recordingTriggered) {
         this.state = 'in_match';
@@ -578,7 +875,7 @@ export class MatchDetectorService {
       }
     } else if (classification === 'match_end') {
       this.consecutiveInMatch = 0;
-      this.consecutiveNoHud = 0;
+      this.noHudSinceMs = null;
       if (metaChanged && this.recordingTriggered && this.opts.onMatchMetaDetected) {
         await this.opts.onMatchMetaDetected(this.currentMeta());
       }
@@ -599,7 +896,7 @@ export class MatchDetectorService {
       }
     } else if (classification === 'menu_or_queue' || classification === 'practice_range') {
       this.consecutiveInMatch = 0;
-      this.consecutiveNoHud = 0;
+      this.noHudSinceMs = null;
       this.consecutiveNotInMatch += 1;
 
       if (this.recordingTriggered) {
@@ -620,14 +917,16 @@ export class MatchDetectorService {
       }
     } else {
       // Never chop a live match during killcams, bright skies, or alt-tabs!
-      // Only fire anti-stuck failsafe after ~3 minutes (26 ticks @ 7s) of zero readable HUD.
+      // Only fire anti-stuck failsafe after true elapsed monotonic duration (default 3 minutes) of zero readable HUD.
       this.consecutiveInMatch = 0;
       if (this.recordingTriggered) {
-        this.consecutiveNoHud += 1;
-        if (this.consecutiveNoHud >= 26) {
+        const nowMs = Date.now();
+        if (this.noHudSinceMs === null) {
+          this.noHudSinceMs = nowMs;
+        } else if (nowMs - this.noHudSinceMs >= this.noHudTimeoutMs) {
           this.clearPotgTimer();
           this.recordingTriggered = false;
-          this.consecutiveNoHud = 0;
+          this.noHudSinceMs = null;
           this.state = 'menu_or_queue';
           this.reason = 'No match HUD detected for 3 min — recording auto-stopped';
           const finalMeta = this.currentMeta();

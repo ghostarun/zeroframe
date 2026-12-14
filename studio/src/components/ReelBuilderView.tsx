@@ -21,8 +21,10 @@ import type {
 } from '../types';
 
 interface ReelBuilderViewProps {
+  active?: boolean;
   matches: MatchSummary[];
   initialMatchId: string | null;
+  explicitScopeNonce?: number;
   audioMix: AudioMixConfig;
   onNotify: (msg: string, tone?: 'accent' | 'mint') => void;
   onRevealFile: (filePath: string) => void;
@@ -48,13 +50,26 @@ function fmtMmSs(sec: number): string {
 }
 
 export function ReelBuilderView({
+  active = true,
   matches,
   initialMatchId,
+  explicitScopeNonce = 0,
   audioMix,
   onNotify,
   onRevealFile,
 }: ReelBuilderViewProps) {
-  const [scopeMatchId, setScopeMatchId] = useState<string>(initialMatchId ?? 'all');
+  const resolveSmartInitialScope = useCallback(
+    (targetId: string | null) => {
+      if (!targetId) return 'all';
+      const found = matches.find((m) => m.id === targetId);
+      // Auto-default scope to 'all' when the selected match has 0 highlights so user never lands on an empty screen
+      if (found && found.highlight_count === 0) return 'all';
+      return targetId;
+    },
+    [matches],
+  );
+
+  const [scopeMatchId, setScopeMatchId] = useState<string>(() => resolveSmartInitialScope(initialMatchId));
   const [selectedKinds, setSelectedKinds] = useState<MarkerKind[]>([]);
   const [moments, setMoments] = useState<EditableMoment[]>([]);
   const [loading, setLoading] = useState(false);
@@ -70,12 +85,37 @@ export function ReelBuilderView({
 
   const previewVideoRef = useRef<HTMLVideoElement | null>(null);
   const reqSeqRef = useRef(0);
+  const lastExplicitNonceRef = useRef(explicitScopeNonce);
+  const initializedFromMatchesRef = useRef(false);
 
+  // Pause preview playback cleanly when switching away from the Reel Builder tab (while preserving all state!)
   useEffect(() => {
-    if (initialMatchId) {
-      setScopeMatchId(initialMatchId);
+    if (!active && previewVideoRef.current && !previewVideoRef.current.paused) {
+      previewVideoRef.current.pause();
     }
-  }, [initialMatchId]);
+  }, [active]);
+
+  // Only override scopeMatchId when the user explicitly clicks "Build match reel" on a match card
+  useEffect(() => {
+    if (explicitScopeNonce !== lastExplicitNonceRef.current) {
+      lastExplicitNonceRef.current = explicitScopeNonce;
+      if (initialMatchId) {
+        setScopeMatchId(initialMatchId);
+      }
+    }
+  }, [explicitScopeNonce, initialMatchId]);
+
+  // On first match list hydration, auto-default to 'all' if initial scope has 0 highlights
+  useEffect(() => {
+    if (initializedFromMatchesRef.current || matches.length === 0) return;
+    initializedFromMatchesRef.current = true;
+    if (scopeMatchId !== 'all') {
+      const m = matches.find((x) => x.id === scopeMatchId);
+      if (m && m.highlight_count === 0) {
+        setScopeMatchId('all');
+      }
+    }
+  }, [matches, scopeMatchId]);
 
   const loadCandidates = useCallback(async () => {
     const seq = ++reqSeqRef.current;

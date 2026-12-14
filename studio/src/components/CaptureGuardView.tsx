@@ -4,6 +4,8 @@ import type {
   CaptureMode,
   FpsGuardReport,
   FpsSessionRecord,
+  GameConfigAuditResponse,
+  GameId,
   MatchDetectorStatus,
   PerfLogSummary,
   SetupCheckResponse,
@@ -15,6 +17,7 @@ interface CaptureGuardViewProps {
   status: SystemStatusResponse | null;
   settings: ZeroFrameSettings | null;
   setup: SetupCheckResponse | null;
+  configAudit?: GameConfigAuditResponse | null;
   matchDetector: MatchDetectorStatus | null;
   fpsGuard: FpsGuardReport | null;
   fpsSessions: FpsSessionRecord[];
@@ -24,7 +27,9 @@ interface CaptureGuardViewProps {
   samplingFps: boolean;
   optimizingFps: boolean;
   onModeChange: (mode: CaptureMode) => void;
+  onSwitchGameProfile: (game: GameId) => void;
   onToggleMatchDetector: (enabled: boolean) => void;
+  onToggleSuspendOcrInMatch: (suspend: boolean) => void;
   onToggleGameWatcher: (enabled: boolean) => void;
   onVideoChange: (width: number, height: number, fps: number, quality: 'compact' | 'balanced' | 'high') => void;
   onSaveReplay: () => void;
@@ -76,12 +81,14 @@ export function CaptureGuardView(props: CaptureGuardViewProps) {
   const mode: CaptureMode = props.settings?.mode ?? backend?.mode ?? 'full_match';
   const md = props.matchDetector ?? props.status?.matchDetector ?? null;
   const mdEnabled = Boolean(md?.enabled);
+  const suspendOcrInMatch = Boolean(props.settings?.maxFpsSuspendOcrInMatch ?? md?.suspendInMatch ?? false);
   const gwEnabled = Boolean(props.settings?.gameWatcherEnabled ?? true);
+  const activeGameId: GameId = backend?.game ?? 'overwatch2';
 
   const liveGameName =
-    backend?.game === 'overwatch2'
+    activeGameId === 'overwatch2'
       ? 'Overwatch 2'
-      : backend?.game === 'valorant'
+      : activeGameId === 'valorant'
         ? 'Valorant'
         : 'PC Capture';
   const liveMapLabel = md?.detectedMapName || (isRecording ? 'Live Match' : 'Standby (0% GPU)');
@@ -94,7 +101,7 @@ export function CaptureGuardView(props: CaptureGuardViewProps) {
   ];
 
   const guard = props.fpsGuard ?? props.status?.fpsGuard ?? null;
-  const grade = guard?.grade ?? 'A+';
+  const grade = guard?.grade ?? 'N/A';
   const obsSm = guard?.latest?.obsSmPct ?? guard?.averages?.avgObsSmPct ?? 0;
 
   // Build honest sparkline path from real FPS Guard samples (never fabricated!)
@@ -125,9 +132,13 @@ export function CaptureGuardView(props: CaptureGuardViewProps) {
           <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginTop: 6, flexWrap: 'wrap' }}>
             <span className={`zf-auto-tag ${mdEnabled ? '' : 'paused'}`}>
               ● Match Auto-Detect · {mdEnabled ? md?.state.replace(/_/g, ' ') || 'Armed' : 'Off'}
+              {mdEnabled && md?.lastOcrMode && typeof md.lastOcrMs === 'number'
+                ? ` · ${md.lastOcrMode} ${md.lastOcrMs}ms`
+                : ''}
             </span>
             <span className="mono" style={{ fontSize: 12, color: 'var(--ink-muted)' }}>
               {props.videoSettings.outputHeight}p{props.videoSettings.fps} · NVENC HEVC
+              {activeGameId === 'valorant' ? ' · WGC Vanguard-Safe' : ''}
             </span>
           </div>
         </div>
@@ -149,6 +160,26 @@ export function CaptureGuardView(props: CaptureGuardViewProps) {
         {/* Left Column: Match Capture + Recording Quality + 48-Segment LED Input Levels */}
         <article className="zf-panel-col">
           <h2>Match capture</h2>
+
+          <div className="zf-setting-row">
+            <span>Game profile</span>
+            <div className="zf-choice" role="group" aria-label="Active game capture profile">
+              <button
+                type="button"
+                className={activeGameId === 'overwatch2' ? 'active' : ''}
+                onClick={() => props.onSwitchGameProfile('overwatch2')}
+              >
+                Overwatch 2
+              </button>
+              <button
+                type="button"
+                className={activeGameId === 'valorant' ? 'active' : ''}
+                onClick={() => props.onSwitchGameProfile('valorant')}
+              >
+                Valorant (WGC)
+              </button>
+            </div>
+          </div>
 
           <div className="zf-setting-row">
             <span>Mode</span>
@@ -181,9 +212,20 @@ export function CaptureGuardView(props: CaptureGuardViewProps) {
           </div>
 
           <div className="zf-setting-row">
+            <span>Max-FPS: pause OCR mid-match</span>
+            <button
+              type="button"
+              className={`zf-switch ${suspendOcrInMatch ? '' : 'off'}`}
+              aria-pressed={suspendOcrInMatch}
+              title="Suspends HUD screenshots once a live match starts; recording still stops cleanly on game exit or F9"
+              onClick={() => props.onToggleSuspendOcrInMatch(!suspendOcrInMatch)}
+            />
+          </div>
+
+          <div className="zf-setting-row">
             <span>Skip</span>
             <span style={{ color: 'var(--ink-muted)', fontSize: 12 }}>
-              Menus &nbsp;·&nbsp; Queue &nbsp;·&nbsp; Practice range
+              Menus &nbsp;·&nbsp; Queue &nbsp;·&nbsp; Practice / The Range
             </span>
           </div>
 
@@ -346,7 +388,7 @@ export function CaptureGuardView(props: CaptureGuardViewProps) {
           </div>
 
           <div className="zf-grade-row">
-            <span className={`zf-grade ${grade === 'A+' ? '' : 'warn'}`}>{grade}</span>
+            <span className={`zf-grade ${grade === 'A+' || grade === 'N/A' ? '' : 'warn'}`}>{grade}</span>
             <div>
               <b>{obsSm.toFixed(1)}% OBS GPU 3D</b>
               <div style={{ fontSize: 12, color: 'var(--ink-muted)', marginTop: 2 }}>
@@ -391,6 +433,51 @@ export function CaptureGuardView(props: CaptureGuardViewProps) {
               Render skip <b className="mono">{(guard?.latest?.obsRenderLagPct ?? 0).toFixed(3)}%</b>
             </span>
           </div>
+
+          {/* Read-Only Competitive Config Audit (OW2 + Valorant) */}
+          {props.configAudit && props.configAudit.findings.length > 0 && (
+            <div className="zf-bench-card" style={{ marginTop: 14 }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
+                <h2 style={{ margin: 0, fontSize: 15 }}>Game Config Audit (Read-Only)</h2>
+                <span style={{ fontSize: 11.5, color: 'var(--ink-muted)' }}>
+                  OW2 · Valorant WGC
+                </span>
+              </div>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                {props.configAudit.findings.map((f) => (
+                  <div
+                    key={f.id}
+                    style={{
+                      padding: '8px 10px',
+                      borderRadius: 6,
+                      border: `1px solid ${f.severity === 'high' ? 'var(--accent)' : f.severity === 'ok' ? 'var(--line)' : 'var(--line)'}`,
+                      background: 'var(--bg-elevated)',
+                      fontSize: 12,
+                    }}
+                  >
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontWeight: 600 }}>
+                      <span
+                        style={{
+                          color:
+                            f.severity === 'ok'
+                              ? 'var(--mint)'
+                              : f.severity === 'high'
+                                ? 'var(--accent)'
+                                : 'var(--pin-laugh)',
+                        }}
+                      >
+                        {f.severity === 'ok' ? '●' : '▲'}
+                      </span>
+                      <span>{f.title}</span>
+                    </div>
+                    <div style={{ color: 'var(--ink-muted)', marginTop: 3, lineHeight: 1.4 }}>
+                      {f.recommendation}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
 
           {/* Real Match FPS History Table (Recording ON vs OFF) */}
           <div className="zf-bench-card">
@@ -525,6 +612,12 @@ export function CaptureGuardView(props: CaptureGuardViewProps) {
                 <span style={{ color: 'var(--ink-muted)' }}>FFmpeg / FFprobe</span>
                 <span style={{ color: props.setup?.ffmpegPath ? 'var(--mint)' : 'var(--accent)' }}>
                   {props.setup?.ffmpegPath ? 'Installed' : 'Missing'}
+                </span>
+              </div>
+              <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 12 }}>
+                <span style={{ color: 'var(--ink-muted)' }}>Valorant WGC Scene (Vanguard-Safe)</span>
+                <span style={{ color: props.setup?.valorantSceneInstalled ? 'var(--mint)' : 'var(--accent)' }}>
+                  {props.setup?.valorantSceneInstalled ? 'Installed' : 'Click Install OBS Profile'}
                 </span>
               </div>
               <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 12 }}>

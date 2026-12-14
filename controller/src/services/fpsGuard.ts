@@ -19,13 +19,13 @@ export interface FpsCulprit {
 
 export interface FpsGuardSample {
   timestamp: string;
-  gameSmPct: number;
-  obsSmPct: number;
-  obsEncPct: number;
-  discordClipsEncPct: number;
-  totalGpuPct: number;
-  gpuTempC: number;
-  gpuPowerW: number;
+  gameSmPct: number | null;
+  obsSmPct: number | null;
+  obsEncPct: number | null;
+  discordClipsEncPct: number | null;
+  totalGpuPct: number | null;
+  gpuTempC: number | null;
+  gpuPowerW: number | null;
   obsRenderLagPct: number;
   obsEncodeLagPct: number;
 }
@@ -33,7 +33,8 @@ export interface FpsGuardSample {
 export interface FpsGuardReport {
   enabled: boolean;
   monitoring: boolean;
-  grade: 'A+' | 'B' | 'C' | 'D';
+  deferredDuringGame?: boolean;
+  grade: 'A+' | 'B' | 'C' | 'D' | 'N/A';
   gradeLabel: string;
   latest: FpsGuardSample | null;
   history: Array<{
@@ -56,19 +57,29 @@ export interface FpsGuardReport {
 }
 
 export function parseNvidiaPmonOutput(raw: string): {
-  gameSmPct: number;
-  obsSmPct: number;
-  obsEncPct: number;
-  discordClipsSmPct: number;
-  discordClipsEncPct: number;
+  gameSmPct: number | null;
+  obsSmPct: number | null;
+  obsEncPct: number | null;
+  discordClipsSmPct: number | null;
+  discordClipsEncPct: number | null;
   gpuProcesses: Set<string>;
 } {
-  let gameSmPct = 0;
-  let obsSmPct = 0;
-  let obsEncPct = 0;
-  let discordClipsSmPct = 0;
-  let discordClipsEncPct = 0;
+  let gameSmPct: number | null = null;
+  let obsSmPct: number | null = null;
+  let obsEncPct: number | null = null;
+  let discordClipsSmPct: number | null = null;
+  let discordClipsEncPct: number | null = null;
   const gpuProcesses = new Set<string>();
+
+  const parseCounter = (token: string): number | null => {
+    if (!token || token === '-' || token === 'N/A') return null;
+    const n = Number(token);
+    return Number.isFinite(n) ? n : null;
+  };
+  const maxOpt = (cur: number | null, next: number | null): number | null => {
+    if (next === null) return cur;
+    return cur === null ? next : Math.max(cur, next);
+  };
 
   for (const line of raw.split(/\r?\n/)) {
     const trimmed = line.trim();
@@ -76,22 +87,19 @@ export function parseNvidiaPmonOutput(raw: string): {
     const cols = trimmed.split(/\s+/);
     if (cols.length < 10) continue;
 
-    const sm = Number(cols[3]);
-    const enc = Number(cols[5]);
+    const smVal = parseCounter(cols[3]);
+    const encVal = parseCounter(cols[5]);
     const cmd = cols[9].toLowerCase();
     gpuProcesses.add(cmd);
 
-    const smVal = Number.isFinite(sm) ? sm : 0;
-    const encVal = Number.isFinite(enc) ? enc : 0;
-
     if (cmd.startsWith('overwatch') || cmd.startsWith('valorant') || cmd.startsWith('marvel')) {
-      gameSmPct = Math.max(gameSmPct, smVal);
+      gameSmPct = maxOpt(gameSmPct, smVal);
     } else if (cmd.startsWith('obs64')) {
-      obsSmPct = Math.max(obsSmPct, smVal);
-      obsEncPct = Math.max(obsEncPct, encVal);
+      obsSmPct = maxOpt(obsSmPct, smVal);
+      obsEncPct = maxOpt(obsEncPct, encVal);
     } else if (cmd.startsWith('discord_clips')) {
-      discordClipsSmPct = Math.max(discordClipsSmPct, smVal);
-      discordClipsEncPct = Math.max(discordClipsEncPct, encVal);
+      discordClipsSmPct = maxOpt(discordClipsSmPct, smVal);
+      discordClipsEncPct = maxOpt(discordClipsEncPct, encVal);
     }
   }
 
@@ -111,12 +119,12 @@ export function evaluateFpsGuard(params: {
   const { sample, gpuProcesses, captureStatus, obsStats, obsPreviewEnabled, zeroFrameUiProcesses, gameActive } = params;
 
   const hasDiscordClips = [...gpuProcesses].some((p) => p.startsWith('discord_clips'));
-  if (hasDiscordClips || sample.discordClipsEncPct > 0) {
+  if (hasDiscordClips || (sample.discordClipsEncPct ?? 0) > 0) {
     culprits.push({
       id: 'discord_clips',
       severity: 'high',
       title: 'Discord Clips is actively capturing GPU',
-      detail: `discord_clips.exe is running (NVENC ${sample.discordClipsEncPct}%) and competes directly with Overwatch 2.`,
+      detail: `discord_clips.exe is running (NVENC ${sample.discordClipsEncPct ?? 0}%) and competes directly with Overwatch 2.`,
       action: 'Discord → Settings → Clips → disable Enable Clipping.',
     });
   }
@@ -131,7 +139,7 @@ export function evaluateFpsGuard(params: {
     });
   }
 
-  if (sample.obsSmPct >= 5) {
+  if (sample.obsSmPct !== null && sample.obsSmPct >= 5) {
     culprits.push({
       id: 'obs_high_3d',
       severity: sample.obsSmPct >= 9 ? 'high' : 'medium',
@@ -158,7 +166,7 @@ export function evaluateFpsGuard(params: {
       severity: 'high',
       title: 'OBS skipped frames detected',
       detail: `Render lag ${(obsStats?.renderLagPct ?? 0).toFixed(2)}% · Encode lag ${(obsStats?.encodeLagPct ?? 0).toFixed(2)}%.`,
-      action: 'Run OBS as Administrator or drop recording to 1080p60 NVENC P1.',
+      action: 'Verify NVENC P1 / bf=0 / Preview OFF and disable in-game HDR when recording SDR.',
     });
   }
 
@@ -228,8 +236,9 @@ export class FpsGuardService {
   private report: FpsGuardReport = {
     enabled: true,
     monitoring: false,
-    grade: 'A+',
-    gradeLabel: 'Minimal FPS Cost',
+    deferredDuringGame: false,
+    grade: 'N/A',
+    gradeLabel: 'Insufficient data',
     latest: null,
     history: [],
     averages: { sampleCount: 0, avgGameSmPct: 0, avgObsSmPct: 0, maxObsSmPct: 0, avgObsEncPct: 0 },
@@ -249,14 +258,9 @@ export class FpsGuardService {
   }
 
   public start(): void {
-    if (this.disposed || this.timer) return;
-    this.report = { ...this.report, monitoring: true };
-    this.timer = setInterval(() => {
-      if (this.opts.isGameActive()) {
-        void this.sampleOnce();
-      }
-    }, this.pollIntervalMs);
-    this.timer.unref?.();
+    // Hard Max-FPS guardrail: NEVER run periodic nvidia-smi / PowerShell CIM polling during gameplay.
+    // Subprocess-based NVML initialization stalls the display driver for several milliseconds per poll.
+    return;
   }
 
   public dispose(): void {
@@ -289,6 +293,51 @@ export class FpsGuardService {
 
   public async sampleOnce(): Promise<FpsGuardReport> {
     if (this.disposed || this.inFlight) return this.report;
+    // Strict idle-only guard: never spawn nvidia-smi or PowerShell CIM while a game is running!
+    if (this.opts.isGameActive()) {
+      const [captureStatus, obsStats] = await Promise.all([
+        this.opts.getCaptureStatus().catch(() => null),
+        this.opts.getObsStats().catch(() => null),
+      ]);
+      const obsPreviewEnabled = this.readObsPreviewSetting();
+      const emptySample: FpsGuardSample = {
+        timestamp: new Date().toISOString(),
+        gameSmPct: null,
+        obsSmPct: null,
+        obsEncPct: null,
+        discordClipsEncPct: null,
+        totalGpuPct: null,
+        gpuTempC: null,
+        gpuPowerW: null,
+        obsRenderLagPct: obsStats?.renderLagPct ?? 0,
+        obsEncodeLagPct: obsStats?.encodeLagPct ?? 0,
+      };
+      const evalRes = evaluateFpsGuard({
+        sample: emptySample,
+        gpuProcesses: new Set<string>(),
+        captureStatus,
+        obsStats,
+        obsPreviewEnabled,
+        zeroFrameUiProcesses: 0,
+        gameActive: true,
+      });
+      this.report = {
+        ...this.report,
+        deferredDuringGame: true,
+        grade: evalRes.culprits.length > 0 ? evalRes.grade : this.history.length > 0 ? this.report.grade : 'N/A',
+        gradeLabel:
+          evalRes.culprits.length > 0
+            ? evalRes.gradeLabel
+            : this.history.length > 0
+              ? this.report.gradeLabel
+              : 'Deferred during gameplay (zero subprocesses)',
+        culprits: evalRes.culprits,
+        obsPreviewEnabled,
+        updatedAt: emptySample.timestamp,
+      };
+      return this.report;
+    }
+
     this.inFlight = true;
     try {
       const [pmonRes, gpuRes, captureStatus, obsStats] = await Promise.all([
@@ -305,10 +354,15 @@ export class FpsGuardService {
       ]);
 
       const parsed = parseNvidiaPmonOutput(String(pmonRes.stdout ?? ''));
-      const gpuParts = String(gpuRes.stdout ?? '')
-        .trim()
-        .split(',')
-        .map((s) => Number(s.trim()));
+      const rawGpuText = String(gpuRes.stdout ?? '').trim();
+      const gpuParts = rawGpuText
+        ? rawGpuText.split(',').map((s) => {
+            const trimmed = s.trim();
+            if (!trimmed || trimmed === '-' || trimmed === '[N/A]') return null;
+            const n = Number(trimmed);
+            return Number.isFinite(n) ? n : null;
+          })
+        : [null, null, null];
 
       const sample: FpsGuardSample = {
         timestamp: new Date().toISOString(),
@@ -316,9 +370,9 @@ export class FpsGuardService {
         obsSmPct: parsed.obsSmPct,
         obsEncPct: parsed.obsEncPct,
         discordClipsEncPct: parsed.discordClipsEncPct,
-        totalGpuPct: Number.isFinite(gpuParts[0]) ? gpuParts[0] : 0,
-        gpuTempC: Number.isFinite(gpuParts[1]) ? gpuParts[1] : 0,
-        gpuPowerW: Number.isFinite(gpuParts[2]) ? gpuParts[2] : 0,
+        totalGpuPct: gpuParts[0] ?? null,
+        gpuTempC: gpuParts[1] ?? null,
+        gpuPowerW: gpuParts[2] ?? null,
         obsRenderLagPct: obsStats?.renderLagPct ?? 0,
         obsEncodeLagPct: obsStats?.encodeLagPct ?? 0,
       };
@@ -328,9 +382,15 @@ export class FpsGuardService {
         this.history.shift();
       }
 
-      const avg = (fn: (s: FpsGuardSample) => number) =>
-        Number((this.history.reduce((acc, s) => acc + fn(s), 0) / this.history.length).toFixed(1));
-      const maxObsSmPct = Math.max(...this.history.map((s) => s.obsSmPct));
+      const avg = (fn: (s: FpsGuardSample) => number | null) => {
+        const vals = this.history.map(fn).filter((v): v is number => v !== null);
+        if (vals.length === 0) return 0;
+        return Number((vals.reduce((acc, v) => acc + v, 0) / vals.length).toFixed(1));
+      };
+      const obsSmVals = this.history
+        .map((s) => s.obsSmPct)
+        .filter((v): v is number => v !== null);
+      const maxObsSmPct = obsSmVals.length > 0 ? Math.max(...obsSmVals) : 0;
 
       const obsPreviewEnabled = this.readObsPreviewSetting();
       let zeroFrameUiProcesses = 0;
@@ -362,14 +422,15 @@ export class FpsGuardService {
       this.report = {
         enabled: this.enabled,
         monitoring: this.timer !== null,
+        deferredDuringGame: false,
         grade: evalRes.grade,
         gradeLabel: evalRes.gradeLabel,
         latest: sample,
         history: this.history.map((s) => ({
           timestamp: s.timestamp,
-          obsSmPct: s.obsSmPct,
-          totalGpuPct: s.totalGpuPct,
-          gameSmPct: s.gameSmPct,
+          obsSmPct: s.obsSmPct ?? 0,
+          totalGpuPct: s.totalGpuPct ?? 0,
+          gameSmPct: s.gameSmPct ?? 0,
         })),
         averages: {
           sampleCount: this.history.length,

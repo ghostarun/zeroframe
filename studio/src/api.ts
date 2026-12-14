@@ -11,6 +11,7 @@ import type {
   FilmstripArtifactMeta,
   FpsGuardReport,
   FpsSessionRecord,
+  GameConfigAuditResponse,
   GameId,
   GameProfilePolicy,
   GameWatcherStatus,
@@ -41,6 +42,7 @@ import type {
   StreamKitDeliveryResult,
   StreamTarget,
   SystemStatusResponse,
+  ValorantMapEntry,
   ZeroFrameSettings,
 } from './types';
 
@@ -193,7 +195,8 @@ export const api = {
     }),
 
   // Match-Parent Library & Reel Builder
-  getMatchCatalog: () => request<{ maps: Ow2MapEntry[] }>('/api/matches/catalog'),
+  getMatchCatalog: () =>
+    request<{ maps: Ow2MapEntry[]; valorantMaps?: ValorantMapEntry[] }>('/api/matches/catalog'),
   getMatches: (params?: {
     sort?: MatchSortKey;
     filter?: MatchFilterKey;
@@ -314,6 +317,7 @@ export const api = {
     request<{ sessions: FpsSessionRecord[] }>(`/api/system/fps-sessions?limit=${limit}`),
   getPerfLogs: () =>
     request<{ available: boolean; summary: PerfLogSummary }>('/api/system/perf-logs'),
+  getGameConfigAudit: () => request<GameConfigAuditResponse>('/api/system/game-config-audit'),
 
   // Sessions, clips, markers, scanner
   getSessions: (params?: { game?: GameId; limit?: number }) => {

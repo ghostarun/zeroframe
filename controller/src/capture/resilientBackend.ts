@@ -218,6 +218,30 @@ export class ResilientBackendProxy implements CaptureBackend {
     }
   }
 
+  public setGameActiveProvider(fn: () => boolean): void {
+    const p = this.primary as CaptureBackend & { setGameActiveProvider?: (f: () => boolean) => void };
+    if (typeof p.setGameActiveProvider === 'function') {
+      p.setGameActiveProvider(fn);
+    }
+  }
+
+  public getAudioRepairLog(): Array<{
+    timestamp: string;
+    track: number;
+    inputName: string;
+    succeeded: boolean;
+  }> {
+    const p = this.primary as CaptureBackend & {
+      getAudioRepairLog?: () => Array<{
+        timestamp: string;
+        track: number;
+        inputName: string;
+        succeeded: boolean;
+      }>;
+    };
+    return typeof p.getAudioRepairLog === 'function' ? p.getAudioRepairLog() : [];
+  }
+
   public async getVideoSettings(): Promise<{
     baseWidth: number;
     baseHeight: number;

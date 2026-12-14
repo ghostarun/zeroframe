@@ -11,11 +11,17 @@ import { ResilientBackendProxy } from '../src/capture/resilientBackend.js';
 import { ControllerContext } from '../src/context.js';
 import { ZeroFrameDB } from '../src/db.js';
 import { analyzePcmForVocalEmotions } from '../src/services/audioEmotionScanner.js';
-import { classifyOw2HudLines } from '../src/services/matchDetector.js';
+import {
+  classifyHudLinesForGame,
+  classifyOw2HudLines,
+  classifyValorantHudLines,
+} from '../src/services/matchDetector.js';
 import {
   buildReelCandidates,
   clusterOrphanClips,
   extractOw2MatchMeta,
+  extractValorantMatchMeta,
+  VALORANT_MAP_CATALOG,
 } from '../src/services/matchLibrary.js';
 import {
   buildFfmpegExportArgs,
@@ -23,7 +29,16 @@ import {
   escapeFfmpegDrawtext,
   formatFfmpegCommand,
 } from '../src/services/exporter.js';
-import { parseTasklistCsvOutput } from '../src/services/gameWatcher.js';
+import {
+  FpsGuardService,
+  parseNvidiaPmonOutput,
+} from '../src/services/fpsGuard.js';
+import {
+  GameWatcherService,
+  parseTasklistCsvOutput,
+  parseTasklistCsvWithPids,
+} from '../src/services/gameWatcher.js';
+import { SseHub } from '../src/services/sse.js';
 import {
   buildReplayTrimArgs,
   MediaProbeService,
@@ -2724,5 +2739,305 @@ describe('ZeroFrame Controller Daemon', () => {
     });
     assert.equal(streamRes.status, 206);
     assert.equal(await streamRes.text(), 'FAKE_REEL');
+  });
+
+  // =========================================================================
+  // v6.3 Max-FPS Audit Hardening Tests (Astra 6.3 + Claude Opus 5.5)
+  // =========================================================================
+
+  it('eliminates OBS WebSocket RPC storm via event-backed cached snapshots & serves /api/widget-status', async () => {
+    const handlers = new Map<string, (data: unknown) => void>();
+    let rpcCount = 0;
+
+    const fakeObs: ObsSocketLike = {
+      connect: async () => ({}),
+      disconnect: async () => {},
+      on: (ev, cb) => {
+        handlers.set(ev, cb);
+      },
+      call: async (req) => {
+        rpcCount += 1;
+        if (req === 'GetInputList') {
+          return {
+            inputs: [
+              { inputName: 'Audio - OW2 Game' },
+              { inputName: 'Audio - Discord' },
+              { inputName: 'Audio - Microphone' },
+            ],
+          };
+        }
+        if (req === 'GetInputMute') return { inputMuted: false };
+        if (req === 'GetStats') return { activeFps: 60, renderTotalFrames: 100, outputTotalFrames: 100 };
+        return { outputActive: false };
+      },
+    };
+
+    const obs = new ObsWebsocketBackend({
+      wsUrl: 'ws://127.0.0.1:4455',
+      obsClient: fakeObs,
+      statsPollIntervalMs: 0,
+      reconcileIntervalMs: 45_000,
+    });
+    await obs.connect();
+    const initialRpcCount = rpcCount;
+    assert.ok(initialRpcCount > 0);
+
+    // 20 consecutive status + audio health polls inside the 45s window MUST fire 0 extra OBS RPCs!
+    for (let i = 0; i < 20; i += 1) {
+      await obs.getStatus();
+      await obs.getAudioHealth();
+    }
+    assert.equal(rpcCount, initialRpcCount, 'Cached getStatus/getAudioHealth must fire 0 OBS RPCs while fresh');
+
+    // Live OBS events still update cached state immediately with 0 RPCs
+    handlers.get('RecordStateChanged')?.({ outputActive: true, outputPath: 'C:\\clips\\live.mp4' });
+    handlers.get('InputMuteStateChanged')?.({ inputName: 'Audio - Microphone', inputMuted: true });
+    const st = await obs.getStatus();
+    const ah = await obs.getAudioHealth();
+    assert.equal(st.recordingActive, true);
+    assert.equal(ah.tracks.find((t) => t.track === 4)?.muted, true);
+    assert.equal(rpcCount, initialRpcCount);
+
+    await obs.disconnect();
+
+    // Also verify lightweight GET /api/widget-status endpoint
+    const widgetRes = await api<{
+      backend: { connected: boolean; mode: string };
+      gameWatcher: { state: string };
+      matchDetector: { state: string };
+      storage: { maxStorageGb: number };
+      sessionSummary: { totalClips: number };
+    }>(baseUrl, 'GET', '/api/widget-status');
+    assert.equal(widgetRes.status, 200);
+    assert.equal(typeof widgetRes.body.backend.connected, 'boolean');
+    assert.equal(typeof widgetRes.body.gameWatcher.state, 'string');
+    assert.equal(typeof widgetRes.body.matchDetector.state, 'string');
+    assert.equal(typeof widgetRes.body.sessionSummary.totalClips, 'number');
+  });
+
+  it('uses zero-spawn PID liveness checks in GameWatcher while active and ignores enumeration errors', async () => {
+    const parsed = parseTasklistCsvWithPids(
+      '"Overwatch.exe","4242","Console","1","2,100,000 K"\r\n"obs64.exe","9001","Console","1","300,000 K"\r\n',
+    );
+    assert.deepEqual(parsed, [
+      { name: 'Overwatch.exe', pid: 4242 },
+      { name: 'obs64.exe', pid: 9001 },
+    ]);
+
+    let tasklistCalls = 0;
+    let pidAlive = true;
+    let fetcherReturnsNull = false;
+    let exitedCount = 0;
+
+    const sse = new SseHub();
+    const watcher = new GameWatcherService({
+      sse,
+      cooldownMs: 0,
+      processEntryFetcher: () => {
+        tasklistCalls += 1;
+        if (fetcherReturnsNull) return null;
+        return pidAlive ? [{ name: 'Overwatch.exe', pid: 4242 }] : [];
+      },
+      pidAliveChecker: (pid) => pid === 4242 && pidAlive,
+      onGameExited: async () => {
+        exitedCount += 1;
+      },
+    });
+
+    // 1. Initial idle scan detects OW2 PID 4242
+    const st1 = await watcher.pollNow();
+    assert.equal(st1.state, 'GAME_ACTIVE');
+    assert.equal(st1.activePid, 4242);
+    assert.equal(tasklistCalls, 1);
+
+    // 2. Subsequent 10 polls while PID is alive MUST use zero tasklist spawns!
+    for (let i = 0; i < 10; i += 1) {
+      const st = await watcher.pollNow();
+      assert.equal(st.state, 'GAME_ACTIVE');
+    }
+    assert.equal(tasklistCalls, 1, 'Expected 0 tasklist calls while tracked game PID is alive');
+
+    // 3. If PID exits AND verification tasklist fails (returns null), treat as unknown — DO NOT falsely exit!
+    pidAlive = false;
+    fetcherReturnsNull = true;
+    const stErr = await watcher.pollNow();
+    assert.equal(stErr.state, 'GAME_ACTIVE');
+    assert.equal(exitedCount, 0);
+    assert.equal(tasklistCalls, 2);
+
+    // 4. Clean empty verification scan exits cleanly
+    fetcherReturnsNull = false;
+    const stExit = await watcher.pollNow();
+    assert.equal(stExit.state, 'IDLE');
+    assert.equal(exitedCount, 1);
+    watcher.dispose();
+  });
+
+  it('defers ffprobe on mid-match splits while game is active and guards FpsGuard from running during gameplay', async () => {
+    const handlers = new Map<string, (data: unknown) => void>();
+    let ffprobeCalls = 0;
+
+    const fakeObs: ObsSocketLike = {
+      connect: async () => ({}),
+      disconnect: async () => {},
+      on: (ev, cb) => {
+        handlers.set(ev, cb);
+      },
+      call: async (req) => {
+        if (req === 'GetInputList') return { inputs: [] };
+        if (req === 'GetStats') return { activeFps: 60, renderTotalFrames: 100, outputTotalFrames: 100 };
+        return { outputActive: false };
+      },
+    };
+
+    const segPath = path.join(tmpDir, 'midmatch_split_deferred.mp4');
+    fs.writeFileSync(segPath, Buffer.alloc(16384, 7));
+
+    const obs = new ObsWebsocketBackend({
+      wsUrl: 'ws://127.0.0.1:4455',
+      obsClient: fakeObs,
+      initialMode: 'full_match',
+      statsPollIntervalMs: 0,
+      isGameActive: () => true,
+      mediaProbe: new MediaProbeService({
+        execRunner: async () => {
+          ffprobeCalls += 1;
+          return { stdout: '{}', stderr: '' };
+        },
+      }),
+    });
+    const emitted: Array<{ filePath: string; sizeBytes: number }> = [];
+    obs.onEvent((ev) => {
+      if (ev.type === 'segment_created') emitted.push({ filePath: ev.filePath, sizeBytes: ev.sizeBytes });
+    });
+
+    await obs.connect();
+    handlers.get('RecordStateChanged')?.({ outputActive: true, outputPath: segPath });
+    handlers.get('RecordFileChanged')?.({ newOutputPath: path.join(tmpDir, 'next_split.mp4') });
+    await new Promise((r) => setTimeout(r, 25));
+
+    assert.equal(emitted.length, 1);
+    assert.equal(emitted[0].sizeBytes, 16384);
+    assert.equal(ffprobeCalls, 0, 'ffprobe must NOT spawn during active gameplay splits');
+    await obs.disconnect();
+
+    // FpsGuard: parseNvidiaPmonOutput keeps unsupported '-' as null, and sampleOnce defers during gameplay
+    const pmon = parseNvidiaPmonOutput('# gpu pid type sm mem enc dec jpg ofa command\n0 1234 C - - - - - - obs64.exe\n');
+    assert.equal(pmon.obsSmPct, null);
+    assert.equal(pmon.obsEncPct, null);
+
+    const sse = new SseHub();
+    const guard = new FpsGuardService({
+      sse,
+      isGameActive: () => true,
+      getCaptureStatus: async () => null,
+      getObsStats: async () => null,
+    });
+    assert.equal(guard.getReport().grade, 'N/A');
+    assert.equal(guard.getReport().gradeLabel, 'Insufficient data');
+    guard.start();
+    assert.equal(guard.getReport().monitoring, false, 'FpsGuard periodic nvidia-smi loop must stay disabled');
+    const gameRep = await guard.sampleOnce();
+    assert.equal(gameRep.deferredDuringGame, true);
+    guard.dispose();
+  });
+
+  // =========================================================================
+  // v6.4 Valorant Full Parity (Vanguard-Safe WGC, HUD OCR, Map Catalog & Audit)
+  // =========================================================================
+
+  it('classifies Valorant HUD screens & extracts canonical Valorant maps/modes via pure OCR (Vanguard-safe)', () => {
+    // 1. The Range
+    const rangeRes = classifyValorantHudLines([
+      { text: 'THE RANGE', xPct: 12, yPct: 8 },
+      { text: 'SHOOTING TEST', xPct: 45, yPct: 20 },
+    ]);
+    assert.equal(rangeRes.classification, 'practice_range');
+
+    // 2. Main Menu / Lobby
+    const menuRes = classifyValorantHudLines([
+      { text: 'PLAY', xPct: 48, yPct: 5 },
+      { text: 'AGENTS', xPct: 60, yPct: 5 },
+      { text: 'STORE', xPct: 72, yPct: 5 },
+    ]);
+    assert.equal(menuRes.classification, 'menu_or_queue');
+
+    // 3. Agent Select -> match_start
+    const agentRes = classifyValorantHudLines([
+      { text: 'SELECT AGENT', xPct: 44, yPct: 10 },
+      { text: 'LOCK IN', xPct: 48, yPct: 84 },
+      { text: 'ASCENT', xPct: 10, yPct: 12 },
+      { text: 'COMPETITIVE', xPct: 10, yPct: 17 },
+    ]);
+    assert.equal(agentRes.classification, 'match_start');
+
+    // 4. Active Live Round -> in_match (round timer + ammo)
+    const liveRes = classifyHudLinesForGame('valorant', [
+      { text: '1:24', xPct: 49, yPct: 5 },
+      { text: '25 / 75', xPct: 78, yPct: 91 },
+    ]);
+    assert.equal(liveRes.classification, 'in_match');
+
+    // 5. Match End -> VICTORY / DRAW
+    const winRes = classifyValorantHudLines([{ text: 'VICTORY', xPct: 44, yPct: 46 }]);
+    assert.equal(winRes.classification, 'match_end');
+    const drawRes = classifyValorantHudLines([{ text: 'DRAW', xPct: 46, yPct: 48 }]);
+    assert.equal(drawRes.classification, 'match_end');
+
+    // 6. Metadata extraction (Standard + TDM + result)
+    const meta1 = extractValorantMatchMeta([
+      { text: 'ASCENT', xPct: 12, yPct: 12 },
+      { text: 'COMPETITIVE', xPct: 12, yPct: 16 },
+      { text: 'VICTORY', xPct: 45, yPct: 48 },
+    ]);
+    assert.equal(meta1.mapName, 'Ascent');
+    assert.equal(meta1.gameMode, 'competitive');
+    assert.equal(meta1.result, 'victory');
+
+    const metaTdm = extractValorantMatchMeta([{ text: 'KASBAH', xPct: 14, yPct: 14 }]);
+    assert.equal(metaTdm.mapName, 'Kasbah');
+    assert.equal(metaTdm.gameMode, 'team_deathmatch');
+  });
+
+  it('serves Valorant + OW2 catalogs, canonicalizes Valorant match labels, and exposes read-only game-config-audit', async () => {
+    const catRes = await api<{
+      maps: unknown[];
+      valorantMaps: Array<{ canonical: string; mode: string }>;
+      byGame: { overwatch2: unknown[]; valorant: unknown[] };
+    }>(baseUrl, 'GET', '/api/matches/catalog');
+    assert.equal(catRes.status, 200);
+    assert.ok(catRes.body.maps.length >= 30);
+    assert.equal(catRes.body.valorantMaps.length, VALORANT_MAP_CATALOG.length);
+    assert.ok(catRes.body.valorantMaps.some((m) => m.canonical === 'Ascent'));
+    assert.ok(catRes.body.valorantMaps.some((m) => m.canonical === 'Abyss'));
+
+    // Create a Valorant match and PATCH map_name -> canonicalizes cleanly
+    const valMatch = db.createMatch({
+      session_id: null,
+      game: 'valorant',
+      started_at: new Date().toISOString(),
+      status: 'completed',
+      label_source: 'inferred',
+    });
+    const patchRes = await api<{ match: { map_name: string; game_mode: string } }>(
+      baseUrl,
+      'PATCH',
+      `/api/matches/${valMatch.id}`,
+      { map_name: 'bind' },
+    );
+    assert.equal(patchRes.status, 200);
+    assert.equal(patchRes.body.match.map_name, 'Bind');
+    assert.equal(patchRes.body.match.game_mode, 'competitive');
+
+    // Verify read-only game config audit endpoint
+    const auditRes = await api<{
+      ow2: { found: boolean };
+      valorant: { found: boolean; capturePolicy: string; vanguardSafe: boolean };
+      findings: unknown[];
+    }>(baseUrl, 'GET', '/api/system/game-config-audit');
+    assert.equal(auditRes.status, 200);
+    assert.equal(auditRes.body.valorant.capturePolicy, 'wgc');
+    assert.equal(auditRes.body.valorant.vanguardSafe, true);
+    assert.ok(Array.isArray(auditRes.body.findings));
   });
 });

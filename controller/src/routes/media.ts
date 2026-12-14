@@ -6,8 +6,9 @@ import { Router, type Request, type Response } from 'express';
 import type { ControllerContext } from '../context.js';
 import {
   OW2_MAP_CATALOG,
+  VALORANT_MAP_CATALOG,
   buildReelCandidates,
-  lookupCanonicalOw2Map,
+  lookupCanonicalMapForGame,
 } from '../services/matchLibrary.js';
 import { isPathInsideRoot } from '../services/security.js';
 
@@ -277,7 +278,14 @@ export function createMediaRouter(ctx: ControllerContext): Router {
   // ---- Match-Parent → Clip-Child Library Routes ----
 
   router.get('/matches/catalog', (_req, res) => {
-    res.json({ maps: OW2_MAP_CATALOG });
+    res.json({
+      maps: OW2_MAP_CATALOG,
+      valorantMaps: VALORANT_MAP_CATALOG,
+      byGame: {
+        overwatch2: OW2_MAP_CATALOG,
+        valorant: VALORANT_MAP_CATALOG,
+      },
+    });
   });
 
   router.get('/matches', (req, res) => {
@@ -329,7 +337,10 @@ export function createMediaRouter(ctx: ControllerContext): Router {
       result?: string | null;
       notes?: string | null;
     };
-    const canonical = typeof body.map_name === 'string' ? lookupCanonicalOw2Map(body.map_name) : null;
+    const canonical =
+      typeof body.map_name === 'string'
+        ? lookupCanonicalMapForGame(existing.game, body.map_name)
+        : null;
     const updated = ctx.db.updateMatch(existing.id, {
       map_name: body.map_name !== undefined ? (canonical ? canonical.canonical : body.map_name) : undefined,
       game_mode:

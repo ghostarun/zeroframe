@@ -1,0 +1,37 @@
+# ZeroFrame Patch Update Logs & Release Process
+
+This directory stores detailed per-version engineering patch logs for every ZeroFrame release.
+
+## Patch Index
+
+| Version | Date | Scope | Git Tags (`zeroframe` / `desktop-apps`) | Patch Log |
+| :---: | :---: | :--- | :--- | :--- |
+| **v6.4.0** | 2026-12-14 | Full Valorant WGC Parity, Studio v6 UX Polish, Config Audit & SemVer Governance | `v6.4.0` / `zeroframe-v6.4.0` | [v6.4.0-valorant-parity-and-studio-v6.md](./v6.4.0-valorant-parity-and-studio-v6.md) |
+| **v6.3.0** | 2026-12-14 | Joint Max-FPS Backend Overhaul, Mode-Aware OCR, Decoupled Desktop Telemetry & Game Boost | included in `v6.4.0` / `zeroframe-v6.4.0` | [v6.3.0-max-fps-backend.md](./v6.3.0-max-fps-backend.md) |
+| **v6.2.0** | 2026-12-14 | Match-Parent Library, Studio v6 Astra Console, Opaque 2nd-Monitor Widget & PerfLogger Baseline | `v6.2.0` / `zeroframe-v6.2.0` | Baseline commit (`a88e9ff` / `13aba3b`) |
+
+---
+
+## Mandatory Release & Version Control Workflow (Moving Forward)
+
+Every meaningful feature set or bug-fix batch MUST follow these steps before closing:
+
+1. **Choose SemVer Bump (`MAJOR.MINOR.PATCH`):**
+   - `PATCH` (`x.y.Z`): bug fixes, performance/latency tuning, security hardening, test additions.
+   - `MINOR` (`x.Y.0`): backward-compatible new features (new games, endpoints, UI views, telemetry capabilities).
+   - `MAJOR` (`X.0.0`): breaking schema, API, or desktop architecture changes.
+2. **Sync Version Metadata Across All 3 Targets:**
+   - `zeroframe/controller/package.json` (`"version"`)
+   - `zeroframe/studio/package.json` (`"version"`)
+   - `zeroframe/controller/src/routes/system.ts` (`/api/health` `version`) & `src/index.ts` banner
+   - `desktop-apps/ZeroFrameDesktop/ZeroFrame.csproj` (`<Version>`, `<AssemblyVersion>`, `<FileVersion>`, `<InformationalVersion>`)
+3. **Update Changelogs & Write Patch Update Log:**
+   - Add an entry to `zeroframe/CHANGELOG.md` (and `desktop-apps/CHANGELOG.md` if C# desktop code changed).
+   - Create `zeroframe/docs/patches/vX.Y.Z-<short-slug>.md` with Summary, Root Causes / Motivation, File-Level Changes, Verification Results, and Rollback/Compatibility notes, and add it to the table above.
+4. **Run Verification Gate (ONLY when no game is running):**
+   - `zeroframe/controller`: `npm run build; npm test` (`0` failures)
+   - `zeroframe/studio`: `npm run build` (`tsc --noEmit && vite build`, `0` errors)
+   - `desktop-apps/ZeroFrameDesktop`: `dotnet publish -c Release -r win-x64 --self-contained false -p:PublishSingleFile=true -o G:\dev\projects\t3\x1-local-repair\release\ZeroFrame`
+5. **Commit & Tag Each Git Repository Separately:**
+   - `zeroframe`: `git commit -m "release(vX.Y.Z): <summary>"` + `git tag -a vX.Y.Z -m "ZeroFrame vX.Y.Z"`
+   - `desktop-apps` (if changed): `git commit -m "feat(zeroframe): vX.Y.Z <summary>"` + `git tag -a zeroframe-vX.Y.Z -m "ZeroFrameDesktop vX.Y.Z"`

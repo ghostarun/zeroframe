@@ -83,6 +83,7 @@ export function getDefaultSettings(): ZeroFrameSettings {
     streamKitSyncEnabled: false,
     gameWatcherEnabled: true,
     autoScanOnExit: true,
+    maxFpsSuspendOcrInMatch: false,
     playerName: '',
     scannerHighlightMode: 'all',
   };

@@ -23,11 +23,107 @@ export function createSystemRouter(ctx: ControllerContext): Router {
     res.json({
       ok: true,
       service: 'zeroframe-controller',
-      version: '4.0.0',
+      version: '6.4.0',
       uptimeSec: Number(process.uptime().toFixed(2)),
       memoryRssMb: rssMb,
       timestamp: new Date().toISOString(),
     });
+  });
+
+  // Lightweight in-memory status endpoint for the 2nd-monitor widget & PerfLogger.
+  // Avoids listClips(50) SQLite scans, storage directory walks, scanner, and fpsGuard payloads during live gameplay.
+  let cachedWidgetMeta: {
+    checkedAt: number;
+    storage: ReturnType<ControllerContext['quota']['getStatus']>;
+    sessionSummary: {
+      totalClips: number;
+      sessionClips: number;
+      latestClipTitle: string | null;
+      latestClipAt: string | null;
+      latestClipMb: number | null;
+    };
+  } | null = null;
+
+  router.get('/widget-status', async (_req, res) => {
+    try {
+      const backend = await ctx.backend.getStatus();
+      backend.activeSessionId = ctx.activeSessionId;
+      const audioHealth = await ctx.backend.getAudioHealth();
+      const obsStats =
+        backend.obsStats ?? (ctx.backend.getObsStats ? await ctx.backend.getObsStats() : null);
+      const gameWatcher = ctx.gameWatcher.getStatus();
+      const matchDetector = ctx.matchDetector.getStatus();
+      const hype = ctx.hype.getState();
+
+      const now = Date.now();
+      const metaTtlMs = ctx.gameWatcher.isGameActive() ? 15_000 : 3_000;
+      if (!cachedWidgetMeta || now - cachedWidgetMeta.checkedAt >= metaTtlMs) {
+        const storage = ctx.quota.getStatus();
+        const recentClips = ctx.db.listClips({ limit: 50 });
+        const sessionClips = ctx.activeSessionId
+          ? recentClips.filter((c) => c.session_id === ctx.activeSessionId).length
+          : 0;
+        const latestClip = recentClips[0] ?? null;
+        cachedWidgetMeta = {
+          checkedAt: now,
+          storage,
+          sessionSummary: {
+            totalClips: recentClips.length,
+            sessionClips,
+            latestClipTitle: latestClip?.title ?? null,
+            latestClipAt: latestClip?.created_at ?? null,
+            latestClipMb: latestClip ? Number((latestClip.size_bytes / (1024 * 1024)).toFixed(1)) : null,
+          },
+        };
+      }
+
+      res.json({
+        backend: {
+          connected: backend.connected,
+          recordingActive: backend.recordingActive,
+          replayBufferActive: backend.replayBufferActive,
+          mode: backend.mode,
+          game: backend.game,
+          activeSessionId: backend.activeSessionId,
+        },
+        obsStats,
+        gameWatcher: {
+          state: gameWatcher.state,
+          activeGame: gameWatcher.activeGame,
+          activeProcess: gameWatcher.activeProcess,
+          activePid: gameWatcher.activePid ?? null,
+        },
+        matchDetector: {
+          enabled: matchDetector.enabled,
+          state: matchDetector.state,
+          recordingTriggered: matchDetector.recordingTriggered,
+          detectedMapName: matchDetector.detectedMapName,
+          detectedGameMode: matchDetector.detectedGameMode,
+        },
+        hype: {
+          lastKind: hype.lastKind,
+          lastLabel: hype.lastLabel,
+          lastTriggeredAt: hype.lastTriggeredAt,
+        },
+        audioHealth: {
+          overallStatus: audioHealth.overallStatus,
+          tracks: audioHealth.tracks.map((t) => ({
+            track: t.track,
+            name: t.name,
+            peakDb: t.peakDb,
+            muted: t.muted,
+            status: t.status,
+          })),
+        },
+        storage: {
+          usedGb: cachedWidgetMeta.storage.usedGb,
+          maxStorageGb: cachedWidgetMeta.storage.maxStorageGb,
+        },
+        sessionSummary: cachedWidgetMeta.sessionSummary,
+      });
+    } catch (err) {
+      res.status(500).json({ error: err instanceof Error ? err.message : String(err) });
+    }
   });
 
   router.get('/status', async (_req, res) => {
@@ -205,6 +301,9 @@ export function createSystemRouter(ctx: ControllerContext): Router {
         autoScanOnExit: updated.autoScanOnExit,
       });
     }
+    if (patch.maxFpsSuspendOcrInMatch !== undefined) {
+      ctx.matchDetector.setSuspendInMatch(Boolean(updated.maxFpsSuspendOcrInMatch));
+    }
     const purgeResult = ctx.quota.enforceQuota();
     const safeSettings = sanitizeSettingsForApi(updated);
     ctx.sse.broadcast('settings.updated', { settings: safeSettings });
@@ -305,6 +404,10 @@ export function createSystemRouter(ctx: ControllerContext): Router {
     const { ffmpegPath, ffprobePath, obsPath } = cachedBinaries;
     const appDataObs = path.join(process.env.APPDATA || '', 'obs-studio', 'basic', 'profiles', 'ZeroFrame-Competitive', 'basic.ini');
     const obsProfileInstalled = fs.existsSync(appDataObs);
+    const obsScenesDir = path.join(process.env.APPDATA || '', 'obs-studio', 'basic', 'scenes');
+    const valorantSceneInstalled =
+      fs.existsSync(path.join(obsScenesDir, 'ZeroFrame-Valorant.json')) ||
+      fs.existsSync(path.join(obsScenesDir, 'ZeroFrame-Master.json'));
 
     const settings = ctx.db.getSettings();
     const clipsDir = settings.clipsDir;
@@ -354,9 +457,11 @@ export function createSystemRouter(ctx: ControllerContext): Router {
       obsLastError: backendStatus.lastError ?? null,
       obsConnected: backendStatus.connected,
       obsProfileInstalled,
+      valorantSceneInstalled,
       clipsDir,
       clipsOnDiskCount,
       overwatchRunning: gameWatcher.activeGame === 'overwatch2',
+      valorantRunning: gameWatcher.activeGame === 'valorant',
       activeGame: gameWatcher.activeGame,
       activeProcess: gameWatcher.activeProcess,
     });
@@ -562,7 +667,7 @@ export function createSystemRouter(ctx: ControllerContext): Router {
       }
       const zeroframeRoot = ctx.benchDir ? path.resolve(ctx.benchDir, '..') : process.cwd();
       const srcProfileDir = path.join(zeroframeRoot, 'profiles', 'ZeroFrame-Competitive');
-      const srcSceneFile = path.join(zeroframeRoot, 'profiles', 'scenes', 'ZeroFrame-OW2.json');
+      const srcScenesDir = path.join(zeroframeRoot, 'profiles', 'scenes');
 
       const destProfileDir = path.join(appData, 'obs-studio', 'basic', 'profiles', 'ZeroFrame-Competitive');
       const destScenesDir = path.join(appData, 'obs-studio', 'basic', 'scenes');
@@ -587,21 +692,202 @@ export function createSystemRouter(ctx: ControllerContext): Router {
         }
       }
 
-      if (fs.existsSync(srcSceneFile)) {
-        const dstScene = path.join(destScenesDir, 'ZeroFrame-OW2.json');
-        fs.copyFileSync(srcSceneFile, dstScene);
-        copied.push(dstScene);
+      // Install OW2, Vanguard-safe Valorant WGC, and unified Master scene collections
+      for (const sceneFile of ['ZeroFrame-OW2.json', 'ZeroFrame-Valorant.json', 'ZeroFrame-Master.json']) {
+        const srcSceneFile = path.join(srcScenesDir, sceneFile);
+        if (fs.existsSync(srcSceneFile)) {
+          const dstScene = path.join(destScenesDir, sceneFile);
+          fs.copyFileSync(srcSceneFile, dstScene);
+          copied.push(dstScene);
+        }
       }
 
       res.json({
         ok: true,
         profileName: 'ZeroFrame-Competitive',
         profileDir: destProfileDir,
+        scenesInstalled: ['ZeroFrame-OW2', 'ZeroFrame-Valorant', 'ZeroFrame-Master'],
         copied,
       });
     } catch (err) {
       res.status(500).json({ error: err instanceof Error ? err.message : String(err) });
     }
+  });
+
+  // Read-only competitive config audit for Overwatch 2 & Valorant (never modifies game INI files!)
+  router.get('/system/game-config-audit', (_req, res) => {
+    interface ConfigFinding {
+      id: string;
+      game: 'overwatch2' | 'valorant';
+      severity: 'high' | 'medium' | 'ok';
+      title: string;
+      detail: string;
+      recommendation: string;
+    }
+
+    const findings: ConfigFinding[] = [];
+    const ow2Candidates = [
+      process.env.OneDrive ? path.join(process.env.OneDrive, 'Documents', 'Overwatch', 'Settings', 'Settings_v0.ini') : '',
+      'E:\\OneDrive\\Documents\\Overwatch\\Settings\\Settings_v0.ini',
+      path.join(os.homedir(), 'OneDrive', 'Documents', 'Overwatch', 'Settings', 'Settings_v0.ini'),
+      path.join(os.homedir(), 'Documents', 'Overwatch', 'Settings', 'Settings_v0.ini'),
+    ].filter(Boolean);
+    const ow2IniPath = ow2Candidates.find((p) => fs.existsSync(p)) ?? ow2Candidates[ow2Candidates.length - 1]!;
+    let ow2Found = false;
+
+    if (ow2IniPath && fs.existsSync(ow2IniPath)) {
+      ow2Found = true;
+      try {
+        const txt = fs.readFileSync(ow2IniPath, 'utf8');
+        const readKey = (k: string) => {
+          const m = new RegExp(`^\\s*${k}\\s*=\\s*"?([^"\\r\\n]+)"?`, 'im').exec(txt);
+          return m ? m[1]!.trim() : null;
+        };
+        const hdr = readKey('HDR');
+        const reduceBuf = readKey('CpuForceSyncEnabled');
+        const reflex = readKey('ReflexMode');
+        const atmos = readKey('DolbyAtmosHeadphone');
+
+        if (hdr === '1') {
+          findings.push({
+            id: 'ow2_hdr_mismatch',
+            game: 'overwatch2',
+            severity: 'high',
+            title: 'OW2 HDR is ON with SDR OBS recording',
+            detail: 'HDR="1" forces a 10-bit/FP16 swapchain and per-frame HDR→SDR tone-mapping inside OBS.',
+            recommendation: 'Disable HDR in OW2 Video settings (or set HDR="0" while OW2 is closed).',
+          });
+        }
+        if (reduceBuf === '1' && (reflex === '1' || reflex === '2')) {
+          findings.push({
+            id: 'ow2_reduce_buffering_reflex',
+            game: 'overwatch2',
+            severity: 'medium',
+            title: 'OW2 Reduce Buffering stacked with NVIDIA Reflex',
+            detail: 'CpuForceSyncEnabled="1" adds a hard CPU↔GPU sync while ReflexMode already keeps queue depth near zero.',
+            recommendation: 'Turn Reduce Buffering OFF in OW2 Video settings and keep NVIDIA Reflex Enabled + Boost.',
+          });
+        }
+        if (atmos === '1') {
+          findings.push({
+            id: 'ow2_dolby_atmos',
+            game: 'overwatch2',
+            severity: 'medium',
+            title: 'OW2 Dolby Atmos spatial audio is ON',
+            detail: 'If SteelSeries Sonar spatial surround is also enabled, double spatialization adds audiodg CPU load.',
+            recommendation: 'Keep only one spatializer (either OW2 Atmos OR Sonar Surround, not both).',
+          });
+        }
+        if (!findings.some((f) => f.game === 'overwatch2')) {
+          findings.push({
+            id: 'ow2_clean',
+            game: 'overwatch2',
+            severity: 'ok',
+            title: 'Overwatch 2 competitive INI looks clean',
+            detail: 'SDR pipeline aligned with OBS NVENC HEVC and no Reflex/Reduce-Buffering conflict detected.',
+            recommendation: 'Ready for controlled REC ON vs OFF benchmarking.',
+          });
+        }
+      } catch {
+        // non-fatal read error
+      }
+    }
+
+    // Valorant GameUserSettings.ini audit (read-only)
+    const valConfigRoot = path.join(process.env.LOCALAPPDATA || '', 'VALORANT', 'Saved', 'Config');
+    let valorantIniPath: string | null = null;
+    try {
+      if (fs.existsSync(valConfigRoot)) {
+        let latestMtime = 0;
+        for (const entry of fs.readdirSync(valConfigRoot, { withFileTypes: true })) {
+          if (!entry.isDirectory()) continue;
+          const cand = path.join(valConfigRoot, entry.name, 'Windows', 'GameUserSettings.ini');
+          if (fs.existsSync(cand)) {
+            const mt = fs.statSync(cand).mtimeMs;
+            if (mt >= latestMtime) {
+              latestMtime = mt;
+              valorantIniPath = cand;
+            }
+          }
+        }
+      }
+    } catch {
+      valorantIniPath = null;
+    }
+
+    const valorantFound = Boolean(valorantIniPath);
+    if (valorantIniPath) {
+      try {
+        const txt = fs.readFileSync(valorantIniPath, 'utf8');
+        const readKey = (k: string) => {
+          const m = new RegExp(`^\\s*${k}\\s*=\\s*([^\\r\\n]+)`, 'im').exec(txt);
+          return m ? m[1]!.trim() : null;
+        };
+        const vsync = readKey('bUseVSync');
+        const fsMode = readKey('FullscreenMode');
+        const dynRes = readKey('bUseDynamicResolution');
+
+        if (vsync && vsync.toLowerCase() === 'true') {
+          findings.push({
+            id: 'val_vsync_on',
+            game: 'valorant',
+            severity: 'high',
+            title: 'Valorant VSync is enabled',
+            detail: 'bUseVSync=True caps frame submission and increases input latency on 320 Hz monitors.',
+            recommendation: 'Disable VSync in Valorant Video → General settings.',
+          });
+        }
+        if (fsMode === '2') {
+          findings.push({
+            id: 'val_windowed',
+            game: 'valorant',
+            severity: 'medium',
+            title: 'Valorant is running in Windowed mode',
+            detail: 'FullscreenMode=2 forces DWM composition; use Fullscreen or Windowed Fullscreen for WGC capture.',
+            recommendation: 'Set Display Mode to Windowed Fullscreen (best for WGC alt-tab) or Fullscreen.',
+          });
+        }
+        if (dynRes && dynRes.toLowerCase() === 'true') {
+          findings.push({
+            id: 'val_dyn_res',
+            game: 'valorant',
+            severity: 'medium',
+            title: 'Valorant Dynamic Resolution is enabled',
+            detail: 'Dynamic scaling shifts internal resolution mid-round and can affect aim consistency.',
+            recommendation: 'Disable Dynamic Resolution for reproducible frame pacing.',
+          });
+        }
+        if (!findings.some((f) => f.game === 'valorant')) {
+          findings.push({
+            id: 'val_clean',
+            game: 'valorant',
+            severity: 'ok',
+            title: 'Valorant config aligned (WGC · Vanguard-Safe)',
+            detail: 'VSync is OFF and ZeroFrame enforces WGC Window Capture (zero DLL injection).',
+            recommendation: 'Install ZeroFrame OBS Profile to ensure ZeroFrame-Valorant / Master scenes are present.',
+          });
+        }
+      } catch {
+        // non-fatal
+      }
+    }
+
+    const obsScenesDir = path.join(process.env.APPDATA || '', 'obs-studio', 'basic', 'scenes');
+    const valorantSceneReady =
+      fs.existsSync(path.join(obsScenesDir, 'ZeroFrame-Valorant.json')) ||
+      fs.existsSync(path.join(obsScenesDir, 'ZeroFrame-Master.json'));
+
+    res.json({
+      ow2: { found: ow2Found, path: ow2Found ? ow2IniPath : null },
+      valorant: {
+        found: valorantFound,
+        path: valorantIniPath,
+        capturePolicy: 'wgc',
+        vanguardSafe: true,
+        sceneInstalled: valorantSceneReady,
+      },
+      findings,
+    });
   });
 
   return router;
