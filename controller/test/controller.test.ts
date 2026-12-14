@@ -3615,6 +3615,7 @@ describe('ZeroFrame Controller Daemon', () => {
     assert.equal(validateDiscordWebhookUrl('https://evil.example.com/api/webhooks/1/2').ok, false);
     assert.equal(formatDiscordMention('123456789012345678'), '<@123456789012345678>');
     assert.equal(formatDiscordMention('<@123456789012345678>'), '<@123456789012345678>');
+    assert.equal(formatDiscordMention('\\<@717813355603034216>'), '<@717813355603034216>');
     assert.equal(formatDiscordMention('ghostarun'), '@ghostarun');
     assert.equal(formatDiscordMention('@ghostarun'), '@ghostarun');
 

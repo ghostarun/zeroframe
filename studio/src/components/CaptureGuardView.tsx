@@ -61,6 +61,7 @@ interface CaptureGuardViewProps {
   onExportDiagnostics?: () => Promise<void> | void;
   exportingDiagnostics?: boolean;
   onUpdateAlertSettings?: (patch: Partial<ZeroFrameSettings>) => Promise<void> | void;
+  onGenerateNtfyTopic?: () => Promise<{ topic: string; url: string } | null>;
   onTestQueueAlert?: (opts: {
     channel: 'local' | 'ntfy' | 'discord' | 'all';
     ntfyUrl?: string;
@@ -105,6 +106,7 @@ export function CaptureGuardView(props: CaptureGuardViewProps) {
   const [ntfyTokenDraft, setNtfyTokenDraft] = useState('');
   const [discordWebhookDraft, setDiscordWebhookDraft] = useState('');
   const [discordMentionDraft, setDiscordMentionDraft] = useState('');
+  const [generatedNtfy, setGeneratedNtfy] = useState<{ topic: string; url: string } | null>(null);
   const [testingChannel, setTestingChannel] = useState<string | null>(null);
 
   const backend = props.status?.backend;
@@ -816,6 +818,41 @@ export function CaptureGuardView(props: CaptureGuardViewProps) {
                     {props.settings.queueAlertNtfyUrlSet ? '● Configured (hidden)' : 'Not set'}
                   </span>
                 </div>
+                {generatedNtfy && (
+                  <div
+                    style={{
+                      marginBottom: 8,
+                      padding: '8px 9px',
+                      borderRadius: 6,
+                      background: 'rgba(56, 211, 159, 0.08)',
+                      border: '1px solid rgba(56, 211, 159, 0.35)',
+                      fontSize: 11.5,
+                    }}
+                  >
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                      <span>
+                        Your private topic:{' '}
+                        <code className="mono" style={{ color: 'var(--mint)', fontWeight: 700 }}>
+                          {generatedNtfy.topic}
+                        </code>
+                      </span>
+                      <button
+                        type="button"
+                        className="zf-btn"
+                        style={{ fontSize: 11, padding: '2px 8px' }}
+                        onClick={() => {
+                          void navigator.clipboard?.writeText(generatedNtfy.topic);
+                        }}
+                      >
+                        Copy Topic
+                      </button>
+                    </div>
+                    <div style={{ color: 'var(--ink-muted)', marginTop: 4, lineHeight: 1.45 }}>
+                      1. Install free <strong>ntfy</strong> app on iOS/Android · 2. Tap <strong>+</strong> &amp; paste{' '}
+                      <code className="mono">{generatedNtfy.topic}</code> · 3. Click <strong>Test ntfy Alert</strong> below!
+                    </div>
+                  </div>
+                )}
                 <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
                   <input
                     type="password"
@@ -835,6 +872,19 @@ export function CaptureGuardView(props: CaptureGuardViewProps) {
                   />
                 </div>
                 <div style={{ display: 'flex', gap: 6, marginTop: 6, flexWrap: 'wrap' }}>
+                  {props.onGenerateNtfyTopic && (
+                    <button
+                      type="button"
+                      className="zf-cta"
+                      style={{ fontSize: 11.5, padding: '4px 10px' }}
+                      onClick={async () => {
+                        const created = await props.onGenerateNtfyTopic?.();
+                        if (created) setGeneratedNtfy(created);
+                      }}
+                    >
+                      1-Click Generate Topic
+                    </button>
+                  )}
                   <button
                     type="button"
                     className="zf-btn"
@@ -912,8 +962,8 @@ export function CaptureGuardView(props: CaptureGuardViewProps) {
                     style={{ flex: '1 1 180px', fontSize: 12, padding: '5px 8px' }}
                     placeholder={
                       props.settings.queueAlertDiscordMention
-                        ? `Ping: ${props.settings.queueAlertDiscordMention} (enter Discord User ID for real ping)`
-                        : 'Discord User ID (e.g. 123456789012345678) or @name'
+                        ? `Ping: ${props.settings.queueAlertDiscordMention} (paste <@ID> to replace)`
+                        : 'Discord Ping ID (type \\@yourname in Discord -> paste <@ID>)'
                     }
                     value={discordMentionDraft}
                     onChange={(e) => setDiscordMentionDraft(e.target.value)}
@@ -933,6 +983,15 @@ export function CaptureGuardView(props: CaptureGuardViewProps) {
                     Save Ping
                   </button>
                 </div>
+                <details style={{ marginTop: 6, fontSize: 11, color: 'var(--ink-muted)' }}>
+                  <summary style={{ cursor: 'pointer', color: 'var(--ink-muted)' }}>
+                    How to get your Discord Webhook URL &amp; Ping ID (30 seconds)
+                  </summary>
+                  <div style={{ marginTop: 5, lineHeight: 1.5, paddingLeft: 8 }}>
+                    <div>1. In any Discord server channel: click <strong>⚙ Edit Channel → Integrations → Webhooks → New Webhook → Copy Webhook URL</strong> and paste above.</div>
+                    <div>2. To get pinged: type <code className="mono">\@yourname</code> in Discord, pick yourself &amp; send — Discord prints <code className="mono">&lt;@123456789...&gt;</code>. Paste it into the Ping box above!</div>
+                  </div>
+                </details>
                 <div style={{ display: 'flex', gap: 6, marginTop: 6, flexWrap: 'wrap' }}>
                   <button
                     type="button"

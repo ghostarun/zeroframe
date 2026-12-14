@@ -6,6 +6,7 @@ This directory stores detailed per-version engineering patch logs for every Zero
 
 | Version | Date | Scope | Git Tags (`zeroframe` / `desktop-apps`) | Patch Log |
 | :---: | :---: | :--- | :--- | :--- |
+| **v6.7.1** | 2026-12-14 | 1-Click `ntfy.sh` Topic Generator, Discord `<@ID>` Ping + Inline 30s Setup Guide & `v6.7.1` Public Friends Beta Release | `v6.7.1` / `zeroframe-v6.7.1` | [v6.7.1-friend-alert-setup-ux-and-dist.md](./v6.7.1-friend-alert-setup-ux-and-dist.md) |
 | **v6.7.0** | 2026-12-14 | 100% Read-Only Match Found & Queue Alerts (Local Chime, Opt-In Auto-Focus, `ntfy.sh`, Discord Webhook + Live OW2 Inactivity Countdown) | `v6.7.0` / `zeroframe-v6.7.0` | [v6.7.0-read-only-match-found-and-queue-alerts.md](./v6.7.0-read-only-match-found-and-queue-alerts.md) |
 | **v6.6.0** | 2026-12-14 | Zero-Dependency Friends Beta Packaging (Self-Contained Installer + Portable ZIP), First-Run Preflight & Redacted Diagnostics ZIP | `v6.6.0` / `zeroframe-v6.6.0` | [v6.6.0-friends-beta-packaging-preflight-diagnostics.md](./v6.6.0-friends-beta-packaging-preflight-diagnostics.md) |
 | **v6.5.6** | 2026-12-14 | Widget Recording Status & Clips Count in All 3 Modes + Native DIB Taskbar Icon Fix | `v6.5.6` / `zeroframe-v6.5.6` | [v6.5.6-widget-all-modes-and-taskbar-icon.md](./v6.5.6-widget-all-modes-and-taskbar-icon.md) |

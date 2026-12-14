@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -30,7 +31,7 @@ export function createSystemRouter(ctx: ControllerContext): Router {
     res.json({
       ok: true,
       service: 'zeroframe-controller',
-      version: '6.7.0',
+      version: '6.7.1',
       uptimeSec: Number(process.uptime().toFixed(2)),
       memoryRssMb: rssMb,
       timestamp: new Date().toISOString(),
@@ -1030,6 +1031,31 @@ export function createSystemRouter(ctx: ControllerContext): Router {
       res.json({ prefs: next });
     } catch (err) {
       res.status(500).json({ error: err instanceof Error ? err.message : String(err) });
+    }
+  });
+
+  // ---- 1-Click Private ntfy.sh Topic Generator (Zero-Friction Friend Setup) ----
+  router.post('/alerts/generate-ntfy', (_req, res) => {
+    try {
+      const hex = crypto.randomBytes(6).toString('hex');
+      const topic = `zeroframe-${hex}`;
+      const url = `https://ntfy.sh/${topic}`;
+      const updated = ctx.db.updateSettings({
+        queueAlertsEnabled: true,
+        queueAlertLocalChime: true,
+        queueAlertInactivityEnabled: true,
+        queueAlertNtfyUrl: url,
+      });
+      const safeSettings = sanitizeSettingsForApi(updated);
+      ctx.sse.broadcast('settings.updated', { settings: safeSettings });
+      res.json({
+        ok: true,
+        topic,
+        url,
+        settings: safeSettings,
+      });
+    } catch (err) {
+      res.status(500).json({ ok: false, error: err instanceof Error ? err.message : String(err) });
     }
   });
 

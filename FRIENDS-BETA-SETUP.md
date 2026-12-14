@@ -1,6 +1,6 @@
 # ZeroFrame — Friends Beta Setup Guide (Windows 11)
 
-Welcome to the **ZeroFrame Friends Beta** (`v6.6.0`) — a lightweight, zero-FPS-tax clipper and clip studio built for **Overwatch 2** and **Valorant**.
+Welcome to the **ZeroFrame Friends Beta** (`v6.7.1`) — a lightweight, zero-FPS-tax clipper and clip studio built for **Overwatch 2** and **Valorant**.
 
 **No coding tools, no terminal commands, no Python, no Node.js, and no `.NET` install required.** Everything ZeroFrame needs is bundled inside the installer (or Portable ZIP).
 
@@ -19,8 +19,8 @@ Welcome to the **ZeroFrame Friends Beta** (`v6.6.0`) — a lightweight, zero-FPS
 ## Step 1 — Download & Run the Installer
 
 You received either:
-- **`ZeroFrame-Setup-v6.6.0.exe`** *(Recommended — normal Windows installer with Start Menu & Desktop shortcuts)*, **or**
-- **`ZeroFrame-Portable-v6.6.0-win-x64.zip`** *(No install — unzip anywhere and double-click `ZeroFrame.exe`)*
+- **`ZeroFrame-Setup-v6.7.1.exe`** *(Recommended — normal Windows installer with Start Menu & Desktop shortcuts)*, **or**
+- **`ZeroFrame-Portable-v6.7.1-win-x64.zip`** *(No install — unzip anywhere and double-click `ZeroFrame.exe`)*
 
 ### Note on Windows SmartScreen
 Because this is a private Friends Beta build (not yet purchased with an enterprise code-signing certificate), Windows Defender SmartScreen may pop up a blue **"Windows protected your PC"** warning the first time you run the installer:
@@ -29,8 +29,8 @@ Because this is a private Friends Beta build (not yet purchased with an enterpri
 
 *(Optional — verify your download hash)*: If `SHA256SUMS.txt` was shared alongside the download, you can confirm the file wasn't tampered with by comparing its SHA-256 hash.
 
-### Running `ZeroFrame-Setup-v6.6.0.exe`
-1. Double-click **`ZeroFrame-Setup-v6.6.0.exe`**.
+### Running `ZeroFrame-Setup-v6.7.1.exe`
+1. Double-click **`ZeroFrame-Setup-v6.7.1.exe`**.
 2. Click **Next → Install** (installs cleanly under your user account — no admin UAC required!).
 3. Leave **Launch ZeroFrame** checked and click **Finish**.
 
@@ -76,6 +76,22 @@ When the top-right status pill turns green (**`Ready`**) and the Preflight card 
    - Browse your matches by map & game, trim clips, mute Discord comms independently (4-track audio!), boost quiet clip audio up to 300%, build a highlight reel, or click **Copy File** to paste an `<10 MB` `.mp4` straight into Discord (`Ctrl+V`).
 
 > **Note on Auto Game Boost:** Off by default on fresh installs so ZeroFrame never touches other apps unless you opt in via **Right-click Tray Icon → Auto Game Boost (Optional Max-FPS)**.
+
+---
+
+## Step 4 (Optional) — Match Found, Phone & Discord Alerts (1 Minute)
+
+Want your phone or Discord to buzz when Overwatch 2 or Valorant finds a match (or if OW2 shows an inactivity warning banner with a live kickout countdown)? Everything is **100% read-only OCR** (zero game/input injection) and lives inside **ZeroFrame → Capture → Match Found & Queue Alerts**:
+
+- **Local Windows Chime:** Works immediately with 1 toggle — plays even if your game is muted while watching a movie!
+- **Auto-Focus Game Window (opt-in):** Restores Overwatch 2 / Valorant when alt-tabbed on Match Found.
+- **Phone Push via `ntfy.sh` (30 seconds):**
+  1. Click the orange **`1-Click Generate Topic`** button inside ZeroFrame.
+  2. Install the free **ntfy** app on iOS/Android, tap **`+`**, and paste the private topic name ZeroFrame generated.
+  3. Click **`Test ntfy Alert`** to feel your phone buzz!
+- **Discord Channel Ping (30 seconds):**
+  1. In your Discord server channel, click **⚙ Edit Channel → Integrations → Webhooks → New Webhook → Copy Webhook URL**, paste into ZeroFrame, and click **Save Webhook**.
+  2. To make Discord **actually tag & ping you**, type `\@yourname` in Discord (pick yourself & send) — Discord prints `<@123456789...>`. Paste that into ZeroFrame's **Discord Ping** box, click **Save Ping**, and click **Test Webhook**!
 
 ---
 

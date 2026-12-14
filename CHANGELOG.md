@@ -14,6 +14,21 @@ This project follows [Semantic Versioning](https://semver.org/) (`MAJOR.MINOR.PA
 
 ---
 
+## [6.7.1] — 2026-12-14
+
+**Patch log:** [`docs/patches/v6.7.1-friend-alert-setup-ux-and-dist.md`](./docs/patches/v6.7.1-friend-alert-setup-ux-and-dist.md) · **Git tags:** `zeroframe` `v6.7.1` / `desktop-apps` `zeroframe-v6.7.1`
+
+### Added
+- **1-Click Friend Alert Setup Inside Studio (`POST /api/alerts/generate-ntfy`, `CaptureGuardView.tsx`, `FRIENDS-BETA-SETUP.md`):**
+  - Added **`1-Click Generate Topic`** button generating & saving a private `ntfy.sh` topic (`zeroframe-<12hex>`) with 1-click Copy and 3-step mobile app guide.
+  - Added `queueAlertDiscordMention` (`<@USER_ID>` ringing ping with auto-stripped leading `\` for `\<@ID>` pastes) + collapsible 30-second Discord Webhook & `\@yourname` guide.
+- **Updated Public Friends Beta Release (`v6.7.1`):** Rebuilt & published `ZeroFrame-Setup-v6.7.1.exe`, `ZeroFrame-Portable-v6.7.1-win-x64.zip`, and `SHA256SUMS.txt` on `ghostarun/zeroframe-releases`.
+
+### Fixed
+- Sanitized `ntfy.sh` `Title` HTTP header to strict ASCII ByteString so Undici `fetch()` never rejects Unicode punctuation (`—`, `·`).
+
+---
+
 ## [6.7.0] — 2026-12-14
 
 **Patch log:** [`docs/patches/v6.7.0-read-only-match-found-and-queue-alerts.md`](./docs/patches/v6.7.0-read-only-match-found-and-queue-alerts.md) · **Git tags:** `zeroframe` `v6.7.0` / `desktop-apps` `zeroframe-v6.7.0`

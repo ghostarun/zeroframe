@@ -646,6 +646,11 @@ export const api = {
       method: 'POST',
       body: JSON.stringify({}),
     }),
+  generateNtfyTopic: () =>
+    request<{ ok: boolean; topic: string; url: string; settings: ZeroFrameSettings }>(
+      '/api/alerts/generate-ntfy',
+      { method: 'POST', body: JSON.stringify({}) },
+    ),
   testQueueAlert: (body: {
     channel?: 'all' | 'local' | 'ntfy' | 'discord';
     ntfyUrl?: string;

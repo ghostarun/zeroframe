@@ -1686,6 +1686,17 @@ export function App() {
               notify(err instanceof Error ? err.message : 'Failed to save alert settings');
             }
           }}
+          onGenerateNtfyTopic={async () => {
+            try {
+              const res = await api.generateNtfyTopic();
+              setSettings(res.settings);
+              notify(`Private ntfy topic created (${res.topic}) — subscribe in the ntfy phone app!`, 'mint');
+              return { topic: res.topic, url: res.url };
+            } catch (err) {
+              notify(err instanceof Error ? err.message : 'Could not generate ntfy topic');
+              return null;
+            }
+          }}
           onTestQueueAlert={async (opts) => {
             try {
               const res = await api.testQueueAlert(opts);

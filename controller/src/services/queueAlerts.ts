@@ -53,7 +53,9 @@ export type AlertFetchFn = typeof fetch;
 export const QUEUE_ALERT_HTTP_TIMEOUT_MS = 3000;
 
 export function formatDiscordMention(raw: string | undefined | null): string {
-  const trimmed = String(raw ?? '').trim();
+  const trimmed = String(raw ?? '')
+    .trim()
+    .replace(/^\\+/, '');
   if (!trimmed) return '';
   // Raw 17–20 digit Discord snowflake User ID -> real clickable & ringing <@id> mention!
   if (/^\d{17,20}$/.test(trimmed)) {
