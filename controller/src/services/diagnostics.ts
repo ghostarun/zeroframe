@@ -6,6 +6,7 @@ import { promisify } from 'node:util';
 import type { ControllerContext } from '../context.js';
 import { detectPythonRuntime, resolveFfmpegTool } from './binaryResolver.js';
 import { sanitizeSettingsForApi } from './security.js';
+import { getAppVersion } from '../version.js';
 
 const execFileAsync = promisify(execFile);
 
@@ -35,6 +36,7 @@ export interface PreflightReport {
     profileInstalled: boolean;
     ow2SceneInstalled: boolean;
     valorantSceneInstalled: boolean;
+    theFinalsSceneInstalled: boolean;
     masterSceneInstalled: boolean;
     allInstalled: boolean;
   };
@@ -313,7 +315,7 @@ export async function runPreflightChecks(
   ctx: ControllerContext,
   opts?: { forceRefresh?: boolean; skipHostProbe?: boolean },
 ): Promise<PreflightReport> {
-  const version = process.env.ZEROFRAME_APP_VERSION || '7.1.1';
+  const version = getAppVersion();
   const settings = ctx.db.getSettings();
   const backendStatus = await ctx.backend.getStatus();
   const gameActive = ctx.gameWatcher.isGameActive();
@@ -329,8 +331,14 @@ export async function runPreflightChecks(
   const profileInstalled = Boolean(appData && fs.existsSync(profileIni));
   const ow2SceneInstalled = Boolean(appData && fs.existsSync(path.join(scenesDir, 'ZeroFrame-OW2.json')));
   const valorantSceneInstalled = Boolean(appData && fs.existsSync(path.join(scenesDir, 'ZeroFrame-Valorant.json')));
+  const theFinalsSceneInstalled = Boolean(appData && fs.existsSync(path.join(scenesDir, 'ZeroFrame-TheFinals.json')));
   const masterSceneInstalled = Boolean(appData && fs.existsSync(path.join(scenesDir, 'ZeroFrame-Master.json')));
-  const allInstalled = profileInstalled && ow2SceneInstalled && valorantSceneInstalled && masterSceneInstalled;
+  const allInstalled =
+    profileInstalled &&
+    ow2SceneInstalled &&
+    valorantSceneInstalled &&
+    theFinalsSceneInstalled &&
+    masterSceneInstalled;
 
   let obsWsEnabled: boolean | null = null;
   let obsWsPort: number | null = null;
@@ -416,6 +424,7 @@ export async function runPreflightChecks(
       profileInstalled,
       ow2SceneInstalled,
       valorantSceneInstalled,
+      theFinalsSceneInstalled,
       masterSceneInstalled,
       allInstalled,
     },
@@ -506,7 +515,7 @@ export async function exportRedactedDiagnosticsZip(
 
     const summary = {
       generatedAt: now.toISOString(),
-      appVersion: process.env.ZEROFRAME_APP_VERSION || '7.1.1',
+      appVersion: getAppVersion(),
       nodeVersion: process.version,
       system: {
         platform: process.platform,

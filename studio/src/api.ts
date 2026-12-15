@@ -262,6 +262,15 @@ export const api = {
       method: 'POST',
       body: JSON.stringify({ clipIds }),
     }),
+  labelLibrary: (limit = 40) =>
+    request<{
+      queued: number;
+      totalUnlabeled: number;
+      scheduler: { canRunNow: boolean; activeJobId: string | null; queuedCount: number; pausedForGame: boolean };
+    }>('/api/matches/label-library', {
+      method: 'POST',
+      body: JSON.stringify({ limit }),
+    }),
   splitMatchAt: (
     matchId: string,
     body: {
@@ -876,6 +885,7 @@ export const SSE_EVENT_TYPES = [
   'clips.scanned',
   'queue.alert',
   'queue.inactivity_cleared',
+  'capture.error',
 ] as const;
 
 export type SseEventName = (typeof SSE_EVENT_TYPES)[number];

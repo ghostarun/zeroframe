@@ -72,6 +72,8 @@ interface MatchSidebarProps {
   ) => Promise<void>;
   onBuildMatchReel: (match: MatchSummary) => void;
   onAnalyzeMatch?: (match: MatchSummary) => void;
+  onLabelLibrary?: () => void;
+  labelingLibrary?: boolean;
   onScanFolder: () => void;
   onOpenFolder: () => void;
 }
@@ -133,7 +135,9 @@ function formatUniformMatchTitle(match: MatchSummary): { text: string; unlabeled
       unlabeled: true,
     };
   }
-  return { text: 'Unlabeled Match', unlabeled: true };
+  const durMin = Math.max(1, Math.round((match.duration_sec || 0) / 60));
+  const durLabel = (match.duration_sec || 0) < 90 ? `${Math.max(1, Math.round(match.duration_sec || 0))}s` : `${durMin} min`;
+  return { text: `${formatGameName(match.game)} · ${durLabel}`, unlabeled: true };
 }
 
 function formatResultBadge(match: MatchSummary): { label: string; cls: string } | null {
@@ -921,6 +925,18 @@ export function MatchSidebar(props: MatchSidebarProps) {
                 <CheckSquare size={13} />
               </button>
             )}
+            {props.onLabelLibrary && props.matches.some((m) => !m.map_name || !m.result) && (
+              <button
+                type="button"
+                className="zf-btn zf-btn-ghost"
+                title="Auto-label unlabeled matches offline (idle-only, zero gameplay impact)"
+                onClick={props.onLabelLibrary}
+                disabled={props.labelingLibrary}
+                style={{ color: '#22d3ee' }}
+              >
+                <Sparkles size={13} />
+              </button>
+            )}
             <button
               type="button"
               className="zf-btn zf-btn-ghost"
@@ -1007,6 +1023,7 @@ export function MatchSidebar(props: MatchSidebarProps) {
                   ['all', 'All'],
                   ['favorites', '★ Favorites'],
                   ['suggested', '✦ Suggested'],
+                  ['unlabeled', 'Needs label'],
                   ['kill', 'Kills'],
                   ['pinned', 'Pinned'],
                 ] as Array<[MatchFilterKey, string]>)

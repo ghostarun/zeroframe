@@ -204,9 +204,9 @@ export interface SessionRecord {
 }
 
 export type MatchStatus = 'recording' | 'finalizing' | 'completed';
-export type MatchLabelSource = 'inferred' | 'ocr' | 'user';
+export type MatchLabelSource = 'inferred' | 'ocr' | 'ocr_offline' | 'user';
 export type MatchSortKey = 'newest' | 'longest' | 'favorites' | 'highlights' | 'largest';
-export type MatchFilterKey = 'all' | 'favorites' | 'suggested' | 'laugh' | 'rage' | 'hype' | 'kill' | 'pinned';
+export type MatchFilterKey = 'all' | 'favorites' | 'suggested' | 'unlabeled' | 'laugh' | 'rage' | 'hype' | 'kill' | 'pinned';
 
 export type FavoriteTargetType = 'clip' | 'moment';
 
@@ -297,6 +297,8 @@ export interface MatchRecord {
   status: MatchStatus;
   label_source: MatchLabelSource;
   notes: string | null;
+  analysis_version?: string | null;
+  label_confidence?: number | null;
 }
 
 export interface MatchMarkerCounts {

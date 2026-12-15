@@ -13,6 +13,18 @@ This project follows [Semantic Versioning](https://semver.org/) (`MAJOR.MINOR.PA
 
 ---
 
+## [7.2.0] — 2026-12-15
+
+**Patch log:** [`docs/patches/v7.2.0-trust-and-labels.md`](./docs/patches/v7.2.0-trust-and-labels.md) · **Git tags:** `zeroframe` `v7.2.0` / `desktop-apps` `zeroframe-v7.2.0`
+
+### Fixed & Added (Trust & Labels)
+- **Single-Source Version Sync (`version.ts`, `build-friends-beta.ps1`):** Eliminated hardcoded `"6.8.0"`/`"7.0.0"` drift across Updater, Preflight, Diagnostics, FPS Optimizer, and SQLite backups; packager now enforces SemVer agreement across all manifests + runs `npm test` before packaging.
+- **Crash-Proof Controller & Clean Shutdown (`obsBackend.ts`, `gameWatcher.ts`, `matchDetector.ts`, `index.ts`):** Guarded OBS `StartRecord`/`StopRecord` with state re-sync + `capture.error` SSE surfacing, added global unhandled rejection guards, and added loopback-only `POST /api/system/shutdown` stopping ZeroFrame-started OBS outputs & checkpointing SQLite WAL cleanly.
+- **Automatic Offline Match Indexer (`vodTailScanner.ts`, `ow2-ocr-worker.ps1`, `analysisScheduler.ts`, `MatchSidebar.tsx`):** Auto-enqueues post-match indexing on match completion, recovers stalled/deferred SQLite jobs across restarts, fixes center-band OCR via new `tail`/`start` full-frame modes + English-first OCR engine, scans final 90s newest-first + first 120s map/mode pass, adds `POST /api/matches/label-library`, Studio `"Label Library"` action, `"Needs label"` filter, and informative fallback titles.
+- **THE FINALS Parity, Fail-Closed Updater & Stream Dispose Fix:** Added `the_finals` idle standby + `theFinalsSceneInstalled` preflight check, fail-closed SHA-256 `.partial` streaming updater with 10-min error cache, and fixed `ZeroFrame Stream` `dispose()` SSE deadlock (`store.dispose()` before `lanDeck.stop()`).
+
+---
+
 ## [7.1.1] — 2026-12-15
 
 **Patch log:** [`docs/patches/v7.1.1-phase3-hardening-and-friends-beta-package.md`](./docs/patches/v7.1.1-phase3-hardening-and-friends-beta-package.md) · **Git tags:** `zeroframe` `v7.1.1` / `desktop-apps` `zeroframe-v7.1.1`

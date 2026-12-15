@@ -652,7 +652,7 @@ export interface UpdateDownloadResult {
 
 export interface GameConfigAuditFinding {
   id: string;
-  game: 'overwatch2' | 'valorant';
+  game: 'overwatch2' | 'valorant' | 'the_finals';
   severity: 'high' | 'medium' | 'ok';
   title: string;
   detail: string;
@@ -724,9 +724,9 @@ export interface SessionRecord {
 }
 
 export type MatchStatus = 'recording' | 'finalizing' | 'completed';
-export type MatchLabelSource = 'inferred' | 'ocr' | 'user';
+export type MatchLabelSource = 'inferred' | 'ocr' | 'ocr_offline' | 'user';
 export type MatchSortKey = 'newest' | 'longest' | 'favorites' | 'highlights' | 'largest';
-export type MatchFilterKey = 'all' | 'favorites' | 'suggested' | 'laugh' | 'rage' | 'hype' | 'kill' | 'pinned';
+export type MatchFilterKey = 'all' | 'favorites' | 'suggested' | 'unlabeled' | 'laugh' | 'rage' | 'hype' | 'kill' | 'pinned';
 
 export type FavoriteTargetType = 'clip' | 'moment';
 

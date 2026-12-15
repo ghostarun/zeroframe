@@ -36,7 +36,25 @@ function Await-WinRt($WinRtTask, $ResultType) {
 [Windows.Graphics.Imaging.BitmapBounds,Windows.Graphics.Imaging,ContentType=WindowsRuntime] | Out-Null
 [Windows.Media.Ocr.OcrEngine,Windows.Media.Ocr,ContentType=WindowsRuntime] | Out-Null
 
-$ocr = [Windows.Media.Ocr.OcrEngine]::TryCreateFromUserProfileLanguages()
+# Prefer English OCR pack (en-US / en-GB) for competitive game HUDs even if Windows UI uses another locale
+$ocr = $null
+try {
+    [Windows.Globalization.Language,Windows.Globalization,ContentType=WindowsRuntime] | Out-Null
+    foreach ($tag in @('en-US', 'en-GB')) {
+        try {
+            $lang = [Windows.Globalization.Language]::new($tag)
+            if ([Windows.Media.Ocr.OcrEngine]::IsLanguageSupported($lang)) {
+                $ocr = [Windows.Media.Ocr.OcrEngine]::TryCreateFromLanguage($lang)
+                if ($ocr) { break }
+            }
+        }
+        catch { }
+    }
+}
+catch { }
+if (-not $ocr) {
+    $ocr = [Windows.Media.Ocr.OcrEngine]::TryCreateFromUserProfileLanguages()
+}
 if (-not $ocr) {
     [Console]::Out.WriteLine('{"error":"Windows OCR engine unavailable"}')
     [Console]::Out.Flush()
@@ -145,7 +163,8 @@ while ($true) {
             if ($srcH -le 0) { $srcH = 450 }
 
             # In-match modes ("match" / "full1x") run strictly at 1x native resolution (no 2x CPU upscale!).
-            # Pre-match ("pre" / "full") upscales <1280px 2x so 9px OW2/Valorant/THE FINALS HUD numbers read cleanly.
+            # Pre-match / offline tail & start indexing ("pre" / "tail" / "start" / "full") upscales <1280px 2x
+            # so 9px OW2/Valorant/THE FINALS HUD text and italic arena headers read cleanly.
             $scale = if ($mode -eq 'match' -or $mode -eq 'full1x') { 1 } elseif ($srcW -lt 1280) { 2 } else { 1 }
             $scaledW = [uint32]($srcW * $scale)
             $scaledH = [uint32]($srcH * $scale)
@@ -163,6 +182,11 @@ while ($true) {
                 $midW = [uint32][math]::Max(16, [math]::Floor($scaledW * 0.80))
                 $midH = [uint32][math]::Max(16, [math]::Floor($scaledH * 0.36))
                 Invoke-OcrRegion -Decoder $decoder -ScaledW $scaledW -ScaledH $scaledH -CropX $midX -CropY $midY -CropW $midW -CropH $midH -OutLines $outLines
+            }
+            elseif ($mode -eq 'tail' -or $mode -eq 'start') {
+                # Offline Match Indexer mode (v7.2.0): full frame at 2x (<1280px) in a single WinRT decode pass
+                # so top map headers, center VICTORY/DEFEAT/DRAW/POTG banners, and bottom HUD all read cleanly.
+                Invoke-OcrRegion -Decoder $decoder -ScaledW $scaledW -ScaledH $scaledH -CropX 0 -CropY 0 -CropW $scaledW -CropH $scaledH -OutLines $outLines
             }
             elseif ($mode -eq 'pre') {
                 # 1) Top strip (y 0..24%): OW2 & Valorant map name, hero/agent select, queue, round clock, practice range

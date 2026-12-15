@@ -7,6 +7,32 @@ import type { ClipRecord, GameId, MarkerKind } from '../types.js';
 import { resolveFfmpegBinary, resolveFfprobeBinary } from './binaryResolver.js';
 import type { OcrHudLine } from './matchDetector.js';
 import { extractMatchMetaForGame } from './matchLibrary.js';
+import { APP_VERSION } from '../version.js';
+
+export const MATCH_INDEXER_VERSION = APP_VERSION;
+
+// Ignore ZeroFrame Stream overlay alert text if a stream overlay was encoded into a VOD (B10 defense-in-depth)
+const STREAM_OVERLAY_NOISE_RE =
+  /ZEROFRAME\s+DECK|\+1\s+SESSION\s+WIN|CLEAN\s+FINISH|STARTING\s+SOON|BE\s+RIGHT\s+BACK/i;
+
+function filterNonOverlayLines(lines: OcrHudLine[]): OcrHudLine[] {
+  const joined = lines.map((l) => l.text).join(' ');
+  const hasOverlayFooter = STREAM_OVERLAY_NOISE_RE.test(joined);
+  return lines.filter((l) => {
+    const t = l.text.trim();
+    if (!t) return false;
+    if (STREAM_OVERLAY_NOISE_RE.test(t)) return false;
+    // If overlay footer is visible in bottom band, ignore bottom-center overlay alert titles
+    if (
+      hasOverlayFooter &&
+      l.yPct >= 78 &&
+      /\b(?:CLUTCH\s+WIN|MATCH\s+VICTORY|TEAM\s+WIPE)\b/i.test(t)
+    ) {
+      return false;
+    }
+    return true;
+  });
+}
 
 export interface TailOcrFrame {
   timestampSec: number;
@@ -45,7 +71,8 @@ export function extractTailEventsFromFrames(
   const sorted = [...frames].sort((a, b) => a.timestampSec - b.timestampSec);
 
   for (const frame of sorted) {
-    const fullText = frame.lines.map((l) => l.text).join(' | ');
+    const cleanLines = filterNonOverlayLines(frame.lines);
+    const fullText = cleanLines.map((l) => l.text).join(' | ');
     if (!fullText.trim()) continue;
 
     // 1. Victory / Defeat / Draw outcome banner
@@ -221,18 +248,23 @@ async function quickProbeDurationSec(filePath: string): Promise<number | null> {
 }
 
 /**
- * Strictly idle-only offline tail OCR scanner.
- * Extracts sparse frames (every 2.5s) from the last ~75s of a match's final clip
- * via FFmpeg and pipes them through `ow2-ocr-worker.ps1` (BelowNormal + last-core affinity).
+ * Strictly idle-only offline Match Indexer (Tail + Start-of-Match OCR).
+ * - End-of-match pass: extracts sparse frames from the last ~90s of `clip`, scans **newest-first**
+ *   using `tail` full-frame OCR mode (includes center band 24-68% for VICTORY/DEFEAT/DRAW/POTG)
+ *   with scaled timeout and early exit once outcome + map are locked.
+ * - Start-of-match pass: if map/mode is still missing, scans the first ~120s of `startClip ?? clip`
+ *   (every 4s, stopping on first map+mode hit) for loading/hero/agent/arena headers.
  */
 export async function scanClipTailForEvents(opts: {
   db: ZeroFrameDB;
   clip: ClipRecord;
+  startClip?: ClipRecord;
   ocrWorkerScriptPath: string;
   isGameActive: () => boolean;
   signal?: AbortSignal;
 }): Promise<TailScanResult> {
   const { db, clip, ocrWorkerScriptPath, isGameActive, signal } = opts;
+  const startClip = opts.startClip ?? clip;
 
   if (isGameActive()) {
     return {
@@ -275,54 +307,21 @@ export async function scanClipTailForEvents(opts: {
     }
   }
 
-  const tailWindowSec = Math.min(clipDur, 75);
+  const tailWindowSec = Math.min(clipDur, 90);
   const startOffsetSec = Math.max(0, clipDur - tailWindowSec);
   const stepSec = 2.5;
   const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'zf_tail_ocr_'));
 
   try {
-    // 1. Extract sparse 960x540 frames from the tail using FFmpeg (crisp for THE FINALS italic banners)
-    await new Promise<void>((resolve, reject) => {
-      const ffArgs = [
-        '-hide_banner',
-        '-loglevel',
-        'error',
-        '-ss',
-        startOffsetSec.toFixed(2),
-        '-i',
-        clip.file_path,
-        '-vf',
-        `fps=1/${stepSec},scale=960:540:flags=fast_bilinear`,
-        '-q:v',
-        '4',
-        path.join(tempDir, 'frame_%03d.jpg'),
-      ];
-      const ff = spawn(resolveFfmpegBinary(), ffArgs, { windowsHide: true, stdio: ['ignore', 'ignore', 'pipe'] });
-      const onAbort = () => {
-        try {
-          ff.kill('SIGKILL');
-        } catch {
-          // ignore
-        }
-      };
-      signal?.addEventListener('abort', onAbort, { once: true });
-      let stderr = '';
-      ff.stderr.on('data', (c) => {
-        stderr += String(c);
-      });
-      ff.on('error', (err) => {
-        signal?.removeEventListener('abort', onAbort);
-        reject(err);
-      });
-      ff.on('close', (code) => {
-        signal?.removeEventListener('abort', onAbort);
-        if (signal?.aborted) {
-          reject(new Error('ABORTED'));
-          return;
-        }
-        if (code === 0) resolve();
-        else reject(new Error(stderr.trim() || `ffmpeg exited with code ${code}`));
-      });
+    // 1. Extract sparse 960x540 frames from the tail using FFmpeg (crisp for OW2/Valorant/THE FINALS banners)
+    await extractSparseFrames({
+      filePath: clip.file_path,
+      startOffsetSec,
+      durationSec: tailWindowSec,
+      stepSec,
+      outputDir: tempDir,
+      prefix: 'tail',
+      signal,
     });
 
     if (isGameActive() || signal?.aborted) {
@@ -335,13 +334,18 @@ export async function scanClipTailForEvents(opts: {
       };
     }
 
-    const frameFiles = fs
+    const tailEntries = fs
       .readdirSync(tempDir)
-      .filter((f) => f.endsWith('.jpg'))
+      .filter((f) => f.startsWith('tail_') && f.endsWith('.jpg'))
       .sort()
-      .map((f) => path.join(tempDir, f));
+      .map((f, i) => ({
+        filePath: path.join(tempDir, f),
+        timestampSec: startOffsetSec + i * stepSec,
+      }))
+      // Scan newest-first so the final outcome/end-screen frames are ALWAYS processed first (B4)
+      .reverse();
 
-    if (frameFiles.length === 0) {
+    if (tailEntries.length === 0) {
       return {
         status: 'COMPLETED',
         markersAdded: 0,
@@ -351,14 +355,37 @@ export async function scanClipTailForEvents(opts: {
       };
     }
 
-    // 2. Run one short-lived OCR worker over the extracted frames, exiting immediately on completion
+    // 2. Run OCR worker in 'tail' full-frame mode (covers center band 24-68%!) with early stop
+    let tailOutcomeHit = false;
+    let tailMapHit = false;
+    let tailPotgHit = false;
     const ocrFrames = await runBatchOcrWorker(
       ocrWorkerScriptPath,
-      frameFiles,
-      startOffsetSec,
-      stepSec,
+      tailEntries,
+      'tail',
       isGameActive,
       signal,
+      (frame) => {
+        const clean = filterNonOverlayLines(frame.lines);
+        const txt = clean.map((l) => l.text).join(' | ');
+        const meta = extractMatchMetaForGame(clip.game, clean);
+        if (meta.mapName) tailMapHit = true;
+        if (
+          /\b(?:VICTORY|DEFEAT(?:ED)?|WINNERS?|1ST\s+PLACE|SECOND\s+PLACE|2ND\s+PLACE|THIRD\s+PLACE|3RD\s+PLACE|DRAW)\b/i.test(
+            txt,
+          )
+        ) {
+          tailOutcomeHit = true;
+        }
+        if (clip.game === 'overwatch2' && /\bPLAY\s+OF\s+THE\s+GAME\b/i.test(txt)) {
+          tailPotgHit = true;
+        }
+        // Early stop once we have outcome + map (for OW2 also wait until POTG seen or at least 8 frames checked)
+        if (clip.game === 'overwatch2') {
+          return tailOutcomeHit && tailMapHit && tailPotgHit;
+        }
+        return tailOutcomeHit && tailMapHit;
+      },
     );
 
     if (isGameActive() || signal?.aborted) {
@@ -372,13 +399,68 @@ export async function scanClipTailForEvents(opts: {
     }
 
     const detected = extractTailEventsFromFrames(clip.game, ocrFrames, clipDur);
-    // Also recover mapName & gameMode from tail OCR frames (e.g. THE FINALS end-of-match "FORTUNE STADIUM · QUICK CASH")
+    // Recover mapName & gameMode from tail OCR frames
     let recoveredMap: string | null = null;
     let recoveredMode: string | null = null;
     for (const f of ocrFrames) {
-      const meta = extractMatchMetaForGame(clip.game, f.lines);
+      const meta = extractMatchMetaForGame(clip.game, filterNonOverlayLines(f.lines));
       if (meta.mapName && !recoveredMap) recoveredMap = meta.mapName;
       if (meta.gameMode && !recoveredMode) recoveredMode = String(meta.gameMode);
+    }
+
+    // 3. Start-of-match metadata pass (first 120s every 4s) if map or mode is still missing!
+    const existingMatch = clip.match_id && db.isOpen() ? db.getMatch(clip.match_id) : null;
+    const needsStartPass =
+      (!recoveredMap && !existingMatch?.map_name) || (!recoveredMode && !existingMatch?.game_mode);
+    if (
+      needsStartPass &&
+      startClip.file_path &&
+      fs.existsSync(startClip.file_path) &&
+      !isGameActive() &&
+      !signal?.aborted
+    ) {
+      const startDur = Math.max(1, Number(startClip.duration_sec || clipDur));
+      const startWindowSec = Math.min(startDur, 120);
+      const startStepSec = 4;
+      await extractSparseFrames({
+        filePath: startClip.file_path,
+        startOffsetSec: 0,
+        durationSec: startWindowSec,
+        stepSec: startStepSec,
+        outputDir: tempDir,
+        prefix: 'start',
+        signal,
+      }).catch(() => {});
+
+      const startEntries = fs
+        .readdirSync(tempDir)
+        .filter((f) => f.startsWith('start_') && f.endsWith('.jpg'))
+        .sort()
+        .map((f, i) => ({
+          filePath: path.join(tempDir, f),
+          timestampSec: i * startStepSec,
+        }));
+
+      if (startEntries.length > 0 && !isGameActive() && !signal?.aborted) {
+        const startFrames = await runBatchOcrWorker(
+          ocrWorkerScriptPath,
+          startEntries,
+          'start',
+          isGameActive,
+          signal,
+          (frame) => {
+            const meta = extractMatchMetaForGame(startClip.game, filterNonOverlayLines(frame.lines));
+            if (meta.mapName && !recoveredMap) recoveredMap = meta.mapName;
+            if (meta.gameMode && !recoveredMode) recoveredMode = String(meta.gameMode);
+            return Boolean(recoveredMap && recoveredMode);
+          },
+        );
+        for (const f of startFrames) {
+          const meta = extractMatchMetaForGame(startClip.game, filterNonOverlayLines(f.lines));
+          if (meta.mapName && !recoveredMap) recoveredMap = meta.mapName;
+          if (meta.gameMode && !recoveredMode) recoveredMode = String(meta.gameMode);
+        }
+      }
     }
 
     let markersAdded = 0;
@@ -401,7 +483,7 @@ export async function scanClipTailForEvents(opts: {
           confidence: ev.confidence,
           source: 'ow2_event_ocr',
           dedupe_key: ev.dedupeKey,
-          detector_version: 'tail_ocr_v7.0',
+          detector_version: `tail_ocr_v${MATCH_INDEXER_VERSION}`,
           review_state: 'suggested',
           metadata: ev.metadata ?? null,
         });
@@ -409,26 +491,29 @@ export async function scanClipTailForEvents(opts: {
         if (after > before) markersAdded += 1;
       }
 
-      if (clip.match_id && (matchResult || recoveredMap || recoveredMode)) {
+      if (clip.match_id) {
         const match = db.getMatch(clip.match_id);
         if (match) {
           const patch: {
             result?: string;
             map_name?: string;
             game_mode?: string;
-            label_source?: 'ocr';
-          } = {};
+            label_source?: 'ocr_offline';
+            label_confidence?: number;
+            analysis_version?: string;
+          } = {
+            analysis_version: MATCH_INDEXER_VERSION,
+          };
           if (matchResult && !match.result) patch.result = matchResult;
           if (recoveredMap && !match.map_name && match.label_source !== 'user') {
             patch.map_name = recoveredMap;
-            patch.label_source = 'ocr';
+            patch.label_source = 'ocr_offline';
+            patch.label_confidence = 0.9;
           }
           if (recoveredMode && !match.game_mode && match.label_source !== 'user') {
             patch.game_mode = recoveredMode;
           }
-          if (Object.keys(patch).length > 0) {
-            db.updateMatch(clip.match_id, patch);
-          }
+          db.updateMatch(clip.match_id, patch);
         }
       }
     }
@@ -440,7 +525,7 @@ export async function scanClipTailForEvents(opts: {
       mapName: recoveredMap,
       gameMode: recoveredMode,
       events: detected,
-      detail: `Scanned ${ocrFrames.length} tail frames (${markersAdded} new markers${recoveredMap ? `, map: ${recoveredMap}` : ''}).`,
+      detail: `Indexed ${ocrFrames.length} tail frames (${markersAdded} new markers${recoveredMap ? `, map: ${recoveredMap}` : ''}${matchResult ? `, result: ${matchResult}` : ''}).`,
     };
   } catch (err) {
     if (signal?.aborted || (err instanceof Error && err.message === 'ABORTED')) {
@@ -468,13 +553,77 @@ export async function scanClipTailForEvents(opts: {
   }
 }
 
+function extractSparseFrames(opts: {
+  filePath: string;
+  startOffsetSec: number;
+  durationSec: number;
+  stepSec: number;
+  outputDir: string;
+  prefix: string;
+  signal?: AbortSignal;
+}): Promise<void> {
+  return new Promise<void>((resolve, reject) => {
+    const ffArgs = [
+      '-hide_banner',
+      '-loglevel',
+      'error',
+      '-threads',
+      '2',
+      '-ss',
+      opts.startOffsetSec.toFixed(2),
+      '-t',
+      Math.max(1, opts.durationSec).toFixed(2),
+      '-i',
+      opts.filePath,
+      '-vf',
+      `fps=1/${opts.stepSec},scale=960:540:flags=fast_bilinear`,
+      '-q:v',
+      '4',
+      path.join(opts.outputDir, `${opts.prefix}_%03d.jpg`),
+    ];
+    const ff = spawn(resolveFfmpegBinary(), ffArgs, { windowsHide: true, stdio: ['ignore', 'ignore', 'pipe'] });
+    if (ff.pid) {
+      try {
+        os.setPriority(ff.pid, os.constants.priority.PRIORITY_BELOW_NORMAL);
+      } catch {
+        // ignore
+      }
+    }
+    const onAbort = () => {
+      try {
+        ff.kill('SIGKILL');
+      } catch {
+        // ignore
+      }
+    };
+    opts.signal?.addEventListener('abort', onAbort, { once: true });
+    let stderr = '';
+    ff.stderr.on('data', (c) => {
+      stderr += String(c);
+    });
+    ff.on('error', (err) => {
+      opts.signal?.removeEventListener('abort', onAbort);
+      reject(err);
+    });
+    ff.on('close', (code) => {
+      opts.signal?.removeEventListener('abort', onAbort);
+      if (opts.signal?.aborted) {
+        reject(new Error('ABORTED'));
+        return;
+      }
+      if (code === 0) resolve();
+      else reject(new Error(stderr.trim() || `ffmpeg exited with code ${code}`));
+    });
+  });
+}
+
 function runBatchOcrWorker(
   workerScriptPath: string,
-  framePaths: string[],
-  startOffsetSec: number,
-  stepSec: number,
+  entries: Array<{ filePath: string; timestampSec: number }>,
+  mode: 'tail' | 'start' | 'pre' | 'full',
   isGameActive: () => boolean,
   signal?: AbortSignal,
+  shouldStopEarly?: (frame: TailOcrFrame) => boolean,
 ): Promise<TailOcrFrame[]> {
   return new Promise((resolve) => {
     const child = spawn(
@@ -519,19 +668,21 @@ function runBatchOcrWorker(
     const onAbort = () => finish();
     signal?.addEventListener('abort', onAbort, { once: true });
 
-    const safetyTimer = setTimeout(finish, 45_000);
+    // Scale safety timeout proportionally to frame count (min 45s, max 120s)
+    const timeoutMs = Math.min(120_000, Math.max(45_000, entries.length * 2500));
+    const safetyTimer = setTimeout(finish, timeoutMs);
     safetyTimer.unref?.();
 
     const sendNext = () => {
-      if (finished || isGameActive() || signal?.aborted || idx >= framePaths.length) {
+      if (finished || isGameActive() || signal?.aborted || idx >= entries.length) {
         clearTimeout(safetyTimer);
         finish();
         return;
       }
       const reqId = idx + 1;
-      const fp = framePaths[idx]!;
+      const entry = entries[idx]!;
       try {
-        child.stdin.write(`${reqId}|pre|${fp}\n`);
+        child.stdin.write(`${reqId}|${mode}|${entry.filePath}\n`);
       } catch {
         clearTimeout(safetyTimer);
         finish();
@@ -550,9 +701,18 @@ function runBatchOcrWorker(
             if (parsed.ready) {
               sendNext();
             } else {
-              const ts = startOffsetSec + idx * stepSec;
-              out.push({ timestampSec: ts, lines: Array.isArray(parsed.lines) ? parsed.lines : [] });
+              const entry = entries[idx];
+              const frame: TailOcrFrame = {
+                timestampSec: entry ? entry.timestampSec : 0,
+                lines: Array.isArray(parsed.lines) ? parsed.lines : [],
+              };
+              out.push(frame);
               idx += 1;
+              if (shouldStopEarly?.(frame)) {
+                clearTimeout(safetyTimer);
+                finish();
+                return;
+              }
               sendNext();
             }
           } catch {

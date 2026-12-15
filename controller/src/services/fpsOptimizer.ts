@@ -4,6 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
 import type { ControllerContext } from '../context.js';
+import { getAppVersion } from '../version.js';
 
 const execFileAsync = promisify(execFile);
 
@@ -685,7 +686,7 @@ export async function applyFpsOptimizations(
   const backupPath = getBackupFilePath();
   const backup: FpsOptimizerBackup = readOptimizerBackup() ?? {
     createdAt: new Date().toISOString(),
-    appVersion: process.env.ZEROFRAME_APP_VERSION || '7.1.1',
+    appVersion: getAppVersion(),
     registry: {
       gameDvrEnabled: cachedOptimizerProbe?.gameDvrEnabled ?? null,
       appCaptureEnabled: cachedOptimizerProbe?.appCaptureEnabled ?? null,

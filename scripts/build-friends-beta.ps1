@@ -1,4 +1,4 @@
-<#
+﻿<#
 .SYNOPSIS
   Builds the zero-dependency ZeroFrame Friends Beta package for Windows 11 x64:
   - Self-contained .NET 11 ZeroFrame.exe (no .NET runtime required on friend's PC)
@@ -9,9 +9,10 @@
   - Integrity checksums:   release\ZeroFrame-Dist\SHA256SUMS.txt
 #>
 param(
-    [string]$Version = "7.1.1",
+    [string]$Version = "7.2.0",
     [switch]$SkipInstaller,
-    [switch]$UpdateLiveRelease
+    [switch]$UpdateLiveRelease,
+    [switch]$SkipTests
 )
 
 $ErrorActionPreference = 'Stop'
@@ -35,6 +36,25 @@ $liveDir = Join-Path $workspaceRoot 'release\ZeroFrame'
 
 Write-Host "=== ZeroFrame v$Version Friends Beta Packager ==="
 Write-Host "Workspace: $workspaceRoot"
+
+# 1b. Strict SemVer consistency gate across all manifests (B1: zero version drift!)
+$ctrlPkgVer = (Get-Content (Join-Path $zeroframeRoot 'controller\package.json') -Raw | ConvertFrom-Json).version
+$studioPkgVer = (Get-Content (Join-Path $zeroframeRoot 'studio\package.json') -Raw | ConvertFrom-Json).version
+[xml]$csprojXml = Get-Content $desktopProj -Raw
+$csprojVer = ($csprojXml.Project.PropertyGroup.Version | Select-Object -First 1).Trim()
+$issText = Get-Content $issFile -Raw
+$issVer = if ($issText -match '#define\s+AppVersion\s+"([^"]+)"') { $Matches[1].Trim() } else { '' }
+foreach ($pair in @(
+    @('controller/package.json', $ctrlPkgVer),
+    @('studio/package.json', $studioPkgVer),
+    @('ZeroFrame.csproj', $csprojVer),
+    @('ZeroFrame-Setup.iss', $issVer)
+)) {
+    if ($pair[1] -ne $Version) {
+        throw "Version mismatch! Expected '$Version' but $($pair[0]) has '$($pair[1])'. Sync all versions before packaging."
+    }
+}
+Write-Host "Version gate PASS: all manifests synced at v$Version"
 
 # 2. Resolve source Node & FFmpeg binaries cleanly (real binaries, not shims!)
 $nodeCmd = Get-Command node -ErrorAction Stop
@@ -69,12 +89,16 @@ if (-not $ffmpegSrc -or -not $ffprobeSrc) {
 Write-Host "Source ffmpeg.exe:  $ffmpegSrc"
 Write-Host "Source ffprobe.exe: $ffprobeSrc"
 
-# 3. Build controller & studio production bundles
-Write-Host "`n[1/6] Building controller (TypeScript -> dist)..."
+# 3. Build & test controller & studio production bundles
+Write-Host "`n[1/6] Building & testing controller (TypeScript -> dist)..."
 Push-Location (Join-Path $zeroframeRoot 'controller')
 try {
     npm run build
     if ($LASTEXITCODE -ne 0) { throw "Controller build failed" }
+    if (-not $SkipTests) {
+        npm test
+        if ($LASTEXITCODE -ne 0) { throw "Controller unit tests failed — refusing to package!" }
+    }
 } finally { Pop-Location }
 
 Write-Host "`n[2/6] Building Studio UI (React/Vite -> dist)..."
@@ -94,6 +118,8 @@ dotnet publish $desktopProj `
     -c Release `
     -r win-x64 `
     --self-contained true `
+    -p:Version=$Version `
+    -p:InformationalVersion=$Version `
     -p:PublishSingleFile=true `
     -p:IncludeNativeLibrariesForSelfExtract=true `
     -p:DebugType=none `

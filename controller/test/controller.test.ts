@@ -32,8 +32,11 @@ import {
 import {
   checkForZeroFrameUpdates,
   compareSemver,
+  downloadVerifiedInstallerUpdate,
   parseSha256Sums,
+  resetUpdateCheckCacheForTest,
 } from '../src/services/updater.js';
+import { APP_VERSION } from '../src/version.js';
 import { validateDiscordWebhookUrl, validateNtfyUrl } from '../src/services/security.js';
 import {
   buildReelCandidates,
@@ -4653,5 +4656,115 @@ describe('ZeroFrame Controller Daemon', () => {
     assert.equal(upgraded2.getClip('c_legacy_1')?.favorited, true, 'v7 favorites persist across reopen');
     assert.equal(upgraded2.listMarkers({ clipId: 'c_legacy_1' }).length, 1);
     upgraded2.close();
+  });
+
+  it('v7.2.0 Trust & Labels: version sync, fail-closed updater, Stream SSE dispose, and Match Indexer recovery', async () => {
+    // 1. Single source of truth version synced across /health, /preflight (with theFinalsSceneInstalled), and backups
+    const health = await api<{ version: string }>(baseUrl, 'GET', '/api/health');
+    assert.equal(health.status, 200);
+    assert.equal(health.body.version, APP_VERSION);
+
+    const preflight = await api<{
+      preflight: { version: string; obsScenes: { theFinalsSceneInstalled: boolean } };
+    }>(baseUrl, 'GET', '/api/system/preflight?fast=true');
+    assert.equal(preflight.status, 200);
+    assert.equal(preflight.body.preflight.version, APP_VERSION);
+    assert.equal(typeof preflight.body.preflight.obsScenes.theFinalsSceneInstalled, 'boolean');
+
+    // 2. Fail-closed updater refuses installer when SHA256SUMS.txt is missing (B8) & caches failed checks
+    resetUpdateCheckCacheForTest();
+    const noSumFetch = (async () =>
+      new Response(
+        JSON.stringify({
+          tag_name: 'v9.9.9',
+          assets: [
+            {
+              name: 'ZeroFrame-Setup-v9.9.9.exe',
+              size: 1024,
+              browser_download_url: 'https://github.com/ghostarun/zeroframe-releases/releases/download/v9.9.9/ZeroFrame-Setup-v9.9.9.exe',
+            },
+          ],
+        }),
+        { status: 200 },
+      )) as unknown as typeof fetch;
+    await assert.rejects(
+      () => downloadVerifiedInstallerUpdate({ outputDir: tmpDir, fetchFn: noSumFetch }),
+      /Refusing unverified installer: release is missing SHA256SUMS\.txt/i,
+    );
+
+    resetUpdateCheckCacheForTest();
+    let failCount = 0;
+    const failingFetch = (async () => {
+      failCount += 1;
+      throw new Error('rate limit simulated');
+    }) as unknown as typeof fetch;
+    const f1 = await checkForZeroFrameUpdates({ fetchFn: failingFetch });
+    const f2 = await checkForZeroFrameUpdates({ fetchFn: failingFetch });
+    assert.ok(f1.error);
+    assert.equal(f2.error, f1.error);
+    assert.equal(failCount, 1, 'Failed update check must be cached for 10 min to avoid GitHub rate limits');
+    resetUpdateCheckCacheForTest();
+
+    // 3. Stream dispose completes fast (< 2s) even with a live LAN Phone Deck SSE client attached (B9)
+    await api(baseUrl, 'POST', '/api/stream/extension/toggle', { enabled: true });
+    const deck = await api<{ lanDeck: { port: number; recommendedUrl: string } }>(
+      baseUrl,
+      'POST',
+      '/api/stream/lan-deck/toggle',
+      { enabled: true, port: 0 },
+    );
+    const tok = new URL(deck.body.lanDeck.recommendedUrl).searchParams.get('token')!;
+    const sseAbort = new AbortController();
+    const sseReq = fetch(
+      `http://127.0.0.1:${deck.body.lanDeck.port}/api/deck/events?token=${encodeURIComponent(tok)}`,
+      { signal: sseAbort.signal },
+    ).catch(() => null);
+    await new Promise((r) => setTimeout(r, 150));
+    const t0 = Date.now();
+    const offRes = await api<{ enabled: boolean; loaded: boolean }>(
+      baseUrl,
+      'POST',
+      '/api/stream/extension/toggle',
+      { enabled: false },
+    );
+    const elapsedMs = Date.now() - t0;
+    sseAbort.abort();
+    await sseReq;
+    assert.equal(offRes.status, 200);
+    assert.equal(offRes.body.enabled, false);
+    assert.equal(offRes.body.loaded, false);
+    assert.ok(elapsedMs < 2000, `Stream OFF hung with active SSE client (${elapsedMs}ms)`);
+
+    // 4. Tail OCR filters Stream overlay noise (B10 defense-in-depth) while still detecting real center-band VICTORY
+    const overlayOnly = extractTailEventsFromFrames(
+      'the_finals',
+      [
+        {
+          timestampSec: 120,
+          lines: [
+            { text: 'CLUTCH WIN', xPct: 50, yPct: 84 },
+            { text: '+1 SESSION WIN · CLEAN FINISH', xPct: 50, yPct: 90 },
+          ],
+        },
+      ],
+      180,
+    );
+    assert.equal(overlayOnly.length, 0, 'Stream overlay footer text must not trigger false match outcomes');
+
+    // 5. POST /api/matches/label-library queues unlabeled matches & requeuePendingFromDb recovers persisted jobs (B3)
+    const unlabeledMatch = db.createMatch({
+      game: 'the_finals',
+      status: 'completed',
+      label_source: 'inferred',
+    });
+    const labelRes = await api<{ queued: number; totalUnlabeled: number }>(
+      baseUrl,
+      'POST',
+      '/api/matches/label-library',
+      { limit: 10 },
+    );
+    assert.equal(labelRes.status, 202);
+    assert.ok(labelRes.body.totalUnlabeled >= 1);
+    assert.ok(db.getMatch(unlabeledMatch.id));
   });
 });

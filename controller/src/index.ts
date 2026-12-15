@@ -9,6 +9,15 @@ import { ResilientBackendProxy } from './capture/resilientBackend.js';
 import { ControllerContext } from './context.js';
 import { ZeroFrameDB } from './db.js';
 import { MediaProbeService } from './services/mediaProbe.js';
+import { getAppVersion } from './version.js';
+
+// Global resilience guards (B2): log unexpected async/runtime errors instead of silently crashing Node mid-match
+process.on('unhandledRejection', (reason) => {
+  console.error('[ZeroFrame][UnhandledRejection]', reason instanceof Error ? reason.stack || reason.message : reason);
+});
+process.on('uncaughtException', (err) => {
+  console.error('[ZeroFrame][UncaughtException]', err?.stack || err?.message || err);
+});
 
 async function main(): Promise<void> {
   const currentDir = path.dirname(fileURLToPath(import.meta.url));
@@ -106,23 +115,51 @@ async function main(): Promise<void> {
 
   const server = app.listen(port, host, () => {
     const rssMb = (process.memoryUsage().rss / (1024 * 1024)).toFixed(1);
-    console.log(`[ZeroFrame] v7.1.1 Controller daemon listening at http://${host}:${port} (RSS ${rssMb} MB)`);
+    console.log(`[ZeroFrame] v${getAppVersion()} Controller daemon listening at http://${host}:${port} (RSS ${rssMb} MB)`);
     console.log(
       `[ZeroFrame] Studio UI hosting: ${fs.existsSync(studioDistDir) ? studioDistDir : 'not built yet (API-only mode)'}`,
     );
   });
 
+  let shuttingDown = false;
   const shutdown = async () => {
+    if (shuttingDown) return;
+    shuttingDown = true;
     console.log('[ZeroFrame] Shutting down cleanly...');
+    try {
+      await ctx.streamExtension.dispose();
+    } catch {
+      // ignore
+    }
+    try {
+      const stoppable = backend as unknown as { stopZeroFrameStartedOutputs?: () => Promise<void> };
+      if (typeof stoppable.stopZeroFrameStartedOutputs === 'function') {
+        await stoppable.stopZeroFrameStartedOutputs();
+      }
+    } catch {
+      // ignore
+    }
     ctx.dispose();
-    await backend.disconnect();
-    server.close();
+    await backend.disconnect().catch(() => {});
+    await new Promise<void>((resolve) => {
+      const t = setTimeout(resolve, 1500);
+      t.unref?.();
+      server.close(() => {
+        clearTimeout(t);
+        resolve();
+      });
+    });
     db.close();
     process.exit(0);
   };
+
+  ctx.requestShutdown = shutdown;
 
   process.on('SIGINT', () => void shutdown());
   process.on('SIGTERM', () => void shutdown());
 }
 
-void main();
+void main().catch((err) => {
+  console.error('[ZeroFrame] Fatal startup error:', err instanceof Error ? err.stack || err.message : err);
+  process.exit(1);
+});

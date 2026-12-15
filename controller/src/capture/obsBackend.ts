@@ -149,6 +149,8 @@ export class ObsWebsocketBackend implements CaptureBackend {
   private lastAudioSyncMs = 0;
   private statusSyncInFlight: Promise<void> | null = null;
   private audioSyncInFlight: Promise<void> | null = null;
+  private startedRecordingByZeroFrame = false;
+  private startedReplayByZeroFrame = false;
   private readonly audioRepairLog: Array<{
     timestamp: string;
     track: number;
@@ -1190,15 +1192,31 @@ export class ObsWebsocketBackend implements CaptureBackend {
       if (mode === 'competitive_replay') {
         // Zero continuous disk writes in Competitive Replay mode; arm 120s RAM Replay Buffer only
         if (this.recordingActive) {
-          await this.obs.call('StopRecord');
-          this.recordingActive = false;
+          try {
+            await this.obs.call('StopRecord');
+            this.recordingActive = false;
+            this.startedRecordingByZeroFrame = false;
+          } catch (err) {
+            const msg = err instanceof Error ? err.message : String(err);
+            this.lastError = msg;
+            await this.syncStateFromObs(true).catch(() => {});
+            this.emit({ type: 'capture_error', action: 'StopRecord', message: msg });
+          }
         }
         if (!this.replayBufferActive) {
           try {
             await this.obs.call('StartReplayBuffer');
             this.replayBufferActive = true;
+            this.startedReplayByZeroFrame = true;
+            this.lastError = null;
           } catch (err) {
-            this.lastError = err instanceof Error ? err.message : String(err);
+            const msg = err instanceof Error ? err.message : String(err);
+            if (/already\s+active|already\s+running/i.test(msg)) {
+              this.replayBufferActive = true;
+            } else {
+              this.lastError = msg;
+              this.emit({ type: 'capture_error', action: 'StartReplayBuffer', message: msg });
+            }
           }
         }
       } else {
@@ -1207,13 +1225,34 @@ export class ObsWebsocketBackend implements CaptureBackend {
           try {
             await this.obs.call('StopReplayBuffer');
             this.replayBufferActive = false;
+            this.startedReplayByZeroFrame = false;
           } catch {
             // ignore
           }
         }
+        // Re-sync actual OBS recording state first so pre-existing manual recordings never cause StartRecord to throw (B2)
+        try {
+          const recState = await this.obs.call('GetRecordStatus');
+          this.recordingActive = Boolean(recState?.outputActive);
+        } catch {
+          // keep cached state if query fails
+        }
         if (!this.recordingActive) {
-          await this.obs.call('StartRecord');
-          this.recordingActive = true;
+          try {
+            await this.obs.call('StartRecord');
+            this.recordingActive = true;
+            this.startedRecordingByZeroFrame = true;
+            this.lastError = null;
+          } catch (err) {
+            const msg = err instanceof Error ? err.message : String(err);
+            if (/already\s+active|already\s+running/i.test(msg)) {
+              this.recordingActive = true;
+            } else {
+              this.lastError = msg;
+              this.recordingActive = false;
+              this.emit({ type: 'capture_error', action: 'StartRecord', message: msg });
+            }
+          }
         }
       }
     }
@@ -1221,6 +1260,31 @@ export class ObsWebsocketBackend implements CaptureBackend {
     const status = this.snapshotStatus();
     this.emit({ type: 'mode_changed', mode, status });
     return status;
+  }
+
+  /**
+   * Stops ONLY OBS outputs started by ZeroFrame during clean daemon shutdown (P2: quit must not leave OBS recording).
+   */
+  async stopZeroFrameStartedOutputs(): Promise<void> {
+    if (!this.connected) return;
+    if (this.startedRecordingByZeroFrame && this.recordingActive) {
+      try {
+        await this.obs.call('StopRecord');
+      } catch {
+        // ignore if already stopped
+      }
+      this.recordingActive = false;
+      this.startedRecordingByZeroFrame = false;
+    }
+    if (this.startedReplayByZeroFrame && this.replayBufferActive) {
+      try {
+        await this.obs.call('StopReplayBuffer');
+      } catch {
+        // ignore if already stopped
+      }
+      this.replayBufferActive = false;
+      this.startedReplayByZeroFrame = false;
+    }
   }
 
   async saveReplay(opts?: { reason?: string; trimSec?: number }): Promise<SavedReplayResult> {

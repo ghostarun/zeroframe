@@ -28,7 +28,8 @@ export type CaptureBackendEvent =
   | { type: 'audio_health_changed'; health: AudioHealthReport }
   | { type: 'obs_stats_updated'; stats: ObsTelemetryStats }
   | { type: 'stream_changed'; streamingActive: boolean; status: CaptureStatus }
-  | { type: 'profile_changed'; policy: GameProfilePolicy };
+  | { type: 'profile_changed'; policy: GameProfilePolicy }
+  | { type: 'capture_error'; action: string; message: string };
 
 export type CaptureEventListener = (event: CaptureBackendEvent) => void;
 

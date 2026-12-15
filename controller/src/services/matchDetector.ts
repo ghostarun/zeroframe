@@ -647,7 +647,7 @@ export class MatchDetectorService {
   private state: MatchLifecycleState = 'idle';
   private activeGame: GameId | null = null;
   private lastClassification: Ow2ScreenClassification = 'unknown';
-  private reason = 'Waiting for Overwatch 2 / Valorant';
+  private reason = 'Waiting for Overwatch 2 / Valorant / THE FINALS';
   private lastCheckedAt: string | null = null;
   private recordingTriggered = false;
 
@@ -1024,7 +1024,7 @@ export class MatchDetectorService {
         }
         this.stopWorker();
         this.activeGame = null;
-        this.resetState('Waiting for Overwatch 2 / Valorant');
+        this.resetState('Waiting for Overwatch 2 / Valorant / THE FINALS');
         this.broadcast();
       }
       return;
@@ -1149,7 +1149,12 @@ export class MatchDetectorService {
           this.reason = 'Match finished (POTG grace complete)';
           const finalMeta = { ...endingMeta, ...this.currentMeta() };
           this.clearMatchMeta();
-          void this.opts.onMatchEnded(this.reason, finalMeta).finally(() => this.broadcast());
+          void this.opts
+            .onMatchEnded(this.reason, finalMeta)
+            .catch((err) => {
+              console.error('[ZeroFrame][MatchDetector] onMatchEnded error:', err);
+            })
+            .finally(() => this.broadcast());
         }, this.potgGraceMs);
         this.potgTimer.unref?.();
       }

@@ -338,6 +338,15 @@ export class ResilientBackendProxy implements CaptureBackend {
     throw new Error('Active capture backend does not support OBS Browser Source provisioning.');
   }
 
+  public async stopZeroFrameStartedOutputs(): Promise<void> {
+    const target = this.primary as CaptureBackend & {
+      stopZeroFrameStartedOutputs?: () => Promise<void>;
+    };
+    if (typeof target.stopZeroFrameStartedOutputs === 'function') {
+      await target.stopZeroFrameStartedOutputs();
+    }
+  }
+
   public async reconnectNow(wsUrl?: string, wsPassword?: string): Promise<CaptureStatus> {
     const updatable = this.primary as CaptureBackend & {
       updateConnectionSettings?: (u?: string, p?: string) => void;

@@ -787,6 +787,16 @@ export function createMediaRouter(ctx: ControllerContext): Router {
 
   // ---- v6.5 Smart Event Clips & Centralized Idle Analysis Scheduler ----
 
+  router.post('/matches/label-library', (req, res) => {
+    const rawLimit = Number(req.body?.limit ?? 30);
+    const limit = Number.isFinite(rawLimit) ? Math.min(200, Math.max(1, Math.round(rawLimit))) : 30;
+    const result = ctx.analysisScheduler.enqueueLibraryBackfill(limit);
+    res.status(202).json({
+      ...result,
+      scheduler: ctx.analysisScheduler.getStatus(),
+    });
+  });
+
   router.post('/matches/:id/analyze', (req, res) => {
     const match = ctx.db.getMatch(req.params.id);
     if (!match) {

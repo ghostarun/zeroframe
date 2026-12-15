@@ -468,6 +468,10 @@ export function App() {
           }
         } else if (eventName === 'queue.inactivity_cleared') {
           setInactivityCountdown(null);
+        } else if (eventName === 'capture.error' && payload) {
+          const ce = payload as { action?: string; message?: string };
+          notify(`Capture error${ce.action ? ` (${ce.action})` : ''}: ${ce.message || 'Check OBS recording settings'}`);
+          void refreshSystemRef.current();
         } else if (eventName === 'status.changed') {
           void refreshSystemRef.current();
         }
@@ -1311,6 +1315,23 @@ export function App() {
               });
             }}
             onAnalyzeMatch={(match) => void handleAnalyzeMatch(match.id)}
+            onLabelLibrary={() => {
+              void api
+                .labelLibrary(40)
+                .then((res) => {
+                  if (res.queued > 0) {
+                    notify(
+                      res.scheduler.canRunNow
+                        ? `Labeling ${res.queued} match${res.queued === 1 ? '' : 'es'} in background (pauses if you launch a game)`
+                        : `Queued ${res.queued} match${res.queued === 1 ? '' : 'es'} — will auto-label once game exits`,
+                      'mint',
+                    );
+                  } else {
+                    notify('All matches are already indexed or queued', 'mint');
+                  }
+                })
+                .catch((err) => notify(err instanceof Error ? err.message : 'Library labeling failed'));
+            }}
             onScanFolder={() => void handleScanFolder()}
             onOpenFolder={() => {
               const dir = setup?.clipsDir || settings?.clipsDir;
@@ -2135,11 +2156,12 @@ export function App() {
           onDownloadUpdate={async () => {
             try {
               const res = await api.downloadUpdate();
-              notify(
-                `Verified ${res.fileName} (SHA-256 ${res.checksumVerified ? 'OK' : 'computed'}) — launching installer…`,
-                'mint',
-              );
-              if (!postNativeMessage({ type: 'launchInstaller', path: res.filePath })) {
+              if (!res.checksumVerified) {
+                notify('Refused unverified update installer (SHA-256 verification required).');
+                return;
+              }
+              notify(`Verified ${res.fileName} (SHA-256 OK) — launching installer…`, 'mint');
+              if (!postNativeMessage({ type: 'launchInstaller', path: res.filePath, sha256: res.sha256 })) {
                 handleRevealFile(res.filePath);
               }
             } catch (err) {

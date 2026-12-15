@@ -64,6 +64,7 @@ export class ControllerContext {
   public readonly fpsGuard: FpsGuardService;
   public readonly benchDir?: string;
   public readonly studioDistDir?: string;
+  public requestShutdown?: () => Promise<void>;
 
   public activeSessionId: string | null = null;
   public activeMatchId: string | null = null;
@@ -116,12 +117,12 @@ export class ControllerContext {
         await this.backend.switchGameProfile(game, forcedCaptureMethod);
         const settings = this.db.getSettings();
         if (
-          (game === 'overwatch2' || game === 'valorant') &&
+          (game === 'overwatch2' || game === 'valorant' || game === 'the_finals') &&
           settings.mode === 'full_match' &&
           this.matchDetector.getStatus().enabled &&
           this.matchDetector.getStatus().running
         ) {
-          // Wait in 0%-GPU standby until MatchDetector sees an actual OW2 / Valorant match start (skip menu/queue/range)
+          // Wait in 0%-GPU standby until MatchDetector sees an actual OW2 / Valorant / THE FINALS match start (skip menus/queues)
           const standby = this.backend as unknown as { enterIdleStandby?: () => Promise<void> };
           if (typeof standby.enterIdleStandby === 'function') {
             await standby.enterIdleStandby();
@@ -513,8 +514,23 @@ export class ControllerContext {
         case 'profile_changed':
           this.sse.broadcast('status.changed', { profile: event.policy });
           break;
+        case 'capture_error':
+          this.sse.broadcast('capture.error', {
+            action: event.action,
+            message: event.message,
+            timestamp: new Date().toISOString(),
+          });
+          break;
       }
     });
+
+    // Recover any queued/deferred offline analysis jobs after boot once controller settles (4s, unref'd)
+    const bootRecoveryTimer = setTimeout(() => {
+      if (!this.disposed && this.db.isOpen()) {
+        this.analysisScheduler.requeuePendingFromDb();
+      }
+    }, 4000);
+    bootRecoveryTimer.unref?.();
   }
 
   async ensureActiveSession(override?: { game?: GameId; mode?: CaptureMode }): Promise<SessionRecord> {
@@ -726,7 +742,18 @@ export class ControllerContext {
     this.db.refreshMatchAggregates(matchId);
     if (updated) {
       this.sse.broadcast('match.updated', { match: updated });
+      // Auto-enqueue offline match indexing (start + tail OCR) on match completion (B3)
+      // Strictly idle-gated: deferred if game is still open, resumes automatically on exit or after finalizing clears.
+      try {
+        if (!updated.map_name || !updated.result) {
+          this.analysisScheduler.enqueueMatchAnalysis(matchId, { kind: 'ow2_tail_ocr' });
+        }
+      } catch {
+        // Non-fatal if match was deleted or has no clips yet
+      }
     }
+    // Resume any deferred jobs that waited for the 30s post-match finalizing window to clear (B3)
+    this.analysisScheduler.requeuePendingFromDb();
   }
 
   private persistSegment(ev: {

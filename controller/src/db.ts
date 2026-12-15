@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
+import { APP_VERSION } from './version.js';
 import { DEFAULT_FOUR_TRACK_AUDIO } from './capture/backend.js';
 import {
   clusterOrphanClips,
@@ -143,8 +144,18 @@ export class ZeroFrameDB {
     return !this.closed;
   }
 
+  checkpointWal(): void {
+    if (this.closed || this.dbPath === ':memory:') return;
+    try {
+      this.db.exec('PRAGMA wal_checkpoint(PASSIVE);');
+    } catch {
+      // Non-fatal if another connection holds a read lock
+    }
+  }
+
   close(): void {
     if (this.closed) return;
+    this.checkpointWal();
     this.closed = true;
     this.db.close();
   }
@@ -327,6 +338,14 @@ export class ZeroFrameDB {
     }
     if (!markerCols.some((c) => c.name === 'metadata_json')) {
       this.db.exec(`ALTER TABLE markers ADD COLUMN metadata_json TEXT;`);
+    }
+
+    const matchCols = this.db.prepare('PRAGMA table_info(matches)').all() as Array<{ name?: string }>;
+    if (!matchCols.some((c) => c.name === 'analysis_version')) {
+      this.db.exec(`ALTER TABLE matches ADD COLUMN analysis_version TEXT;`);
+    }
+    if (!matchCols.some((c) => c.name === 'label_confidence')) {
+      this.db.exec(`ALTER TABLE matches ADD COLUMN label_confidence REAL;`);
     }
 
     this.db.exec(`
@@ -1132,6 +1151,8 @@ export class ZeroFrameDB {
       status: MatchStatus;
       label_source: MatchLabelSource;
       notes: string | null;
+      analysis_version: string | null;
+      label_confidence: number | null;
     }>,
   ): MatchRecord | null {
     const existing = this.getMatch(id);
@@ -1163,7 +1184,7 @@ export class ZeroFrameDB {
         `UPDATE matches
          SET map_name = ?, game_mode = ?, queue_type = ?, result = ?,
              started_at = ?, ended_at = ?, duration_sec = ?, status = ?,
-             label_source = ?, notes = ?
+             label_source = ?, notes = ?, analysis_version = ?, label_confidence = ?
          WHERE id = ?`,
       )
       .run(
@@ -1177,10 +1198,26 @@ export class ZeroFrameDB {
         patch.status ?? existing.status,
         lockedByUser ? 'user' : incomingSource,
         patch.notes !== undefined ? patch.notes : existing.notes,
+        patch.analysis_version !== undefined ? patch.analysis_version : (existing.analysis_version ?? null),
+        patch.label_confidence !== undefined ? patch.label_confidence : (existing.label_confidence ?? null),
         id,
       );
 
     return this.getMatch(id);
+  }
+
+  listUnlabeledMatchesForIndexing(currentAnalysisVersion: string, limit = 50): MatchRecord[] {
+    const rows = this.db
+      .prepare(
+        `SELECT * FROM matches
+         WHERE status = 'completed'
+           AND (map_name IS NULL OR TRIM(map_name) = '' OR result IS NULL OR TRIM(result) = '')
+           AND (analysis_version IS NULL OR analysis_version != ?)
+         ORDER BY started_at DESC
+         LIMIT ?`,
+      )
+      .all(currentAnalysisVersion, Math.min(200, Math.max(1, limit))) as Array<Record<string, unknown>>;
+    return rows.map((r) => this.mapMatch(r));
   }
 
   refreshMatchAggregates(matchId: string): void {
@@ -1651,6 +1688,7 @@ export class ZeroFrameDB {
     let filtered = summaries.filter((m) => {
       if (filter === 'favorites') return m.favorite_count > 0;
       if (filter === 'suggested') return m.suggested_count > 0;
+      if (filter === 'unlabeled') return !m.map_name || !m.map_name.trim() || !m.result;
       if (filter === 'laugh') return m.marker_counts.laugh > 0;
       if (filter === 'rage') return m.marker_counts.rage > 0;
       if (filter === 'hype') return m.marker_counts.hype > 0 || m.marker_counts.laugh > 0 || m.marker_counts.rage > 0;
@@ -1703,6 +1741,11 @@ export class ZeroFrameDB {
       status: (String(row.status || 'completed') as MatchStatus),
       label_source: (String(row.label_source || 'inferred') as MatchLabelSource),
       notes: row.notes ? String(row.notes) : null,
+      analysis_version: row.analysis_version ? String(row.analysis_version) : null,
+      label_confidence:
+        row.label_confidence !== null && row.label_confidence !== undefined
+          ? Number(row.label_confidence)
+          : null,
     };
   }
 
@@ -2923,7 +2966,7 @@ export class ZeroFrameDB {
 
   async createOnlineBackup(
     destPath: string,
-    appVersion = '7.0.0',
+    appVersion = APP_VERSION,
   ): Promise<StorageBackupRecord> {
     fs.mkdirSync(path.dirname(destPath), { recursive: true });
     const tmpPath = `${destPath}.tmp`;
@@ -2977,7 +3020,7 @@ export class ZeroFrameDB {
     return rows.map((r) => ({
       id: String(r.id),
       schema_version: Number(r.schema_version ?? 7),
-      app_version: String(r.app_version ?? '7.0.0'),
+      app_version: String(r.app_version ?? APP_VERSION),
       path: String(r.path),
       sha256: String(r.sha256),
       created_at: String(r.created_at),

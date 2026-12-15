@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { getAppVersion } from '../version.js';
 
 export const DEFAULT_UPDATES_REPO = 'ghostarun/zeroframe-releases';
 
@@ -64,7 +65,7 @@ export async function checkForZeroFrameUpdates(opts?: {
   forceRefresh?: boolean;
   fetchFn?: typeof fetch;
 }): Promise<ReleaseUpdateInfo> {
-  const currentVersion = opts?.currentVersion || process.env.ZEROFRAME_APP_VERSION || '7.1.1';
+  const currentVersion = getAppVersion(opts?.currentVersion);
   const repo = opts?.repo || DEFAULT_UPDATES_REPO;
   const fetchFn = opts?.fetchFn ?? globalThis.fetch.bind(globalThis);
   const nowMs = Date.now();
@@ -115,7 +116,7 @@ export async function checkForZeroFrameUpdates(opts?: {
     cachedUpdateCheck = { checkedAtMs: nowMs, info };
     return info;
   } catch (err) {
-    return {
+    const failedInfo: ReleaseUpdateInfo = {
       currentVersion,
       latestVersion: null,
       updateAvailable: false,
@@ -129,7 +130,14 @@ export async function checkForZeroFrameUpdates(opts?: {
       checkedAt: new Date(nowMs).toISOString(),
       error: err instanceof Error ? err.message : 'Update check failed',
     };
+    // Cache failed checks for 10 min too so repeated refreshes don't burn GitHub's 60 req/hr limit (B8)
+    cachedUpdateCheck = { checkedAtMs: nowMs, info: failedInfo };
+    return failedInfo;
   }
+}
+
+export function resetUpdateCheckCacheForTest(): void {
+  cachedUpdateCheck = null;
 }
 
 export async function downloadVerifiedInstallerUpdate(opts?: {
@@ -146,38 +154,89 @@ export async function downloadVerifiedInstallerUpdate(opts?: {
     throw new Error('Blocked unexpected installer download URL.');
   }
 
-  // Fetch expected SHA-256 if SHA256SUMS.txt is attached
-  let expectedSha: string | null = null;
-  if (info.checksumsUrl && info.checksumsUrl.startsWith('https://github.com/ghostarun/zeroframe-releases/')) {
-    const sumRes = await fetchFn(info.checksumsUrl, { signal: AbortSignal.timeout(10_000) });
-    if (sumRes.ok) {
-      const sums = parseSha256Sums(await sumRes.text());
-      expectedSha = sums.get(info.installerName) ?? null;
-    }
+  // Fail-closed SHA-256 verification (B8): refuse unverified installers if SHA256SUMS.txt is missing or omits the asset
+  if (!info.checksumsUrl || !info.checksumsUrl.startsWith('https://github.com/ghostarun/zeroframe-releases/')) {
+    throw new Error('Refusing unverified installer: release is missing SHA256SUMS.txt.');
+  }
+  const sumRes = await fetchFn(info.checksumsUrl, { signal: AbortSignal.timeout(10_000) });
+  if (!sumRes.ok) {
+    throw new Error(`Refusing unverified installer: SHA256SUMS.txt fetch failed (HTTP ${sumRes.status}).`);
+  }
+  const sums = parseSha256Sums(await sumRes.text());
+  const expectedSha = sums.get(info.installerName) ?? null;
+  if (!expectedSha) {
+    throw new Error(`Refusing unverified installer: ${info.installerName} is not listed in SHA256SUMS.txt.`);
   }
 
   const outDir = opts?.outputDir || path.join(process.env.LOCALAPPDATA || os.tmpdir(), 'ZeroFrame', 'updates');
   fs.mkdirSync(outDir, { recursive: true });
   const filePath = path.join(outDir, path.basename(info.installerName));
+  const partialPath = `${filePath}.partial`;
 
   const binRes = await fetchFn(info.installerUrl, { signal: AbortSignal.timeout(120_000) });
   if (!binRes.ok) {
     throw new Error(`Installer download failed with HTTP ${binRes.status}`);
   }
-  const buf = Buffer.from(await binRes.arrayBuffer());
-  const actualSha = crypto.createHash('sha256').update(buf).digest('hex').toLowerCase();
 
-  if (expectedSha && actualSha !== expectedSha) {
-    throw new Error(`SHA-256 mismatch! Expected ${expectedSha.slice(0, 12)}…, got ${actualSha.slice(0, 12)}…`);
+  // Stream installer directly to .partial file while hashing incrementally (no 225MB RAM buffer)
+  const hash = crypto.createHash('sha256');
+  let sizeBytes = 0;
+  try {
+    if (fs.existsSync(partialPath)) fs.unlinkSync(partialPath);
+    const outStream = fs.createWriteStream(partialPath);
+    try {
+      if (binRes.body && typeof binRes.body.getReader === 'function') {
+        const reader = binRes.body.getReader();
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          if (value && value.byteLength > 0) {
+            const chunk = Buffer.from(value.buffer, value.byteOffset, value.byteLength);
+            hash.update(chunk);
+            sizeBytes += chunk.length;
+            if (!outStream.write(chunk)) {
+              await new Promise<void>((res, rej) => {
+                outStream.once('drain', res);
+                outStream.once('error', rej);
+              });
+            }
+          }
+        }
+      } else {
+        const buf = Buffer.from(await binRes.arrayBuffer());
+        hash.update(buf);
+        sizeBytes = buf.length;
+        outStream.write(buf);
+      }
+      await new Promise<void>((res, rej) => {
+        outStream.end(() => res());
+        outStream.once('error', rej);
+      });
+    } catch (writeErr) {
+      outStream.destroy();
+      throw writeErr;
+    }
+
+    const actualSha = hash.digest('hex').toLowerCase();
+    if (actualSha !== expectedSha) {
+      throw new Error(`SHA-256 mismatch! Expected ${expectedSha.slice(0, 12)}…, got ${actualSha.slice(0, 12)}…`);
+    }
+
+    fs.renameSync(partialPath, filePath);
+    return {
+      ok: true,
+      filePath,
+      fileName: path.basename(filePath),
+      sizeBytes,
+      sha256: actualSha,
+      checksumVerified: true,
+    };
+  } catch (err) {
+    try {
+      if (fs.existsSync(partialPath)) fs.unlinkSync(partialPath);
+    } catch {
+      // ignore cleanup error
+    }
+    throw err;
   }
-
-  fs.writeFileSync(filePath, buf);
-  return {
-    ok: true,
-    filePath,
-    fileName: path.basename(filePath),
-    sizeBytes: buf.length,
-    sha256: actualSha,
-    checksumVerified: Boolean(expectedSha),
-  };
 }

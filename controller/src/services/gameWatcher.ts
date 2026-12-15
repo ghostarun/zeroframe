@@ -270,11 +270,17 @@ export class GameWatcherService {
         : this.pollIntervalMs;
     this.pollTimer = setTimeout(() => {
       this.pollTimer = null;
-      void this.pollNow().finally(() => {
-        if (this.enabled && this.pollingActive) {
-          this.scheduleNextPoll();
-        }
-      });
+      void this.pollNow()
+        .catch((err) => {
+          const msg = err instanceof Error ? err.message : String(err);
+          console.error('[ZeroFrame][GameWatcher] pollNow failed:', msg);
+          this.sse.broadcast('capture.error', { source: 'gameWatcher', message: msg });
+        })
+        .finally(() => {
+          if (this.enabled && this.pollingActive) {
+            this.scheduleNextPoll();
+          }
+        });
     }, delayMs);
     this.pollTimer.unref?.();
   }
@@ -393,11 +399,21 @@ export class GameWatcherService {
           this.onIdleStateChanged?.(false);
 
           if (this.onGameStarted) {
-            await this.onGameStarted({
-              game: primary.game,
-              processName: primary.processName,
-              forcedCaptureMethod: primary.forcedCaptureMethod,
-            });
+            try {
+              await this.onGameStarted({
+                game: primary.game,
+                processName: primary.processName,
+                forcedCaptureMethod: primary.forcedCaptureMethod,
+              });
+            } catch (err) {
+              const msg = err instanceof Error ? err.message : String(err);
+              console.error('[ZeroFrame][GameWatcher] onGameStarted error:', msg);
+              this.sse.broadcast('capture.error', {
+                source: 'gameWatcher.onGameStarted',
+                game: primary.game,
+                message: msg,
+              });
+            }
           }
 
           const payload = {
@@ -420,7 +436,11 @@ export class GameWatcherService {
           this.clearCooldownTimer();
           this.cooldownTimer = setTimeout(() => {
             this.cooldownTimer = null;
-            void this.finalizeExit();
+            void this.finalizeExit().catch((err) => {
+              const msg = err instanceof Error ? err.message : String(err);
+              console.error('[ZeroFrame][GameWatcher] finalizeExit error:', msg);
+              this.sse.broadcast('capture.error', { source: 'gameWatcher.finalizeExit', message: msg });
+            });
           }, this.cooldownMs);
           this.cooldownTimer.unref?.();
         }

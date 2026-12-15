@@ -33,6 +33,7 @@ import {
 } from '../services/security.js';
 import { MAX_STREAMKIT_TIMEOUT_MS } from '../services/streamKitBridge.js';
 import type { ZeroFrameSettings } from '../types.js';
+import { getAppVersion } from '../version.js';
 
 export function createSystemRouter(ctx: ControllerContext): Router {
   const router = Router();
@@ -42,11 +43,26 @@ export function createSystemRouter(ctx: ControllerContext): Router {
     res.json({
       ok: true,
       service: 'zeroframe-controller',
-      version: '7.1.1',
+      version: getAppVersion(),
       uptimeSec: Number(process.uptime().toFixed(2)),
       memoryRssMb: rssMb,
       timestamp: new Date().toISOString(),
     });
+  });
+
+  // Loopback-only graceful shutdown hook used by ZeroFrameDesktop QuitApp / Installer upgrade (P2)
+  router.post('/system/shutdown', (req, res) => {
+    const remote = req.socket.remoteAddress || '';
+    if (remote && remote !== '127.0.0.1' && remote !== '::1' && remote !== '::ffff:127.0.0.1') {
+      res.status(403).json({ error: 'Shutdown endpoint is loopback-only.' });
+      return;
+    }
+    res.json({ ok: true, shuttingDown: true });
+    if (ctx.requestShutdown) {
+      setTimeout(() => {
+        void ctx.requestShutdown?.();
+      }, 40);
+    }
   });
 
   // Lightweight in-memory status endpoint for the 2nd-monitor widget & PerfLogger.
@@ -462,6 +478,9 @@ export function createSystemRouter(ctx: ControllerContext): Router {
     const valorantSceneInstalled =
       fs.existsSync(path.join(obsScenesDir, 'ZeroFrame-Valorant.json')) ||
       fs.existsSync(path.join(obsScenesDir, 'ZeroFrame-Master.json'));
+    const theFinalsSceneInstalled =
+      fs.existsSync(path.join(obsScenesDir, 'ZeroFrame-TheFinals.json')) ||
+      fs.existsSync(path.join(obsScenesDir, 'ZeroFrame-Master.json'));
 
     const settings = ctx.db.getSettings();
     const clipsDir = settings.clipsDir;
@@ -515,10 +534,12 @@ export function createSystemRouter(ctx: ControllerContext): Router {
       obsConnected: backendStatus.connected,
       obsProfileInstalled,
       valorantSceneInstalled,
+      theFinalsSceneInstalled,
       clipsDir,
       clipsOnDiskCount,
       overwatchRunning: gameWatcher.activeGame === 'overwatch2',
       valorantRunning: gameWatcher.activeGame === 'valorant',
+      theFinalsRunning: gameWatcher.activeGame === 'the_finals',
       activeGame: gameWatcher.activeGame,
       activeProcess: gameWatcher.activeProcess,
     });
@@ -1342,7 +1363,7 @@ export function createSystemRouter(ctx: ControllerContext): Router {
       const now = new Date();
       const stamp = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}_${String(now.getHours()).padStart(2, '0')}-${String(now.getMinutes()).padStart(2, '0')}-${String(now.getSeconds()).padStart(2, '0')}`;
       const destPath = path.join(clipsDir, 'Backups', 'Manual', `ZeroFrame-Library-${stamp}.sqlite`);
-      const backup = await ctx.db.createOnlineBackup(destPath, '7.0.0');
+      const backup = await ctx.db.createOnlineBackup(destPath, getAppVersion());
       res.status(201).json({ backup });
     } catch (err) {
       res.status(500).json({ error: err instanceof Error ? err.message : String(err) });

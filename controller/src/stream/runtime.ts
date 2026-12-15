@@ -233,8 +233,9 @@ export async function createStreamExtensionRuntime(
     },
     async dispose() {
       unsubscribeBus();
-      await lanDeck.stop();
+      // Close all SSE client streams FIRST so lanDeck.stop() never deadlocks waiting on live phone EventSource sockets (B9)
       store.dispose();
+      await lanDeck.stop();
     },
   };
 }

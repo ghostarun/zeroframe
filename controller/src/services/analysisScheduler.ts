@@ -8,7 +8,8 @@ import type {
 import type { AudioEmotionScannerService } from './audioEmotionScanner.js';
 import type { ScannerBridgeService } from './scannerBridge.js';
 import type { SseHub } from './sse.js';
-import { scanClipTailForEvents } from './vodTailScanner.js';
+import { MATCH_INDEXER_VERSION, scanClipTailForEvents } from './vodTailScanner.js';
+import { APP_VERSION } from '../version.js';
 
 export interface AnalysisSchedulerOptions {
   db: ZeroFrameDB;
@@ -101,16 +102,57 @@ export class AnalysisSchedulerService {
     }
 
     // Idle returned — resume any deferred jobs persisted in SQLite
-    if (this.opts.db.isOpen()) {
-      const deferred = this.opts.db.listAnalysisJobs({ status: 'deferred_game_active', limit: 20 });
-      for (const job of deferred.reverse()) {
-        if (!this.queue.includes(job.id) && this.activeJobId !== job.id) {
+    this.requeuePendingFromDb();
+  }
+
+  /**
+   * Re-queues stalled `queued`, `running`, or `deferred_game_active` jobs persisted in SQLite
+   * across controller restarts or after post-match finalizing cooldowns expire (B3).
+   */
+  public requeuePendingFromDb(): number {
+    if (this.disposed || !this.opts.db.isOpen()) return 0;
+    let requeued = 0;
+    for (const status of ['running', 'queued', 'deferred_game_active'] as const) {
+      const jobs = this.opts.db.listAnalysisJobs({ status, limit: 30 });
+      for (const job of jobs.reverse()) {
+        if (this.activeJobId === job.id || this.queue.includes(job.id)) continue;
+        if (status !== 'queued') {
           this.opts.db.updateAnalysisJob(job.id, { status: 'queued', error: null });
-          this.queue.push(job.id);
         }
+        this.queue.push(job.id);
+        requeued += 1;
       }
     }
-    this.kick();
+    if (this.queue.length > 0 && this.canRunAnalysis()) {
+      this.kick();
+    }
+    return requeued;
+  }
+
+  /**
+   * Queues offline match indexing (`ow2_tail_ocr` — start + end OCR) for unlabeled matches
+   * whose `analysis_version` is older than current. Runs strictly 1-at-a-time while idle.
+   */
+  public enqueueLibraryBackfill(limit = 30): { queued: number; totalUnlabeled: number } {
+    if (this.disposed || !this.opts.db.isOpen()) return { queued: 0, totalUnlabeled: 0 };
+    const unlabeled = this.opts.db.listUnlabeledMatchesForIndexing(MATCH_INDEXER_VERSION, limit);
+    let queued = 0;
+    for (const m of unlabeled) {
+      if (this.hasPendingJobForMatch(m.id)) continue;
+      this.enqueueMatchAnalysis(m.id, { kind: 'ow2_tail_ocr' });
+      queued += 1;
+    }
+    return { queued, totalUnlabeled: unlabeled.length };
+  }
+
+  private hasPendingJobForMatch(matchId: string, kind?: AnalysisJobKind): boolean {
+    if (!this.opts.db.isOpen()) return false;
+    const recent = this.opts.db.listAnalysisJobs({ matchId, limit: 5 });
+    return recent.some(
+      (j) =>
+        (j.status === 'queued' || j.status === 'running' || j.status === 'deferred_game_active') &&
+        (!kind || j.kind === kind),
+    );
   }
 
   public enqueueMatchAnalysis(
@@ -130,7 +172,7 @@ export class AnalysisSchedulerService {
       game: match.game as GameId,
       kind,
       status: initialStatus,
-      detector_version: 'v6.5.0',
+      detector_version: `v${APP_VERSION}`,
     });
 
     if (initialStatus === 'queued') {
@@ -219,6 +261,12 @@ export class AnalysisSchedulerService {
             matchId: done.match_id,
             markersAdded: done.markers_added,
           });
+          if (done.match_id && this.opts.db.isOpen()) {
+            const refreshedMatch = this.opts.db.getMatch(done.match_id);
+            if (refreshedMatch) {
+              this.opts.sse.broadcast('match.updated', { match: refreshedMatch });
+            }
+          }
         }
       } catch (err) {
         if (!this.opts.db.isOpen()) break;
@@ -237,6 +285,10 @@ export class AnalysisSchedulerService {
         this.activeJobId = null;
         this.activeAbort = null;
       }
+    }
+    // Idle WAL checkpoint once analysis queue drains cleanly
+    if (this.queue.length === 0 && this.canRunAnalysis() && this.opts.db.isOpen()) {
+      this.opts.db.checkpointWal();
     }
   }
 
@@ -280,12 +332,14 @@ export class AnalysisSchedulerService {
       }
     }
 
-    // 2. Offline Tail OCR on the match's final clip (recovers POTG + Victory/Defeat/Draw even if mid-match OCR was suspended!)
+    // 2. Offline Start + Tail OCR on the match's first/final clips (recovers Map/Mode + POTG + Victory/Defeat/Draw!)
     if (runTailOcr && !signal.aborted && this.canRunAnalysis()) {
+      const firstClip = targetClips[0]!;
       const lastClip = targetClips[targetClips.length - 1]!;
       const tailRes = await scanClipTailForEvents({
         db: this.opts.db,
         clip: lastClip,
+        startClip: firstClip,
         ocrWorkerScriptPath: this.opts.ocrWorkerScriptPath,
         isGameActive: () => !this.canRunAnalysis(),
         signal,

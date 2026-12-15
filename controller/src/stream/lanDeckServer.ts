@@ -468,7 +468,22 @@ export class LanDeckServer {
     this.server = null;
     this.running = false;
     await new Promise<void>((resolve) => {
-      srv.close(() => resolve());
+      let done = false;
+      const finish = () => {
+        if (done) return;
+        done = true;
+        clearTimeout(timer);
+        resolve();
+      };
+      const timer = setTimeout(finish, 2000);
+      timer.unref?.();
+      try {
+        srv.close(() => finish());
+        srv.closeIdleConnections?.();
+        srv.closeAllConnections?.();
+      } catch {
+        finish();
+      }
     });
   }
 
