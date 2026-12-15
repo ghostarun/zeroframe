@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import './styles/studio.css';
 import {
   Check,
@@ -30,6 +30,7 @@ import { SetupWayfinderModal } from './components/SetupWayfinderModal';
 import { MatchSidebar } from './components/MatchSidebar';
 import { PrecisionTimeline } from './components/PrecisionTimeline';
 import { ReelBuilderView } from './components/ReelBuilderView';
+const HallucinationLabWorkspace = lazy(() => import('./lab/HallucinationLabWorkspace'));
 import { applyMediaVolumeBoost, resumeAudioBooster } from './utils/audioBoost';
 import type {
   ActiveInactivityCountdown,
@@ -631,6 +632,21 @@ export function App() {
       videoRef.current.currentTime = clamped;
     }
   }, [videoDuration]);
+
+  // Allow Hallucination Lab panels (Sonar, Death Court, Comms Brain, etc.) to jump straight to a clip timestamp
+  useEffect(() => {
+    const onLabSeek = (ev: Event) => {
+      const detail = (ev as CustomEvent<{ clipId?: string; timestampSec?: number }>).detail;
+      if (!detail || typeof detail.timestampSec !== 'number') return;
+      if (detail.clipId) {
+        setSelectedClipId(detail.clipId);
+      }
+      setTab('sessions');
+      window.setTimeout(() => seekTo(detail.timestampSec!), 120);
+    };
+    window.addEventListener('zf:seek', onLabSeek);
+    return () => window.removeEventListener('zf:seek', onLabSeek);
+  }, [seekTo]);
 
   const togglePlay = useCallback(() => {
     const v = videoRef.current;
@@ -1344,6 +1360,15 @@ export function App() {
             >
               {settings?.streamExtensionEnabled ? 'ON' : 'OFF'}
             </span>
+          </button>
+          <button
+            type="button"
+            className={`zf-nav-btn ${tab === 'lab' ? 'active' : ''}`}
+            onClick={() => setTab('lab')}
+            title="Experimental Hallucination Lab — 12 Opus flagship features"
+          >
+            Lab
+            <span className="zf-nav-count" style={{ color: 'var(--accent)' }}>12</span>
           </button>
           <button
             type="button"
@@ -2111,6 +2136,24 @@ export function App() {
           onRevealFile={handleRevealFile}
         />
       </div>
+
+      {/* TAB: HALLUCINATION LAB (Lazy-loaded 12-feature experimental suite — 0 KB overhead until opened!) */}
+      {tab === 'lab' && (
+        <Suspense
+          fallback={
+            <div style={{ padding: 32, color: 'var(--ink-muted)', fontSize: 13 }}>
+              Loading Hallucination Lab…
+            </div>
+          }
+        >
+          <HallucinationLabWorkspace
+            matches={matches}
+            clips={matches.flatMap((m) => m.clips)}
+            selectedMatchId={selectedMatch?.id ?? null}
+            selectedClipId={selectedClip?.id ?? null}
+          />
+        </Suspense>
+      )}
 
       {/* TAB 3 / 4 / 5: CAPTURE · STREAM · SETTINGS (Clean Dedicated Workspaces) */}
       {(tab === 'capture' || tab === 'stream' || tab === 'settings') && (

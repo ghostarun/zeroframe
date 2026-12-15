@@ -1,0 +1,478 @@
+import { spawn } from 'node:child_process';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import type { ControllerContext } from '../context.js';
+import { resolveFfmpegBinary } from '../services/binaryResolver.js';
+import { escapeFfmpegDrawtext } from '../services/exporter.js';
+import type { GameId } from '../types.js';
+import { ensureLabSchema } from './labDb.js';
+
+/**
+ * Death Court — every death in a match as a <= 90 second review reel.
+ * Per death: 8s pre-death, 1.5s source slow-mo (0.5x), 2.5s freeze-frame diagnosis card.
+ */
+
+export const DEATH_COURT_HARD_CAP_SEC = 90;
+export const DEATH_PRE_SEC = 8;
+export const DEATH_SLOW_SRC_SEC = 1.5;
+export const DEATH_SLOW_FACTOR = 0.5;
+export const DEATH_FREEZE_SEC = 2.5;
+const MIN_PRE = 1.5;
+const MIN_SLOW = 0.5;
+const MIN_FREEZE = 1.0;
+const DEATH_MERGE_SEC = 3;
+
+export class DeathCourtError extends Error {
+  constructor(
+    public readonly status: number,
+    message: string,
+    public readonly code: string = 'death_court_error',
+  ) {
+    super(message);
+    this.name = 'DeathCourtError';
+  }
+}
+
+export interface DeathInput {
+  markerId: string;
+  clipId: string;
+  filePath: string;
+  clipDurationSec: number;
+  hasAudio: boolean;
+  clipSec: number;
+  matchSec: number;
+  enemyHint: string | null;
+  commsLines: number;
+}
+
+export interface DeathCard {
+  index: number;
+  markerId: string;
+  clipId: string;
+  filePath: string;
+  hasAudio: boolean;
+  matchSec: number;
+  clipSec: number;
+  /** Source start inside the clip. */
+  srcStartSec: number;
+  preSec: number;
+  /** Source seconds of the slow-motion impact window. */
+  slowSrcSec: number;
+  /** Output seconds of the slow-motion impact window (slowSrcSec / 0.5). */
+  slowOutSec: number;
+  freezeSec: number;
+  totalSec: number;
+  sinceLastDeathSec: number | null;
+  enemyHint: string | null;
+  commsSilent: boolean;
+  commsLines: number;
+  headline: string;
+  diagnosis: string[];
+}
+
+export interface DeathCourtPlan {
+  game: GameId | null;
+  matchId: string;
+  maxDurationSec: number;
+  deathCount: number;
+  includedCount: number;
+  truncated: number;
+  totalSec: number;
+  cards: DeathCard[];
+}
+
+const r2 = (x: number): number => Math.round(x * 100) / 100;
+
+export function formatClock(sec: number): string {
+  const s = Math.max(0, Math.round(sec));
+  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+}
+
+/** Pure + deterministic: turns enriched death inputs into a <= maxDurationSec plan. */
+export function buildDeathCourtPlan(
+  deaths: DeathInput[],
+  opts: { matchId?: string; game?: GameId | null; maxDurationSec?: number } = {},
+): DeathCourtPlan {
+  const maxDur = Math.max(
+    5,
+    Math.min(DEATH_COURT_HARD_CAP_SEC, Number.isFinite(opts.maxDurationSec) ? Number(opts.maxDurationSec) : DEATH_COURT_HARD_CAP_SEC),
+  );
+  const ordered = [...deaths].sort((a, b) => a.matchSec - b.matchSec || a.markerId.localeCompare(b.markerId));
+  const nominal = DEATH_PRE_SEC + DEATH_SLOW_SRC_SEC / DEATH_SLOW_FACTOR + DEATH_FREEZE_SEC;
+  const build = (n: number): DeathCard[] => {
+    const f = Math.min(1, maxDur / (Math.max(1, n) * nominal));
+    const pre0 = Math.max(MIN_PRE, r2(DEATH_PRE_SEC * f));
+    const slow0 = Math.max(MIN_SLOW, r2(DEATH_SLOW_SRC_SEC * f));
+    const freeze = Math.max(MIN_FREEZE, r2(DEATH_FREEZE_SEC * f));
+    const cards: DeathCard[] = [];
+    let prevMatchSec: number | null = null;
+    for (let i = 0; i < n; i++) {
+      const d = ordered[i];
+      const preSec = r2(Math.max(0.5, Math.min(pre0, d.clipSec)));
+      const room = d.clipDurationSec > 0 ? d.clipDurationSec - d.clipSec : slow0;
+      const slowSrcSec = r2(Math.max(0.25, Math.min(slow0, room)));
+      const slowOutSec = r2(slowSrcSec / DEATH_SLOW_FACTOR);
+      const since = prevMatchSec === null ? null : r2(d.matchSec - prevMatchSec);
+      prevMatchSec = d.matchSec;
+      const commsSilent = d.commsLines === 0;
+      const diagnosis: string[] = [
+        `Time since last death: ${since === null ? 'first death of the match' : `${since.toFixed(0)}s`}`,
+        d.enemyHint ? `Nearest enemy / ult hint: ${d.enemyHint}` : 'Nearest enemy / ult hint: none detected',
+        commsSilent
+          ? 'Comms: silent in the 8s before death - no callout heard'
+          : `Comms: ${d.commsLines} line${d.commsLines === 1 ? '' : 's'} in the 8s before death`,
+      ];
+      cards.push({
+        index: i + 1,
+        markerId: d.markerId,
+        clipId: d.clipId,
+        filePath: d.filePath,
+        hasAudio: d.hasAudio,
+        matchSec: r2(d.matchSec),
+        clipSec: r2(d.clipSec),
+        srcStartSec: r2(Math.max(0, d.clipSec - preSec)),
+        preSec,
+        slowSrcSec,
+        slowOutSec,
+        freezeSec: freeze,
+        totalSec: r2(preSec + slowOutSec + freeze),
+        sinceLastDeathSec: since,
+        enemyHint: d.enemyHint,
+        commsSilent,
+        commsLines: d.commsLines,
+        headline: `DEATH #${i + 1} - ${formatClock(d.matchSec)} into match`,
+        diagnosis,
+      });
+    }
+    return cards;
+  };
+
+  let n = ordered.length;
+  let cards = build(n);
+  const sum = (c: DeathCard[]): number => r2(c.reduce((s, x) => s + x.totalSec, 0));
+  while (n > 0 && sum(cards) > maxDur) {
+    n--;
+    cards = build(n);
+  }
+  return {
+    game: opts.game ?? null,
+    matchId: opts.matchId ?? '',
+    maxDurationSec: maxDur,
+    deathCount: ordered.length,
+    includedCount: cards.length,
+    truncated: ordered.length - cards.length,
+    totalSec: sum(cards),
+    cards,
+  };
+}
+
+function default_font(): string | undefined {
+  return process.platform === 'win32' ? 'C\\:/Windows/Fonts/arial.ttf' : undefined;
+}
+
+function drawtextLine(text: string, y: string, size: number, color: string, enableFrom: number, font?: string): string {
+  const parts = [
+    `drawtext=text='${escapeFfmpegDrawtext(text)}'`,
+    'expansion=none',
+    `fontsize=${size}`,
+    `fontcolor=${color}`,
+    'x=(w-text_w)/2',
+    `y=${y}`,
+    `enable='gte(t,${enableFrom})'`,
+  ];
+  if (font) parts.push(`fontfile='${font}'`);
+  return parts.join(':');
+}
+
+/** Pure: builds the FFmpeg argv (trim / setpts slow-mo / tpad freeze-frame / drawtext) for a plan. */
+export function buildDeathCourtFfmpegArgs(
+  plan: DeathCourtPlan,
+  outputPath: string,
+  opts: { fontFile?: string } = {},
+): string[] {
+  const font = opts.fontFile ?? default_font();
+  const args: string[] = ['-y', '-hide_banner', '-nostdin'];
+  const chains: string[] = [];
+  const concatIn: string[] = [];
+  plan.cards.forEach((c, i) => {
+    const srcLen = r2(c.preSec + c.slowSrcSec);
+    args.push('-ss', c.srcStartSec.toFixed(2), '-t', srcLen.toFixed(2), '-i', c.filePath);
+    const pre = c.preSec.toFixed(2);
+    const mid = srcLen.toFixed(2);
+    const slowOut = c.slowOutSec.toFixed(2);
+    const frz = c.freezeSec.toFixed(2);
+    const lines = [
+      drawtextLine(c.headline, 'h*0.22', 54, 'white', c.slowOutSec, font),
+      drawtextLine(c.diagnosis[0], 'h*0.40', 36, '0xff4655', c.slowOutSec, font),
+      drawtextLine(c.diagnosis[1], 'h*0.52', 32, 'white', c.slowOutSec, font),
+      drawtextLine(c.diagnosis[2], 'h*0.64', 32, 'white', c.slowOutSec, font),
+    ].join(',');
+    chains.push(
+      `[${i}:v]scale=1280:720:force_original_aspect_ratio=decrease,pad=1280:720:(ow-iw)/2:(oh-ih)/2,fps=30,setsar=1,format=yuv420p,split=2[pa${i}][ia${i}]`,
+      `[pa${i}]trim=start=0:end=${pre},setpts=PTS-STARTPTS[pv${i}]`,
+      `[ia${i}]trim=start=${pre}:end=${mid},setpts=${(1 / DEATH_SLOW_FACTOR).toFixed(1)}*(PTS-STARTPTS),` +
+        `tpad=stop_mode=clone:stop_duration=${frz},` +
+        `drawbox=x=0:y=0:w=iw:h=ih:color=black@0.65:t=fill:enable='gte(t,${slowOut})',` +
+        `${lines}[iv${i}]`,
+      `[pv${i}][iv${i}]concat=n=2:v=1:a=0[cv${i}]`,
+    );
+    if (c.hasAudio) {
+      chains.push(
+        `[${i}:a:0]aresample=48000,aformat=channel_layouts=stereo,asplit=2[aa${i}][ab${i}]`,
+        `[aa${i}]atrim=start=0:end=${pre},asetpts=PTS-STARTPTS[apa${i}]`,
+        `[ab${i}]atrim=start=${pre}:end=${mid},asetpts=PTS-STARTPTS,atempo=${DEATH_SLOW_FACTOR},apad=pad_dur=${frz}[ia2_${i}]`,
+        `[apa${i}][ia2_${i}]concat=n=2:v=0:a=1[ca${i}]`,
+      );
+    } else {
+      chains.push(`aevalsrc=0:d=${c.totalSec.toFixed(2)}:s=48000:c=stereo[ca${i}]`);
+    }
+    concatIn.push(`[cv${i}][ca${i}]`);
+  });
+  const filter = `${chains.join(';')};${concatIn.join('')}concat=n=${plan.cards.length}:v=1:a=1[vout][aout]`;
+  args.push(
+    '-filter_complex', filter,
+    '-map', '[vout]', '-map', '[aout]',
+    '-t', Math.min(plan.totalSec, DEATH_COURT_HARD_CAP_SEC).toFixed(2),
+    '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '20', '-pix_fmt', 'yuv420p',
+    '-c:a', 'aac', '-b:a', '160k', '-movflags', '+faststart',
+    outputPath,
+  );
+  return args;
+}
+
+// ---------------------------------------------------------------------------
+// Data collection
+// ---------------------------------------------------------------------------
+
+interface SonarCtxRow {
+  clip_id: string;
+  timestamp_sec: number;
+  kind: string;
+  label: string;
+}
+
+export function collectDeaths(
+  ctx: ControllerContext,
+  matchId: string,
+): { game: GameId | null; deaths: DeathInput[] } {
+  const raw = ensureLabSchema(ctx.db);
+  const match = ctx.db.getMatch(matchId);
+  if (!match) throw new DeathCourtError(404, 'Match not found', 'match_not_found');
+  const summary = ctx.db.getMatchSummary(matchId);
+  const clips = summary?.clips ?? [];
+  const sonar = raw
+    .prepare('SELECT clip_id, timestamp_sec, kind, label FROM lab_sonar_events WHERE match_id = ?')
+    .all(matchId) as unknown as SonarCtxRow[];
+  let transcripts: Array<{ clip_id: string; start_sec: number; end_sec: number }> = [];
+  try {
+    transcripts = raw
+      .prepare('SELECT clip_id, start_sec, end_sec FROM lab_transcripts WHERE match_id = ?')
+      .all(matchId) as unknown as typeof transcripts;
+  } catch {
+    transcripts = [];
+  }
+
+  const candidates: DeathInput[] = [];
+  for (const clip of clips) {
+    const offset = clip.match_offset_sec ?? 0;
+    for (const m of ctx.db.listMarkers({ clipId: clip.id })) {
+      if (m.kind !== 'death' || m.dismissed || m.review_state === 'rejected') continue;
+      const clipSec = m.timestamp_sec;
+      const hintRow = sonar
+        .filter((s) => s.clip_id === clip.id && s.timestamp_sec >= clipSec - 8 && s.timestamp_sec <= clipSec + 1)
+        .sort((a, b) => Math.abs(a.timestamp_sec - clipSec) - Math.abs(b.timestamp_sec - clipSec))[0];
+      const enemyHint = hintRow
+        ? `${hintRow.label} ${Math.abs(clipSec - hintRow.timestamp_sec).toFixed(1)}s ${hintRow.timestamp_sec <= clipSec ? 'before' : 'after'}`
+        : null;
+      const commsLines = transcripts.filter(
+        (t) => t.clip_id === clip.id && t.end_sec >= clipSec - 8 && t.start_sec <= clipSec,
+      ).length;
+      candidates.push({
+        markerId: m.id,
+        clipId: clip.id,
+        filePath: clip.file_path,
+        clipDurationSec: clip.duration_sec,
+        hasAudio: (clip.audio_tracks?.length ?? 0) > 0,
+        clipSec,
+        matchSec: offset + clipSec,
+        enemyHint,
+        commsLines,
+      });
+    }
+  }
+  // Merge duplicates from overlapping clips: keep the instance with most room around it.
+  candidates.sort((a, b) => a.matchSec - b.matchSec || a.markerId.localeCompare(b.markerId));
+  const score = (d: DeathInput): number =>
+    (d.clipSec >= DEATH_PRE_SEC ? 1 : 0) + (d.clipDurationSec - d.clipSec >= DEATH_SLOW_SRC_SEC ? 1 : 0);
+  const deaths: DeathInput[] = [];
+  for (const c of candidates) {
+    const last = deaths[deaths.length - 1];
+    if (last && c.matchSec - last.matchSec < DEATH_MERGE_SEC) {
+      if (score(c) > score(last)) deaths[deaths.length - 1] = c;
+      continue;
+    }
+    deaths.push(c);
+  }
+  return { game: match.game, deaths };
+}
+
+// ---------------------------------------------------------------------------
+// Persistence + render
+// ---------------------------------------------------------------------------
+
+export interface DeathReelRow {
+  id: string;
+  match_id: string;
+  game: GameId;
+  output_path: string | null;
+  status: string;
+  death_count: number;
+  duration_sec: number;
+  cards: DeathCard[];
+  created_at: string;
+  error: string | null;
+}
+
+function mapReel(r: Record<string, unknown>): DeathReelRow {
+  let cards: DeathCard[] = [];
+  try {
+    cards = JSON.parse(String(r.cards_json ?? '[]')) as DeathCard[];
+  } catch {
+    cards = [];
+  }
+  return {
+    id: String(r.id),
+    match_id: String(r.match_id),
+    game: String(r.game) as GameId,
+    output_path: r.output_path ? String(r.output_path) : null,
+    status: String(r.status),
+    death_count: Number(r.death_count),
+    duration_sec: Number(r.duration_sec),
+    cards,
+    created_at: String(r.created_at),
+    error: r.error ? String(r.error) : null,
+  };
+}
+
+export function listDeathReels(ctx: ControllerContext, matchId: string): DeathReelRow[] {
+  const raw = ensureLabSchema(ctx.db);
+  return (
+    raw
+      .prepare('SELECT * FROM lab_death_reels WHERE match_id = ? ORDER BY created_at DESC, id DESC')
+      .all(matchId) as Array<Record<string, unknown>>
+  ).map(mapReel);
+}
+
+export function getDeathReel(ctx: ControllerContext, reelId: string): DeathReelRow | null {
+  const raw = ensureLabSchema(ctx.db);
+  const row = raw.prepare('SELECT * FROM lab_death_reels WHERE id = ?').get(reelId) as
+    | Record<string, unknown>
+    | undefined;
+  return row ? mapReel(row) : null;
+}
+
+let reelSeq = 0;
+
+export function planDeathCourt(
+  ctx: ControllerContext,
+  matchId: string,
+  maxDurationSec?: number,
+): { reel: DeathReelRow; plan: DeathCourtPlan } {
+  const { game, deaths } = collectDeaths(ctx, matchId);
+  if (deaths.length === 0) {
+    throw new DeathCourtError(422, 'No death markers found for this match', 'no_deaths');
+  }
+  const plan = buildDeathCourtPlan(deaths, { matchId, game, maxDurationSec });
+  const raw = ensureLabSchema(ctx.db);
+  const id = `dreel_${Date.now().toString(36)}_${(reelSeq++).toString(36)}`;
+  raw
+    .prepare(
+      `INSERT INTO lab_death_reels (id, match_id, game, output_path, status, death_count, duration_sec, cards_json, created_at, error)
+       VALUES (?, ?, ?, NULL, 'planned', ?, ?, ?, ?, NULL)`,
+    )
+    .run(id, matchId, game ?? 'aaa_generic', plan.includedCount, plan.totalSec, JSON.stringify(plan.cards), new Date().toISOString());
+  return { reel: getDeathReel(ctx, id)!, plan };
+}
+
+export type DeathCourtRenderRunner = (args: string[], outputPath: string) => Promise<void>;
+
+let renderRunnerOverride: DeathCourtRenderRunner | null = null;
+/** Test seam: replace the real FFmpeg render. Pass null to restore. */
+export function setDeathCourtRenderRunner(fn: DeathCourtRenderRunner | null): void {
+  renderRunnerOverride = fn;
+}
+
+function runFfmpeg(args: string[]): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const child = spawn(resolveFfmpegBinary(), args, { windowsHide: true });
+    let stderr = '';
+    const timer = setTimeout(() => child.kill('SIGKILL'), 15 * 60_000);
+    child.stderr.on('data', (c: Buffer) => {
+      stderr = (stderr + c.toString()).slice(-3000);
+    });
+    child.on('error', (e) => {
+      clearTimeout(timer);
+      reject(e);
+    });
+    child.on('close', (code) => {
+      clearTimeout(timer);
+      if (code === 0) resolve();
+      else reject(new Error(`ffmpeg exited ${code}: ${stderr.trim().split('\n').slice(-4).join(' | ')}`));
+    });
+  });
+}
+
+export async function renderDeathCourt(
+  ctx: ControllerContext,
+  matchId: string,
+  reelId?: string,
+): Promise<DeathReelRow> {
+  if (ctx.gameWatcher.isGameActive()) {
+    throw new DeathCourtError(409, 'Game is running — render deferred until idle', 'DEFERRED');
+  }
+  let reel: DeathReelRow | null;
+  if (reelId) {
+    reel = getDeathReel(ctx, reelId);
+    if (!reel || reel.match_id !== matchId) throw new DeathCourtError(404, 'Reel not found', 'reel_not_found');
+  } else {
+    reel = listDeathReels(ctx, matchId)[0] ?? planDeathCourt(ctx, matchId).reel;
+  }
+  const plan: DeathCourtPlan = {
+    game: reel.game,
+    matchId,
+    maxDurationSec: DEATH_COURT_HARD_CAP_SEC,
+    deathCount: reel.death_count,
+    includedCount: reel.cards.length,
+    truncated: 0,
+    totalSec: reel.duration_sec,
+    cards: reel.cards,
+  };
+  const baseDir = (() => {
+    try {
+      const dir = ctx.db.getSettings().clipsDir;
+      if (dir) return dir;
+    } catch {
+      // fall through
+    }
+    return os.tmpdir();
+  })();
+  const outDir = path.join(baseDir, 'death-court');
+  fs.mkdirSync(outDir, { recursive: true });
+  const outputPath = path.join(outDir, `death_court_${reel.id}.mp4`);
+  const args = buildDeathCourtFfmpegArgs(plan, outputPath);
+  const raw = ensureLabSchema(ctx.db);
+  raw.prepare("UPDATE lab_death_reels SET status = 'rendering', error = NULL WHERE id = ?").run(reel.id);
+  try {
+    if (renderRunnerOverride) await renderRunnerOverride(args, outputPath);
+    else await runFfmpeg(args);
+    raw
+      .prepare("UPDATE lab_death_reels SET status = 'completed', output_path = ?, error = NULL WHERE id = ?")
+      .run(outputPath, reel.id);
+  } catch (e) {
+    raw
+      .prepare("UPDATE lab_death_reels SET status = 'failed', error = ? WHERE id = ?")
+      .run(e instanceof Error ? e.message : String(e), reel.id);
+  }
+  return getDeathReel(ctx, reel.id)!;
+}

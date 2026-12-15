@@ -147,6 +147,11 @@ export class ZeroFrameDB {
     return !this.closed;
   }
 
+  /** Exposes underlying node:sqlite DatabaseSync for modular Lab extensions (exp/hallucination). */
+  getRawDatabase(): DatabaseSync {
+    return this.db;
+  }
+
   checkpointWal(): void {
     if (this.closed || this.dbPath === ':memory:') return;
     try {
