@@ -305,6 +305,16 @@ export class ResilientBackendProxy implements CaptureBackend {
     };
   }
 
+  public async autoFitGameCaptureItems(targetSceneName?: string): Promise<number> {
+    const p = this.primary as CaptureBackend & {
+      autoFitGameCaptureItems?: (sceneName?: string) => Promise<number>;
+    };
+    if (typeof p.autoFitGameCaptureItems === 'function') {
+      return p.autoFitGameCaptureItems(targetSceneName);
+    }
+    return 0;
+  }
+
   public async ensureBrowserSourceOverlay(opts: {
     url: string;
     sourceName?: string;

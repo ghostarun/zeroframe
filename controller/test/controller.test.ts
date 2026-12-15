@@ -4951,4 +4951,48 @@ describe('ZeroFrame Controller Daemon', () => {
     );
     assert.match(workerSrc, /\[Console\]::OutputEncoding\s*=\s*\[System\.Text\.UTF8Encoding\]::new\(\$false\)/);
   });
+
+  it('v7.4.2 Hotfix: fpsOptimizer uses atomic reg.exe (never New-Item -Force), checks HistoricalCaptureEnabled, isolates per-item failures, and supports OW2/Val INI fixes by default', () => {
+    const optSrc = fs.readFileSync(
+      path.resolve(process.cwd(), 'src', 'services', 'fpsOptimizer.ts'),
+      'utf8',
+    );
+    assert.doesNotMatch(
+      optSrc,
+      /New-Item\s+-Path\s+'HKCU:\\\\[^']+'\s+-Force/,
+      'fpsOptimizer must NEVER run PowerShell New-Item -Force on existing HKCU registry trees (wipes/locks GameConfigStore)',
+    );
+    assert.match(optSrc, /'reg\.exe'/);
+    assert.match(optSrc, /HistoricalCaptureEnabled/);
+    assert.match(optSrc, /\/duplicatescheme/);
+    assert.match(optSrc, /failed:\s*FpsOptimizerFailure\[\]/);
+
+    const uiSrc = fs.readFileSync(
+      path.resolve(process.cwd(), '..', 'studio', 'src', 'components', 'GuidedSetupAndOptimizer.tsx'),
+      'utf8',
+    );
+    assert.match(uiSrc, /useState\(true\)/, 'includeGameInis must default to true so detected OW2/Val INI fixes apply on 1-click');
+
+    // QHD/4K OBS scene auto-fit & unlock invariants across all 4 scene JSON templates
+    const videoSources = new Set([
+      'OW2 Game Capture',
+      'OW2 WGC Fallback',
+      'Valorant WGC Capture',
+      'THE FINALS WGC Capture',
+    ]);
+    for (const f of ['ZeroFrame-OW2.json', 'ZeroFrame-Valorant.json', 'ZeroFrame-TheFinals.json', 'ZeroFrame-Master.json']) {
+      const parsed = JSON.parse(
+        fs.readFileSync(path.resolve(process.cwd(), '..', 'profiles', 'scenes', f), 'utf8'),
+      ) as { sources: Array<{ id: string; settings?: { items?: Array<{ name: string; locked?: boolean; bounds_type?: number }> } }> };
+      for (const s of parsed.sources) {
+        if (s.id !== 'scene') continue;
+        for (const item of s.settings?.items ?? []) {
+          if (videoSources.has(item.name)) {
+            assert.equal(item.locked, false, `${f} -> ${item.name} must NOT be locked`);
+            assert.equal(item.bounds_type, 2, `${f} -> ${item.name} must use OBS_BOUNDS_SCALE_INNER (2)`);
+          }
+        }
+      }
+    }
+  });
 });

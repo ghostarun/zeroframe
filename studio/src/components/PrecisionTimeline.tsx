@@ -32,6 +32,7 @@ interface PrecisionTimelineProps {
   favorites?: FavoriteRecord[];
   waveformPeaks: number[];
   filmstripUrl: string | null;
+  filmstripStatus?: 'loading' | 'ready' | 'deferred_game_active' | 'unavailable';
   scanningAudio: boolean;
   scanningKills: boolean;
   analyzingMatch?: boolean;
@@ -96,6 +97,7 @@ export function PrecisionTimeline({
   favorites = [],
   waveformPeaks,
   filmstripUrl,
+  filmstripStatus,
   scanningAudio,
   scanningKills,
   analyzingMatch = false,
@@ -722,6 +724,35 @@ export function PrecisionTimeline({
             {Array.from({ length: 16 }, (_, i) => (
               <div key={i} className="zf-filmstrip-cell" />
             ))}
+            {!filmstripUrl && (filmstripStatus === 'deferred_game_active' || filmstripStatus === 'loading') && (
+              <div
+                style={{
+                  position: 'absolute',
+                  inset: 0,
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  pointerEvents: 'none',
+                  zIndex: 2,
+                }}
+              >
+                <span
+                  className="mono"
+                  style={{
+                    fontSize: 10.5,
+                    padding: '3px 9px',
+                    borderRadius: 999,
+                    background: 'rgba(10, 12, 16, 0.82)',
+                    border: '1px solid var(--border)',
+                    color: 'var(--ink-muted)',
+                  }}
+                >
+                  {filmstripStatus === 'deferred_game_active'
+                    ? 'Thumbnails paused while game is running · loads automatically on exit'
+                    : 'Generating timeline thumbnails…'}
+                </span>
+              </div>
+            )}
           </div>
 
           <svg className="zf-wave-svg" viewBox="0 0 920 29" preserveAspectRatio="none">

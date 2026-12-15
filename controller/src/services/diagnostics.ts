@@ -223,6 +223,10 @@ try {
 
 $monitors = @()
 try {
+  try {
+    Add-Type -TypeDefinition 'using System.Runtime.InteropServices; public static class ZfDpi { [DllImport("user32.dll")] public static extern bool SetProcessDPIAware(); }' -ErrorAction SilentlyContinue | Out-Null
+    [ZfDpi]::SetProcessDPIAware() | Out-Null
+  } catch {}
   Add-Type -AssemblyName System.Windows.Forms | Out-Null
   Add-Type -AssemblyName System.Drawing | Out-Null
   $dpiPct = 100

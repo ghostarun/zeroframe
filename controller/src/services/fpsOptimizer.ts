@@ -82,6 +82,7 @@ export interface FpsOptimizerBackup {
   registry?: {
     gameDvrEnabled?: number | null;
     appCaptureEnabled?: number | null;
+    historicalCaptureEnabled?: number | null;
     autoGameModeEnabled?: number | null;
     mouseSpeed?: string | null;
     mouseThreshold1?: string | null;
@@ -221,6 +222,7 @@ interface RawHostOptimizerProbe {
   primaryRefreshHz: number | null;
   gameDvrEnabled: number | null;
   appCaptureEnabled: number | null;
+  historicalCaptureEnabled: number | null;
   autoGameModeEnabled: number | null;
   mouseSpeed: string | null;
   powerPlanGuid: string | null;
@@ -315,6 +317,7 @@ function ReadRegVal($p, $n) {
 
 $gameDvr = ReadRegVal 'HKCU:\\System\\GameConfigStore' 'GameDVR_Enabled'
 $appCap = ReadRegVal 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\GameDVR' 'AppCaptureEnabled'
+$histCap = ReadRegVal 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\GameDVR' 'HistoricalCaptureEnabled'
 $gameMode = ReadRegVal 'HKCU:\\Software\\Microsoft\\GameBar' 'AutoGameModeEnabled'
 $mouseSpeed = ReadRegVal 'HKCU:\\Control Panel\\Mouse' 'MouseSpeed'
 
@@ -336,6 +339,7 @@ $procs = @(Get-Process | Select-Object -ExpandProperty ProcessName -Unique)
   primaryRefreshHz = $maxHz
   gameDvrEnabled = $gameDvr
   appCaptureEnabled = $appCap
+  historicalCaptureEnabled = $histCap
   autoGameModeEnabled = $gameMode
   mouseSpeed = if ($null -ne $mouseSpeed) { [string]$mouseSpeed } else { $null }
   powerPlanGuid = $powerGuid
@@ -358,6 +362,7 @@ $procs = @(Get-Process | Select-Object -ExpandProperty ProcessName -Unique)
       primaryRefreshHz?: number | null;
       gameDvrEnabled?: number | null;
       appCaptureEnabled?: number | null;
+      historicalCaptureEnabled?: number | null;
       autoGameModeEnabled?: number | null;
       mouseSpeed?: string | null;
       powerPlanGuid?: string | null;
@@ -388,6 +393,7 @@ $procs = @(Get-Process | Select-Object -ExpandProperty ProcessName -Unique)
       primaryRefreshHz: typeof raw.primaryRefreshHz === 'number' ? raw.primaryRefreshHz : null,
       gameDvrEnabled: typeof raw.gameDvrEnabled === 'number' ? raw.gameDvrEnabled : null,
       appCaptureEnabled: typeof raw.appCaptureEnabled === 'number' ? raw.appCaptureEnabled : null,
+      historicalCaptureEnabled: typeof raw.historicalCaptureEnabled === 'number' ? raw.historicalCaptureEnabled : null,
       autoGameModeEnabled: typeof raw.autoGameModeEnabled === 'number' ? raw.autoGameModeEnabled : null,
       mouseSpeed: raw.mouseSpeed ?? null,
       powerPlanGuid: raw.powerPlanGuid ?? null,
@@ -482,7 +488,9 @@ export async function runFpsOptimizerAudit(
   const items: FpsOptimizerItem[] = [];
 
   // 1. Xbox Game Bar / GameDVR
-  const dvrOn = probe ? probe.gameDvrEnabled === 1 || probe.appCaptureEnabled === 1 : false;
+  const dvrOn = probe
+    ? probe.gameDvrEnabled === 1 || probe.appCaptureEnabled === 1 || probe.historicalCaptureEnabled === 1
+    : false;
   items.push({
     id: 'win_gamedvr',
     category: 'windows',
@@ -663,10 +671,59 @@ export async function runFpsOptimizerAudit(
   };
 }
 
+async function setWindowsRegValue(
+  keyPath: string,
+  valueName: string,
+  regType: 'REG_DWORD' | 'REG_SZ',
+  data: string | number,
+): Promise<void> {
+  if (process.platform !== 'win32') return;
+  // Atomic native reg.exe add: NEVER deletes sibling values or child subkeys (unlike PowerShell New-Item -Force!).
+  await execFileAsync(
+    'reg.exe',
+    ['add', keyPath, '/v', valueName, '/t', regType, '/d', String(data), '/f'],
+    { timeout: 6_000, windowsHide: true },
+  );
+}
+
+async function activateHighPerformancePowerPlan(): Promise<void> {
+  if (process.platform !== 'win32') return;
+  const highPerfGuid = '8c5e7fda-e8bf-4a96-9a85-a6e23a8c635c';
+  try {
+    await execFileAsync('powercfg.exe', ['/setactive', highPerfGuid], { timeout: 6_000, windowsHide: true });
+    return;
+  } catch {
+    // On some Windows 11 PCs the High Performance scheme isn't instantiated yet; duplicate it first.
+  }
+  const { stdout } = await execFileAsync('powercfg.exe', ['/duplicatescheme', highPerfGuid], {
+    timeout: 6_000,
+    windowsHide: true,
+  });
+  const m = /([0-9a-fA-F-]{36})/.exec(String(stdout ?? ''));
+  const targetGuid = m ? m[1]! : highPerfGuid;
+  await execFileAsync('powercfg.exe', ['/setactive', targetGuid], { timeout: 6_000, windowsHide: true });
+}
+
+function makeWritableIfNeeded(filePath: string): void {
+  try {
+    const st = fs.statSync(filePath);
+    if ((st.mode & 0o200) === 0) {
+      fs.chmodSync(filePath, 0o666);
+    }
+  } catch {
+    // ignore; writeFileSync will surface a real error if locked
+  }
+}
+
+export interface FpsOptimizerFailure {
+  id: string;
+  message: string;
+}
+
 export async function applyFpsOptimizations(
   ctx: ControllerContext,
   opts: { ids?: string[]; includeGameInis?: boolean },
-): Promise<{ ok: true; applied: string[]; report: FpsOptimizerReport }> {
+): Promise<{ ok: boolean; applied: string[]; failed: FpsOptimizerFailure[]; report: FpsOptimizerReport }> {
   if (ctx.gameWatcher.isGameActive()) {
     const err = new Error('Cannot apply PC optimizations while a competitive game is running. Close the game first.');
     (err as Error & { statusCode?: number }).statusCode = 409;
@@ -690,6 +747,7 @@ export async function applyFpsOptimizations(
     registry: {
       gameDvrEnabled: cachedOptimizerProbe?.gameDvrEnabled ?? null,
       appCaptureEnabled: cachedOptimizerProbe?.appCaptureEnabled ?? null,
+      historicalCaptureEnabled: cachedOptimizerProbe?.historicalCaptureEnabled ?? null,
       autoGameModeEnabled: cachedOptimizerProbe?.autoGameModeEnabled ?? null,
       mouseSpeed: cachedOptimizerProbe?.mouseSpeed ?? null,
     },
@@ -697,48 +755,76 @@ export async function applyFpsOptimizations(
   };
 
   const applied: string[] = [];
-  const psCommands: string[] = [];
+  const failed: FpsOptimizerFailure[] = [];
 
+  // Isolate EVERY fix in its own try/catch so one Windows quirk (e.g. Modern Standby powercfg or locked INI)
+  // NEVER prevents the remaining safe optimizations from succeeding!
   if (requested.has('win_gamedvr')) {
-    psCommands.push(
-      `New-Item -Path 'HKCU:\\System\\GameConfigStore' -Force | Out-Null; Set-ItemProperty -Path 'HKCU:\\System\\GameConfigStore' -Name GameDVR_Enabled -Type DWord -Value 0`,
-      `New-Item -Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\GameDVR' -Force | Out-Null; Set-ItemProperty -Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\GameDVR' -Name AppCaptureEnabled -Type DWord -Value 0`,
-    );
-    applied.push('Disabled Windows GameDVR / Background Recording');
+    try {
+      await setWindowsRegValue('HKCU\\System\\GameConfigStore', 'GameDVR_Enabled', 'REG_DWORD', 0);
+      await setWindowsRegValue(
+        'HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\GameDVR',
+        'AppCaptureEnabled',
+        'REG_DWORD',
+        0,
+      );
+      await setWindowsRegValue(
+        'HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\GameDVR',
+        'HistoricalCaptureEnabled',
+        'REG_DWORD',
+        0,
+      );
+      applied.push('Disabled Windows GameDVR / Background Recording');
+    } catch (err) {
+      failed.push({
+        id: 'win_gamedvr',
+        message: `Windows GameDVR registry update failed: ${err instanceof Error ? err.message : String(err)}`,
+      });
+    }
   }
 
   if (requested.has('win_gamemode')) {
-    psCommands.push(
-      `New-Item -Path 'HKCU:\\Software\\Microsoft\\GameBar' -Force | Out-Null; Set-ItemProperty -Path 'HKCU:\\Software\\Microsoft\\GameBar' -Name AutoGameModeEnabled -Type DWord -Value 1`,
-    );
-    applied.push('Enabled Windows Game Mode');
+    try {
+      await setWindowsRegValue('HKCU\\Software\\Microsoft\\GameBar', 'AutoGameModeEnabled', 'REG_DWORD', 1);
+      applied.push('Enabled Windows Game Mode');
+    } catch (err) {
+      failed.push({
+        id: 'win_gamemode',
+        message: `Windows Game Mode update failed: ${err instanceof Error ? err.message : String(err)}`,
+      });
+    }
   }
 
   if (requested.has('win_power_plan') && !audit.hardware.isLaptop) {
-    psCommands.push(`powercfg /setactive 8c5e7fda-e8bf-4a96-9a85-a6e23a8c635c 2>$null`);
-    applied.push('Activated Desktop High Performance Power Plan');
+    try {
+      await activateHighPerformancePowerPlan();
+      applied.push('Activated Desktop High Performance Power Plan');
+    } catch {
+      failed.push({
+        id: 'win_power_plan',
+        message: 'Windows Modern Standby on this PC blocks High Performance power plan (skipped safely)',
+      });
+    }
   }
 
   if (requested.has('win_mouse_accel')) {
-    psCommands.push(
-      `Set-ItemProperty -Path 'HKCU:\\Control Panel\\Mouse' -Name MouseSpeed -Value '0'`,
-      `Set-ItemProperty -Path 'HKCU:\\Control Panel\\Mouse' -Name MouseThreshold1 -Value '0'`,
-      `Set-ItemProperty -Path 'HKCU:\\Control Panel\\Mouse' -Name MouseThreshold2 -Value '0'`,
-    );
-    applied.push('Disabled Windows Mouse Acceleration (Enhance Pointer Precision)');
-  }
-
-  if (psCommands.length > 0 && process.platform === 'win32') {
-    await execFileAsync(
-      'powershell.exe',
-      ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', psCommands.join('; ')],
-      { timeout: 10_000, windowsHide: true },
-    );
+    try {
+      await setWindowsRegValue('HKCU\\Control Panel\\Mouse', 'MouseSpeed', 'REG_SZ', '0');
+      await setWindowsRegValue('HKCU\\Control Panel\\Mouse', 'MouseThreshold1', 'REG_SZ', '0');
+      await setWindowsRegValue('HKCU\\Control Panel\\Mouse', 'MouseThreshold2', 'REG_SZ', '0');
+      applied.push('Disabled Windows Mouse Acceleration (Enhance Pointer Precision)');
+    } catch (err) {
+      failed.push({
+        id: 'win_mouse_accel',
+        message: `Mouse acceleration update failed: ${err instanceof Error ? err.message : String(err)}`,
+      });
+    }
   }
 
   if (requested.has('obs_gpu_encoder')) {
-    const appData = process.env.APPDATA || '';
-    if (appData) {
+    try {
+      const appData = process.env.APPDATA || '';
+      if (!appData) throw new Error('APPDATA path unavailable');
       const profDir = path.join(appData, 'obs-studio', 'basic', 'profiles', 'ZeroFrame-Competitive');
       fs.mkdirSync(profDir, { recursive: true });
       const basicPath = path.join(profDir, 'basic.ini');
@@ -752,28 +838,52 @@ export async function applyFpsOptimizations(
         backup.obsRecordEncoderContent = fs.readFileSync(encPath, 'utf8');
       }
 
+      // If ZeroFrame-Competitive basic.ini hasn't been installed yet, seed it from the bundled template
+      if (!fs.existsSync(basicPath)) {
+        const zeroframeRoot = ctx.benchDir ? path.resolve(ctx.benchDir, '..') : process.cwd();
+        const templateBasic = path.join(zeroframeRoot, 'profiles', 'ZeroFrame-Competitive', 'basic.ini');
+        if (fs.existsSync(templateBasic)) {
+          let seeded = fs.readFileSync(templateBasic, 'utf8');
+          const clipsDir = ctx.db.getSettings().clipsDir.replace(/\\/g, '/');
+          seeded = seeded.replace(/^RecFilePath=.*$/m, `RecFilePath=${clipsDir}`);
+          fs.writeFileSync(basicPath, seeded, 'utf8');
+        }
+      }
+
       if (fs.existsSync(basicPath)) {
+        makeWritableIfNeeded(basicPath);
         let ini = fs.readFileSync(basicPath, 'utf8');
         ini = /^RecEncoder=/im.test(ini)
           ? ini.replace(/^RecEncoder=.*$/gim, `RecEncoder=${audit.obsEncoderPlan.recEncoder}`)
           : ini + `\nRecEncoder=${audit.obsEncoderPlan.recEncoder}\n`;
         ini = /^PreviewEnabled=/im.test(ini)
           ? ini.replace(/^PreviewEnabled=.*$/gim, 'PreviewEnabled=false')
-          : ini.replace(/^\[BasicWindow\]/im, '[BasicWindow]\nPreviewEnabled=false');
+          : /^\[BasicWindow\]/im.test(ini)
+            ? ini.replace(/^\[BasicWindow\]/im, '[BasicWindow]\nPreviewEnabled=false')
+            : ini + '\n[BasicWindow]\nPreviewEnabled=false\n';
         fs.writeFileSync(basicPath, ini, 'utf8');
       }
       fs.writeFileSync(encPath, JSON.stringify(audit.obsEncoderPlan.recordEncoderJson, null, 2), 'utf8');
       applied.push(`Configured OBS for ${audit.obsEncoderPlan.encoderLabel} + Preview OFF`);
+    } catch (err) {
+      failed.push({
+        id: 'obs_gpu_encoder',
+        message: `OBS encoder profile update failed: ${err instanceof Error ? err.message : String(err)}`,
+      });
     }
   }
 
   if (requested.has('ow2_ini_safe')) {
-    const ow2Ini = findOw2IniPath();
-    if (ow2Ini && fs.existsSync(ow2Ini)) {
+    try {
+      const ow2Ini = findOw2IniPath();
+      if (!ow2Ini || !fs.existsSync(ow2Ini)) {
+        throw new Error('Overwatch 2 Settings_v0.ini not found');
+      }
       const bakPath = `${ow2Ini}.zeroframe.bak`;
       if (!fs.existsSync(bakPath)) fs.copyFileSync(ow2Ini, bakPath);
       backup.ow2IniPath = ow2Ini;
       backup.ow2IniBackupPath = bakPath;
+      makeWritableIfNeeded(ow2Ini);
       let txt = fs.readFileSync(ow2Ini, 'utf8');
       txt = txt.replace(/^(\s*HDR\s*=\s*)"?1"?/gim, '$1"0"');
       if (/^\s*ReflexMode\s*=\s*"?[12]"?/im.test(txt)) {
@@ -781,21 +891,37 @@ export async function applyFpsOptimizations(
       }
       fs.writeFileSync(ow2Ini, txt, 'utf8');
       applied.push('Aligned OW2 Settings_v0.ini (HDR=0, Reduce Buffering OFF; .bak saved)');
+    } catch (err) {
+      failed.push({
+        id: 'ow2_ini_safe',
+        message: `Overwatch 2 INI update failed (check if file is read-only or locked by OneDrive): ${
+          err instanceof Error ? err.message : String(err)
+        }`,
+      });
     }
   }
 
   if (requested.has('val_ini_safe')) {
-    const valIni = findValorantIniPath();
-    if (valIni && fs.existsSync(valIni)) {
+    try {
+      const valIni = findValorantIniPath();
+      if (!valIni || !fs.existsSync(valIni)) {
+        throw new Error('Valorant GameUserSettings.ini not found');
+      }
       const bakPath = `${valIni}.zeroframe.bak`;
       if (!fs.existsSync(bakPath)) fs.copyFileSync(valIni, bakPath);
       backup.valIniPath = valIni;
       backup.valIniBackupPath = bakPath;
+      makeWritableIfNeeded(valIni);
       let txt = fs.readFileSync(valIni, 'utf8');
       txt = txt.replace(/^(\s*bUseVSync\s*=\s*)True/gim, '$1False');
       txt = txt.replace(/^(\s*bUseDynamicResolution\s*=\s*)True/gim, '$1False');
       fs.writeFileSync(valIni, txt, 'utf8');
       applied.push('Aligned Valorant GameUserSettings.ini (VSync=False, DynRes=False; .bak saved)');
+    } catch (err) {
+      failed.push({
+        id: 'val_ini_safe',
+        message: `Valorant INI update failed: ${err instanceof Error ? err.message : String(err)}`,
+      });
     }
   }
 
@@ -805,7 +931,7 @@ export async function applyFpsOptimizations(
   }
 
   const refreshed = await runFpsOptimizerAudit(ctx, { forceRefresh: true });
-  return { ok: true, applied, report: refreshed };
+  return { ok: failed.length === 0 || applied.length > 0, applied, failed, report: refreshed };
 }
 
 export async function rollbackFpsOptimizations(
@@ -825,60 +951,97 @@ export async function rollbackFpsOptimizations(
   }
 
   const restored: string[] = [];
-  const psCmds: string[] = [];
 
   if (backup.registry) {
     if (typeof backup.registry.gameDvrEnabled === 'number') {
-      psCmds.push(
-        `Set-ItemProperty -Path 'HKCU:\\System\\GameConfigStore' -Name GameDVR_Enabled -Type DWord -Value ${backup.registry.gameDvrEnabled}`,
-      );
-      restored.push(`Restored GameDVR_Enabled=${backup.registry.gameDvrEnabled}`);
+      try {
+        await setWindowsRegValue(
+          'HKCU\\System\\GameConfigStore',
+          'GameDVR_Enabled',
+          'REG_DWORD',
+          backup.registry.gameDvrEnabled,
+        );
+        restored.push(`Restored GameDVR_Enabled=${backup.registry.gameDvrEnabled}`);
+      } catch {
+        // continue restoring remaining items
+      }
     }
     if (typeof backup.registry.appCaptureEnabled === 'number') {
-      psCmds.push(
-        `Set-ItemProperty -Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\GameDVR' -Name AppCaptureEnabled -Type DWord -Value ${backup.registry.appCaptureEnabled}`,
-      );
-      restored.push(`Restored AppCaptureEnabled=${backup.registry.appCaptureEnabled}`);
+      try {
+        await setWindowsRegValue(
+          'HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\GameDVR',
+          'AppCaptureEnabled',
+          'REG_DWORD',
+          backup.registry.appCaptureEnabled,
+        );
+        restored.push(`Restored AppCaptureEnabled=${backup.registry.appCaptureEnabled}`);
+      } catch {
+        // continue
+      }
+    }
+    if (typeof backup.registry.historicalCaptureEnabled === 'number') {
+      try {
+        await setWindowsRegValue(
+          'HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\GameDVR',
+          'HistoricalCaptureEnabled',
+          'REG_DWORD',
+          backup.registry.historicalCaptureEnabled,
+        );
+        restored.push(`Restored HistoricalCaptureEnabled=${backup.registry.historicalCaptureEnabled}`);
+      } catch {
+        // continue
+      }
     }
     if (typeof backup.registry.autoGameModeEnabled === 'number') {
-      psCmds.push(
-        `Set-ItemProperty -Path 'HKCU:\\Software\\Microsoft\\GameBar' -Name AutoGameModeEnabled -Type DWord -Value ${backup.registry.autoGameModeEnabled}`,
-      );
-      restored.push(`Restored AutoGameModeEnabled=${backup.registry.autoGameModeEnabled}`);
+      try {
+        await setWindowsRegValue(
+          'HKCU\\Software\\Microsoft\\GameBar',
+          'AutoGameModeEnabled',
+          'REG_DWORD',
+          backup.registry.autoGameModeEnabled,
+        );
+        restored.push(`Restored AutoGameModeEnabled=${backup.registry.autoGameModeEnabled}`);
+      } catch {
+        // continue
+      }
     }
     if (typeof backup.registry.mouseSpeed === 'string') {
-      const ms = backup.registry.mouseSpeed === '1' ? '1' : '0';
-      psCmds.push(`Set-ItemProperty -Path 'HKCU:\\Control Panel\\Mouse' -Name MouseSpeed -Value '${ms}'`);
-      restored.push(`Restored MouseSpeed=${ms}`);
+      try {
+        const ms = backup.registry.mouseSpeed === '1' ? '1' : '0';
+        await setWindowsRegValue('HKCU\\Control Panel\\Mouse', 'MouseSpeed', 'REG_SZ', ms);
+        restored.push(`Restored MouseSpeed=${ms}`);
+      } catch {
+        // continue
+      }
     }
   }
 
-  if (backup.powerPlanGuid && /^[0-9a-fA-F-]{36}$/.test(backup.powerPlanGuid)) {
-    psCmds.push(`powercfg /setactive ${backup.powerPlanGuid} 2>$null`);
-    restored.push('Restored original Windows Power Plan');
-  }
-
-  if (psCmds.length > 0 && process.platform === 'win32') {
-    await execFileAsync(
-      'powershell.exe',
-      ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', psCmds.join('; ')],
-      { timeout: 10_000, windowsHide: true },
-    );
+  if (backup.powerPlanGuid && /^[0-9a-fA-F-]{36}$/.test(backup.powerPlanGuid) && process.platform === 'win32') {
+    try {
+      await execFileAsync('powercfg.exe', ['/setactive', backup.powerPlanGuid], { timeout: 6_000, windowsHide: true });
+      restored.push('Restored original Windows Power Plan');
+    } catch {
+      // ignore if scheme removed
+    }
   }
 
   if (backup.obsBasicIniPath && backup.obsBasicIniContent !== null && backup.obsBasicIniContent !== undefined) {
+    makeWritableIfNeeded(backup.obsBasicIniPath);
     fs.writeFileSync(backup.obsBasicIniPath, backup.obsBasicIniContent, 'utf8');
     restored.push('Restored original OBS basic.ini');
   }
   if (backup.obsRecordEncoderPath && backup.obsRecordEncoderContent !== null && backup.obsRecordEncoderContent !== undefined) {
+    makeWritableIfNeeded(backup.obsRecordEncoderPath);
     fs.writeFileSync(backup.obsRecordEncoderPath, backup.obsRecordEncoderContent, 'utf8');
     restored.push('Restored original OBS recordEncoder.json');
   }
   if (backup.ow2IniPath && backup.ow2IniBackupPath && fs.existsSync(backup.ow2IniBackupPath)) {
+    makeWritableIfNeeded(backup.ow2IniPath);
     fs.copyFileSync(backup.ow2IniBackupPath, backup.ow2IniPath);
     restored.push('Restored original Overwatch 2 Settings_v0.ini');
   }
   if (backup.valIniPath && backup.valIniBackupPath && fs.existsSync(backup.valIniBackupPath)) {
+    makeWritableIfNeeded(backup.valIniPath);
     fs.copyFileSync(backup.valIniBackupPath, backup.valIniPath);
     restored.push('Restored original Valorant GameUserSettings.ini');
   }

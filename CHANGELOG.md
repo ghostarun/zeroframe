@@ -13,6 +13,32 @@ This project follows [Semantic Versioning](https://semver.org/) (`MAJOR.MINOR.PA
 
 ---
 
+## [7.4.2] — 2026-12-16
+
+**Patch log:** [`docs/patches/v7.4.2-optimizer-fixes-and-header-ux.md`](./docs/patches/v7.4.2-optimizer-fixes-and-header-ux.md) · **Git tags:** `zeroframe` `v7.4.2` / `desktop-apps` `zeroframe-v7.4.2`
+
+### Fixed & Improved (Friend PC Beta Hotfix + Discoverability UX)
+- **Fixed 1-Click Auto PC FPS Optimizer (`fpsOptimizer.ts`, `GuidedSetupAndOptimizer.tsx`):**
+  - Replaced unsafe PowerShell `New-Item -Force` registry writes with atomic `reg.exe add` (prevents `Access Denied` / key-tree wipe on `HKCU\System\GameConfigStore`) and added Windows 11 `HistoricalCaptureEnabled` detection/disable.
+  - Isolated every optimization in its own `try/catch` (`applied[]` + `failed[]`) with Modern Standby `powercfg /duplicatescheme` fallback, read-only INI handling, and OBS profile template seeding.
+  - Defaulted `includeGameInis` to `true` (so detected OW2 HDR / Reduce Buffering & Valorant INI fixes apply on 1-click with `.zeroframe.bak` backup), added per-item **Fix** buttons, and added an inline result/error banner.
+- **Clean 5-Tab Studio Layout, Quick Setup Wayfinder & OBS Lifecycle Controls (`App.tsx`, `SetupWayfinderModal.tsx`, `CaptureGuardView.tsx`, `GuidedSetupAndOptimizer.tsx`, `routes/system.ts`, `index.ts`):**
+  - Split the crowded Capture tab into clean top-level tabs: **`Sessions`** · **`Reel Builder`** · **`Capture`** (clean Ready-to-Play console only) · **`Stream`** (dedicated top-level ZeroFrame Stream tab with `ON`/`OFF` badge, still 0% overhead when OFF) · **`Settings`** (`OBS & Setup` | `Alerts · ntfy & Discord` | `PC Optimizer` | `Storage, Audio & Support`).
+  - Added **1-Click Install OBS** (`POST /api/system/install-obs` via `winget` with official download fallback), **Launch OBS** (visible window with `--disable-shutdown-check`), and **Auto-Start OBS with ZeroFrame** (`autoStartObs` setting — launches OBS minimized to tray automatically on startup).
+  - Added an interactive 4-step **Quick Setup Wayfinder** (`1. Connect OBS` → `2. Game Profile` → `3. PC FPS Fix` → `4. Extras & Go`) that auto-opens once on incomplete first run, auto-detects OBS live every 2.5s while open, and stays 1 click away via **`Setup Guide`** in the header.
+  - Added clickable **ntfy iOS / Android / Web** + **Discord Webhook & User ID guide links** and concise 30s/45s setup cards inside **Settings → Alerts** and **Wayfinder Step 4**.
+  - Added a clickable **`v7.4.2`** version badge next to the **ZeroFrame** logo in the top bar.
+- **Fixed QHD / 4K / Ultrawide OBS Zoom-Crop & Source Lock (`profiles/scenes/*.json`, `routes/system.ts`, `obsBackend.ts`, `diagnostics.ts`, `CaptureGuardView.tsx`):**
+  - Unlocked all video capture sources (`locked: false`) and enabled `OBS_BOUNDS_SCALE_INNER` (`bounds_type: 2`) on OW2/Valorant/THE FINALS scene templates.
+  - Added DPI-aware physical display resolution detection so `install-obs-profile` stamps the user's native `BaseCX×BaseCY` (e.g. `2560×1440`) and matching scene bounds automatically.
+  - Added live `autoFitGameCaptureItems()` on OBS scene switch, profile install, and resolution changes (auto-unlocks & fits even previously installed `v7.4.1` scenes without restarting OBS), added **`1440p (QHD)`** to Studio's resolution dropdowns, and stopped quality-preset changes from clobbering AMD/Intel `recordEncoder.json`.
+
+- **Fixed Empty Filmstrip on Long VODs & While Gaming (`thumbnailer.ts`, `PrecisionTimeline.tsx`, `App.tsx`):**
+  - Added `-skip_frame nokey` keyframe-only decode for `>=30s` VODs in `buildFilmstripFfmpegArgs()` (~120× faster: ~1s instead of 45s timeout on 20–30 min 1080p60 HEVC clips).
+  - Added clear status pill inside the timeline when thumbnails are paused for an active game, auto-reloads filmstrip + waveform the moment the game exits, and fixed `Loop I→O` transport button text wrapping.
+
+---
+
 ## [7.4.1] — 2026-12-15
 
 **Patch log:** [`docs/patches/v7.4.1-utf8-ocr-and-upgrade-hotfix.md`](./docs/patches/v7.4.1-utf8-ocr-and-upgrade-hotfix.md) · **Git tags:** `zeroframe` `v7.4.1` / `desktop-apps` `zeroframe-v7.4.1`

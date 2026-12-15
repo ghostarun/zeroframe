@@ -66,6 +66,10 @@ export function buildFilmstripFfmpegArgs(input: BuildFilmstripArgsInput): string
   if (input.useCuda) {
     args.push('-hwaccel', 'cuda');
   }
+  // Keyframe-only decode on 30s+ VODs: ~120x faster (~1s vs 45s timeout on 20-30 min 1080p60 HEVC matches!)
+  if (durationSec >= 30) {
+    args.push('-skip_frame', 'nokey');
+  }
   args.push(
     '-i',
     absInput,

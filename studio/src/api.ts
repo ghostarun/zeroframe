@@ -817,12 +817,26 @@ export const api = {
       method: 'POST',
       body: JSON.stringify(body),
     }),
-  launchObs: () => request<{ ok: boolean; launched?: string; error?: string }>('/api/system/launch-obs', { method: 'POST', body: '{}' }),
+  launchObs: (opts?: { minimizeToTray?: boolean }) =>
+    request<{ ok: boolean; launched?: string; error?: string }>('/api/system/launch-obs', {
+      method: 'POST',
+      body: JSON.stringify(opts ?? {}),
+    }),
+  installObs: () =>
+    request<{ ok: boolean; method: 'winget' | 'browser' | 'already_installed'; downloadUrl?: string; message?: string }>(
+      '/api/system/install-obs',
+      { method: 'POST', body: '{}' },
+    ),
   launchRtss: () => request<{ ok: boolean; launched?: string; error?: string }>('/api/system/launch-rtss', { method: 'POST', body: '{}' }),
   getFpsOptimizer: (refresh = false) =>
     request<{ optimizer: FpsOptimizerReport }>(`/api/system/fps-optimizer${refresh ? '?refresh=1' : ''}`),
   applyFpsOptimizations: (body?: { ids?: string[]; includeGameInis?: boolean }) =>
-    request<{ ok: boolean; applied: string[]; report: FpsOptimizerReport }>('/api/system/fps-optimizer/apply', {
+    request<{
+      ok: boolean;
+      applied: string[];
+      failed?: Array<{ id: string; message: string }>;
+      report: FpsOptimizerReport;
+    }>('/api/system/fps-optimizer/apply', {
       method: 'POST',
       body: JSON.stringify(body ?? {}),
     }),

@@ -5,6 +5,7 @@ import {
   CheckCircle2,
   ChevronDown,
   Clipboard,
+  Compass,
   Edit3,
   ExternalLink,
   Film,
@@ -25,6 +26,7 @@ import { api, subscribeEvents } from './api';
 import { AudioRack } from './components/AudioRack';
 import { CaptureGuardView } from './components/CaptureGuardView';
 import { SessionAlertsPrompt } from './components/SessionAlertsPrompt';
+import { SetupWayfinderModal } from './components/SetupWayfinderModal';
 import { MatchSidebar } from './components/MatchSidebar';
 import { PrecisionTimeline } from './components/PrecisionTimeline';
 import { ReelBuilderView } from './components/ReelBuilderView';
@@ -216,6 +218,7 @@ export function App() {
   const [auditioning, setAuditioning] = useState(false);
   const [waveformPeaks, setWaveformPeaks] = useState<number[]>([]);
   const [filmstripUrl, setFilmstripUrl] = useState<string | null>(null);
+  const [filmstripStatus, setFilmstripStatus] = useState<'loading' | 'ready' | 'deferred_game_active' | 'unavailable'>('loading');
   const [videoProxyClipId, setVideoProxyClipId] = useState<string | null>(null);
   const [renamingActiveClip, setRenamingActiveClip] = useState(false);
   const [draftActiveClipTitle, setDraftActiveClipTitle] = useState('');
@@ -234,7 +237,9 @@ export function App() {
   const [analyzingMatchId, setAnalyzingMatchId] = useState<string | null>(null);
   const [samplingFps, setSamplingFps] = useState(false);
   const [sessionAlertsOpen, setSessionAlertsOpen] = useState(false);
-  const [captureInitialSubTab, setCaptureInitialSubTab] = useState<'play' | 'setup' | 'pro'>('play');
+  const [wayfinderOpen, setWayfinderOpen] = useState(false);
+  const wayfinderAutoCheckedRef = useRef(false);
+  const [settingsInitialTab, setSettingsInitialTab] = useState<'obs' | 'alerts' | 'optimizer' | 'system'>('obs');
   const [optimizingFps, setOptimizingFps] = useState(false);
   const [playbackSpeedIdx, setPlaybackSpeedIdx] = useState(3);
   const [loopSelection, setLoopSelection] = useState(false);
@@ -318,7 +323,20 @@ export function App() {
       if (st.fpsGuard) setFpsGuard(st.fpsGuard);
       setFpsSessions(fpsSess.sessions);
       if (perf?.summary) setPerfLogs(perf.summary);
-      if (pf?.preflight) setPreflight(pf.preflight);
+      if (pf?.preflight) {
+        setPreflight(pf.preflight);
+        if (!wayfinderAutoCheckedRef.current) {
+          wayfinderAutoCheckedRef.current = true;
+          try {
+            const done = window.localStorage.getItem('zeroframe_wayfinder_done_v1') === '1';
+            if (!done && !pf.preflight.overallReady) {
+              setWayfinderOpen(true);
+            }
+          } catch {
+            // ignore storage restrictions
+          }
+        }
+      }
       if (opt?.optimizer) setOptimizer(opt.optimizer);
       setInactivityCountdown(st.inactivityCountdown ?? null);
     } catch {
@@ -492,6 +510,7 @@ export function App() {
     setIsPlaying(false);
     setPlayheadSec(0);
     setFilmstripUrl(null);
+    setFilmstripStatus('loading');
     setWaveformPeaks([]);
     setVideoProxyClipId(null);
     setRenamingActiveClip(false);
@@ -525,16 +544,57 @@ export function App() {
     void api
       .getFilmstripMeta(selectedClip.id, 16)
       .then((meta) => {
-        if (!cancelled && meta.status === 'READY') {
+        if (cancelled) return;
+        if (meta.status === 'READY') {
+          setFilmstripStatus('ready');
           setFilmstripUrl(`/api/clips/${encodeURIComponent(selectedClip.id)}/filmstrip?tiles=16`);
+        } else if (meta.status === 'DEFERRED_GAME_ACTIVE') {
+          setFilmstripStatus('deferred_game_active');
+        } else {
+          setFilmstripStatus('unavailable');
         }
       })
-      .catch(() => {});
+      .catch(() => {
+        if (!cancelled) setFilmstripStatus('unavailable');
+      });
 
     return () => {
       cancelled = true;
     };
   }, [selectedClip?.id]);
+
+  // Auto-load deferred filmstrip & waveform the exact moment the active game closes!
+  const activeGameName = status?.gameWatcher?.activeGame ?? null;
+  useEffect(() => {
+    if (!selectedClip || activeGameName || filmstripStatus !== 'deferred_game_active') return;
+    let cancelled = false;
+    setFilmstripStatus('loading');
+    void api
+      .getClipWaveform(selectedClip.id)
+      .then((res) => {
+        if (!cancelled && Array.isArray(res.peaks)) setWaveformPeaks(res.peaks);
+      })
+      .catch(() => {});
+    void api
+      .getFilmstripMeta(selectedClip.id, 16)
+      .then((meta) => {
+        if (cancelled) return;
+        if (meta.status === 'READY') {
+          setFilmstripStatus('ready');
+          setFilmstripUrl(`/api/clips/${encodeURIComponent(selectedClip.id)}/filmstrip?tiles=16`);
+        } else if (meta.status === 'DEFERRED_GAME_ACTIVE') {
+          setFilmstripStatus('deferred_game_active');
+        } else {
+          setFilmstripStatus('unavailable');
+        }
+      })
+      .catch(() => {
+        if (!cancelled) setFilmstripStatus('unavailable');
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [activeGameName, selectedClip?.id, filmstripStatus]);
 
   // Live Smart Discord export estimate whenever trim or preset changes
   useEffect(() => {
@@ -1210,6 +1270,34 @@ export function App() {
         <div className="zf-brand">
           <img src="/logo.png" alt="ZeroFrame" className="zf-logo" />
           <strong>ZeroFrame</strong>
+          {(preflight?.version || updateInfo?.currentVersion) && (
+            <button
+              type="button"
+              className="mono"
+              title={
+                updateInfo?.updateAvailable
+                  ? `Update available: v${updateInfo.latestVersion} — click to open Setup & Updates`
+                  : `ZeroFrame v${preflight?.version || updateInfo?.currentVersion} — click to check updates`
+              }
+              style={{
+                marginLeft: 4,
+                padding: '1px 6px',
+                borderRadius: 999,
+                fontSize: 10,
+                cursor: 'pointer',
+                background: updateInfo?.updateAvailable ? 'rgba(255, 146, 97, 0.18)' : 'rgba(255,255,255,0.06)',
+                border: `1px solid ${updateInfo?.updateAvailable ? 'rgba(255, 146, 97, 0.5)' : 'var(--border)'}`,
+                color: updateInfo?.updateAvailable ? 'var(--accent)' : 'var(--ink-muted)',
+              }}
+              onClick={() => {
+                setSettingsInitialTab('obs');
+                setTab('settings');
+              }}
+            >
+              v{preflight?.version || updateInfo?.currentVersion}
+              {updateInfo?.updateAvailable ? ' ↑' : ''}
+            </button>
+          )}
         </div>
 
         <nav className="zf-nav" aria-label="Primary navigation">
@@ -1239,6 +1327,30 @@ export function App() {
             onClick={() => setTab('capture')}
           >
             Capture
+          </button>
+          <button
+            type="button"
+            className={`zf-nav-btn ${tab === 'stream' ? 'active' : ''}`}
+            onClick={() => setTab('stream')}
+          >
+            Stream
+            <span
+              className="zf-nav-count"
+              style={
+                settings?.streamExtensionEnabled
+                  ? { color: 'var(--mint)' }
+                  : { opacity: 0.6 }
+              }
+            >
+              {settings?.streamExtensionEnabled ? 'ON' : 'OFF'}
+            </span>
+          </button>
+          <button
+            type="button"
+            className={`zf-nav-btn ${tab === 'settings' ? 'active' : ''}`}
+            onClick={() => setTab('settings')}
+          >
+            Settings
           </button>
         </nav>
 
@@ -1305,10 +1417,27 @@ export function App() {
 
           <button
             type="button"
+            className="zf-btn zf-btn-ghost"
+            style={{
+              padding: '3px 9px',
+              fontSize: 11.5,
+              border: preflight && !preflight.overallReady ? '1px solid rgba(255, 146, 97, 0.55)' : '1px solid var(--border)',
+              background: preflight && !preflight.overallReady ? 'rgba(255, 146, 97, 0.14)' : 'transparent',
+              color: preflight && !preflight.overallReady ? 'var(--accent)' : 'var(--ink-muted)',
+            }}
+            title="Open step-by-step Quick Setup Wayfinder"
+            onClick={() => setWayfinderOpen(true)}
+          >
+            <Compass size={12} />
+            {preflight && !preflight.overallReady ? 'Setup Guide' : 'Guide'}
+          </button>
+
+          <button
+            type="button"
             className={`zf-status-pill ${isRecording ? 'recording' : obsConnected ? '' : 'offline'}`}
             style={{ cursor: 'pointer', background: undefined }}
-            title={obsConnected ? 'Open Capture & Setup' : 'OBS offline — click for 1-click Setup Preflight'}
-            onClick={() => setTab('capture')}
+            title={obsConnected ? 'Open Capture dashboard' : 'OBS offline — click for Quick Setup Wayfinder'}
+            onClick={() => (obsConnected ? setTab('capture') : setWayfinderOpen(true))}
           >
             <span className="zf-status-dot" />
             {isRecording
@@ -1649,12 +1778,9 @@ export function App() {
                         type="button"
                         className="zf-cta zf-cta-sm"
                         style={{ marginTop: 14 }}
-                        onClick={() => {
-                          setCaptureInitialSubTab('setup');
-                          setTab('capture');
-                        }}
+                        onClick={() => setWayfinderOpen(true)}
                       >
-                        Open Guided Setup Wizard →
+                        Open Quick Setup Wayfinder →
                       </button>
                     </div>
                   ) : (
@@ -1705,7 +1831,7 @@ export function App() {
                     <button
                       type="button"
                       className={`zf-filter-chip ${loopSelection ? 'active' : ''}`}
-                      style={{ padding: '2px 7px', fontSize: 10.5 }}
+                      style={{ padding: '2px 7px', fontSize: 10.5, whiteSpace: 'nowrap' }}
                       title="Loop I→O selection (R)"
                       disabled={!selectedClip}
                       onClick={() => setLoopSelection((v) => !v)}
@@ -1715,7 +1841,7 @@ export function App() {
                     <button
                       type="button"
                       className="zf-filter-chip"
-                      style={{ padding: '2px 7px', fontSize: 10.5 }}
+                      style={{ padding: '2px 7px', fontSize: 10.5, whiteSpace: 'nowrap' }}
                       title="Playback speed ([ / ])"
                       disabled={!selectedClip}
                       onClick={() => setPlaybackSpeedIdx((i) => (i + 1) % PLAYBACK_SPEEDS.length)}
@@ -1807,6 +1933,7 @@ export function App() {
               favorites={selectedClip?.favorites ?? []}
               waveformPeaks={waveformPeaks}
               filmstripUrl={filmstripUrl}
+              filmstripStatus={filmstripStatus}
               scanningAudio={scanningAudio}
               scanningKills={scanningKills}
               analyzingMatch={Boolean(selectedMatch && analyzingMatchId === selectedMatch.id)}
@@ -1985,10 +2112,16 @@ export function App() {
         />
       </div>
 
-      {/* TAB 3: CAPTURE & FPS GUARD */}
-      {tab === 'capture' && (
+      {/* TAB 3 / 4 / 5: CAPTURE · STREAM · SETTINGS (Clean Dedicated Workspaces) */}
+      {(tab === 'capture' || tab === 'stream' || tab === 'settings') && (
         <CaptureGuardView
-          initialSubTab={captureInitialSubTab}
+          workspace={tab}
+          initialSettingsTab={settingsInitialTab}
+          onOpenWayfinder={() => setWayfinderOpen(true)}
+          onNavigateSettings={(section) => {
+            setSettingsInitialTab(section);
+            setTab('settings');
+          }}
           status={status}
           settings={settings}
           onToggleAlertChannels={async (patch) => {
@@ -2235,13 +2368,40 @@ export function App() {
           }}
           optimizer={optimizer}
           updateInfo={updateInfo}
+          onInstallObs={async () => {
+            try {
+              const res = await api.installObs();
+              if (res.method === 'browser' && res.downloadUrl) {
+                if (!postNativeMessage({ type: 'openExternalUrl', url: res.downloadUrl })) {
+                  window.open(res.downloadUrl, '_blank', 'noopener,noreferrer');
+                }
+              }
+              notify(res.message || 'Started OBS Studio installer', 'mint');
+            } catch (err) {
+              notify(err instanceof Error ? err.message : 'Could not start OBS installer');
+            }
+          }}
           onLaunchObs={async () => {
             try {
-              await api.launchObs();
+              await api.launchObs({ minimizeToTray: false });
               notify('Launching OBS Studio — connecting WebSocket shortly…', 'mint');
               window.setTimeout(() => void refreshSystem(), 3500);
             } catch (err) {
               notify(err instanceof Error ? err.message : 'Could not launch OBS Studio');
+            }
+          }}
+          onToggleAutoStartObs={async (enabled) => {
+            try {
+              const res = await api.updateSettings({ autoStartObs: enabled });
+              setSettings(res.settings);
+              notify(
+                enabled
+                  ? 'Auto-Start OBS ON — OBS will launch minimized whenever ZeroFrame starts'
+                  : 'Auto-Start OBS OFF',
+                'mint',
+              );
+            } catch (err) {
+              notify(err instanceof Error ? err.message : 'Could not update Auto-Start OBS setting');
             }
           }}
           onLaunchRtss={async () => {
@@ -2264,17 +2424,32 @@ export function App() {
           }}
           onApplyOptimizer={async (opts) => {
             try {
-              const res = await api.applyFpsOptimizations({ includeGameInis: opts.includeGameInis });
+              const res = await api.applyFpsOptimizations({
+                ids: opts.ids,
+                includeGameInis: opts.includeGameInis,
+              });
               setOptimizer(res.report);
               await refreshSystem();
-              notify(
-                res.applied.length > 0
-                  ? `Applied ${res.applied.length} reversible FPS optimization(s) (Score: ${res.report.score}%)`
-                  : 'All selected checks are already optimal!',
-                'mint',
-              );
+              const failed = res.failed ?? [];
+              if (res.applied.length > 0 && failed.length === 0) {
+                notify(
+                  `Applied ${res.applied.length} reversible FPS optimization(s) (Score: ${res.report.score}%)`,
+                  'mint',
+                );
+              } else if (res.applied.length > 0 && failed.length > 0) {
+                notify(
+                  `Applied ${res.applied.length} fix(es); ${failed.length} skipped: ${failed[0]!.message}`,
+                );
+              } else if (failed.length > 0) {
+                notify(`Could not apply fix: ${failed[0]!.message}`);
+              } else {
+                notify('All selected checks are already optimal!', 'mint');
+              }
+              return { applied: res.applied, failed };
             } catch (err) {
-              notify(err instanceof Error ? err.message : 'FPS optimization failed');
+              const msg = err instanceof Error ? err.message : 'FPS optimization failed';
+              notify(msg);
+              return { applied: [], failed: [{ id: 'optimizer', message: msg }] };
             }
           }}
           onRollbackOptimizer={async () => {
@@ -2324,6 +2499,168 @@ export function App() {
         />
       )}
 
+      <SetupWayfinderModal
+        open={wayfinderOpen}
+        preflight={preflight}
+        optimizer={optimizer}
+        settings={settings}
+        setup={setup}
+        onClose={(markCompleted) => {
+          setWayfinderOpen(false);
+          if (markCompleted) {
+            try {
+              window.localStorage.setItem('zeroframe_wayfinder_done_v1', '1');
+            } catch {
+              // ignore
+            }
+          }
+        }}
+        onRefreshLive={async () => {
+          const [pf, opt] = await Promise.all([
+            api.getPreflight(true).catch(() => null),
+            api.getFpsOptimizer(true).catch(() => null),
+          ]);
+          if (pf?.preflight) setPreflight(pf.preflight);
+          if (opt?.optimizer) setOptimizer(opt.optimizer);
+        }}
+        onInstallObs={async () => {
+          try {
+            const res = await api.installObs();
+            if (res.method === 'browser' && res.downloadUrl) {
+              if (!postNativeMessage({ type: 'openExternalUrl', url: res.downloadUrl })) {
+                window.open(res.downloadUrl, '_blank', 'noopener,noreferrer');
+              }
+            }
+            notify(res.message || 'Started OBS Studio installer', 'mint');
+          } catch (err) {
+            notify(err instanceof Error ? err.message : 'Could not start OBS installer');
+          }
+        }}
+        onLaunchObs={async () => {
+          try {
+            await api.launchObs({ minimizeToTray: false });
+            notify('Launching OBS Studio…', 'mint');
+          } catch (err) {
+            notify(err instanceof Error ? err.message : 'Could not launch OBS Studio');
+          }
+        }}
+        onToggleAutoStartObs={async (enabled) => {
+          try {
+            const res = await api.updateSettings({ autoStartObs: enabled });
+            setSettings(res.settings);
+            notify(
+              enabled
+                ? 'Auto-Start OBS ON — OBS will launch minimized whenever ZeroFrame starts'
+                : 'Auto-Start OBS OFF',
+              'mint',
+            );
+          } catch (err) {
+            notify(err instanceof Error ? err.message : 'Could not update Auto-Start OBS setting');
+          }
+        }}
+        onLaunchRtss={async () => {
+          try {
+            await api.launchRtss();
+            notify('Launching RTSS…', 'mint');
+          } catch (err) {
+            notify(err instanceof Error ? err.message : 'Could not launch RTSS');
+          }
+        }}
+        onReconnectObs={async () => {
+          try {
+            await api.reconnectObs();
+            await refreshSystem();
+            notify('Reconnected to OBS WebSocket!', 'mint');
+          } catch (err) {
+            notify(err instanceof Error ? err.message : 'OBS WebSocket reconnect failed');
+          }
+        }}
+        onSaveObsPassword={async (pw) => {
+          const res = await api.updateSettings({ obsWsPassword: pw });
+          setSettings(res.settings);
+          notify('Saved OBS WebSocket password', 'mint');
+        }}
+        onInstallObsProfile={async () => {
+          try {
+            const res = await api.installObsProfile();
+            await refreshSystem();
+            notify(`Installed ${res.profileName} OBS profile (${res.copied.length} files)`, 'mint');
+          } catch (err) {
+            notify(err instanceof Error ? err.message : 'Profile install failed');
+          }
+        }}
+        onApplyOptimizer={async (opts) => {
+          try {
+            const res = await api.applyFpsOptimizations({
+              ids: opts.ids,
+              includeGameInis: opts.includeGameInis,
+            });
+            setOptimizer(res.report);
+            await refreshSystem();
+            const failed = res.failed ?? [];
+            if (res.applied.length > 0 && failed.length === 0) {
+              notify(`Applied ${res.applied.length} reversible FPS fix(es) (Score: ${res.report.score}%)`, 'mint');
+            } else if (res.applied.length > 0 && failed.length > 0) {
+              notify(`Applied ${res.applied.length} fix(es); ${failed.length} skipped: ${failed[0]!.message}`);
+            } else if (failed.length > 0) {
+              notify(`Could not apply fix: ${failed[0]!.message}`);
+            }
+            return { applied: res.applied, failed };
+          } catch (err) {
+            const msg = err instanceof Error ? err.message : 'FPS optimization failed';
+            notify(msg);
+            return { applied: [], failed: [{ id: 'optimizer', message: msg }] };
+          }
+        }}
+        onRollbackOptimizer={async () => {
+          try {
+            const res = await api.rollbackFpsOptimizations();
+            setOptimizer(res.report);
+            await refreshSystem();
+            notify(`Restored original settings (${res.restored.length} item(s))`, 'mint');
+          } catch (err) {
+            notify(err instanceof Error ? err.message : 'Rollback failed');
+          }
+        }}
+        onPickClipsFolder={() => {
+          if (!postNativeMessage({ type: 'pickFolder', currentPath: setup?.clipsDir || settings?.clipsDir })) {
+            notify('Folder picker is available inside ZeroFrame.exe desktop window');
+          }
+        }}
+        onGenerateNtfyTopic={async () => {
+          try {
+            const res = await api.generateNtfyTopic();
+            setSettings(res.settings);
+            notify(`Private ntfy topic created (${res.topic}) — subscribe in the ntfy phone app!`, 'mint');
+            return { topic: res.topic, url: res.url };
+          } catch (err) {
+            notify(err instanceof Error ? err.message : 'Could not generate ntfy topic');
+            return null;
+          }
+        }}
+        onTestQueueAlert={async (opts) => {
+          try {
+            const res = await api.testQueueAlert(opts);
+            notify(
+              res.ntfy?.sent
+                ? `ntfy push delivered (${res.ntfy.latencyMs} ms)`
+                : res.ntfy?.error || 'Test alert sent!',
+              res.ntfy?.sent ? 'mint' : 'accent',
+            );
+          } catch (err) {
+            notify(err instanceof Error ? err.message : 'Alert test failed');
+          }
+        }}
+        onOpenExternalUrl={(url) => {
+          if (!postNativeMessage({ type: 'openExternalUrl', url })) {
+            window.open(url, '_blank', 'noopener,noreferrer');
+          }
+        }}
+        onFinishToPlay={() => {
+          setTab('capture');
+        }}
+      />
+
       {settings && (
         <SessionAlertsPrompt
           open={sessionAlertsOpen}
@@ -2343,8 +2680,8 @@ export function App() {
             );
           }}
           onOpenSetup={() => {
-            setCaptureInitialSubTab('setup');
-            setTab('capture');
+            setSettingsInitialTab('alerts');
+            setTab('settings');
           }}
           onDismiss={() => setSessionAlertsOpen(false)}
         />

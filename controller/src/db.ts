@@ -122,6 +122,7 @@ export function getDefaultSettings(): ZeroFrameSettings {
     streamExtensionEnabled: false,
     streamLanDeckEnabled: false,
     streamLanDeckPort: 4412,
+    autoStartObs: false,
   };
 }
 
@@ -532,6 +533,10 @@ export class ZeroFrameDB {
       streamLanDeckPort: num(
         'streamLanDeckPort',
         defaults.streamLanDeckPort ?? 4412,
+      ),
+      autoStartObs: bool(
+        'autoStartObs',
+        defaults.autoStartObs ?? false,
       ),
     };
   }

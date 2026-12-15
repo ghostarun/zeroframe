@@ -82,15 +82,23 @@ interface CaptureGuardViewProps {
   }) => Promise<void> | void;
   optimizer?: FpsOptimizerReport | null;
   updateInfo?: ReleaseUpdateInfo | null;
+  workspace?: 'capture' | 'stream' | 'settings';
+  onInstallObs?: () => Promise<void>;
   onLaunchObs?: () => Promise<void>;
+  onToggleAutoStartObs?: (enabled: boolean) => Promise<void>;
   onLaunchRtss?: () => Promise<void>;
   onSaveObsPassword?: (password: string) => Promise<void>;
-  onApplyOptimizer?: (opts: { includeGameInis: boolean }) => Promise<void>;
+  onApplyOptimizer?: (opts: {
+    ids?: string[];
+    includeGameInis: boolean;
+  }) => Promise<{ applied: string[]; failed: Array<{ id: string; message: string }> } | void>;
   onRollbackOptimizer?: () => Promise<void>;
   onCheckUpdates?: () => Promise<void>;
   onDownloadUpdate?: () => Promise<void>;
   onOpenExternalUrl?: (url: string) => void;
-  initialSubTab?: 'play' | 'setup' | 'pro';
+  onOpenWayfinder?: () => void;
+  onNavigateSettings?: (section: 'obs' | 'alerts' | 'optimizer' | 'system') => void;
+  initialSettingsTab?: 'obs' | 'alerts' | 'optimizer' | 'system';
   onToggleAlertChannels?: (patch: {
     enabled?: boolean;
     ntfyEnabled?: boolean;
@@ -129,7 +137,10 @@ const QUALITY_SPECS: Record<
 };
 
 export function CaptureGuardView(props: CaptureGuardViewProps) {
-  const [subTab, setSubTab] = useState<'play' | 'setup' | 'pro'>(props.initialSubTab ?? 'play');
+  const workspace = props.workspace ?? 'capture';
+  const [settingsTab, setSettingsTab] = useState<'obs' | 'alerts' | 'optimizer' | 'system'>(
+    props.initialSettingsTab ?? 'obs',
+  );
   const [busyAction, setBusyAction] = useState(false);
   const [backupBusy, setBackupBusy] = useState(false);
   const [backupMsg, setBackupMsg] = useState<string | null>(null);
@@ -154,10 +165,10 @@ export function CaptureGuardView(props: CaptureGuardViewProps) {
   ]);
 
   useEffect(() => {
-    if (props.initialSubTab) {
-      setSubTab(props.initialSubTab);
+    if (props.initialSettingsTab) {
+      setSettingsTab(props.initialSettingsTab);
     }
-  }, [props.initialSubTab]);
+  }, [props.initialSettingsTab]);
   const [ntfyUrlDraft, setNtfyUrlDraft] = useState('');
   const [ntfyTokenDraft, setNtfyTokenDraft] = useState('');
   const [discordWebhookDraft, setDiscordWebhookDraft] = useState('');
@@ -284,44 +295,117 @@ export function CaptureGuardView(props: CaptureGuardViewProps) {
         </div>
       </div>
 
-      {/* Clean 3-Sub-Tab Bar: Simple Normie Default + Guided Setup + Pro Diagnostics */}
-      <div className="zf-capture-subtabs" role="tablist" aria-label="Capture workspace sections">
-        <button
-          type="button"
-          role="tab"
-          aria-selected={subTab === 'play'}
-          className={`zf-capture-subtab ${subTab === 'play' ? 'active' : ''}`}
-          onClick={() => setSubTab('play')}
-        >
-          <Gamepad2 size={14} />
-          Ready to Play
-        </button>
-        <button
-          type="button"
-          role="tab"
-          aria-selected={subTab === 'setup'}
-          className={`zf-capture-subtab ${subTab === 'setup' ? 'active' : ''}`}
-          onClick={() => setSubTab('setup')}
-        >
-          <Sparkles size={14} />
-          Setup, FPS &amp; Alerts
-        </button>
-        <button
-          type="button"
-          role="tab"
-          aria-selected={subTab === 'pro'}
-          className={`zf-capture-subtab ${subTab === 'pro' ? 'active' : ''}`}
-          onClick={() => setSubTab('pro')}
-        >
-          <Sliders size={14} />
-          Pro &amp; Diagnostics
-        </button>
-      </div>
+      {/* Clean 4-Tab Bar ONLY inside Settings workspace (Capture & Stream stay single-purpose and clutter-free!) */}
+      {workspace === 'settings' && (
+        <div className="zf-capture-subtabs" role="tablist" aria-label="Settings sections">
+          <button
+            type="button"
+            role="tab"
+            aria-selected={settingsTab === 'obs'}
+            className={`zf-capture-subtab ${settingsTab === 'obs' ? 'active' : ''}`}
+            onClick={() => setSettingsTab('obs')}
+          >
+            <Wrench size={14} />
+            OBS &amp; Setup
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={settingsTab === 'alerts'}
+            className={`zf-capture-subtab ${settingsTab === 'alerts' ? 'active' : ''}`}
+            onClick={() => setSettingsTab('alerts')}
+          >
+            <Bell size={14} />
+            Alerts (ntfy &amp; Discord)
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={settingsTab === 'optimizer'}
+            className={`zf-capture-subtab ${settingsTab === 'optimizer' ? 'active' : ''}`}
+            onClick={() => setSettingsTab('optimizer')}
+          >
+            <Sparkles size={14} />
+            PC Optimizer
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={settingsTab === 'system'}
+            className={`zf-capture-subtab ${settingsTab === 'system' ? 'active' : ''}`}
+            onClick={() => setSettingsTab('system')}
+          >
+            <Sliders size={14} />
+            Storage, Audio &amp; Support
+          </button>
+        </div>
+      )}
 
       {/* ========================================================================
-          SUB-TAB 1: READY TO PLAY (Beautified Normie-First Dashboard)
+          DEDICATED TOP-LEVEL STREAM WORKSPACE (0% overhead when OFF)
          ======================================================================== */}
-      {subTab === 'play' && (
+      {workspace === 'stream' && (
+        <div style={{ padding: '0 24px 20px' }}>
+          <div
+            className="zf-bench-card"
+            style={{
+              display: 'flex',
+              flexDirection: 'column',
+              gap: 10,
+            }}
+          >
+            <div className="zf-setting-row">
+              <div>
+                <b style={{ fontSize: 14.5 }}>ZeroFrame Stream · Live OBS Overlay &amp; Phone Deck</b>
+                <div style={{ fontSize: 12, color: 'var(--ink-muted)', marginTop: 3 }}>
+                  {streamExtEnabled
+                    ? 'Active · 1920×1080 transparent OBS Browser Source overlay, auto W/L counter, macros & optional QR Phone Deck'
+                    : 'Disabled · 0% live overhead (completely unloaded — zero timers, zero ports, zero extra JS, OBS source auto-hidden)'}
+                </div>
+              </div>
+              <button
+                type="button"
+                className={`zf-switch ${streamExtEnabled ? '' : 'off'}`}
+                aria-pressed={streamExtEnabled}
+                disabled={streamExtBusy}
+                onClick={async () => {
+                  const next = !streamExtEnabled;
+                  setStreamExtBusy(true);
+                  try {
+                    const res = await fetch('/api/stream/extension/toggle', {
+                      method: 'POST',
+                      headers: { 'Content-Type': 'application/json' },
+                      body: JSON.stringify({ enabled: next }),
+                    });
+                    if (res.ok) {
+                      setStreamExtEnabled(next);
+                    }
+                  } finally {
+                    setStreamExtBusy(false);
+                  }
+                }}
+              />
+            </div>
+
+            {streamExtEnabled && (
+              <Suspense
+                fallback={
+                  <div style={{ fontSize: 11.5, color: 'var(--ink-muted)' }}>
+                    Loading ZeroFrame Stream module…
+                  </div>
+                }
+              >
+                <LazyStreamExtensionPanel />
+              </Suspense>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* ========================================================================
+          DEDICATED TOP-LEVEL CAPTURE WORKSPACE (Clean Ready-to-Play Console)
+         ======================================================================== */}
+      {workspace === 'capture' && (
         <>
           <div className={`zf-ready-banner ${props.preflight?.overallReady ? 'ok' : 'warn'}`}>
             <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
@@ -332,7 +416,11 @@ export function CaptureGuardView(props: CaptureGuardViewProps) {
               <strong style={{ fontSize: 13 }}>
                 {props.preflight?.overallReady
                   ? 'All set — just launch your game and play'
-                  : 'Quick 2-minute OBS setup needed before your first match'}
+                  : !props.preflight?.obsInstalled
+                    ? 'Install OBS Studio (1 click) to start zero-lag clipping'
+                    : !props.preflight?.obsWebsocket.connected
+                      ? 'Launch OBS Studio & enable WebSocket to connect'
+                      : 'Install ZeroFrame OBS Profile to finish setup'}
               </strong>
               <span className="zf-mini-badge ok">
                 <ShieldCheck size={10} style={{ display: 'inline', marginRight: 4, verticalAlign: '-1px' }} />
@@ -340,15 +428,32 @@ export function CaptureGuardView(props: CaptureGuardViewProps) {
               </span>
             </div>
             <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-              {!props.preflight?.overallReady && (
-                <button type="button" className="zf-cta" onClick={() => setSubTab('setup')}>
-                  Open Guided Setup →
+              {!props.preflight?.obsInstalled && props.onInstallObs && (
+                <button type="button" className="zf-cta" onClick={() => void props.onInstallObs?.()}>
+                  <Download size={12} />
+                  1-Click Install OBS
                 </button>
               )}
-              <button type="button" className="zf-btn" onClick={() => setSubTab('setup')}>
-                <Sparkles size={12} />
-                Auto PC FPS Optimizer
-              </button>
+              {props.preflight?.obsInstalled && !props.preflight?.obsProcessRunning && !props.preflight?.obsWebsocket.connected && props.onLaunchObs && (
+                <button type="button" className="zf-cta" onClick={() => void props.onLaunchObs?.()}>
+                  Launch OBS Studio
+                </button>
+              )}
+              {!props.preflight?.overallReady && props.onOpenWayfinder && (
+                <button type="button" className="zf-cta" onClick={props.onOpenWayfinder}>
+                  Open Setup Wayfinder →
+                </button>
+              )}
+              {props.onNavigateSettings && (
+                <button
+                  type="button"
+                  className="zf-btn"
+                  onClick={() => props.onNavigateSettings?.('optimizer')}
+                >
+                  <Sparkles size={12} />
+                  PC Optimizer
+                </button>
+              )}
             </div>
           </div>
 
@@ -422,6 +527,7 @@ export function CaptureGuardView(props: CaptureGuardViewProps) {
                       props.onVideoChange(w, h, props.videoSettings.fps, props.qualityPreset);
                     }}
                   >
+                    <option value="2560x1440">1440p (QHD)</option>
                     <option value="1920x1080">1080p</option>
                     <option value="1280x720">720p</option>
                   </select>
@@ -500,7 +606,7 @@ export function CaptureGuardView(props: CaptureGuardViewProps) {
                   type="button"
                   className="zf-btn zf-btn-ghost"
                   style={{ fontSize: 11.5, padding: '3px 8px' }}
-                  onClick={() => setSubTab('setup')}
+                  onClick={() => props.onNavigateSettings?.('alerts')}
                 >
                   Configure →
                 </button>
@@ -576,6 +682,25 @@ export function CaptureGuardView(props: CaptureGuardViewProps) {
                 </div>
               )}
 
+              {props.settings && props.onToggleAutoStartObs && (
+                <div style={{ paddingTop: 10, borderTop: '1px solid var(--line)', display: 'flex', flexDirection: 'column', gap: 6 }}>
+                  <div className="zf-setting-row">
+                    <div>
+                      <div style={{ fontWeight: 600 }}>Auto-Start OBS with ZeroFrame</div>
+                      <div style={{ fontSize: 11, color: 'var(--ink-dim)' }}>
+                        Launches OBS minimized to tray automatically when ZeroFrame starts
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      className={`zf-switch ${props.settings.autoStartObs ? '' : 'off'}`}
+                      aria-pressed={Boolean(props.settings.autoStartObs)}
+                      onClick={() => void props.onToggleAutoStartObs?.(!props.settings?.autoStartObs)}
+                    />
+                  </div>
+                </div>
+              )}
+
               {props.widgetPrefs && props.onUpdateWidgetPrefs && (
                 <div style={{ paddingTop: 10, borderTop: '1px solid var(--line)', display: 'flex', flexDirection: 'column', gap: 8 }}>
                   <div style={{ display: 'flex', alignItems: 'center', gap: 7, fontWeight: 600, fontSize: 13 }}>
@@ -639,12 +764,12 @@ export function CaptureGuardView(props: CaptureGuardViewProps) {
       )}
 
       {/* ========================================================================
-          SUB-TAB 2: SETUP, FPS OPTIMIZER & ALERTS CONFIG
+          SETTINGS TAB 1 & 3: OBS & SETUP  /  PC OPTIMIZER
          ======================================================================== */}
-      {subTab === 'setup' && (
+      {workspace === 'settings' && (settingsTab === 'obs' || settingsTab === 'optimizer') && (
         <div style={{ padding: '0 24px 20px' }}>
-      {/* First-Run Setup Preflight & Support Card (Friends Beta — Zero Terminal Needed) */}
-      {props.preflight && (
+      {/* First-Run Setup Preflight & Support Card (OBS & Setup tab) */}
+      {settingsTab === 'obs' && props.preflight && (
         <div
           className="zf-bench-card"
           style={{
@@ -825,14 +950,21 @@ export function CaptureGuardView(props: CaptureGuardViewProps) {
         </div>
       )}
 
-      {/* Guided OBS & RTSS Setup Wizard + Deterministic Zero-LLM Auto PC FPS Optimizer */}
+      {/* Guided OBS & RTSS Setup Wizard (OBS tab) OR Deterministic Auto PC FPS Optimizer (Optimizer tab) */}
       <GuidedSetupAndOptimizer
+        section={settingsTab === 'optimizer' ? 'optimizer' : 'setup'}
         preflight={props.preflight ?? null}
         optimizer={props.optimizer ?? null}
         updateInfo={props.updateInfo ?? null}
         settings={props.settings}
+        onInstallObs={async () => {
+          await props.onInstallObs?.();
+        }}
         onLaunchObs={async () => {
           await props.onLaunchObs?.();
+        }}
+        onToggleAutoStartObs={async (enabled) => {
+          await props.onToggleAutoStartObs?.(enabled);
         }}
         onLaunchRtss={async () => {
           await props.onLaunchRtss?.();
@@ -850,7 +982,7 @@ export function CaptureGuardView(props: CaptureGuardViewProps) {
           await props.onRefreshPreflight?.();
         }}
         onApplyOptimizer={async (opts) => {
-          await props.onApplyOptimizer?.(opts);
+          return await props.onApplyOptimizer?.(opts);
         }}
         onRollbackOptimizer={async () => {
           await props.onRollbackOptimizer?.();
@@ -868,11 +1000,10 @@ export function CaptureGuardView(props: CaptureGuardViewProps) {
         </div>
       )}
 
-      {/* Astra 2-Column Split Panel (Shown across Setup & Pro sub-tabs cleanly) */}
-      {(subTab === 'setup' || subTab === 'pro') && (
+      {/* SETTINGS TAB 2 & 4: ALERTS (ntfy & Discord)  /  STORAGE, AUDIO & SUPPORT */}
+      {workspace === 'settings' && (settingsTab === 'alerts' || settingsTab === 'system') && (
       <div className="zf-panel-grid">
-        {/* Left Column: Match Capture + Recording Quality + Alerts Config */}
-        {subTab === 'setup' && (
+        {settingsTab === 'system' && (
         <article className="zf-panel-col" style={{ gridColumn: '1 / -1' }}>
           <h2>Match capture</h2>
 
@@ -963,6 +1094,7 @@ export function CaptureGuardView(props: CaptureGuardViewProps) {
                   props.onVideoChange(w, h, props.videoSettings.fps, props.qualityPreset);
                 }}
               >
+                <option value="2560x1440">1440p (QHD)</option>
                 <option value="1920x1080">1080p</option>
                 <option value="1280x720">720p</option>
               </select>
@@ -1206,27 +1338,98 @@ export function CaptureGuardView(props: CaptureGuardViewProps) {
             </div>
           )}
 
+        </article>
+        )}
+
+        {/* Dedicated Settings -> Alerts (ntfy & Discord) Panel with Clickable Guides */}
+        {settingsTab === 'alerts' && (
+        <article className="zf-panel-col" style={{ gridColumn: '1 / -1' }}>
           {/* 100% Read-Only Match Found & Queue Alerts (OW2 + Valorant) */}
           {props.settings && props.onUpdateAlertSettings && (
-            <div style={{ marginTop: 26, paddingTop: 18, borderTop: '1px solid var(--line)' }}>
-              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, marginBottom: 8 }}>
+            <div>
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, marginBottom: 10, flexWrap: 'wrap' }}>
                 <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
                   <Bell size={15} style={{ color: 'var(--accent)' }} />
-                  <h2 style={{ margin: 0 }}>Match Found &amp; Queue Alerts</h2>
+                  <h2 style={{ margin: 0 }}>Match Found &amp; Queue Alerts (ntfy &amp; Discord)</h2>
                 </div>
-                <span
-                  className="mono"
-                  style={{
-                    fontSize: 10,
-                    padding: '2px 6px',
-                    borderRadius: 999,
-                    background: 'rgba(56, 211, 159, 0.1)',
-                    border: '1px solid rgba(56, 211, 159, 0.3)',
-                    color: 'var(--mint)',
-                  }}
-                >
-                  Read-Only OCR · 0 Injection
-                </span>
+                <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
+                  <button
+                    type="button"
+                    className="zf-btn"
+                    style={{ fontSize: 11, padding: '3px 8px' }}
+                    onClick={() => props.onOpenExternalUrl?.('https://apps.apple.com/app/ntfy/id1625396347')}
+                  >
+                    ntfy iOS App ↗
+                  </button>
+                  <button
+                    type="button"
+                    className="zf-btn"
+                    style={{ fontSize: 11, padding: '3px 8px' }}
+                    onClick={() => props.onOpenExternalUrl?.('https://play.google.com/store/apps/details?id=io.heckel.ntfy')}
+                  >
+                    ntfy Android ↗
+                  </button>
+                  <button
+                    type="button"
+                    className="zf-btn"
+                    style={{ fontSize: 11, padding: '3px 8px' }}
+                    onClick={() => props.onOpenExternalUrl?.('https://ntfy.sh/')}
+                  >
+                    ntfy.sh Web ↗
+                  </button>
+                  <button
+                    type="button"
+                    className="zf-btn"
+                    style={{ fontSize: 11, padding: '3px 8px' }}
+                    onClick={() => props.onOpenExternalUrl?.('https://support.discord.com/hc/en-us/articles/228383668-Intro-to-Webhooks')}
+                  >
+                    Discord Webhook Guide ↗
+                  </button>
+                  <button
+                    type="button"
+                    className="zf-btn"
+                    style={{ fontSize: 11, padding: '3px 8px' }}
+                    onClick={() => props.onOpenExternalUrl?.('https://support.discord.com/hc/en-us/articles/206346498-Where-can-I-find-my-User-Server-Message-ID')}
+                  >
+                    Find Discord User ID ↗
+                  </button>
+                  <span
+                    className="mono"
+                    style={{
+                      fontSize: 10,
+                      padding: '2px 6px',
+                      borderRadius: 999,
+                      background: 'rgba(56, 211, 159, 0.1)',
+                      border: '1px solid rgba(56, 211, 159, 0.3)',
+                      color: 'var(--mint)',
+                    }}
+                  >
+                    Read-Only OCR · 0 Injection
+                  </span>
+                </div>
+              </div>
+
+              <div
+                style={{
+                  display: 'grid',
+                  gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))',
+                  gap: 8,
+                  marginBottom: 12,
+                  fontSize: 11.5,
+                  color: 'var(--ink-muted)',
+                }}
+              >
+                <div style={{ padding: '8px 10px', borderRadius: 8, background: 'rgba(255,255,255,0.025)', border: '1px solid var(--border)', lineHeight: 1.5 }}>
+                  <strong style={{ color: 'var(--ink)' }}>30-Second Phone Push Guide (ntfy):</strong>
+                  <div>1. Install free <strong>ntfy</strong> app (iOS / Android above).</div>
+                  <div>2. Click <strong>1-Click Generate Topic</strong> below &amp; copy it.</div>
+                  <div>3. In the phone app, tap <strong>+</strong> → paste topic → Subscribe → click <strong>Test ntfy Alert</strong>.</div>
+                </div>
+                <div style={{ padding: '8px 10px', borderRadius: 8, background: 'rgba(255,255,255,0.025)', border: '1px solid var(--border)', lineHeight: 1.5 }}>
+                  <strong style={{ color: 'var(--ink)' }}>45-Second Discord Alert Guide:</strong>
+                  <div>1. Right-click your Discord channel → <strong>Edit Channel → Integrations → Webhooks → New Webhook → Copy URL</strong>.</div>
+                  <div>2. Paste URL below. For <strong>@you</strong> pings, turn on Discord Developer Mode, right-click your name → <strong>Copy User ID</strong>, paste below &amp; test!</div>
+                </div>
               </div>
 
               <div className="zf-setting-row">
@@ -1597,8 +1800,8 @@ export function CaptureGuardView(props: CaptureGuardViewProps) {
         </article>
         )}
 
-        {/* Right Column (#1A1B1E): Pro FPS Guard + Drop Autopsy + Config Audit + Diagnostics */}
-        {subTab === 'pro' && (
+        {/* Storage, Audio, FPS Guard, Perf Logs & Diagnostics */}
+        {settingsTab === 'system' && (
         <article className="zf-panel-col alt" style={{ gridColumn: '1 / -1' }}>
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 8 }}>
             <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
@@ -1990,64 +2193,6 @@ export function CaptureGuardView(props: CaptureGuardViewProps) {
             </div>
           </div>
 
-          {/* v7.1 Opt-In First-Party Extension: ZeroFrame Stream (0% overhead when OFF) */}
-          <div
-            style={{
-              marginTop: 14,
-              padding: 12,
-              borderRadius: 10,
-              border: '1px solid var(--border)',
-              background: 'var(--surface-2)',
-              display: 'flex',
-              flexDirection: 'column',
-              gap: 8,
-            }}
-          >
-            <div className="zf-setting-row">
-              <div>
-                <b style={{ fontSize: 13 }}>ZeroFrame Stream Extension</b>
-                <div style={{ fontSize: 11, color: 'var(--ink-muted)', marginTop: 2 }}>
-                  {streamExtEnabled
-                    ? 'Active · 1920×1080 transparent OBS overlay, macros & optional QR Phone Deck'
-                    : 'Disabled · 0% overhead (unloaded — zero timers, zero ports, zero extra JS)'}
-                </div>
-              </div>
-              <button
-                type="button"
-                className={`zf-switch ${streamExtEnabled ? '' : 'off'}`}
-                aria-pressed={streamExtEnabled}
-                disabled={streamExtBusy}
-                onClick={async () => {
-                  const next = !streamExtEnabled;
-                  setStreamExtBusy(true);
-                  try {
-                    const res = await fetch('/api/stream/extension/toggle', {
-                      method: 'POST',
-                      headers: { 'Content-Type': 'application/json' },
-                      body: JSON.stringify({ enabled: next }),
-                    });
-                    if (res.ok) {
-                      setStreamExtEnabled(next);
-                    }
-                  } finally {
-                    setStreamExtBusy(false);
-                  }
-                }}
-              />
-            </div>
-
-            {streamExtEnabled && (
-              <Suspense
-                fallback={
-                  <div style={{ fontSize: 11.5, color: 'var(--ink-muted)' }}>
-                    Loading ZeroFrame Stream module…
-                  </div>
-                }
-              >
-                <LazyStreamExtensionPanel />
-              </Suspense>
-            )}
-          </div>
         </article>
         )}
       </div>

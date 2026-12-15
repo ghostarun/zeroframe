@@ -919,16 +919,18 @@ export class ObsWebsocketBackend implements CaptureBackend {
     }
 
     const cur = await this.getVideoSettings();
+    const nextBaseWidth = Math.max(cur.baseWidth || 1920, opts.outputWidth);
+    const nextBaseHeight = Math.max(cur.baseHeight || 1080, opts.outputHeight);
     await this.obs.call('SetVideoSettings', {
-      baseWidth: cur.baseWidth,
-      baseHeight: cur.baseHeight,
+      baseWidth: nextBaseWidth,
+      baseHeight: nextBaseHeight,
       outputWidth: opts.outputWidth,
       outputHeight: opts.outputHeight,
       fpsNumerator: opts.fps,
       fpsDenominator: 1,
     });
 
-    // Persist resolution/FPS into basic.ini and CQP quality preset into recordEncoder.json
+    // Persist resolution/FPS into basic.ini and update bitrate cleanly without clobbering AMD/Intel encoder settings
     try {
       const profDir = path.join(
         process.env.APPDATA || '',
@@ -940,6 +942,8 @@ export class ObsWebsocketBackend implements CaptureBackend {
       const iniPath = path.join(profDir, 'basic.ini');
       if (fs.existsSync(iniPath)) {
         let content = fs.readFileSync(iniPath, 'utf8');
+        content = content.replace(/^BaseCX=.*$/m, `BaseCX=${nextBaseWidth}`);
+        content = content.replace(/^BaseCY=.*$/m, `BaseCY=${nextBaseHeight}`);
         content = content.replace(/^OutputCX=.*$/m, `OutputCX=${opts.outputWidth}`);
         content = content.replace(/^OutputCY=.*$/m, `OutputCY=${opts.outputHeight}`);
         content = content.replace(/^FPSCommon=.*$/m, `FPSCommon=${opts.fps}`);
@@ -954,7 +958,7 @@ export class ObsWebsocketBackend implements CaptureBackend {
         };
         const chosen = vbrMap[opts.qualityPreset] ?? vbrMap.balanced;
         const encPath = path.join(profDir, 'recordEncoder.json');
-        const encPayload = {
+        let encPayload: Record<string, unknown> = {
           rate_control: 'VBR',
           bitrate: chosen.bitrate,
           max_bitrate: chosen.max_bitrate,
@@ -970,6 +974,14 @@ export class ObsWebsocketBackend implements CaptureBackend {
           bf: 0,
           repeat_headers: false,
         };
+        if (fs.existsSync(encPath)) {
+          try {
+            const existing = JSON.parse(fs.readFileSync(encPath, 'utf8')) as Record<string, unknown>;
+            encPayload = { ...existing, bitrate: chosen.bitrate, max_bitrate: chosen.max_bitrate };
+          } catch {
+            // fallback to default payload
+          }
+        }
         if (fs.existsSync(profDir)) {
           fs.writeFileSync(encPath, JSON.stringify(encPayload, null, 2), 'utf8');
         }
@@ -977,6 +989,9 @@ export class ObsWebsocketBackend implements CaptureBackend {
     } catch {
       // non-fatal
     }
+
+    // Auto-scale & unlock game capture items so changing canvas/output resolution never zooms or crops QHD/4K games
+    await this.autoFitGameCaptureItems().catch(() => {});
 
     if (wasReplay) {
       try {
@@ -1494,11 +1509,94 @@ export class ObsWebsocketBackend implements CaptureBackend {
         }
       }
 
+      // 3b. Ensure game capture sources are unlocked & auto-fit to the live OBS canvas (fixes QHD/4K zoom-crop)
+      if (matchedSceneInCurrent) {
+        await this.autoFitGameCaptureItems(matchedSceneInCurrent).catch(() => {});
+      }
+
       await this.refreshAudioInputsFromObs(true);
     }
 
     this.emit({ type: 'profile_changed', policy });
     return policy;
+  }
+
+  /**
+   * Unlocks ZeroFrame video capture items and fits their bounding box to the current OBS Base Canvas
+   * (`OBS_BOUNDS_SCALE_INNER`), preventing QHD/4K/ultrawide games from appearing zoomed-in or cropped.
+   */
+  public async autoFitGameCaptureItems(targetSceneName?: string): Promise<number> {
+    if (!this.connected) return 0;
+    const VIDEO_SOURCES = new Set([
+      'OW2 Game Capture',
+      'OW2 WGC Fallback',
+      'Valorant WGC Capture',
+      'THE FINALS WGC Capture',
+    ]);
+    let sceneName = targetSceneName;
+    if (!sceneName) {
+      try {
+        const list = await this.obs.call('GetSceneList');
+        sceneName = String(list?.currentProgramSceneName ?? '');
+      } catch {
+        return 0;
+      }
+    }
+    if (!sceneName) return 0;
+
+    let baseWidth = 1920;
+    let baseHeight = 1080;
+    try {
+      const vid = await this.getVideoSettings();
+      baseWidth = vid.baseWidth || 1920;
+      baseHeight = vid.baseHeight || 1080;
+    } catch {
+      // keep 1920x1080 fallback
+    }
+
+    let fitted = 0;
+    try {
+      const { sceneItems } = (await this.obs.call('GetSceneItemList', { sceneName })) as {
+        sceneItems?: Array<{
+          sceneItemId?: number;
+          sourceName?: string;
+          sceneItemLocked?: boolean;
+        }>;
+      };
+      for (const item of sceneItems ?? []) {
+        if (typeof item.sceneItemId !== 'number' || !item.sourceName || !VIDEO_SOURCES.has(item.sourceName)) {
+          continue;
+        }
+        if (item.sceneItemLocked) {
+          await this.obs
+            .call('SetSceneItemLocked', {
+              sceneName,
+              sceneItemId: item.sceneItemId,
+              sceneItemLocked: false,
+            })
+            .catch(() => {});
+        }
+        await this.obs
+          .call('SetSceneItemTransform', {
+            sceneName,
+            sceneItemId: item.sceneItemId,
+            sceneItemTransform: {
+              alignment: 5,
+              positionX: 0,
+              positionY: 0,
+              boundsType: 'OBS_BOUNDS_SCALE_INNER',
+              boundsAlignment: 0,
+              boundsWidth: baseWidth,
+              boundsHeight: baseHeight,
+            },
+          })
+          .catch(() => {});
+        fitted += 1;
+      }
+    } catch {
+      // Non-fatal
+    }
+    return fitted;
   }
 
   /**

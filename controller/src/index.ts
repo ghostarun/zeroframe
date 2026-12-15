@@ -1,6 +1,8 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { execFile, spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { promisify } from 'node:util';
 import { createApp } from './app.js';
 import type { CaptureBackend } from './capture/backend.js';
 import { MockCaptureBackend } from './capture/mockBackend.js';
@@ -8,8 +10,11 @@ import { ObsWebsocketBackend } from './capture/obsBackend.js';
 import { ResilientBackendProxy } from './capture/resilientBackend.js';
 import { ControllerContext } from './context.js';
 import { ZeroFrameDB } from './db.js';
+import { findObsExecutablePath } from './services/diagnostics.js';
 import { MediaProbeService } from './services/mediaProbe.js';
 import { getAppVersion } from './version.js';
+
+const execFileAsync = promisify(execFile);
 
 // Global resilience guards (B2): log unexpected async/runtime errors instead of silently crashing Node mid-match
 process.on('unhandledRejection', (reason) => {
@@ -86,6 +91,30 @@ async function main(): Promise<void> {
       console.log(
         `[ZeroFrame] OBS WebSocket not running yet at ${settings.obsWsUrl}. ResilientBackendProxy armed (auto-reconnecting on 2s->10s backoff as soon as OBS launches).`,
       );
+      if (settings.autoStartObs && process.platform === 'win32') {
+        const obsPath = findObsExecutablePath();
+        if (obsPath) {
+          void (async () => {
+            try {
+              const { stdout } = await execFileAsync(
+                'tasklist.exe',
+                ['/FI', 'IMAGENAME eq obs64.exe', '/NH'],
+                { timeout: 3000, windowsHide: true },
+              );
+              if (/obs64\.exe/i.test(String(stdout ?? ''))) return;
+              const child = spawn(obsPath, ['--minimize-to-tray', '--disable-shutdown-check'], {
+                cwd: path.dirname(obsPath),
+                detached: true,
+                stdio: 'ignore',
+              });
+              child.unref();
+              console.log(`[ZeroFrame] Auto-started OBS Studio in tray (${obsPath}).`);
+            } catch (err) {
+              console.warn('[ZeroFrame] Auto-start OBS skipped:', err instanceof Error ? err.message : String(err));
+            }
+          })();
+        }
+      }
     }
   }
 

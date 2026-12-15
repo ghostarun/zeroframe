@@ -1,9 +1,12 @@
-import { spawn } from 'node:child_process';
+import { execFile, spawn } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { promisify } from 'node:util';
 import { Router, type Request, type Response } from 'express';
+
+const execFileAsync = promisify(execFile);
 import type { ControllerContext } from '../context.js';
 import { loadBenchmarkVerdicts } from '../services/benchmarks.js';
 import { detectPythonRuntime, resolveFfmpegTool } from '../services/binaryResolver.js';
@@ -772,17 +775,31 @@ export function createSystemRouter(ctx: ControllerContext): Router {
       const clipsDir = ctx.db.getSettings().clipsDir;
       fs.mkdirSync(clipsDir, { recursive: true });
 
-      // Detect friend's GPU vendor cleanly so AMD Radeon / Intel Arc / NVIDIA all get the right zero-FPS-loss encoder
-      const optAudit = await runFpsOptimizerAudit(ctx, { skipHostProbe: ctx.gameWatcher.isGameActive() }).catch(
-        () => null,
-      );
+      // Detect friend's GPU vendor & native primary monitor resolution cleanly (supports FHD, QHD 1440p, 4K, ultrawide!)
+      const [optAudit, preflight] = await Promise.all([
+        runFpsOptimizerAudit(ctx, { skipHostProbe: ctx.gameWatcher.isGameActive() }).catch(() => null),
+        runPreflightChecks(ctx, { skipHostProbe: ctx.gameWatcher.isGameActive() }).catch(() => null),
+      ]);
       const encoderPlan = optAudit?.obsEncoderPlan;
+      const primaryMon =
+        preflight?.displayCheck?.monitors?.find((m) => m.primary) ?? preflight?.displayCheck?.monitors?.[0] ?? null;
+      const rawBaseW = primaryMon && primaryMon.width >= 1280 && primaryMon.width <= 7680 ? primaryMon.width : 1920;
+      const rawBaseH = primaryMon && primaryMon.height >= 720 && primaryMon.height <= 4320 ? primaryMon.height : 1080;
+      const baseW = rawBaseW - (rawBaseW % 2);
+      const baseH = rawBaseH - (rawBaseH % 2);
+      // Keep default output at 1080p for crisp, low-size clips (or match smaller screens 1:1); user can switch to 1440p anytime
+      const outW = baseW >= 1920 ? 1920 : baseW;
+      const outH = baseW >= 1920 ? Math.round((1920 * baseH) / baseW) - (Math.round((1920 * baseH) / baseW) % 2) : baseH;
 
       const copied: string[] = [];
       const srcBasic = path.join(srcProfileDir, 'basic.ini');
       if (fs.existsSync(srcBasic)) {
         let content = fs.readFileSync(srcBasic, 'utf8');
         const normalizedClips = clipsDir.replace(/\\/g, '/');
+        content = content.replace(/^BaseCX=.*$/m, `BaseCX=${baseW}`);
+        content = content.replace(/^BaseCY=.*$/m, `BaseCY=${baseH}`);
+        content = content.replace(/^OutputCX=.*$/m, `OutputCX=${outW}`);
+        content = content.replace(/^OutputCY=.*$/m, `OutputCY=${outH}`);
         content = content.replace(/^RecFilePath=.*$/m, `RecFilePath=${normalizedClips}`);
         if (encoderPlan?.recEncoder) {
           content = content.replace(/^RecEncoder=.*$/m, `RecEncoder=${encoderPlan.recEncoder}`);
@@ -805,19 +822,54 @@ export function createSystemRouter(ctx: ControllerContext): Router {
       }
 
       // Install OW2, Vanguard-safe Valorant WGC, EAC-safe THE FINALS WGC, and unified Master scene collections
+      // Dynamically fit video capture bounds to the friend's native Base Canvas & keep items unlocked so QHD/4K never crops!
+      const VIDEO_CAPTURE_NAMES = new Set([
+        'OW2 Game Capture',
+        'OW2 WGC Fallback',
+        'Valorant WGC Capture',
+        'THE FINALS WGC Capture',
+      ]);
       for (const sceneFile of ['ZeroFrame-OW2.json', 'ZeroFrame-Valorant.json', 'ZeroFrame-TheFinals.json', 'ZeroFrame-Master.json']) {
         const srcSceneFile = path.join(srcScenesDir, sceneFile);
         if (fs.existsSync(srcSceneFile)) {
           const dstScene = path.join(destScenesDir, sceneFile);
-          fs.copyFileSync(srcSceneFile, dstScene);
+          try {
+            const parsed = JSON.parse(fs.readFileSync(srcSceneFile, 'utf8')) as {
+              sources?: Array<{ id?: string; settings?: { items?: Array<Record<string, unknown>> } }>;
+            };
+            for (const src of parsed.sources ?? []) {
+              if (src.id !== 'scene' || !Array.isArray(src.settings?.items)) continue;
+              for (const item of src.settings.items) {
+                if (VIDEO_CAPTURE_NAMES.has(String(item.name ?? ''))) {
+                  item.locked = false;
+                  item.bounds_type = 2; // OBS_BOUNDS_SCALE_INNER (auto-fit to canvas)
+                  item.bounds_align = 0;
+                  item.bounds = { x: baseW, y: baseH };
+                }
+              }
+            }
+            fs.writeFileSync(dstScene, JSON.stringify(parsed, null, 2), 'utf8');
+          } catch {
+            fs.copyFileSync(srcSceneFile, dstScene);
+          }
           copied.push(dstScene);
         }
+      }
+
+      // If OBS WebSocket is already connected, immediately unlock & auto-fit the live scene too
+      const b = ctx.backend as unknown as {
+        autoFitGameCaptureItems?: (sceneName?: string) => Promise<number>;
+      };
+      if (typeof b.autoFitGameCaptureItems === 'function') {
+        await b.autoFitGameCaptureItems().catch(() => {});
       }
 
       res.json({
         ok: true,
         profileName: 'ZeroFrame-Competitive',
         profileDir: destProfileDir,
+        canvasResolution: `${baseW}x${baseH}`,
+        outputResolution: `${outW}x${outH}`,
         detectedGpu: encoderPlan?.gpuName ?? null,
         encoderSelected: encoderPlan?.encoderLabel ?? 'NVENC HEVC P1',
         scenesInstalled: ['ZeroFrame-OW2', 'ZeroFrame-Valorant', 'ZeroFrame-TheFinals', 'ZeroFrame-Master'],
@@ -828,24 +880,77 @@ export function createSystemRouter(ctx: ControllerContext): Router {
     }
   });
 
-  // ---- Guided 1-Click Launchers for OBS Studio & RTSS (strictly installed exe allowlist) ----
-  router.post('/system/launch-obs', (_req, res) => {
+  // ---- Guided 1-Click Launchers & Installer for OBS Studio & RTSS (strictly allowlisted) ----
+  router.post('/system/launch-obs', (req, res) => {
     const obsPath = findObsExecutablePath();
     if (!obsPath) {
-      res.status(404).json({ ok: false, error: 'OBS Studio was not found on this PC. Download it from obsproject.com.' });
+      res.status(404).json({ ok: false, error: 'OBS Studio was not found on this PC. Click Install OBS Studio first.' });
       return;
     }
+    const minimizeToTray = Boolean((req.body as { minimizeToTray?: boolean } | undefined)?.minimizeToTray);
+    const args = ['--disable-shutdown-check'];
+    if (minimizeToTray) args.unshift('--minimize-to-tray');
     try {
-      const child = spawn(obsPath, ['--minimize-to-tray'], {
+      const child = spawn(obsPath, args, {
         cwd: path.dirname(obsPath),
         detached: true,
         stdio: 'ignore',
       });
       child.unref();
-      res.json({ ok: true, launched: obsPath });
+      res.json({ ok: true, launched: obsPath, minimizeToTray });
     } catch (err) {
       res.status(500).json({ ok: false, error: err instanceof Error ? err.message : String(err) });
     }
+  });
+
+  router.post('/system/install-obs', async (_req, res) => {
+    const existing = findObsExecutablePath();
+    if (existing) {
+      res.json({
+        ok: true,
+        method: 'already_installed',
+        path: existing,
+        message: 'OBS Studio is already installed on this PC.',
+      });
+      return;
+    }
+    if (process.platform === 'win32') {
+      try {
+        await execFileAsync('where.exe', ['winget'], { timeout: 3000, windowsHide: true });
+        // Launch visible winget installer window so Windows UAC & progress bar are transparent to the user
+        const child = spawn(
+          'cmd.exe',
+          [
+            '/c',
+            'start',
+            'Install OBS Studio',
+            'winget',
+            'install',
+            '-e',
+            '--id',
+            'OBSProject.OBSStudio',
+            '--accept-package-agreements',
+            '--accept-source-agreements',
+          ],
+          { detached: true, stdio: 'ignore' },
+        );
+        child.unref();
+        res.json({
+          ok: true,
+          method: 'winget',
+          message: 'Started OBS Studio installer via Windows Package Manager (winget). Follow the prompt to finish.',
+        });
+        return;
+      } catch {
+        // winget not available — fall back cleanly to official download URL
+      }
+    }
+    res.json({
+      ok: true,
+      method: 'browser',
+      downloadUrl: 'https://obsproject.com/download',
+      message: 'Opening the official OBS Studio download page in your browser…',
+    });
   });
 
   router.post('/system/launch-rtss', (_req, res) => {

@@ -24,13 +24,19 @@ interface GuidedSetupAndOptimizerProps {
   optimizer: FpsOptimizerReport | null;
   updateInfo: ReleaseUpdateInfo | null;
   settings: ZeroFrameSettings | null;
+  section?: 'setup' | 'optimizer' | 'all';
+  onInstallObs?: () => Promise<void>;
   onLaunchObs: () => Promise<void>;
+  onToggleAutoStartObs?: (enabled: boolean) => Promise<void>;
   onLaunchRtss: () => Promise<void>;
   onReconnectObs: () => Promise<void>;
   onSaveObsPassword: (password: string) => Promise<void>;
   onInstallObsProfile: () => Promise<void>;
   onRefreshAll: () => Promise<void>;
-  onApplyOptimizer: (opts: { includeGameInis: boolean }) => Promise<void>;
+  onApplyOptimizer: (opts: {
+    ids?: string[];
+    includeGameInis: boolean;
+  }) => Promise<{ applied: string[]; failed: Array<{ id: string; message: string }> } | void>;
   onRollbackOptimizer: () => Promise<void>;
   onCheckUpdates: () => Promise<void>;
   onDownloadUpdate: () => Promise<void>;
@@ -39,8 +45,12 @@ interface GuidedSetupAndOptimizerProps {
 
 export function GuidedSetupAndOptimizer(props: GuidedSetupAndOptimizerProps) {
   const [obsPassDraft, setObsPassDraft] = useState('');
-  const [includeGameInis, setIncludeGameInis] = useState(false);
+  const [includeGameInis, setIncludeGameInis] = useState(true);
   const [busy, setBusy] = useState<string | null>(null);
+  const [lastResult, setLastResult] = useState<{
+    applied: string[];
+    failed: Array<{ id: string; message: string }>;
+  } | null>(null);
 
   const pf = props.preflight;
   const opt = props.optimizer;
@@ -65,12 +75,17 @@ export function GuidedSetupAndOptimizer(props: GuidedSetupAndOptimizerProps) {
     }
   };
 
+  const showSetup = (props.section ?? 'all') !== 'optimizer';
+  const showOptimizer = (props.section ?? 'all') !== 'setup';
+  const autoStartObs = Boolean(props.settings?.autoStartObs);
+
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 14, marginBottom: 14 }}>
       {/* CARD 1: STEP-BY-STEP GUIDED OBS & RTSS SETUP WIZARD */}
+      {showSetup && (
       <details
         className="zf-bench-card"
-        open={!obsConnected || !scenesInstalled}
+        open={props.section === 'setup' || !obsConnected || !scenesInstalled}
         style={{
           borderColor:
             obsConnected && scenesInstalled
@@ -157,7 +172,7 @@ export function GuidedSetupAndOptimizer(props: GuidedSetupAndOptimizerProps) {
             <p style={{ margin: '0 0 8px', fontSize: 11.5, color: 'var(--ink-muted)', lineHeight: 1.45 }}>
               ZeroFrame records through stock OBS Studio (NVENC / AMD AMF / Intel QSV) for 0% anti-cheat risk.
             </p>
-            <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+            <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
               {obsInstalled && !obsRunning && (
                 <button
                   type="button"
@@ -170,16 +185,41 @@ export function GuidedSetupAndOptimizer(props: GuidedSetupAndOptimizerProps) {
                   {busy === 'launchObs' ? 'Launching…' : 'Launch OBS Studio'}
                 </button>
               )}
-              {!obsInstalled && (
+              {!obsInstalled && props.onInstallObs && (
                 <button
                   type="button"
                   className="zf-cta"
                   style={{ fontSize: 11.5, padding: '4px 10px' }}
+                  disabled={busy !== null}
+                  onClick={() => void runBusy('installObsApp', props.onInstallObs!)}
+                >
+                  <Download size={11} />
+                  {busy === 'installObsApp' ? 'Installing OBS…' : '1-Click Install OBS'}
+                </button>
+              )}
+              {!obsInstalled && (
+                <button
+                  type="button"
+                  className="zf-btn"
+                  style={{ fontSize: 11.5, padding: '4px 10px' }}
                   onClick={() => props.onOpenExternalUrl('https://obsproject.com/download')}
                 >
                   <ExternalLink size={11} />
-                  Download OBS Studio (Free)
+                  obsproject.com
                 </button>
+              )}
+              {obsInstalled && props.onToggleAutoStartObs && (
+                <label style={{ display: 'inline-flex', alignItems: 'center', gap: 5, fontSize: 11, color: 'var(--ink-muted)', cursor: 'pointer', marginTop: 4, width: '100%' }}>
+                  <input
+                    type="checkbox"
+                    checked={autoStartObs}
+                    disabled={busy !== null}
+                    onChange={(e) =>
+                      void runBusy('autoStartObs', () => props.onToggleAutoStartObs!(e.target.checked))
+                    }
+                  />
+                  Auto-start OBS minimized in tray when ZeroFrame opens
+                </label>
               )}
             </div>
           </div>
@@ -294,9 +334,10 @@ export function GuidedSetupAndOptimizer(props: GuidedSetupAndOptimizerProps) {
           </div>
         </div>
       </details>
+      )}
 
       {/* CARD 2: DETERMINISTIC AUTO-FPS OPTIMIZER (ZERO LLM · SAFE BACKUP & ROLLBACK) */}
-      {opt && (
+      {showOptimizer && opt && (
         <div className="zf-bench-card">
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, flexWrap: 'wrap' }}>
             <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
@@ -353,7 +394,10 @@ export function GuidedSetupAndOptimizer(props: GuidedSetupAndOptimizerProps) {
                 style={{ fontSize: 11.5, padding: '4px 10px' }}
                 disabled={busy !== null || opt.pausedForGame || fixableSafeCount === 0}
                 onClick={() =>
-                  void runBusy('applyOpt', () => props.onApplyOptimizer({ includeGameInis }))
+                  void runBusy('applyOpt', async () => {
+                    const res = await props.onApplyOptimizer({ includeGameInis });
+                    if (res) setLastResult(res);
+                  })
                 }
               >
                 <Sparkles size={11} />
@@ -365,6 +409,40 @@ export function GuidedSetupAndOptimizer(props: GuidedSetupAndOptimizerProps) {
               </button>
             </div>
           </div>
+
+          {lastResult && (lastResult.applied.length > 0 || lastResult.failed.length > 0) && (
+            <div
+              style={{
+                marginTop: 8,
+                padding: '7px 10px',
+                borderRadius: 6,
+                fontSize: 11.5,
+                background:
+                  lastResult.failed.length > 0
+                    ? 'rgba(255, 146, 97, 0.09)'
+                    : 'rgba(56, 211, 159, 0.09)',
+                border: `1px solid ${
+                  lastResult.failed.length > 0
+                    ? 'rgba(255, 146, 97, 0.4)'
+                    : 'rgba(56, 211, 159, 0.35)'
+                }`,
+                display: 'flex',
+                flexDirection: 'column',
+                gap: 3,
+              }}
+            >
+              {lastResult.applied.length > 0 && (
+                <div style={{ color: 'var(--mint)' }}>
+                  ✓ Applied ({lastResult.applied.length}): {lastResult.applied.join(' · ')}
+                </div>
+              )}
+              {lastResult.failed.map((f) => (
+                <div key={f.id} style={{ color: '#ff8f70' }}>
+                  ▲ {f.message}
+                </div>
+              ))}
+            </div>
+          )}
 
           {/* Hardware Summary Strip */}
           <div
@@ -434,7 +512,28 @@ export function GuidedSetupAndOptimizer(props: GuidedSetupAndOptimizerProps) {
                         Optimal
                       </>
                     ) : item.status === 'needs_fix' ? (
-                      '▲ Fixable'
+                      <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+                        <span>▲ Fixable</span>
+                        {item.canAutoFix && (
+                          <button
+                            type="button"
+                            className="zf-btn"
+                            style={{ fontSize: 10, padding: '1px 6px', lineHeight: 1.4 }}
+                            disabled={busy !== null || opt.pausedForGame}
+                            onClick={() =>
+                              void runBusy(`fix_${item.id}`, async () => {
+                                const res = await props.onApplyOptimizer({
+                                  ids: [item.id],
+                                  includeGameInis: true,
+                                });
+                                if (res) setLastResult(res);
+                              })
+                            }
+                          >
+                            {busy === `fix_${item.id}` ? '…' : 'Fix'}
+                          </button>
+                        )}
+                      </span>
                     ) : (
                       'Skipped'
                     )}

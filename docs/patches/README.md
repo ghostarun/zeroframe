@@ -6,6 +6,7 @@ This directory stores detailed per-version engineering patch logs for every Zero
 
 | Version | Date | Scope | Git Tags (`zeroframe` / `desktop-apps`) | Patch Log |
 | :---: | :---: | :--- | :--- | :--- |
+| **v7.4.2** | 2026-12-16 | Fix 1-Click PC FPS Optimizer (`reg.exe`, Modern Standby fallback, OW2/Val INI default ON, per-item isolation) + Header Version Pill & `Stream` Sub-Tab | `v7.4.2` / `zeroframe-v7.4.2` | [v7.4.2-optimizer-fixes-and-header-ux.md](./v7.4.2-optimizer-fixes-and-header-ux.md) |
 | **v7.4.1** | 2026-12-15 | Pre-Release P0 Hotfix: UTF-8 OCR Stdout, Version-Gated Inno `--quit`, Match Indexer `idx-2` Reliability & OW2/THE FINALS Parser Wins | `v7.4.1` / `zeroframe-v7.4.1` | [v7.4.1-utf8-ocr-and-upgrade-hotfix.md](./v7.4.1-utf8-ocr-and-upgrade-hotfix.md) |
 | **v7.4.0** | 2026-12-15 | Friends Beta GA & Stream Polish (`--quit` IPC Upgrades, Port Fallback, WebView2 Origin Lock, OBS Source Shutdown & Auto W/L Sync) | `v7.4.0` / `zeroframe-v7.4.0` | [v7.4.0-friends-beta-ga-and-stream-polish.md](./v7.4.0-friends-beta-ga-and-stream-polish.md) |
 | **v7.3.0** | 2026-12-15 | Review Flow & Storage Accuracy (OLED `VideoTransport`, Keyframe Chapter Split, Full VOD Shortcuts, Inline Notes, 2 GB Cache LRU & Multi-Vendor Exports) | `v7.3.0` / `zeroframe-v7.3.0` | [v7.3.0-review-flow-and-storage-accuracy.md](./v7.3.0-review-flow-and-storage-accuracy.md) |
