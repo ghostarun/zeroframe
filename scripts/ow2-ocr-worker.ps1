@@ -1,5 +1,11 @@
-Set-StrictMode -Version Latest
+﻿Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
+
+# P0 fix (v7.4.1): Force UTF-8 (no BOM) stdio so Unicode bullets (• U+2022) on OW2/THE FINALS
+# end-of-match scoreboards NEVER get mangled to CP437 0x07 (BEL) and break Node JSON.parse!
+[Console]::InputEncoding = [System.Text.UTF8Encoding]::new($false)
+[Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)
+$OutputEncoding = [System.Text.UTF8Encoding]::new($false)
 
 # Lower worker priority and pin to the last physical core (top 2 logical threads on >=6-thread CPUs)
 # so background OCR never preempts OW2's main game threads on Ryzen 5 5600 (6C/12T).
@@ -106,8 +112,9 @@ function Invoke-OcrRegion {
                 $xPct = [math]::Round((([double]$CropX + [double]$rect.X) / $fullW) * 100.0, 1)
                 $yPct = [math]::Round((([double]$CropY + [double]$rect.Y) / $fullH) * 100.0, 1)
             }
+            $cleanText = ([string]$ocrLine.Text) -replace '[\x00-\x1F]', ' '
             $OutLines.Add(@{
-                text = [string]$ocrLine.Text
+                text = $cleanText
                 xPct = $xPct
                 yPct = $yPct
             })

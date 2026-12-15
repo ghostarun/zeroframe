@@ -13,6 +13,16 @@ This project follows [Semantic Versioning](https://semver.org/) (`MAJOR.MINOR.PA
 
 ---
 
+## [7.4.1] — 2026-12-15
+
+**Patch log:** [`docs/patches/v7.4.1-utf8-ocr-and-upgrade-hotfix.md`](./docs/patches/v7.4.1-utf8-ocr-and-upgrade-hotfix.md) · **Git tags:** `zeroframe` `v7.4.1` / `desktop-apps` `zeroframe-v7.4.1`
+
+### Fixed (Pre-Release P0 Hotfix)
+- **UTF-8 OCR Stdout Fix (`ow2-ocr-worker.ps1`, `vodTailScanner.ts`, `matchDetector.ts`):** Forced UTF-8 stdio + control-char stripping so PowerShell 5.1 CP437 never turns Unicode bullets (`•`) on OW2/THE FINALS end screens into `0x07` (BEL) and silently drops end-of-match frames.
+- **Match Indexer Accuracy & Observability (`vodTailScanner.ts`, `matchLibrary.ts`, `analysisScheduler.ts`):** Decoupled `MATCH_INDEXER_VERSION = 'idx-2'` from app SemVer, refused stamping `analysis_version` on `0`-frame or `>20%` parse-error runs, skipped trailing black frames before tail OCR, added OW2 top-right `|` TAB header map parsing (`ESCORT - COMPETITIVE | DORADO`), THE FINALS fuzzy italic placement matching (`Second Place`), strong final-banner priority over `ELIMINATED`, and `controller.log` MatchIndexer telemetry.
+
+---
+
 ## [7.4.0] — 2026-12-15
 
 **Patch log:** [`docs/patches/v7.4.0-friends-beta-ga-and-stream-polish.md`](./docs/patches/v7.4.0-friends-beta-ga-and-stream-polish.md) · **Git tags:** `zeroframe` `v7.4.0` / `desktop-apps` `zeroframe-v7.4.0`

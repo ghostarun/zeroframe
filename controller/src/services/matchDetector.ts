@@ -874,7 +874,7 @@ export class MatchDetectorService {
         this.stdoutBuffer = this.stdoutBuffer.slice(nl + 1);
         if (line) {
           try {
-            const parsed = JSON.parse(line) as {
+            const parsed = JSON.parse(line.replace(/[\x00-\x1f]/g, ' ')) as {
               ready?: boolean;
               pid?: number;
               reqId?: number;

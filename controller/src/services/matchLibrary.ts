@@ -244,24 +244,31 @@ export function extractOw2MatchMeta(lines: OcrHudLine[]): ExtractedOw2Meta {
 
   for (const line of lines) {
     // Map banners appear on top/left/center loading/hero-select/TAB regions; exclude killfeed (top-right) & chat (bottom-left) & bottom-right
+    // v7.4.1: Allow top-right OW2 TAB scoreboard header ("ESCORT - COMPETITIVE | DORADO") when delimited by "|" or mode keywords!
+    const isTabHeaderCandidate =
+      /[|]/.test(line.text) ||
+      /\b(?:ESCORT|HYBRID|CONTROL|PUSH|FLASHPOINT|CLASH|COMPETITIVE|QUICK\s+PLAY|UNRANKED)\b/i.test(line.text);
     if (line.yPct > 72 && line.xPct > 45) continue;
-    if (line.xPct > 65 && line.yPct < 30) continue;
+    if (line.xPct > 65 && line.yPct < 30 && !isTabHeaderCandidate) continue;
     if (line.xPct < 30 && line.yPct > 60) continue;
-    const norm = normalizeOcrText(line.text);
-    if (norm.length < 4 || norm.length > 28) continue;
-    const folded = foldOcrAmbiguous(norm);
+    const segments = [line.text, ...line.text.split(/[|·•\-]+/)];
+    for (const seg of segments) {
+      const norm = normalizeOcrText(seg);
+      if (norm.length < 4 || norm.length > 28) continue;
+      const folded = foldOcrAmbiguous(norm);
 
-    for (const entry of OW2_MAP_CATALOG) {
-      for (const alias of entry.aliases) {
-        const target = normalizeOcrText(alias);
-        const maxDist = target.length <= 6 ? 1 : 2;
-        if (Math.abs(norm.length - target.length) > maxDist) continue;
-        const d1 = levenshtein(norm, target);
-        const d2 = target.includes('66') ? d1 : levenshtein(folded, foldOcrAmbiguous(target));
-        const d = Math.min(d1, d2);
-        if (d <= maxDist && d < bestDist) {
-          bestDist = d;
-          bestEntry = entry;
+      for (const entry of OW2_MAP_CATALOG) {
+        for (const alias of entry.aliases) {
+          const target = normalizeOcrText(alias);
+          const maxDist = target.length <= 6 ? 1 : 2;
+          if (Math.abs(norm.length - target.length) > maxDist) continue;
+          const d1 = levenshtein(norm, target);
+          const d2 = target.includes('66') ? d1 : levenshtein(folded, foldOcrAmbiguous(target));
+          const d = Math.min(d1, d2);
+          if (d <= maxDist && d < bestDist) {
+            bestDist = d;
+            bestEntry = entry;
+          }
         }
       }
     }
@@ -360,6 +367,47 @@ export function extractValorantMatchMeta(lines: OcrHudLine[]): ExtractedMatchMet
 }
 
 /**
+ * Fuzzy-matches THE FINALS end-of-match italic placement headers (e.g. "SECOND PLACE" often OCRs as
+ * "SftONDPUCf" / "SECONDPLACE" / "2ND PLACE" in WinRT OCR).
+ */
+export function matchTheFinalsPlacement(
+  lines: OcrHudLine[],
+): { label: string; result: 'victory' | 'defeat' } | null {
+  const targets: Array<{ compact: string; label: string; result: 'victory' | 'defeat'; maxDist: number }> = [
+    { compact: 'FIRSTPLACE', label: 'First Place', result: 'victory', maxDist: 2 },
+    { compact: 'SECONDPLACE', label: 'Second Place', result: 'defeat', maxDist: 3 },
+    { compact: 'THIRDPLACE', label: 'Third Place', result: 'defeat', maxDist: 3 },
+    { compact: 'FOURTHPLACE', label: 'Fourth Place', result: 'defeat', maxDist: 3 },
+  ];
+  // THE FINALS italicized UI font frequently OCRs 'E' as 'F' (e.g. "SECOND PLACE" -> "SftONDPUCf").
+  const italicFold = (s: string) => s.replace(/F/g, 'E');
+  for (const line of lines) {
+    const raw = line.text.trim();
+    if (!raw) continue;
+    if (/\b(?:1ST\s+PLACE|FIRST\s+PLACE)\b/i.test(raw)) return { label: 'First Place', result: 'victory' };
+    if (/\b(?:2ND\s+PLACE|SECOND\s+PLACE)\b/i.test(raw)) return { label: 'Second Place', result: 'defeat' };
+    if (/\b(?:3RD\s+PLACE|THIRD\s+PLACE)\b/i.test(raw)) return { label: 'Third Place', result: 'defeat' };
+    if (/\b(?:4TH\s+PLACE|FOURTH\s+PLACE)\b/i.test(raw)) return { label: 'Fourth Place', result: 'defeat' };
+    const segments = [raw, ...raw.split(/[\/|·•]+/)];
+    for (const seg of segments) {
+      const compact = foldOcrAmbiguous(normalizeOcrText(seg)).replace(/\s+/g, '');
+      if (compact.length < 8 || compact.length > 15) continue;
+      const italicCompact = italicFold(compact);
+      for (const t of targets) {
+        if (Math.abs(compact.length - t.compact.length) > 2) continue;
+        // Require matching first letter (S/T/F) + tight edit distance so random words never false-match
+        if (compact[0] !== t.compact[0]) continue;
+        const d = Math.min(levenshtein(compact, t.compact), levenshtein(italicCompact, italicFold(t.compact)));
+        if (d <= t.maxDist) {
+          return { label: t.label, result: t.result };
+        }
+      }
+    }
+  }
+  return null;
+}
+
+/**
  * Pure zero-latency THE FINALS map / mode / result extractor operating on OBS WGC OCR lines.
  * Strictly EAC/Elytra-safe: operates only on captured frames, never reads game memory.
  */
@@ -369,12 +417,15 @@ export function extractTheFinalsMatchMeta(lines: OcrHudLine[]): ExtractedMatchMe
   const fullText = lines.map((l) => l.text).join(' | ');
   const out: ExtractedMatchMeta = {};
 
-  if (/\b(?:VICTORY|WINNERS?|1ST\s+PLACE|FIRST\s+PLACE|TOURNAMENT\s+WIN|YOU\s+WIN)\b/i.test(fullText)) {
+  const fuzzyPlacement = matchTheFinalsPlacement(lines);
+  if (
+    fuzzyPlacement?.result === 'victory' ||
+    /\b(?:VICTORY|WINNERS?|TOURNAMENT\s+WIN|YOU\s+WIN)\b/i.test(fullText)
+  ) {
     out.result = 'victory';
   } else if (
-    /\b(?:DEFEAT(?:ED)?|SECOND\s+PLACE|2ND\s+PLACE|THIRD\s+PLACE|3RD\s+PLACE|FOURTH\s+PLACE|4TH\s+PLACE|KNOCKED\s+OUT|ELIMINATED(?:\s+FROM\s+TOURNAMENT)?)\b/i.test(
-      fullText,
-    )
+    fuzzyPlacement?.result === 'defeat' ||
+    /\b(?:DEFEAT(?:ED)?|KNOCKED\s+OUT|ELIMINATED(?:\s+FROM\s+TOURNAMENT)?)\b/i.test(fullText)
   ) {
     out.result = 'defeat';
   }

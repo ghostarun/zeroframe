@@ -344,6 +344,9 @@ export class AnalysisSchedulerService {
         isGameActive: () => !this.canRunAnalysis(),
         signal,
       });
+      if (tailRes.status === 'FAILED') {
+        throw new Error(tailRes.detail || 'Offline Match Indexer scan failed');
+      }
       totalMarkersAdded += tailRes.markersAdded;
     }
 

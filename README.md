@@ -1,6 +1,6 @@
 # ZeroFrame — Zero-FPS-Tax Gaming Clipper, VOD Studio & Optional Broadcast Suite
 
-**ZeroFrame (`v7.4.0`)** is a local-first Windows 11 capture companion, clip studio, and optional broadcast extension built for **Overwatch 2**, **Valorant**, and **THE FINALS** — engineered for **zero in-game FPS tax**, **Riot Vanguard & EAC/Elytra safety (WGC-only)**, **4-track isolated audio**, and **instant Discord exports**.
+**ZeroFrame (`v7.4.1`)** is a local-first Windows 11 capture companion, clip studio, and optional broadcast extension built for **Overwatch 2**, **Valorant**, and **THE FINALS** — engineered for **zero in-game FPS tax**, **Riot Vanguard & EAC/Elytra safety (WGC-only)**, **4-track isolated audio**, and **instant Discord exports**.
 
 > **Friends Beta Players:** Read [**FRIENDS-BETA-SETUP.md**](./FRIENDS-BETA-SETUP.md) — zero terminal commands, zero Node/Python/`.NET` installs needed!
 
@@ -8,7 +8,7 @@
 
 ## Highlights
 
-- **Zero-Dependency Windows Installer & Portable ZIP:** Self-contained `.NET 11` desktop app + bundled portable `node.exe` + bundled `ffmpeg.exe` / `ffprobe.exe` + multi-GPU OBS scene profiles (`NVIDIA NVENC` / `AMD AMF` / `Intel QuickSync`). Run **`ZeroFrame-Setup-v7.4.0.exe`** or unzip **`ZeroFrame-Portable-v7.4.0-win-x64.zip`**.
+- **Zero-Dependency Windows Installer & Portable ZIP:** Self-contained `.NET 11` desktop app + bundled portable `node.exe` + bundled `ffmpeg.exe` / `ffprobe.exe` + multi-GPU OBS scene profiles (`NVIDIA NVENC` / `AMD AMF` / `Intel QuickSync`). Run **`ZeroFrame-Setup-v7.4.1.exe`** or unzip **`ZeroFrame-Portable-v7.4.1-win-x64.zip`**.
 - **Sessions `Simple | Detailed` Dual Modes, Automatic Match Indexer & Exclusive `★ Favorites`:** Clean `Simple` default with automatic idle-only map/result OCR labeling (`Label Library`), large OLED video player with up to **300% Web Audio boost** + VOD review shortcuts (`?` overlay: `J`/`K`/`L`, `,`/`.` frame-step, `[`/`]` speed, `R` `I→O` loop), Match Notes, zoom-aware multi-resolution video filmstrip (`1×`–`16×`), `Quick Trim 15s`, and gold `★` stars reserved exclusively for user-favorited clips & moments (protected from storage caps and rescans).
 - **Connected Scoped Reel Builder & Persistent Drafts:** Launch directly from Sessions for **This Match**, **This Game**, **This Day**, or **★ Favorites Only**, with SQLite-persisted drafts and 1-click `<10 MB` / `<25 MB` Discord clipboard exports (`Ctrl+V`).
 - **0 MB UI Footprint While Gaming & Anti-Cheat Safe:** Closing/minimizing Studio disposes WebView2 completely; uses stock **OBS Studio** (`obs-websocket` v5) with **WGC-only** capture (zero DLL injection, zero game memory reads; `GameBoost` & `ZeroFrame Stream` default **OFF**).
@@ -21,7 +21,7 @@
 
 ## Quick Start for Players (3 Minutes)
 
-1. Download and run **`ZeroFrame-Setup-v7.4.0.exe`** (click *More info → Run anyway* if SmartScreen prompts on this unsigned Friends Beta build).
+1. Download and run **`ZeroFrame-Setup-v7.4.1.exe`** (click *More info → Run anyway* if SmartScreen prompts on this unsigned Friends Beta build).
 2. In **OBS Studio**, open **Tools → WebSocket Server Settings** and enable the WebSocket server (port `4455`).
 3. Open **ZeroFrame → Capture** and click **`Install ZeroFrame OBS Scenes`**.
 4. Minimize ZeroFrame to the tray, play OW2 / Valorant / THE FINALS, and press **`F8`** anytime!

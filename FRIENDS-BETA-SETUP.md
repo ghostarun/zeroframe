@@ -1,6 +1,6 @@
 # ZeroFrame — Friends Beta Setup Guide (Windows 11)
 
-Welcome to **ZeroFrame `v7.4.0`** — a lightweight, zero-FPS-tax gaming clipper, VOD studio, and optional broadcast companion built for **Overwatch 2**, **Valorant**, and **THE FINALS**.
+Welcome to **ZeroFrame `v7.4.1`** — a lightweight, zero-FPS-tax gaming clipper, VOD studio, and optional broadcast companion built for **Overwatch 2**, **Valorant**, and **THE FINALS**.
 
 **No coding tools, no terminal commands, no Python, no Node.js, and no `.NET` install required.** Everything ZeroFrame needs is bundled inside the installer (or Portable ZIP).
 
@@ -19,8 +19,8 @@ Welcome to **ZeroFrame `v7.4.0`** — a lightweight, zero-FPS-tax gaming clipper
 ## Step 1 — Download & Install
 
 You received either:
-- **`ZeroFrame-Setup-v7.4.0.exe`** *(Recommended — normal Windows installer with Start Menu & Desktop shortcuts + seamless in-place upgrades)*, **or**
-- **`ZeroFrame-Portable-v7.4.0-win-x64.zip`** *(No install — unzip anywhere and double-click `ZeroFrame.exe`)*
+- **`ZeroFrame-Setup-v7.4.1.exe`** *(Recommended — normal Windows installer with Start Menu & Desktop shortcuts + seamless in-place upgrades)*, **or**
+- **`ZeroFrame-Portable-v7.4.1-win-x64.zip`** *(No install — unzip anywhere and double-click `ZeroFrame.exe`)*
 
 ### Note on Windows SmartScreen
 Because this is an unsigned Friends Beta build (before enterprise code-signing), Windows Defender SmartScreen may show a blue **"Windows protected your PC"** prompt the first time:
@@ -29,8 +29,8 @@ Because this is an unsigned Friends Beta build (before enterprise code-signing),
 
 *(Optional integrity check)*: Compare the file's SHA-256 hash against the included **`SHA256SUMS.txt`**.
 
-### Running `ZeroFrame-Setup-v7.4.0.exe`
-1. Double-click **`ZeroFrame-Setup-v7.4.0.exe`** (if a previous ZeroFrame is running in the tray, the installer automatically asks it to close cleanly before upgrading).
+### Running `ZeroFrame-Setup-v7.4.1.exe`
+1. Double-click **`ZeroFrame-Setup-v7.4.1.exe`** (if a previous ZeroFrame is running in the tray, the installer automatically asks it to close cleanly before upgrading).
 2. Click **Next → Install** (installs cleanly in your user folder — no admin UAC prompt required).
 3. Leave **Launch ZeroFrame** checked and click **Finish**.
 

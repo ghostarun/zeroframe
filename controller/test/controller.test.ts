@@ -4916,4 +4916,39 @@ describe('ZeroFrame Controller Daemon', () => {
       else process.env.SEED_DEMO = prevSeed;
     }
   });
+
+  it('v7.4.1 Hotfix: UTF-8 OCR worker stdout, OW2 top-right TAB map header, and THE FINALS fuzzy italic placement + strong outcome priority', () => {
+    // 1. OW2 TAB scoreboard top-right header ("ESCORT - COMPETITIVE | DORADO") extracts map + mode + queue
+    const ow2Tab = extractOw2MatchMeta([
+      { text: 'ESCORT - COMPETITIVE | DORADO', xPct: 76, yPct: 10 },
+    ]);
+    assert.equal(ow2Tab.mapName, 'Dorado');
+    assert.equal(ow2Tab.gameMode, 'escort');
+    assert.equal(ow2Tab.queueType, 'competitive');
+
+    // 2. THE FINALS squashed italic placement ("SftONDPUCf") resolves to Second Place (defeat)
+    const tfItalic = extractTheFinalsMatchMeta([
+      { text: 'SUMMARY', xPct: 45, yPct: 18 },
+      { text: 'SftONDPUCf', xPct: 42, yPct: 35 },
+    ]);
+    assert.equal(tfItalic.result, 'defeat');
+
+    // 3. Strong final banner (WINNERS) beats an earlier mid-match weak ELIMINATED popup
+    const tfEvents = extractTailEventsFromFrames(
+      'the_finals',
+      [
+        { timestampSec: 160, lines: [{ text: 'ELIMINATED', xPct: 50, yPct: 45 }] },
+        { timestampSec: 195, lines: [{ text: 'WINNERS', xPct: 50, yPct: 42 }] },
+      ],
+      210,
+    );
+    assert.equal(tfEvents[0]?.matchResult, 'victory', 'Final WINNERS banner must outrank earlier ELIMINATED popup');
+
+    // 4. Real ow2-ocr-worker.ps1 enforces UTF-8 stdout encoding (no CP437 0x07 BEL mangling on Unicode bullets •)
+    const workerSrc = fs.readFileSync(
+      path.resolve(process.cwd(), '..', 'scripts', 'ow2-ocr-worker.ps1'),
+      'utf8',
+    );
+    assert.match(workerSrc, /\[Console\]::OutputEncoding\s*=\s*\[System\.Text\.UTF8Encoding\]::new\(\$false\)/);
+  });
 });

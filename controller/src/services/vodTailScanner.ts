@@ -6,10 +6,11 @@ import type { ZeroFrameDB } from '../db.js';
 import type { ClipRecord, GameId, MarkerKind } from '../types.js';
 import { resolveFfmpegBinary, resolveFfprobeBinary } from './binaryResolver.js';
 import { classifyHudLinesForGame, type OcrHudLine } from './matchDetector.js';
-import { extractMatchMetaForGame } from './matchLibrary.js';
-import { APP_VERSION } from '../version.js';
+import { extractMatchMetaForGame, matchTheFinalsPlacement } from './matchLibrary.js';
 
-export const MATCH_INDEXER_VERSION = APP_VERSION;
+// Independent Match Indexer schema revision (decoupled from App SemVer so normal app updates don't
+// wastefully re-scan 40+ already-indexed VODs, while bumping idx-2 automatically retries v7.4.0 runs!).
+export const MATCH_INDEXER_VERSION = 'idx-2';
 
 // Ignore ZeroFrame Stream overlay alert text if a stream overlay was encoded into a VOD (B10 defense-in-depth)
 const STREAM_OVERLAY_NOISE_RE =
@@ -61,7 +62,8 @@ export function extractTailEventsFromFrames(
   clipDurationSec: number,
 ): DetectedTailEvent[] {
   const events: DetectedTailEvent[] = [];
-  let foundOutcome = false;
+  let strongOutcome: DetectedTailEvent | null = null;
+  let weakOutcome: DetectedTailEvent | null = null;
   let potgStartSec: number | null = null;
   let potgLastSec: number | null = null;
   let potgFeaturedHint: string | null = null;
@@ -76,60 +78,62 @@ export function extractTailEventsFromFrames(
     if (!fullText.trim()) continue;
 
     // 1. Victory / Defeat / Draw outcome banner
-    if (!foundOutcome) {
+    // Prefer explicit final banners (VICTORY / DEFEAT / WINNERS / fuzzy PLACEMENT / DRAW) over mid-match ELIMINATED/KNOCKED OUT popups!
+    if (!strongOutcome) {
       const gamePrefix =
         game === 'valorant' ? 'Valorant' : game === 'the_finals' ? 'THE FINALS' : 'OW2';
+      const tfPlacement = game === 'the_finals' ? matchTheFinalsPlacement(cleanLines) : null;
       if (
+        tfPlacement?.result === 'victory' ||
         /\bVICTORY\b/i.test(fullText) ||
         (game === 'the_finals' &&
           /\b(?:WINNERS?|1ST\s+PLACE|FIRST\s+PLACE|TOURNAMENT\s+WIN|YOU\s+WIN)\b/i.test(fullText))
       ) {
-        foundOutcome = true;
-        events.push({
+        strongOutcome = {
           kind: 'victory',
           timestampSec: Number(frame.timestampSec.toFixed(2)),
           label: `${gamePrefix} Victory`,
           confidence: 0.94,
           dedupeKey: `tail_ocr:victory:${Math.round(frame.timestampSec / 5)}`,
           matchResult: 'victory',
-        });
+        };
       } else if (
-        /\bDEFEAT(?:ED)?\b/i.test(fullText) ||
-        (game === 'the_finals' &&
-          /\b(?:SECOND\s+PLACE|2ND\s+PLACE|THIRD\s+PLACE|3RD\s+PLACE|FOURTH\s+PLACE|4TH\s+PLACE|KNOCKED\s+OUT|ELIMINATED)\b/i.test(
-            fullText,
-          ))
+        tfPlacement?.result === 'defeat' ||
+        /\bDEFEAT(?:ED)?\b/i.test(fullText)
       ) {
-        foundOutcome = true;
-        const placementMatch =
-          game === 'the_finals'
-            ? /\b(SECOND\s+PLACE|2ND\s+PLACE|THIRD\s+PLACE|3RD\s+PLACE|FOURTH\s+PLACE|4TH\s+PLACE)\b/i.exec(
-                fullText,
-              )
-            : null;
-        events.push({
+        strongOutcome = {
           kind: 'defeat',
           timestampSec: Number(frame.timestampSec.toFixed(2)),
-          label: placementMatch
-            ? `${gamePrefix} ${placementMatch[1]!.toLowerCase().replace(/\b\w/g, (c) => c.toUpperCase())}`
-            : `${gamePrefix} Defeat`,
+          label: tfPlacement ? `${gamePrefix} ${tfPlacement.label}` : `${gamePrefix} Defeat`,
           confidence: 0.94,
           dedupeKey: `tail_ocr:defeat:${Math.round(frame.timestampSec / 5)}`,
           matchResult: 'defeat',
-        });
+        };
       } else if (
         /\bDRAW\b/i.test(fullText) &&
-        frame.lines.some((l) => l.yPct >= 28 && l.yPct <= 68 && /\bDRAW\b/i.test(l.text))
+        cleanLines.some((l) => l.yPct >= 28 && l.yPct <= 68 && /\bDRAW\b/i.test(l.text))
       ) {
-        foundOutcome = true;
-        events.push({
+        strongOutcome = {
           kind: 'victory',
           timestampSec: Number(frame.timestampSec.toFixed(2)),
           label: 'Match Draw',
           confidence: 0.88,
           dedupeKey: `tail_ocr:draw:${Math.round(frame.timestampSec / 5)}`,
           matchResult: 'draw',
-        });
+        };
+      } else if (
+        !weakOutcome &&
+        game === 'the_finals' &&
+        /\b(?:KNOCKED\s+OUT|ELIMINATED(?:\s+FROM\s+TOURNAMENT)?)\b/i.test(fullText)
+      ) {
+        weakOutcome = {
+          kind: 'defeat',
+          timestampSec: Number(frame.timestampSec.toFixed(2)),
+          label: `${gamePrefix} Defeat`,
+          confidence: 0.84,
+          dedupeKey: `tail_ocr:defeat:${Math.round(frame.timestampSec / 5)}`,
+          matchResult: 'defeat',
+        };
       }
     }
 
@@ -216,6 +220,11 @@ export function extractTailEventsFromFrames(
     });
   }
 
+  const finalOutcome = strongOutcome ?? weakOutcome;
+  if (finalOutcome) {
+    events.unshift(finalOutcome);
+  }
+
   return events;
 }
 
@@ -225,6 +234,7 @@ export interface TailScanResult {
   matchResult: 'victory' | 'defeat' | 'draw' | null;
   mapName?: string | null;
   gameMode?: string | null;
+  parseErrors?: number;
   events: DetectedTailEvent[];
   detail: string;
 }
@@ -307,7 +317,8 @@ export async function scanClipTailForEvents(opts: {
     }
   }
 
-  const tailWindowSec = Math.min(clipDur, 90);
+  // Extend extraction to 125s so trailing ~30s black fade-out frames can be skipped without losing the 90s real end-of-match window
+  const tailWindowSec = Math.min(clipDur, 125);
   const startOffsetSec = Math.max(0, clipDur - tailWindowSec);
   const stepSec = 2.5;
   const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'zf_tail_ocr_'));
@@ -334,14 +345,33 @@ export async function scanClipTailForEvents(opts: {
       };
     }
 
-    const tailEntries = fs
+    const allTailEntries = fs
       .readdirSync(tempDir)
       .filter((f) => f.startsWith('tail_') && f.endsWith('.jpg'))
       .sort()
-      .map((f, i) => ({
-        filePath: path.join(tempDir, f),
-        timestampSec: startOffsetSec + i * stepSec,
-      }))
+      .map((f, i) => {
+        const fp = path.join(tempDir, f);
+        let size = 0;
+        try {
+          size = fs.statSync(fp).size;
+        } catch {
+          size = 0;
+        }
+        return {
+          filePath: fp,
+          timestampSec: startOffsetSec + i * stepSec,
+          size,
+        };
+      });
+
+    // Skip trailing solid-black frames (~4-8 KB at 960x540 q4) so all 36 OCR frames cover real game content
+    let lastNonBlackIdx = allTailEntries.length - 1;
+    while (lastNonBlackIdx > 0 && allTailEntries[lastNonBlackIdx]!.size < 9500) {
+      lastNonBlackIdx -= 1;
+    }
+    const trimmedTail = allTailEntries.slice(Math.max(0, lastNonBlackIdx - 35), lastNonBlackIdx + 1);
+    const tailEntries = trimmedTail
+      .map(({ filePath, timestampSec }) => ({ filePath, timestampSec }))
       // Scan newest-first so the final outcome/end-screen frames are ALWAYS processed first (B4)
       .reverse();
 
@@ -359,7 +389,7 @@ export async function scanClipTailForEvents(opts: {
     let tailOutcomeHit = false;
     let tailMapHit = false;
     let tailPotgHit = false;
-    const ocrFrames = await runBatchOcrWorker(
+    const tailBatch = await runBatchOcrWorker(
       ocrWorkerScriptPath,
       tailEntries,
       'tail',
@@ -371,6 +401,7 @@ export async function scanClipTailForEvents(opts: {
         const meta = extractMatchMetaForGame(clip.game, clean);
         if (meta.mapName) tailMapHit = true;
         if (
+          (clip.game === 'the_finals' && matchTheFinalsPlacement(clean)) ||
           /\b(?:VICTORY|DEFEAT(?:ED)?|WINNERS?|1ST\s+PLACE|SECOND\s+PLACE|2ND\s+PLACE|THIRD\s+PLACE|3RD\s+PLACE|DRAW)\b/i.test(
             txt,
           )
@@ -380,13 +411,15 @@ export async function scanClipTailForEvents(opts: {
         if (clip.game === 'overwatch2' && /\bPLAY\s+OF\s+THE\s+GAME\b/i.test(txt)) {
           tailPotgHit = true;
         }
-        // Early stop once we have outcome + map (for OW2 also wait until POTG seen or at least 8 frames checked)
+        // Early stop once we have outcome + map (for OW2 also wait until POTG seen)
         if (clip.game === 'overwatch2') {
           return tailOutcomeHit && tailMapHit && tailPotgHit;
         }
         return tailOutcomeHit && tailMapHit;
       },
     );
+    const ocrFrames = tailBatch.frames;
+    const totalParseErrors = tailBatch.parseErrors;
 
     if (isGameActive() || signal?.aborted) {
       return {
@@ -442,7 +475,7 @@ export async function scanClipTailForEvents(opts: {
         }));
 
       if (startEntries.length > 0 && !isGameActive() && !signal?.aborted) {
-        const startFrames = await runBatchOcrWorker(
+        const startBatch = await runBatchOcrWorker(
           ocrWorkerScriptPath,
           startEntries,
           'start',
@@ -455,7 +488,7 @@ export async function scanClipTailForEvents(opts: {
             return Boolean(recoveredMap && recoveredMode);
           },
         );
-        for (const f of startFrames) {
+        for (const f of startBatch.frames) {
           const meta = extractMatchMetaForGame(startClip.game, filterNonOverlayLines(f.lines));
           if (meta.mapName && !recoveredMap) recoveredMap = meta.mapName;
           if (meta.gameMode && !recoveredMode) recoveredMode = String(meta.gameMode);
@@ -491,6 +524,10 @@ export async function scanClipTailForEvents(opts: {
         if (after > before) markersAdded += 1;
       }
 
+      // Guard (v7.4.1): NEVER stamp analysis_version if OCR produced 0 frames or >20% parse failures!
+      const healthyScan =
+        ocrFrames.length > 0 && totalParseErrors / Math.max(1, ocrFrames.length) <= 0.2;
+
       if (clip.match_id) {
         const match = db.getMatch(clip.match_id);
         if (match) {
@@ -501,9 +538,10 @@ export async function scanClipTailForEvents(opts: {
             label_source?: 'ocr_offline';
             label_confidence?: number;
             analysis_version?: string;
-          } = {
-            analysis_version: MATCH_INDEXER_VERSION,
-          };
+          } = {};
+          if (healthyScan) {
+            patch.analysis_version = MATCH_INDEXER_VERSION;
+          }
           if (matchResult && !match.result) patch.result = matchResult;
           if (recoveredMap && !match.map_name && match.label_source !== 'user') {
             patch.map_name = recoveredMap;
@@ -513,10 +551,15 @@ export async function scanClipTailForEvents(opts: {
           if (recoveredMode && !match.game_mode && match.label_source !== 'user') {
             patch.game_mode = recoveredMode;
           }
-          db.updateMatch(clip.match_id, patch);
+          if (Object.keys(patch).length > 0) {
+            db.updateMatch(clip.match_id, patch);
+          }
         }
       }
     }
+
+    const detail = `Indexed ${ocrFrames.length} tail frames (${totalParseErrors} parse errors, ${markersAdded} new markers${recoveredMap ? `, map: ${recoveredMap}` : ''}${matchResult ? `, result: ${matchResult}` : ''}).`;
+    console.log(`[ZeroFrame][MatchIndexer] ${clip.match_id ?? clip.id} (${clip.game}): ${detail}`);
 
     return {
       status: 'COMPLETED',
@@ -524,8 +567,9 @@ export async function scanClipTailForEvents(opts: {
       matchResult,
       mapName: recoveredMap,
       gameMode: recoveredMode,
+      parseErrors: totalParseErrors,
       events: detected,
-      detail: `Indexed ${ocrFrames.length} tail frames (${markersAdded} new markers${recoveredMap ? `, map: ${recoveredMap}` : ''}${matchResult ? `, result: ${matchResult}` : ''}).`,
+      detail,
     };
   } catch (err) {
     if (signal?.aborted || (err instanceof Error && err.message === 'ABORTED')) {
@@ -624,7 +668,7 @@ function runBatchOcrWorker(
   isGameActive: () => boolean,
   signal?: AbortSignal,
   shouldStopEarly?: (frame: TailOcrFrame) => boolean,
-): Promise<TailOcrFrame[]> {
+): Promise<{ frames: TailOcrFrame[]; parseErrors: number }> {
   return new Promise((resolve) => {
     const child = spawn(
       'powershell.exe',
@@ -640,6 +684,7 @@ function runBatchOcrWorker(
     }
 
     const out: TailOcrFrame[] = [];
+    let parseErrors = 0;
     let buf = '';
     let idx = 0;
     let finished = false;
@@ -662,7 +707,7 @@ function runBatchOcrWorker(
       } catch {
         // ignore
       }
-      resolve(out);
+      resolve({ frames: out, parseErrors });
     };
 
     const onAbort = () => finish();
@@ -697,7 +742,9 @@ function runBatchOcrWorker(
         buf = buf.slice(nl + 1);
         if (line) {
           try {
-            const parsed = JSON.parse(line) as { ready?: boolean; lines?: OcrHudLine[] };
+            // Strip any raw ASCII control chars as belt-and-suspenders alongside UTF-8 worker stdout (v7.4.1)
+            const safeLine = line.replace(/[\x00-\x1f]/g, ' ');
+            const parsed = JSON.parse(safeLine) as { ready?: boolean; lines?: OcrHudLine[] };
             if (parsed.ready) {
               sendNext();
             } else {
@@ -716,6 +763,10 @@ function runBatchOcrWorker(
               sendNext();
             }
           } catch {
+            // Keep placeholder frame & increment parseErrors so failures are observable and never silently poison analysis_version
+            parseErrors += 1;
+            const entry = entries[idx];
+            out.push({ timestampSec: entry ? entry.timestampSec : 0, lines: [] });
             idx += 1;
             sendNext();
           }
@@ -868,7 +919,8 @@ export async function detectLongVodChapters(opts: {
       return { status: 'COMPLETED', sampledFrames: 0, splitPointsSec: [], detail: 'No keyframes extracted.' };
     }
 
-    const ocrFrames = await runBatchOcrWorker(ocrWorkerScriptPath, entries, 'pre', isGameActive, signal);
+    const chapBatch = await runBatchOcrWorker(ocrWorkerScriptPath, entries, 'pre', isGameActive, signal);
+    const ocrFrames = chapBatch.frames;
     const classified = ocrFrames.map((f) => ({
       timestampSec: f.timestampSec,
       classification: classifyHudLinesForGame(clip.game, f.lines).classification,
