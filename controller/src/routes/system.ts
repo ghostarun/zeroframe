@@ -280,6 +280,53 @@ export function createSystemRouter(ctx: ControllerContext): Router {
   router.delete('/benchmarks/live-probe', handleStopLiveProbe);
   router.delete('/benchmarks/quick-check', handleStopLiveProbe);
 
+  // Real alternating A/B FPS audit (Rec OFF vs Rec ON) via PresentMon ETW — never fabricates results
+  router.post('/benchmarks/ab-audit', async (req, res) => {
+    try {
+      const body = (req.body ?? {}) as { processName?: string; reps?: number; durationSec?: number };
+      const st = await ctx.backend.getStatus();
+      if (!st.connected) {
+        res.status(409).json({ error: 'Connect OBS WebSocket before running an A/B recording audit.' });
+        return;
+      }
+      const proc =
+        typeof body.processName === 'string' && body.processName.trim()
+          ? body.processName.trim()
+          : ctx.gameWatcher.getStatus().activeProcess;
+      if (!proc) {
+        res.status(409).json({ error: 'No active game process detected. Launch a game or pass processName.' });
+        return;
+      }
+      const prevMode = st.mode;
+      const standby = ctx.backend as unknown as { enterIdleStandby?: () => Promise<void> };
+      try {
+        const result = await ctx.presentMon.runAbAudit({
+          processName: proc,
+          reps: body.reps,
+          durationSec: body.durationSec,
+          setRecording: async (active) => {
+            if (active) {
+              await ctx.backend.setMode('session_continuous');
+            } else if (typeof standby.enterIdleStandby === 'function') {
+              await standby.enterIdleStandby();
+            } else {
+              await ctx.backend.stopFullMatch();
+            }
+          },
+        });
+        res.json(result);
+      } finally {
+        if (typeof standby.enterIdleStandby === 'function') {
+          await standby.enterIdleStandby().catch(() => {});
+        }
+        await ctx.backend.setMode(prevMode).catch(() => {});
+      }
+    } catch (err) {
+      const statusCode = (err as Error & { statusCode?: number }).statusCode ?? 500;
+      res.status(statusCode).json({ error: err instanceof Error ? err.message : String(err) });
+    }
+  });
+
   // ZF-01: Redact plaintext obsWsPassword; return obsWsPasswordSet + masked placeholder
   router.get('/settings', (_req, res) => {
     res.json({ settings: sanitizeSettingsForApi(ctx.db.getSettings()) });
@@ -856,6 +903,54 @@ export function createSystemRouter(ctx: ControllerContext): Router {
         }
       }
 
+      // Detect whether OBS is currently running before writing files
+      let obsWasRunning = false;
+      if (process.platform === 'win32') {
+        try {
+          const { stdout } = await execFileAsync(
+            'tasklist.exe',
+            ['/FI', 'IMAGENAME eq obs64.exe', '/NH'],
+            { timeout: 3000, windowsHide: true },
+          );
+          obsWasRunning = /obs64\.exe/i.test(String(stdout ?? ''));
+        } catch {
+          obsWasRunning = false;
+        }
+      }
+
+      // Auto-enable OBS WebSocket v5 (port 4455) when OBS is closed so friends don't have to hunt through Tools -> WebSocket!
+      // If OBS is currently running, never clobber its live plugin config (OBS overwrites on exit anyway) — return restartRequired instead.
+      let obsWebsocketConfigured = false;
+      if (!obsWasRunning) {
+        try {
+          const wsCfgDir = path.join(appData, 'obs-studio', 'plugin_config', 'obs-websocket');
+          const wsCfgPath = path.join(wsCfgDir, 'config.json');
+          fs.mkdirSync(wsCfgDir, { recursive: true });
+          let existingWs: Record<string, unknown> = {};
+          if (fs.existsSync(wsCfgPath)) {
+            try {
+              existingWs = JSON.parse(fs.readFileSync(wsCfgPath, 'utf8')) as Record<string, unknown>;
+            } catch {
+              existingWs = {};
+            }
+          }
+          const hasExistingAuth = Boolean(existingWs.auth_required && existingWs.server_password);
+          const nextWs = {
+            ...existingWs,
+            alerts_enabled: existingWs.alerts_enabled ?? false,
+            auth_required: hasExistingAuth ? true : false,
+            first_load: false,
+            server_enabled: true,
+            server_port: Number(existingWs.server_port) || 4455,
+          };
+          fs.writeFileSync(wsCfgPath, JSON.stringify(nextWs, null, 2), 'utf8');
+          copied.push(wsCfgPath);
+          obsWebsocketConfigured = true;
+        } catch {
+          // non-fatal
+        }
+      }
+
       // If OBS WebSocket is already connected, immediately unlock & auto-fit the live scene too
       const b = ctx.backend as unknown as {
         autoFitGameCaptureItems?: (sceneName?: string) => Promise<number>;
@@ -873,6 +968,14 @@ export function createSystemRouter(ctx: ControllerContext): Router {
         detectedGpu: encoderPlan?.gpuName ?? null,
         encoderSelected: encoderPlan?.encoderLabel ?? 'NVENC HEVC P1',
         scenesInstalled: ['ZeroFrame-OW2', 'ZeroFrame-Valorant', 'ZeroFrame-TheFinals', 'ZeroFrame-Master'],
+        obsWasRunning,
+        restartRequired: obsWasRunning,
+        obsWebsocketConfigured,
+        note: obsWasRunning
+          ? 'OBS Studio was running while profiles were written — restart OBS once so it loads ZeroFrame-Competitive and the updated scenes.'
+          : obsWebsocketConfigured
+            ? 'OBS profile, scenes, and WebSocket v5 (port 4455) configured automatically. Launch OBS Studio to connect!'
+            : 'OBS profile and scenes installed.',
         copied,
       });
     } catch (err) {
@@ -903,13 +1006,56 @@ export function createSystemRouter(ctx: ControllerContext): Router {
     }
   });
 
+  let obsInstallStatus: {
+    active: boolean;
+    status: 'idle' | 'installing' | 'installed' | 'failed';
+    startedAt: string | null;
+    finishedAt: string | null;
+    exitCode: number | null;
+    obsPath: string | null;
+    message: string;
+  } = {
+    active: false,
+    status: 'idle',
+    startedAt: null,
+    finishedAt: null,
+    exitCode: null,
+    obsPath: null,
+    message: 'Not started.',
+  };
+
+  router.get('/system/install-obs/status', (_req, res) => {
+    const found = findObsExecutablePath();
+    if (found && obsInstallStatus.status !== 'installed') {
+      obsInstallStatus = {
+        ...obsInstallStatus,
+        active: false,
+        status: 'installed',
+        obsPath: found,
+        finishedAt: obsInstallStatus.finishedAt ?? new Date().toISOString(),
+        message: 'OBS Studio detected on this PC.',
+      };
+    }
+    res.json({ ok: true, install: obsInstallStatus });
+  });
+
   router.post('/system/install-obs', async (_req, res) => {
     const existing = findObsExecutablePath();
     if (existing) {
+      obsInstallStatus = {
+        active: false,
+        status: 'installed',
+        startedAt: obsInstallStatus.startedAt,
+        finishedAt: new Date().toISOString(),
+        exitCode: 0,
+        obsPath: existing,
+        message: 'OBS Studio is already installed on this PC.',
+      };
       res.json({
         ok: true,
         method: 'already_installed',
         path: existing,
+        install: obsInstallStatus,
         message: 'OBS Studio is already installed on this PC.',
       });
       return;
@@ -917,14 +1063,28 @@ export function createSystemRouter(ctx: ControllerContext): Router {
     if (process.platform === 'win32') {
       try {
         await execFileAsync('where.exe', ['winget'], { timeout: 3000, windowsHide: true });
-        // Launch visible winget installer window so Windows UAC & progress bar are transparent to the user
+        if (obsInstallStatus.active) {
+          res.json({
+            ok: true,
+            method: 'winget',
+            install: obsInstallStatus,
+            message: 'OBS Studio installation is already in progress.',
+          });
+          return;
+        }
+        obsInstallStatus = {
+          active: true,
+          status: 'installing',
+          startedAt: new Date().toISOString(),
+          finishedAt: null,
+          exitCode: null,
+          obsPath: null,
+          message: 'Installing OBS Studio via Windows Package Manager (winget)…',
+        };
+        // Track winget child process directly so we report true completion / failure rather than fire-and-forget!
         const child = spawn(
-          'cmd.exe',
+          'winget',
           [
-            '/c',
-            'start',
-            'Install OBS Studio',
-            'winget',
             'install',
             '-e',
             '--id',
@@ -932,13 +1092,41 @@ export function createSystemRouter(ctx: ControllerContext): Router {
             '--accept-package-agreements',
             '--accept-source-agreements',
           ],
-          { detached: true, stdio: 'ignore' },
+          { windowsHide: false, stdio: 'ignore' },
         );
-        child.unref();
+        child.on('exit', (code) => {
+          const installedPath = findObsExecutablePath();
+          obsInstallStatus = {
+            ...obsInstallStatus,
+            active: false,
+            finishedAt: new Date().toISOString(),
+            exitCode: code ?? null,
+            obsPath: installedPath,
+            status: installedPath || code === 0 ? 'installed' : 'failed',
+            message: installedPath
+              ? 'OBS Studio installed successfully!'
+              : code === 0
+                ? 'winget completed — refresh if OBS is installed in a custom folder.'
+                : `OBS Studio installer exited with code ${code ?? 'unknown'}.`,
+          };
+          ctx.sse.broadcast('obs.install_status', obsInstallStatus);
+        });
+        child.on('error', (err) => {
+          obsInstallStatus = {
+            ...obsInstallStatus,
+            active: false,
+            finishedAt: new Date().toISOString(),
+            status: 'failed',
+            message: err.message,
+          };
+          ctx.sse.broadcast('obs.install_status', obsInstallStatus);
+        });
         res.json({
           ok: true,
           method: 'winget',
-          message: 'Started OBS Studio installer via Windows Package Manager (winget). Follow the prompt to finish.',
+          installTracked: true,
+          install: obsInstallStatus,
+          message: 'Started OBS Studio installer via Windows Package Manager (winget). Follow the UAC prompt to finish.',
         });
         return;
       } catch {

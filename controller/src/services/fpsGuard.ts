@@ -119,7 +119,7 @@ export function evaluateFpsGuard(params: {
   obsPreviewEnabled: boolean | null;
   zeroFrameUiProcesses: number;
   gameActive: boolean;
-}): { grade: 'A+' | 'B' | 'C' | 'D'; gradeLabel: string; culprits: FpsCulprit[] } {
+}): { grade: 'A+' | 'B' | 'C' | 'D' | 'N/A'; gradeLabel: string; culprits: FpsCulprit[] } {
   const culprits: FpsCulprit[] = [];
   const { sample, gpuProcesses, captureStatus, obsStats, obsPreviewEnabled, zeroFrameUiProcesses, gameActive } = params;
 
@@ -217,7 +217,25 @@ export function evaluateFpsGuard(params: {
   if (medCount === 1) {
     return { grade: 'B', gradeLabel: 'Minor Overhead', culprits };
   }
-  return { grade: 'A+', gradeLabel: 'Minimal FPS Cost', culprits };
+  // Honest measurement gate: never claim "A+ Minimal FPS Cost" from an idle desktop sample!
+  if (!gameActive) {
+    return {
+      grade: 'N/A',
+      gradeLabel: 'Not Measured (Idle — no active game)',
+      culprits,
+    };
+  }
+  const hasRealInGameSignal =
+    (sample.gameSmPct !== null && sample.gameSmPct > 0) ||
+    (obsStats !== null && (obsStats.renderTotalFrames > 0 || obsStats.outputTotalFrames > 0));
+  if (!hasRealInGameSignal) {
+    return {
+      grade: 'N/A',
+      gradeLabel: 'Not Measured (awaiting in-game frames)',
+      culprits,
+    };
+  }
+  return { grade: 'A+', gradeLabel: 'Measured Low Overhead', culprits };
 }
 
 export interface FpsGuardOptions {

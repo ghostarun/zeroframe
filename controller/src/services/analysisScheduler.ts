@@ -229,12 +229,31 @@ export class AnalysisSchedulerService {
       const running = this.opts.db.updateAnalysisJob(job.id, { status: 'running', error: null }) ?? job;
       this.opts.sse.broadcast('analysis.started', { job: running });
 
+      const countScopedMarkers = (): number => {
+        try {
+          if (job.clip_id) return this.opts.db.listMarkers({ clipId: job.clip_id }).length;
+          if (job.match_id) {
+            const sum = this.opts.db.getMatchSummary(job.match_id);
+            return (sum?.clips ?? []).reduce(
+              (acc, c) => acc + this.opts.db.listMarkers({ clipId: c.id }).length,
+              0,
+            );
+          }
+        } catch {
+          // ignore
+        }
+        return 0;
+      };
+      const markersBefore = countScopedMarkers();
+
       try {
         const result = this.opts.customJobRunner
           ? await this.opts.customJobRunner(running, controller.signal)
           : await this.executeJob(running, controller.signal);
 
         if (this.disposed || !this.opts.db.isOpen()) break;
+        const actualDelta = Math.max(0, countScopedMarkers() - markersBefore);
+        const reconciledMarkersAdded = Math.max(result.markersAdded || 0, actualDelta);
         const latest = this.opts.db.getAnalysisJob(job.id);
         if (latest?.status === 'cancelled') {
           continue;
@@ -242,7 +261,7 @@ export class AnalysisSchedulerService {
         if (controller.signal.aborted || !this.canRunAnalysis()) {
           const deferred = this.opts.db.updateAnalysisJob(job.id, {
             status: 'deferred_game_active',
-            markers_added: result.markersAdded,
+            markers_added: reconciledMarkersAdded,
             error: 'Deferred until competitive game exits.',
           });
           if (deferred) this.opts.sse.broadcast('analysis.deferred', { job: deferred });
@@ -251,9 +270,12 @@ export class AnalysisSchedulerService {
 
         const done = this.opts.db.updateAnalysisJob(job.id, {
           status: 'completed',
-          markers_added: result.markersAdded,
+          markers_added: reconciledMarkersAdded,
           error: null,
         });
+        console.log(
+          `[ZeroFrame][Analysis] Job ${job.id} (${job.kind}) completed: markersAdded=${reconciledMarkersAdded} matchId=${job.match_id ?? 'none'}`,
+        );
         if (done) {
           this.opts.sse.broadcast('analysis.completed', { job: done });
           this.opts.sse.broadcast('scanner.completed', {
@@ -318,11 +340,11 @@ export class AnalysisSchedulerService {
       job.kind === 'audio_emotion' ||
       (job.kind === 'full_match_events' && Boolean(settings.autoAudioHighlightsEnabled));
 
-    // 1. Per-clip killfeed / Valorant event scan (one clip at a time, check signal between clips)
+    // 1. Per-clip event scan (Python-free Node + FFmpeg for OW2, Valorant, and THE FINALS)
     if (runEventScan) {
       for (const clip of targetClips) {
         if (signal.aborted || !this.canRunAnalysis()) return { markersAdded: totalMarkersAdded };
-        if (clip.game === 'overwatch2' || clip.game === 'valorant') {
+        if (clip.game === 'overwatch2' || clip.game === 'valorant' || clip.game === 'the_finals') {
           const res = await this.opts.scanner.scanClip(clip, { signal });
           if (res.status === 'DEFERRED_GAME_ACTIVE') {
             return { markersAdded: totalMarkersAdded };

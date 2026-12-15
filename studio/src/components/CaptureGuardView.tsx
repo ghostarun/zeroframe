@@ -1039,7 +1039,16 @@ export function CaptureGuardView(props: CaptureGuardViewProps) {
             <div className="zf-choice" role="group" aria-label="Capture mode">
               <button
                 type="button"
+                className={mode === 'session_continuous' ? 'active' : ''}
+                title="Recommended: records continuously from game launch to exit and locates match spans, map, and W/L offline with zero live OCR stops."
+                onClick={() => props.onModeChange('session_continuous')}
+              >
+                Continuous session
+              </button>
+              <button
+                type="button"
                 className={mode === 'full_match' ? 'active' : ''}
+                title="Uses live HUD OCR to start/stop per match (skips menus & queues)."
                 onClick={() => props.onModeChange('full_match')}
               >
                 Full match
@@ -1047,6 +1056,7 @@ export function CaptureGuardView(props: CaptureGuardViewProps) {
               <button
                 type="button"
                 className={mode === 'competitive_replay' ? 'active' : ''}
+                title="RAM replay buffer — press F8 to save the last 2 minutes."
                 onClick={() => props.onModeChange('competitive_replay')}
               >
                 Replay buffer

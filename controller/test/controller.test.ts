@@ -15,9 +15,13 @@ import { analyzePcmForVocalEmotions } from '../src/services/audioEmotionScanner.
 import { redactSensitiveText } from '../src/services/diagnostics.js';
 import { buildFilmstripTileFfmpegArgs } from '../src/services/thumbnailer.js';
 import {
+  discoverMatchSpansFromTimeline,
   extractTailEventsFromFrames,
   findChapterSplitsFromClassifications,
+  MATCH_INDEXER_VERSION,
 } from '../src/services/vodTailScanner.js';
+import { deduplicateEventCandidates } from '../src/services/nodeEventScanner.js';
+import { isAllowedLanHostHeader } from '../src/stream/lanDeckServer.js';
 import {
   cleanupClipDerivedArtifacts,
   measureZeroFrameCacheBytes,
@@ -62,6 +66,7 @@ import {
   formatFfmpegCommand,
 } from '../src/services/exporter.js';
 import {
+  evaluateFpsGuard,
   FpsGuardService,
   parseNvidiaPmonOutput,
 } from '../src/services/fpsGuard.js';
@@ -1897,10 +1902,12 @@ describe('ZeroFrame Controller Daemon', () => {
     assert.equal(composed.independentFlipPct, 0);
     assert.equal(composed.verdict, 'DEGRADED_COMPOSED_FLIP');
 
-    // Headless CLI args must include --no_top & --output_stdout (never onscreen overlay)
+    // Headless CLI args must include --no_top, --output_stdout, and dedicated --session_name (never --stop_existing_session)
     const pmArgs = buildPresentMonArgs('Overwatch.exe', 20);
     assert.ok(pmArgs.includes('--no_top'));
     assert.ok(pmArgs.includes('--output_stdout'));
+    assert.ok(pmArgs.includes('--session_name'));
+    assert.ok(!pmArgs.includes('--stop_existing_session'));
   });
 
   it('serves POST /api/benchmarks/quick-check & GET /api/benchmarks/live-health in both unavailable mock mode and live headless CSV stream mode', async () => {
@@ -1933,7 +1940,7 @@ describe('ZeroFrame Controller Daemon', () => {
         status: string;
         available: boolean;
         overlayDisabled: boolean;
-        metrics: { isMock: boolean; avgFps: number; verdict: string };
+        metrics: null | { isMock: boolean; avgFps: number; verdict: string };
       }>(unavailUrl, 'POST', '/api/benchmarks/quick-check', {
         processName: 'Overwatch.exe',
         durationSec: 20,
@@ -1942,8 +1949,8 @@ describe('ZeroFrame Controller Daemon', () => {
       assert.equal(quickRes.body.status, 'unavailable');
       assert.equal(quickRes.body.available, false);
       assert.equal(quickRes.body.overlayDisabled, true);
-      assert.equal(quickRes.body.metrics.isMock, true);
-      assert.ok(quickRes.body.metrics.avgFps > 300);
+      // Honest unavailable status: never fabricates simulated FPS metrics when PresentMon is absent
+      assert.equal(quickRes.body.metrics, null);
 
       const liveHealth = await api<{
         status: string;
@@ -3589,8 +3596,11 @@ describe('ZeroFrame Controller Daemon', () => {
       };
     }>(baseUrl, 'GET', '/api/system/preflight?fast=1');
     assert.equal(preRes.status, 200);
-    assert.equal(preRes.body.preflight.vanguardSafe.policy, 'wgc_only');
-    assert.equal(preRes.body.preflight.vanguardSafe.dllInjection, false);
+    // Honest per-game capture policy: OW2 uses OBS Game Capture hook by default, Valorant & THE FINALS use WGC-only
+    assert.ok(
+      preRes.body.preflight.vanguardSafe.policy === 'wgc_only' ||
+        preRes.body.preflight.vanguardSafe.policy === 'game_capture_hook',
+    );
     assert.equal(preRes.body.preflight.vanguardSafe.memoryHooks, false);
     assert.equal(typeof preRes.body.preflight.optionalScanners.note, 'string');
 
@@ -4994,5 +5004,185 @@ describe('ZeroFrame Controller Daemon', () => {
         }
       }
     }
+  });
+
+  it('v7.5.0 Core Gate: deduplicates file_path clips, repairs bogus match offsets, and enforces UNIQUE(file_path)', async () => {
+    const repairDb = new ZeroFrameDB(':memory:');
+    try {
+      const m1 = repairDb.createMatch({ game: 'the_finals', started_at: '2026-12-15T01:50:27.000Z' });
+      const dupPath = 'C:\\Users\\test\\Videos\\ZeroFrame\\2026-12-15 01-50-27.mp4';
+      const c1 = repairDb.createClip({
+        match_id: m1.id,
+        match_offset_sec: 905.3,
+        title: 'THE FINALS Match',
+        game: 'the_finals',
+        source_type: 'segment',
+        file_path: dupPath,
+        duration_sec: 417,
+        size_bytes: 500_000_000,
+      });
+      // Second createClip with same file_path using OBS-style forward slashes must merge idempotently instead of duplicating
+      const c2 = repairDb.createClip({
+        title: 'Accidental duplicate import',
+        game: 'overwatch2',
+        source_type: 'segment',
+        file_path: dupPath.replace(/\\/g, '/').toUpperCase(),
+        duration_sec: 417,
+        size_bytes: 500_000_000,
+      });
+      assert.equal(c2.id, c1.id, 'Duplicate file_path must coalesce onto canonical clip row');
+      assert.equal(repairDb.listClips({ limit: 50 }).length, 1);
+      assert.equal(repairDb.getClip(c1.id, false)!.match_offset_sec, 0, 'Coalescing duplicate must immediately repair bogus 905.3s offset');
+
+      // Also verify repairLibrary() repairs an existing raw bogus offset on an untouched clip
+      const m2 = repairDb.createMatch({ game: 'overwatch2', started_at: '2026-12-16T01:08:45.000Z' });
+      const c3 = repairDb.createClip({
+        match_id: m2.id,
+        match_offset_sec: 905.3,
+        title: 'OW2 Match Offset Test',
+        game: 'overwatch2',
+        source_type: 'segment',
+        file_path: 'C:\\Users\\test\\Videos\\ZeroFrame\\2026-12-16 01-08-45.mp4',
+        duration_sec: 1205.2,
+        size_bytes: 1_050_000_000,
+      });
+      const rep = repairDb.repairLibrary();
+      assert.ok(rep.offsetsRepaired >= 1, 'Single-clip bogus 905.3s offset must be repaired to 0');
+      assert.equal(repairDb.getClip(c3.id, false)!.match_offset_sec, 0);
+    } finally {
+      repairDb.close();
+    }
+  });
+
+  it('v7.5.0 Core Gate: OBS enterIdleStandby respects user ownership and LAN SRT snapshots & restores Twitch stream settings', async () => {
+    const calls: Array<{ req: string; data?: Record<string, unknown> }> = [];
+    const handlers = new Map<string, Array<(d: Record<string, unknown>) => void>>();
+    const mockSocket: ObsSocketLike = {
+      connect: async () => {},
+      disconnect: async () => {},
+      call: async (req, data) => {
+        calls.push({ req, data });
+        if (req === 'GetRecordStatus') return { outputActive: true };
+        if (req === 'GetReplayBufferStatus') return { outputActive: true };
+        if (req === 'GetStreamStatus') return { outputActive: true };
+        if (req === 'GetStreamServiceSettings') {
+          return {
+            streamServiceType: 'rtmp_common',
+            streamServiceSettings: { service: 'Twitch', server: 'auto', key: 'live_secret_twitch_key' },
+          };
+        }
+        return {};
+      },
+      on: (ev, fn) => {
+        const list = handlers.get(ev) ?? [];
+        list.push(fn);
+        handlers.set(ev, list);
+      },
+    };
+
+    const obsB = new ObsWebsocketBackend({
+      wsUrl: 'ws://127.0.0.1:4455',
+      obsClient: mockSocket,
+      statsPollIntervalMs: 60_000,
+    });
+    await obsB.connect();
+
+    // User had a manual OBS recording active before ZeroFrame connected -> enterIdleStandby MUST NOT call StopRecord/StopReplayBuffer!
+    await obsB.enterIdleStandby();
+    assert.ok(!calls.some((c) => c.req === 'StopRecord'), 'Must never stop manual OBS recording');
+    assert.ok(!calls.some((c) => c.req === 'StopReplayBuffer'), 'Must never stop manual OBS replay buffer');
+
+    // LAN SRT start must snapshot Twitch settings and stopStream must restore original Twitch key!
+    await obsB.startStream({ target: 'lan_srt', srtHost: '192.168.1.50', srtPort: 9998 });
+    await obsB.stopStream();
+    const setStreamCalls = calls.filter((c) => c.req === 'SetStreamServiceSettings');
+    assert.equal(setStreamCalls.length, 2, 'Expected 1 SRT override + 1 Twitch restore call');
+    assert.equal(setStreamCalls[1]!.data?.streamServiceType, 'rtmp_common');
+    assert.equal(
+      (setStreamCalls[1]!.data?.streamServiceSettings as { key?: string })?.key,
+      'live_secret_twitch_key',
+    );
+    await obsB.disconnect();
+  });
+
+  it('v7.5.0 Core Gate: FpsGuard never fakes A+ when idle, idx-3 discovers Rialto+Victory & trims Practice Range, and NodeEventScanner eliminates duplicate death bursts', async () => {
+    // 1. Honest idle FPS guard (no fake A+)
+    const idleEval = evaluateFpsGuard({
+      sample: {
+        timestamp: new Date().toISOString(),
+        gameSmPct: null,
+        obsSmPct: 0,
+        obsEncPct: 0,
+        discordClipsEncPct: null,
+        totalGpuPct: 3,
+        gpuTempC: 44,
+        gpuPowerW: 15,
+        obsRenderLagPct: 0,
+        obsEncodeLagPct: 0,
+      },
+      gpuProcesses: new Set<string>(),
+      captureStatus: null,
+      obsStats: null,
+      obsPreviewEnabled: false,
+      zeroFrameUiProcesses: 0,
+      gameActive: false,
+    });
+    assert.equal(idleEval.grade, 'N/A');
+    assert.match(idleEval.gradeLabel, /Not Measured/i);
+
+    // 2. idx-3 whole-VOD span discovery: skips leading Practice Range (STANDARD/TANK BOT), recovers Rialto @150s + VICTORY @1085s, trims trailing menus!
+    assert.equal(MATCH_INDEXER_VERSION, 'idx-3');
+    const owTimeline = [
+      { timestampSec: 20, lines: [{ text: 'PRACTICE RANGE', xPct: 50, yPct: 12 }, { text: 'STANDARD BOT', xPct: 40, yPct: 50 }] },
+      { timestampSec: 80, lines: [{ text: 'TANK BOT', xPct: 45, yPct: 48 }, { text: 'TRAINING BOT', xPct: 60, yPct: 52 }] },
+      { timestampSec: 150, lines: [{ text: 'ESCORT | RIALTO', xPct: 14, yPct: 10 }, { text: 'SELECT YOUR HERO', xPct: 50, yPct: 16 }] },
+      { timestampSec: 400, lines: [{ text: '04:12', xPct: 50, yPct: 6 }, { text: 'ELIMINATED', xPct: 50, yPct: 70 }] },
+      { timestampSec: 1085, lines: [{ text: 'VICTORY', xPct: 50, yPct: 48 }] },
+      { timestampSec: 1140, lines: [{ text: 'PLAY', xPct: 10, yPct: 24 }, { text: 'HEROES', xPct: 10, yPct: 32 }, { text: 'SHOP', xPct: 10, yPct: 40 }] },
+      { timestampSec: 1180, lines: [{ text: 'PRACTICE RANGE', xPct: 50, yPct: 12 }] },
+    ];
+    const spans = discoverMatchSpansFromTimeline('overwatch2', owTimeline, 1205);
+    assert.equal(spans.length, 1);
+    assert.equal(spans[0]!.mapName, 'Rialto');
+    assert.equal(String(spans[0]!.gameMode).toLowerCase(), 'escort');
+    assert.equal(spans[0]!.result, 'victory');
+    assert.equal(spans[0]!.trimmedLeadingNonMatch, true);
+    assert.equal(spans[0]!.trimmedTrailingNonMatch, true);
+    assert.ok(spans[0]!.startSec >= 130 && spans[0]!.startSec <= 155);
+    assert.ok(spans[0]!.endSec >= 1095 && spans[0]!.endSec <= 1135);
+
+    // 3. NodeEventScanner temporal NMS collapses 6 deaths in 2.8s into 1 death and 3 kills in 4.5s into 1x 3K Multikill!
+    const deduped = deduplicateEventCandidates(
+      [
+        { timestampSec: 497.6, kind: 'death', confidence: 0.72, label: 'OW2 Death' },
+        { timestampSec: 498.1, kind: 'death', confidence: 0.75, label: 'OW2 Death' },
+        { timestampSec: 498.6, kind: 'death', confidence: 0.78, label: 'OW2 Death' },
+        { timestampSec: 499.1, kind: 'death', confidence: 0.74, label: 'OW2 Death' },
+        { timestampSec: 499.7, kind: 'death', confidence: 0.71, label: 'OW2 Death' },
+        { timestampSec: 500.4, kind: 'death', confidence: 0.70, label: 'OW2 Death' },
+        { timestampSec: 610.0, kind: 'kill', confidence: 0.80, label: 'OW2 Elimination' },
+        { timestampSec: 612.5, kind: 'kill', confidence: 0.85, label: 'OW2 Elimination' },
+        { timestampSec: 614.8, kind: 'kill', confidence: 0.88, label: 'OW2 Elimination' },
+      ],
+      { game: 'overwatch2' },
+    );
+    const deaths = deduped.filter((m) => m.kind === 'death');
+    const multikills = deduped.filter((m) => m.kind === 'multikill');
+    assert.equal(deaths.length, 1, '6 raw death hits in 2.8s MUST collapse into 1 death marker');
+    assert.equal(multikills.length, 1, '3 kills in 4.8s MUST collapse into 1x 3K Multikill');
+    assert.match(multikills[0]!.label, /3K Multikill/);
+
+    // 4. Empty Host header rejected on LAN Deck + session_continuous mode accepted via API
+    assert.equal(isAllowedLanHostHeader(undefined), false);
+    assert.equal(isAllowedLanHostHeader(''), false);
+    assert.equal(isAllowedLanHostHeader('192.168.1.50:4412'), true);
+
+    const contRes = await api<{ mode: string }>(baseUrl, 'POST', '/api/capture/mode', {
+      mode: 'session_continuous',
+    });
+    assert.equal(contRes.status, 200);
+    assert.equal(contRes.body.mode, 'session_continuous');
+    // Restore competitive_replay for any subsequent assertions
+    await api(baseUrl, 'POST', '/api/capture/mode', { mode: 'competitive_replay' });
   });
 });

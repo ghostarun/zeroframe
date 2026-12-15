@@ -53,6 +53,7 @@ export interface CaptureBackend {
   ): Promise<GameProfilePolicy>;
   getAudioHealth(): Promise<AudioHealthReport>;
   getObsStats?(): Promise<ObsTelemetryStats | null>;
+  getCurrentRecordingPath?(): string | null;
   startStream(opts?: StreamStartOptions): Promise<CaptureStatus>;
   stopStream(): Promise<CaptureStatus>;
   onEvent(listener: CaptureEventListener): () => void;

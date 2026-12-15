@@ -292,15 +292,56 @@ async function probeHostOptimizerState(forceRefresh = false): Promise<RawHostOpt
 $ErrorActionPreference = 'SilentlyContinue'
 $gpus = @()
 $maxHz = $null
+# Read 64-bit VRAM (qwMemorySize) from Display Class registry to avoid 32-bit Win32_VideoController.AdapterRAM 4 GB overflow
+$regVramByName = @{}
+try {
+  $dispKeys = Get-ChildItem -Path 'HKLM:\SYSTEM\ControlSet001\Control\Class\{4d36e968-e325-11ce-bfc1-08002be10318}' -ErrorAction SilentlyContinue | Where-Object { $_.PSChildName -match '^\d{4}$' }
+  foreach ($dk in $dispKeys) {
+    $props = Get-ItemProperty -Path $dk.PSPath -ErrorAction SilentlyContinue
+    $desc = [string]$props.DriverDesc
+    $qw = $props.'HardwareInformation.qwMemorySize'
+    if ($desc -and $qw -and [double]$qw -gt 0) {
+      $regVramByName[$desc.Trim().ToLowerInvariant()] = [Math]::Round([double]$qw / 1GB, 1)
+    }
+  }
+} catch {}
+
+# Optional nvidia-smi fallback for exact NVIDIA dedicated VRAM
+$nvVramByName = @{}
+try {
+  $nvCmd = Get-Command nvidia-smi -ErrorAction SilentlyContinue
+  if ($nvCmd) {
+    $nvLines = & $nvCmd.Source --query-gpu=name,memory.total --format=csv,noheader,nounits 2>$null
+    foreach ($ln in @($nvLines)) {
+      $parts = ([string]$ln) -split ','
+      if ($parts.Count -ge 2) {
+        $nName = $parts[0].Trim().ToLowerInvariant()
+        $mb = 0.0
+        if ([double]::TryParse($parts[1].Trim(), [ref]$mb) -and $mb -gt 0) {
+          $nvVramByName[$nName] = [Math]::Round($mb / 1024.0, 1)
+        }
+      }
+    }
+  }
+} catch {}
+
 foreach ($vc in (Get-CimInstance Win32_VideoController)) {
+  $vcName = ([string]$vc.Name).Trim()
+  $vcKey = $vcName.ToLowerInvariant()
   $vram = $null
-  if ($vc.AdapterRAM -and $vc.AdapterRAM -gt 0) { $vram = [Math]::Round($vc.AdapterRAM / 1GB, 1) }
+  if ($nvVramByName.ContainsKey($vcKey)) {
+    $vram = $nvVramByName[$vcKey]
+  } elseif ($regVramByName.ContainsKey($vcKey)) {
+    $vram = $regVramByName[$vcKey]
+  } elseif ($vc.AdapterRAM -and $vc.AdapterRAM -gt 0) {
+    $vram = [Math]::Round([double]$vc.AdapterRAM / 1GB, 1)
+  }
   if ($vc.CurrentRefreshRate -and $vc.CurrentRefreshRate -gt 0) {
     if ($null -eq $maxHz -or $vc.CurrentRefreshRate -gt $maxHz) { $maxHz = [int]$vc.CurrentRefreshRate }
   }
   $gpus += [PSCustomObject]@{
-    name = [string]$vc.Name
-    driverVersion = [string]$vc.DriverVersion
+    name = $vcName
+    driverVersion = ([string]$vc.DriverVersion).Trim()
     vramGb = $vram
   }
 }
@@ -326,8 +367,8 @@ $powerName = $null
 try {
   $pOut = (powercfg /getactivescheme) -join ' '
   if ($pOut -match '([0-9a-fA-F-]{36})\s*\(([^)]+)\)') {
-    $powerGuid = $Matches[1]
-    $powerName = $Matches[2]
+    $powerGuid = $Matches[1].Trim()
+    $powerName = $Matches[2].Trim()
   }
 } catch {}
 
@@ -370,15 +411,21 @@ $procs = @(Get-Process | Select-Object -ExpandProperty ProcessName -Unique)
       runningProcesses?: string[] | string;
     };
 
+    const isVirtualDisplayAdapter = (name: string): boolean =>
+      /\b(parsec|virtual\s+display|microsoft\s+basic\s+display|iddsample|spacedesk|citrix|luminoncore|meta\s+virtual|virtual\s+desktop|displaylink)\b/i.test(
+        name,
+      );
     const rawGpuArr = Array.isArray(raw.gpus) ? raw.gpus : raw.gpus ? [raw.gpus] : [];
-    const gpus: DetectedGpuInfo[] = rawGpuArr
+    const parsedGpus: DetectedGpuInfo[] = rawGpuArr
       .filter((g) => g && g.name)
       .map((g) => ({
-        name: String(g.name),
+        name: String(g.name).trim(),
         vendor: classifyGpuVendor(String(g.name)),
-        vramGb: typeof g.vramGb === 'number' ? g.vramGb : null,
-        driverVersion: g.driverVersion ? String(g.driverVersion) : null,
+        vramGb: typeof g.vramGb === 'number' && Number.isFinite(g.vramGb) ? g.vramGb : null,
+        driverVersion: g.driverVersion ? String(g.driverVersion).trim() : null,
       }));
+    const physicalGpus = parsedGpus.filter((g) => !isVirtualDisplayAdapter(g.name));
+    const gpus = physicalGpus.length > 0 ? physicalGpus : parsedGpus;
 
     const runningProcesses = Array.isArray(raw.runningProcesses)
       ? raw.runningProcesses.map(String)
@@ -396,8 +443,8 @@ $procs = @(Get-Process | Select-Object -ExpandProperty ProcessName -Unique)
       historicalCaptureEnabled: typeof raw.historicalCaptureEnabled === 'number' ? raw.historicalCaptureEnabled : null,
       autoGameModeEnabled: typeof raw.autoGameModeEnabled === 'number' ? raw.autoGameModeEnabled : null,
       mouseSpeed: raw.mouseSpeed ?? null,
-      powerPlanGuid: raw.powerPlanGuid ?? null,
-      powerPlanName: raw.powerPlanName ?? null,
+      powerPlanGuid: raw.powerPlanGuid ? String(raw.powerPlanGuid).trim() : null,
+      powerPlanName: raw.powerPlanName ? String(raw.powerPlanName).trim() : null,
       runningProcesses,
     };
     return cachedOptimizerProbe;
@@ -656,7 +703,7 @@ export async function runFpsOptimizerAudit(
     hardware: {
       primaryGpu,
       allGpus: gpus,
-      cpuModel: os.cpus()[0]?.model ?? 'Unknown CPU',
+      cpuModel: (os.cpus()[0]?.model ?? 'Unknown CPU').trim().replace(/\s+/g, ' '),
       cpuCores: os.cpus().length,
       ramGb: Number((os.totalmem() / 1024 ** 3).toFixed(0)),
       isLaptop,

@@ -1,4 +1,4 @@
-export type CaptureMode = 'competitive_replay' | 'full_match';
+export type CaptureMode = 'competitive_replay' | 'full_match' | 'session_continuous';
 
 export type GameId = 'overwatch2' | 'valorant' | 'the_finals' | 'marvel_rivals' | 'aaa_generic';
 
@@ -557,10 +557,17 @@ export interface PreflightReport {
     fallbackNote: string;
   };
   vanguardSafe: {
-    policy: 'wgc_only';
-    dllInjection: false;
+    policy: 'wgc_only' | 'game_capture_hook' | 'per_game_hybrid';
+    activeGame?: string;
+    activeCaptureMethod?: 'window_capture_wgc' | 'game_capture';
+    dllInjection: boolean;
     memoryHooks: false;
     gameBoostDefaultOff: boolean;
+    perGameCapture?: {
+      overwatch2: 'game_capture' | 'window_capture_wgc';
+      valorant: 'window_capture_wgc';
+      the_finals: 'window_capture_wgc';
+    };
     badge: string;
   };
   optionalScanners: {

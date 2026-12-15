@@ -1289,12 +1289,29 @@ export function createMediaRouter(ctx: ControllerContext): Router {
         .readdirSync(clipsDir, { withFileTypes: true })
         .filter((d) => d.isFile() && /\.(mkv|mp4|mov|webm)$/i.test(d.name));
 
+      // Exclude the currently-active OBS recording file AND any file modified within the last 10s
+      // so an in-progress recording is NEVER double-imported while OBS is still writing to it!
+      const activeRecordingPath = ctx.backend.getCurrentRecordingPath?.() ?? null;
+      const activeRecNorm = activeRecordingPath ? path.resolve(activeRecordingPath).toLowerCase() : null;
+      const nowMs = Date.now();
+
       let added = 0;
+      let skippedActive = 0;
       for (const entry of entries) {
         const fullPath = path.resolve(clipsDir, entry.name);
-        if (byPath.has(fullPath.toLowerCase())) continue;
+        const normPath = fullPath.toLowerCase();
+        if (byPath.has(normPath)) continue;
+        if (activeRecNorm && normPath === activeRecNorm) {
+          skippedActive += 1;
+          continue;
+        }
+        if (ctx.db.getClipByFilePath(fullPath)) continue;
 
         const stat = fs.statSync(fullPath);
+        if (nowMs - stat.mtimeMs < 10_000) {
+          skippedActive += 1;
+          continue;
+        }
         const probe = await ctx.mediaProbe.probeFile(fullPath);
         // Skip accidental < 3.5s stub files
         if (probe.probed && probe.durationSec > 0 && probe.durationSec < 3.5) {
@@ -1333,10 +1350,32 @@ export function createMediaRouter(ctx: ControllerContext): Router {
         added += 1;
       }
 
+      const repair = ctx.db.repairLibrary();
       const backfill = ctx.db.backfillOrphanMatches();
       const clips = ctx.db.listClips({ limit: 200 });
-      ctx.sse.broadcast('clips.scanned', { added, removedMissing, offlineCount, total: clips.length, backfill });
-      res.json({ added, removedMissing, offlineCount, backfill, clips });
+      ctx.sse.broadcast('clips.scanned', {
+        added,
+        skippedActive,
+        removedMissing,
+        offlineCount,
+        total: clips.length,
+        backfill,
+        repair,
+      });
+      res.json({ added, skippedActive, removedMissing, offlineCount, backfill, repair, clips });
+    } catch (err) {
+      res.status(500).json({ error: err instanceof Error ? err.message : String(err) });
+    }
+  });
+
+  // On-demand library integrity repair (merges duplicate file_path clips, recomputes match offsets, prunes empty shells)
+  router.post('/matches/repair', (_req, res) => {
+    try {
+      const repair = ctx.db.repairLibrary();
+      const backfill = ctx.db.backfillOrphanMatches();
+      const matches = ctx.db.listMatches({ limit: 200 });
+      ctx.sse.broadcast('library.repaired', { repair, backfill, matchCount: matches.length });
+      res.json({ ok: true, repair, backfill, matchCount: matches.length });
     } catch (err) {
       res.status(500).json({ error: err instanceof Error ? err.message : String(err) });
     }

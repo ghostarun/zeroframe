@@ -1,4 +1,4 @@
-export type CaptureMode = 'competitive_replay' | 'full_match';
+export type CaptureMode = 'competitive_replay' | 'full_match' | 'session_continuous';
 
 export type GameId = 'overwatch2' | 'valorant' | 'the_finals' | 'marvel_rivals' | 'aaa_generic';
 
@@ -618,6 +618,10 @@ export interface StorageQuotaStatus {
   clipsDir: string;
   usedBytes: number;
   usedGb: number;
+  clipsBytes?: number;
+  cacheBytes?: number;
+  orphanFilesCount?: number;
+  orphanFilesBytes?: number;
   maxStorageGb: number;
   usagePercent: number;
   pinnedCount: number;

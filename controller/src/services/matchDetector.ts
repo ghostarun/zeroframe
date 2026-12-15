@@ -90,6 +90,13 @@ const PRACTICE_RANGE_PATTERNS = [
   /\bTRAINING\s+BOT\b/i,
   /\bFRIENDLY\s+BOT\b/i,
   /\bENEMY\s+BOT\b/i,
+  /\bSTANDARD\s+BOT\b/i,
+  /\bTANK\s+BOT\b/i,
+  /\bHEALING\s+BOT\b/i,
+  /\bSHOOTING\s+BOT\b/i,
+  /\bBOT\s+SPAWN\b/i,
+  /\bTRAINING\s+GROUND\b/i,
+  /\bSTANDARD\b.*\bTANK\b|\bTANK\b.*\bSTANDARD\b/i,
 ];
 
 const MATCH_START_PATTERNS = [
@@ -447,12 +454,14 @@ const THE_FINALS_RANGE_PATTERNS = [
 
 const THE_FINALS_MATCH_END_PATTERNS = [
   /\bVICTORY\b/i,
-  /\bDEFEAT\b/i,
+  /\bDEFEAT(?:ED)?\b/i,
+  /\bWINNERS?\b/i,
   /\bKNOCKED\s+OUT\b/i,
+  /\bELIMINATED\s+FROM\s+TOURNAMENT\b/i,
   /\bTOURNAMENT\s+COMPLETE\b/i,
   /\bFINAL\s+ROUND\s+COMPLETE\b/i,
   /\bMATCH\s+SUMMARY\b/i,
-  /\b1ST\s+PLACE\b/i,
+  /\b(?:1ST|2ND|3RD|4TH|FIRST|SECOND|THIRD|FOURTH)\s+PLACE\b/i,
   /\bYOU\s+WIN\b/i,
 ];
 

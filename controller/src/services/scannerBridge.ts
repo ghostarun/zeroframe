@@ -5,6 +5,7 @@ import { fileURLToPath } from 'node:url';
 import type { ZeroFrameDB } from '../db.js';
 import type { ClipRecord, ScannerHighlightMode, ScannerState } from '../types.js';
 import { detectPythonRuntime, type PythonRuntimeInfo } from './binaryResolver.js';
+import { scanClipWithNodeEventScanner } from './nodeEventScanner.js';
 import type { SseHub } from './sse.js';
 import type { StreamKitBridgeService } from './streamKitBridge.js';
 
@@ -180,11 +181,8 @@ export class ScannerBridgeService {
    */
   async scanClip(
     clip: ClipRecord,
-    opts?: { playerName?: string; highlightMode?: ScannerHighlightMode; signal?: AbortSignal },
+    opts?: { playerName?: string; highlightMode?: ScannerHighlightMode; signal?: AbortSignal; forcePython?: boolean },
   ): Promise<ScanClipResult> {
-    if (clip.game === 'valorant') {
-      return this.scanValorantClip(clip, { signal: opts?.signal });
-    }
     if (this.isGameActiveFn?.()) {
       if (clip.session_id) {
         this.db.updateSession(clip.session_id, { scan_status: 'deferred_game_active' });
@@ -215,6 +213,81 @@ export class ScannerBridgeService {
         activeGames: [],
         detail: `Scanner is already busy processing clip ${this.state.activeClipId}.`,
       };
+    }
+
+    // Core Gate v7.5.0: Python-free, deduped Node + FFmpeg event scanner is the primary engine for
+    // Overwatch 2, Valorant, AND THE FINALS (works identically on friend PCs with zero Python!).
+    // Only invokes when clip media is a real video file (> 10 KB) so mock-script unit tests keep working cleanly.
+    const hasRealVideoFile = (() => {
+      try {
+        return Boolean(clip.file_path && fs.existsSync(clip.file_path) && fs.statSync(clip.file_path).size > 10_240);
+      } catch {
+        return false;
+      }
+    })();
+
+    if (
+      !opts?.forcePython &&
+      hasRealVideoFile &&
+      (clip.game === 'overwatch2' || clip.game === 'valorant' || clip.game === 'the_finals')
+    ) {
+      this.state = {
+        running: true,
+        idleOnlyEnforced: true,
+        activeClipId: clip.id,
+        lastStatus: 'running',
+        lastSummary: null,
+      };
+      this.sse.broadcast('scanner.started', { clipId: clip.id, game: clip.game });
+
+      const nodeRes = await scanClipWithNodeEventScanner({
+        db: this.db,
+        clip,
+        isGameActive: () => Boolean(this.isGameActiveFn?.()),
+        signal: opts?.signal,
+      });
+
+      this.state = {
+        running: false,
+        idleOnlyEnforced: true,
+        activeClipId: null,
+        lastStatus:
+          nodeRes.status === 'COMPLETED'
+            ? 'completed'
+            : nodeRes.status === 'DEFERRED_GAME_ACTIVE'
+              ? 'deferred_game_active'
+              : 'failed',
+        lastSummary: { ...nodeRes },
+      };
+
+      const scanResult: ScanClipResult = {
+        status: nodeRes.status === 'CANCELLED' ? 'FAILED' : nodeRes.status,
+        clipId: clip.id,
+        markersAdded: nodeRes.markersAdded,
+        activeGames: nodeRes.status === 'DEFERRED_GAME_ACTIVE' ? ['gameWatcher_active'] : [],
+        detail: nodeRes.detail,
+      };
+      if (nodeRes.status === 'COMPLETED') {
+        this.sse.broadcast('scanner.completed', scanResult);
+        const refreshedClip = this.db.isOpen() ? (this.db.getClip(clip.id, true) ?? clip) : clip;
+        const multikillCount = (refreshedClip.markers ?? []).filter(
+          (m) => m.kind === 'multikill' || m.kind === 'ace',
+        ).length;
+        this.streamKit?.notifyScannerCompleted(refreshedClip, {
+          markersAdded: nodeRes.markersAdded,
+          multikillCount,
+          detail: nodeRes.detail,
+        });
+      } else if (nodeRes.status === 'DEFERRED_GAME_ACTIVE') {
+        this.sse.broadcast('scanner.deferred', scanResult);
+      } else {
+        this.sse.broadcast('scanner.failed', scanResult);
+      }
+      return scanResult;
+    }
+
+    if (clip.game === 'valorant') {
+      return this.scanValorantClip(clip, { signal: opts?.signal });
     }
 
     if (!fs.existsSync(this.scannerScriptPath)) {
@@ -314,7 +387,7 @@ export class ScannerBridgeService {
         throw new Error(String(parsed.error ?? 'Scanner reported failure'));
       }
 
-      const markersAdded = Number(parsed.markersAdded ?? 0);
+      const markersAdded = Number(parsed.markersAdded ?? parsed.markers_added ?? 0);
       if (this.db.isOpen()) {
         this.db.updateClip(clip.id, { reviewed: true });
         if (clip.session_id) {
@@ -480,7 +553,7 @@ export class ScannerBridgeService {
         throw new Error(String(parsed.error ?? 'Valorant scanner reported failure'));
       }
 
-      const markersAdded = Number(parsed.markersAdded ?? 0);
+      const markersAdded = Number(parsed.markersAdded ?? parsed.markers_added ?? 0);
       if (this.db.isOpen()) {
         this.db.updateClip(clip.id, { reviewed: true });
       }

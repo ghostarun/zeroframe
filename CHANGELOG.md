@@ -13,6 +13,36 @@ This project follows [Semantic Versioning](https://semver.org/) (`MAJOR.MINOR.PA
 
 ---
 
+## [7.5.0] — 2026-12-16 *(Core Gate — Local Release Candidate, Held Pending 3-Match/Game Verification)*
+
+**Audit basis:** Opus High `$critic` Core Gate overhaul
+
+### Added & Fixed (Core Gate — Reliability, Honesty & Zero-Python Accuracy)
+- **Continuous Session Recording (`session_continuous`) + Offline Whole-VOD Match-Span Indexer (`idx-3`):**
+  - Added `session_continuous` capture mode (`CaptureGuardView.tsx`, `routes/capture.ts`, `context.ts`, `obsBackend.ts`) that records cleanly from game launch to exit without brittle live OCR start/stop interruptions.
+  - Upgraded offline Match Indexer (`vodTailScanner.ts`) to **`idx-3`** with a fast `-skip_frame nokey` whole-VOD keyframe sweep + `discoverMatchSpansFromTimeline()`, excluding Practice Range (`STANDARD BOT`, `TANK BOT`, `TRAINING BOT`) and menus, recovering map/mode/outcome anywhere in long recordings (including 2+ minutes before EOF), and writing non-destructive `match_spans` trims without false defeats.
+  - Fixed live Practice Range exclusions and THE FINALS placement/defeat regexes (`matchDetector.ts`).
+- **Python-Free Deduplicated Event Scanner (`nodeEventScanner.ts`, `scannerBridge.ts`, `analysisScheduler.ts`):**
+  - Added native Node + bundled FFmpeg rising-edge event scanner for **Overwatch 2**, **Valorant**, AND **THE FINALS** (works identically on friend PCs with zero Python installed — no `SKIPPED_NO_PYTHON`).
+  - Added strict temporal non-max suppression (`deduplicateEventCandidates`: `>= 8.5s` death cooldown, `>= 5.5s` kill cooldown, multikill collapse) eliminating multi-hit duplicate death bursts; reconciled `analysis_jobs.markers_added` directly against actual SQLite marker deltas.
+- **Data Integrity, Duplicate Guard & Offset Repair (`db.ts`, `routes/media.ts`, `obsBackend.ts`, `context.ts`, `quota.ts`):**
+  - Added startup deduplication + `UNIQUE INDEX idx_clips_file_path_unique ON clips(file_path COLLATE NOCASE)` + idempotent `createClip` path merge + `POST /api/matches/repair`.
+  - Excluded active OBS output paths and recently modified (`< 10s`) files from `/clips/scan-folder` to prevent mid-recording double imports.
+  - Replaced hardcoded `300s` placeholder duration with real elapsed recording time and automatic `recomputeMatchOffsets()` on probe/startup (fixing bogus `905.3s` single-clip offsets).
+  - Added structured `[ZeroFrame][*]` lifecycle logging and transparent storage breakdown (`clipsBytes`, `cacheBytes`, `orphanFilesCount`, `orphanFilesBytes`).
+- **Honest FPS Measurement, PresentMon A/B Auditor & 12 GB VRAM Fix (`fpsGuard.ts`, `presentMonSidecar.ts`, `fpsOptimizer.ts`, `routes/system.ts`):**
+  - Removed idle-desktop `"A+ Minimal FPS Cost"` grading (returns honest `Not Measured (Idle)` when no game is active) and removed fabricated `318.4 FPS` PresentMon mock telemetry when PresentMon is absent.
+  - Replaced `--stop_existing_session` with isolated `--session_name ZeroFrame_PM_<pid>` and added real alternating `POST /api/benchmarks/ab-audit` (Rec OFF vs Rec ON with mean, P99, 1% low, and 95% CI).
+  - Fixed 32-bit `Win32_VideoController.AdapterRAM` 4 GB overflow via 64-bit registry `HardwareInformation.qwMemorySize` + `nvidia-smi` fallback, filtered virtual display adapters (Parsec/Basic Display), and trimmed CPU/power-plan labels.
+- **OBS Ownership Safety, LAN SRT Restore & Friend-PC Setup Hardening (`obsBackend.ts`, `routes/system.ts`, `index.ts`, `lanDeckServer.ts`, `diagnostics.ts`, `build-friends-beta.ps1`):**
+  - Guarded `enterIdleStandby()` so ZeroFrame NEVER stops a user's pre-existing manual OBS recording or replay buffer.
+  - Snapshotted `GetStreamServiceSettings` before `lan_srt` override and automatically restored original Twitch/YouTube stream settings on `stopStream()`, `StreamStateChanged`, and `disconnect()`.
+  - Auto-configured OBS WebSocket v5 (`config.json`, port `4455`) during `install-obs-profile` when OBS is closed (and flagged `restartRequired` if OBS is running), tracked `winget` OBS install status (`GET /api/system/install-obs/status`), and added connection retries to `autoStartObs`.
+  - Hardened `LanDeckServer`: rejected missing/empty `Host` headers, added `/pair` + `HttpOnly; SameSite=Strict` session cookie, and stripped `?token=` from browser URL history via `history.replaceState`.
+  - Scrubbed false `"WGC-only for OW2"` and `"zero-FPS-tax"` claims across `diagnostics.ts`, `FRIENDS-BETA-SETUP.md`, `README.md`, and `SetupWayfinderModal.tsx`; updated `THIRD-PARTY-NOTICES.txt` to accurate **GNU GPLv3** for FFmpeg and added shared-DLL FFmpeg support to `build-friends-beta.ps1`.
+
+---
+
 ## [7.4.2] — 2026-12-16
 
 **Patch log:** [`docs/patches/v7.4.2-optimizer-fixes-and-header-ux.md`](./docs/patches/v7.4.2-optimizer-fixes-and-header-ux.md) · **Git tags:** `zeroframe` `v7.4.2` / `desktop-apps` `zeroframe-v7.4.2`

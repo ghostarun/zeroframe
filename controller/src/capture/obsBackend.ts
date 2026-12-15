@@ -151,6 +151,10 @@ export class ObsWebsocketBackend implements CaptureBackend {
   private audioSyncInFlight: Promise<void> | null = null;
   private startedRecordingByZeroFrame = false;
   private startedReplayByZeroFrame = false;
+  private savedStreamServiceBeforeSrt: {
+    streamServiceType: string;
+    streamServiceSettings: Record<string, unknown>;
+  } | null = null;
   private readonly audioRepairLog: Array<{
     timestamp: string;
     track: number;
@@ -170,8 +174,9 @@ export class ObsWebsocketBackend implements CaptureBackend {
   private latestStats: ObsTelemetryStats | null = null;
   private statsTimer: NodeJS.Timeout | null = null;
   private pendingReplaySaves: PendingReplaySave[] = [];
-  // ZF-07: Track active recording segment path so completed segments are emitted once with real disk size
+  // ZF-07: Track active recording segment path + start timestamp so completed segments are emitted once with realistic duration
   private currentRecordingPath: string | null = null;
+  private currentRecordingStartedAtMs: number | null = null;
   private readonly emittedSegmentPaths = new Set<string>();
 
   // Track-level audio health + WASAPI dead-stream watchdog state
@@ -354,15 +359,21 @@ export class ObsWebsocketBackend implements CaptureBackend {
         if (outputPath) {
           this.currentRecordingPath = outputPath;
         }
-      } else if (this.mode === 'full_match') {
+        if (this.currentRecordingStartedAtMs === null) {
+          this.currentRecordingStartedAtMs = Date.now();
+        }
+      } else if (this.mode === 'full_match' || this.mode === 'session_continuous') {
         const finalPath = this.currentRecordingPath || outputPath;
+        const startedMs = this.currentRecordingStartedAtMs;
         this.currentRecordingPath = null;
+        this.currentRecordingStartedAtMs = null;
         if (finalPath && !this.emittedSegmentPaths.has(finalPath)) {
           this.rememberEmittedSegment(finalPath);
-          void this.emitSegmentFromPath(finalPath);
+          void this.emitSegmentFromPath(finalPath, startedMs);
         }
       } else {
         this.currentRecordingPath = null;
+        this.currentRecordingStartedAtMs = null;
       }
     });
 
@@ -371,15 +382,17 @@ export class ObsWebsocketBackend implements CaptureBackend {
       const nextPath = (data as { newOutputPath?: string })?.newOutputPath
         ? String((data as { newOutputPath?: string }).newOutputPath)
         : null;
-      if (this.mode === 'full_match') {
+      const prevStartedMs = this.currentRecordingStartedAtMs;
+      if (this.mode === 'full_match' || this.mode === 'session_continuous') {
         const completedPath = this.currentRecordingPath;
         if (completedPath && completedPath !== nextPath && !this.emittedSegmentPaths.has(completedPath)) {
           this.rememberEmittedSegment(completedPath);
-          void this.emitSegmentFromPath(completedPath);
+          void this.emitSegmentFromPath(completedPath, prevStartedMs);
         }
       }
       if (nextPath) {
         this.currentRecordingPath = nextPath;
+        this.currentRecordingStartedAtMs = Date.now();
       }
     });
 
@@ -387,6 +400,9 @@ export class ObsWebsocketBackend implements CaptureBackend {
       this.streamingActive = Boolean(data?.outputActive);
       if (!this.streamingActive) {
         this.streamTarget = null;
+        if (this.savedStreamServiceBeforeSrt) {
+          void this.restoreStreamServiceAfterSrt();
+        }
       }
       this.emit({
         type: 'stream_changed',
@@ -637,7 +653,11 @@ export class ObsWebsocketBackend implements CaptureBackend {
     }
   }
 
-  private async emitSegmentFromPath(filePath: string): Promise<void> {
+  public getCurrentRecordingPath(): string | null {
+    return this.recordingActive ? this.currentRecordingPath : null;
+  }
+
+  private async emitSegmentFromPath(filePath: string, startedAtMs?: number | null): Promise<void> {
     let sizeBytes = 0;
     try {
       if (fs.existsSync(filePath)) {
@@ -646,12 +666,16 @@ export class ObsWebsocketBackend implements CaptureBackend {
     } catch {
       sizeBytes = 0;
     }
+    const elapsedSec =
+      startedAtMs && Number.isFinite(startedAtMs) && Date.now() > startedAtMs
+        ? Number(Math.max(1, (Date.now() - startedAtMs) / 1000).toFixed(1))
+        : 0;
     // Defer ffprobe subprocess spawning while a game is actively running; post-game flush probes exact metadata
     if (this.isGameActiveFn?.()) {
       this.emit({
         type: 'segment_created',
         filePath,
-        durationSec: 300,
+        durationSec: elapsedSec,
         sizeBytes,
         game: this.policy.game,
         createdAt: new Date().toISOString(),
@@ -659,13 +683,13 @@ export class ObsWebsocketBackend implements CaptureBackend {
       return;
     }
     const probed = await this.mediaProbe.probeFile(filePath, {
-      durationSec: 300,
+      durationSec: elapsedSec,
       sizeBytes,
     });
     this.emit({
       type: 'segment_created',
       filePath,
-      durationSec: probed.durationSec || 300,
+      durationSec: probed.durationSec || elapsedSec,
       sizeBytes: probed.sizeBytes || sizeBytes,
       game: this.policy.game,
       createdAt: new Date().toISOString(),
@@ -833,21 +857,24 @@ export class ObsWebsocketBackend implements CaptureBackend {
 
   public async enterIdleStandby(): Promise<void> {
     if (!this.connected) return;
-    if (this.recordingActive) {
+    // Only stop OBS outputs that ZeroFrame itself started — NEVER kill a user's manual OBS recording or replay buffer!
+    if (this.recordingActive && this.startedRecordingByZeroFrame) {
       try {
         await this.obs.call('StopRecord');
       } catch {
         // ignore
       }
       this.recordingActive = false;
+      this.startedRecordingByZeroFrame = false;
     }
-    if (this.replayBufferActive) {
+    if (this.replayBufferActive && this.startedReplayByZeroFrame) {
       try {
         await this.obs.call('StopReplayBuffer');
       } catch {
         // ignore
       }
       this.replayBufferActive = false;
+      this.startedReplayByZeroFrame = false;
     }
   }
 
@@ -1086,6 +1113,7 @@ export class ObsWebsocketBackend implements CaptureBackend {
 
   async disconnect(): Promise<void> {
     this.stopStatsPolling();
+    await this.restoreStreamServiceAfterSrt();
     this.rejectAllPendingSaves('Controller disconnecting from OBS.');
     try {
       await this.obs.disconnect();
@@ -1343,6 +1371,7 @@ export class ObsWebsocketBackend implements CaptureBackend {
     if (!this.replayBufferActive) {
       await this.obs.call('StartReplayBuffer');
       this.replayBufferActive = true;
+      this.startedReplayByZeroFrame = true;
     }
 
     const startedAtMs = Date.now();
@@ -1877,13 +1906,28 @@ export class ObsWebsocketBackend implements CaptureBackend {
     return this.buildAudioHealthSnapshot();
   }
 
+  private async restoreStreamServiceAfterSrt(): Promise<void> {
+    const saved = this.savedStreamServiceBeforeSrt;
+    if (!saved || !this.connected) return;
+    this.savedStreamServiceBeforeSrt = null;
+    try {
+      await this.obs.call('SetStreamServiceSettings', {
+        streamServiceType: saved.streamServiceType,
+        streamServiceSettings: saved.streamServiceSettings,
+      });
+    } catch {
+      // keep non-fatal on teardown
+    }
+  }
+
   async startStream(opts?: StreamStartOptions): Promise<CaptureStatus> {
     const target: StreamTarget = opts?.target ?? 'twitch';
     if (!this.connected) {
       throw new Error('OBS WebSocket is not connected.');
     }
 
-    // For LAN SRT offload, validate host strictly (ZF-01) and configure OBS custom service cleanly
+    // For LAN SRT offload, snapshot the user's existing Twitch/YouTube stream settings BEFORE overriding,
+    // so stopStream() / StreamStateChanged / disconnect() always restores their original stream key!
     if (target === 'lan_srt') {
       const rawHost = opts?.srtHost ?? this.options.lanSrtHost;
       const hostCheck = validateSrtHost(rawHost, { allowExternal: Boolean(opts?.allowExternalSrt) });
@@ -1894,6 +1938,22 @@ export class ObsWebsocketBackend implements CaptureBackend {
       const port = Math.round(Number(opts?.srtPort ?? this.options.lanSrtPort));
       if (!Number.isFinite(port) || port < 1 || port > 65535) {
         throw new Error(`Invalid SRT port: ${port}`);
+      }
+      if (!this.savedStreamServiceBeforeSrt) {
+        try {
+          const existing = (await this.obs.call('GetStreamServiceSettings')) as {
+            streamServiceType?: string;
+            streamServiceSettings?: Record<string, unknown>;
+          };
+          if (existing?.streamServiceType && existing.streamServiceSettings) {
+            this.savedStreamServiceBeforeSrt = {
+              streamServiceType: String(existing.streamServiceType),
+              streamServiceSettings: { ...existing.streamServiceSettings },
+            };
+          }
+        } catch {
+          // If OBS cannot return existing settings, continue safely
+        }
       }
       const srtUrl = `srt://${host}:${port}?mode=caller&latency=80000`;
       try {
@@ -1906,14 +1966,44 @@ export class ObsWebsocketBackend implements CaptureBackend {
         });
       } catch (err) {
         this.lastError = err instanceof Error ? err.message : String(err);
+        await this.restoreStreamServiceAfterSrt();
+        throw err;
       }
+    } else if (this.savedStreamServiceBeforeSrt) {
+      // Starting Twitch/other target after a prior LAN SRT session: restore original settings first
+      await this.restoreStreamServiceAfterSrt();
     }
 
-    await this.obs.call('StartStream');
-    this.streamingActive = true;
-    this.streamTarget = target;
+    try {
+      await this.obs.call('StartStream');
+    } catch (err) {
+      if (target === 'lan_srt') {
+        await this.restoreStreamServiceAfterSrt();
+      }
+      throw err;
+    }
+
+    // Confirm real OBS stream state instead of blindly assuming active
+    let confirmedActive = true;
+    try {
+      const st = (await this.obs.call('GetStreamStatus')) as {
+        outputActive?: boolean;
+        outputReconnecting?: boolean;
+      };
+      if (typeof st?.outputActive === 'boolean') {
+        confirmedActive = st.outputActive || Boolean(st.outputReconnecting);
+      }
+    } catch {
+      // fallback if mock/older OBS doesn't support GetStreamStatus
+    }
+
+    this.streamingActive = confirmedActive;
+    this.streamTarget = confirmedActive ? target : null;
+    if (!confirmedActive && target === 'lan_srt') {
+      await this.restoreStreamServiceAfterSrt();
+    }
     const status = this.snapshotStatus();
-    this.emit({ type: 'stream_changed', streamingActive: true, status });
+    this.emit({ type: 'stream_changed', streamingActive: this.streamingActive, status });
     return status;
   }
 
@@ -1923,6 +2013,7 @@ export class ObsWebsocketBackend implements CaptureBackend {
     }
     this.streamingActive = false;
     this.streamTarget = null;
+    await this.restoreStreamServiceAfterSrt();
     const status = this.snapshotStatus();
     this.emit({ type: 'stream_changed', streamingActive: false, status });
     return status;

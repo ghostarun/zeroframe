@@ -159,7 +159,7 @@ export class MockCaptureBackend implements CaptureBackend {
   async connect(): Promise<void> {
     this.connected = true;
     this.replayBufferActive = true;
-    this.recordingActive = this.mode === 'full_match';
+    this.recordingActive = this.mode === 'full_match' || this.mode === 'session_continuous';
     this.emit({ type: 'connected', status: this.snapshotStatus() });
   }
 
@@ -179,7 +179,7 @@ export class MockCaptureBackend implements CaptureBackend {
     this.mode = mode;
     if (this.connected) {
       this.replayBufferActive = true;
-      this.recordingActive = mode === 'full_match';
+      this.recordingActive = mode === 'full_match' || mode === 'session_continuous';
     }
     const status = this.snapshotStatus();
     this.emit({ type: 'mode_changed', mode, status });

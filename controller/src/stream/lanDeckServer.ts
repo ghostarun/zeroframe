@@ -44,13 +44,30 @@ export function isAllowedLanOrigin(originHeader: string): boolean {
 }
 
 export function isAllowedLanHostHeader(hostHeader: string | undefined): boolean {
-  if (!hostHeader) return true;
+  if (!hostHeader) return false;
   const trimmed = hostHeader.trim();
   if (!trimmed) return false;
   const withoutPort = trimmed.startsWith('[')
     ? trimmed.slice(0, trimmed.indexOf(']') + 1)
     : trimmed.split(':')[0] ?? '';
   return isAllowedLanHostname(withoutPort);
+}
+
+function parseCookieHeader(raw: string | undefined, name: string): string {
+  if (!raw) return '';
+  for (const part of raw.split(';')) {
+    const idx = part.indexOf('=');
+    if (idx <= 0) continue;
+    const k = part.slice(0, idx).trim();
+    if (k === name) {
+      try {
+        return decodeURIComponent(part.slice(idx + 1).trim());
+      } catch {
+        return part.slice(idx + 1).trim();
+      }
+    }
+  }
+  return '';
 }
 
 function timingSafeTokenEquals(a: string, b: string): boolean {
@@ -228,9 +245,14 @@ function renderMobileDeckHtml(): string {
 </div>
 <div id="toast" class="toast"></div>
 <script>
+  // Immediately scrub pairing token from address bar & history once HttpOnly session cookie is issued
   const params = new URLSearchParams(location.search);
   const TOKEN = params.get('token') || '';
-  const headers = { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + TOKEN };
+  if (TOKEN && history.replaceState) {
+    try { history.replaceState(null, '', '/deck'); } catch {}
+  }
+  const headers = { 'Content-Type': 'application/json' };
+  if (TOKEN) headers['Authorization'] = 'Bearer ' + TOKEN;
   let toastTimer = null;
   let lastCueAt = 0;
 
@@ -243,7 +265,7 @@ function renderMobileDeckHtml(): string {
   }
 
   async function post(path, body) {
-    const res = await fetch(path, { method: 'POST', headers, body: JSON.stringify(body || {}) });
+    const res = await fetch(path, { method: 'POST', credentials: 'same-origin', headers, body: JSON.stringify(body || {}) });
     if (!res.ok) throw new Error('HTTP ' + res.status);
     return res.json();
   }
@@ -286,7 +308,7 @@ function renderMobileDeckHtml(): string {
     });
   }
 
-  const es = new EventSource('/api/deck/events?token=' + encodeURIComponent(TOKEN));
+  const es = new EventSource('/api/deck/events');
   es.onopen = () => document.getElementById('dot').classList.remove('off');
   es.onerror = () => document.getElementById('dot').classList.add('off');
   es.addEventListener('snapshot', (e) => { try { render(JSON.parse(e.data).data); } catch {} });
@@ -375,8 +397,9 @@ export class LanDeckServer {
       const headerTok = typeof req.headers['x-zeroframe-deck-token'] === 'string'
         ? req.headers['x-zeroframe-deck-token'].trim()
         : '';
+      const cookieTok = parseCookieHeader(req.headers.cookie, 'zf_deck_session');
       const queryTok = typeof req.query.token === 'string' ? req.query.token.trim() : '';
-      const supplied = bearer || headerTok || queryTok;
+      const supplied = bearer || headerTok || cookieTok || queryTok;
       if (!timingSafeTokenEquals(supplied, this.token)) {
         res.status(401).json({ error: 'Invalid or missing ZeroFrame LAN Deck pairing token.' });
         return;
@@ -384,7 +407,24 @@ export class LanDeckServer {
       next();
     };
 
+    app.get('/pair', requireToken, (_req, res) => {
+      if (this.token) {
+        res.setHeader(
+          'Set-Cookie',
+          `zf_deck_session=${encodeURIComponent(this.token)}; Path=/; HttpOnly; SameSite=Strict`,
+        );
+      }
+      res.redirect(302, '/deck');
+    });
+
     app.get('/deck', requireToken, (_req, res) => {
+      // Issue HttpOnly session cookie on initial QR scan so subsequent fetches & SSE never need ?token= in URL
+      if (this.token) {
+        res.setHeader(
+          'Set-Cookie',
+          `zf_deck_session=${encodeURIComponent(this.token)}; Path=/; HttpOnly; SameSite=Strict`,
+        );
+      }
       res.setHeader('Content-Type', 'text/html; charset=utf-8');
       res.send(renderMobileDeckHtml());
     });

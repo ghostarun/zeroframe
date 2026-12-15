@@ -9,8 +9,8 @@ import { classifyHudLinesForGame, type OcrHudLine } from './matchDetector.js';
 import { extractMatchMetaForGame, matchTheFinalsPlacement } from './matchLibrary.js';
 
 // Independent Match Indexer schema revision (decoupled from App SemVer so normal app updates don't
-// wastefully re-scan 40+ already-indexed VODs, while bumping idx-2 automatically retries v7.4.0 runs!).
-export const MATCH_INDEXER_VERSION = 'idx-2';
+// wastefully re-scan already-indexed VODs; idx-3 adds whole-VOD -skip_frame nokey sweep + Practice Range span trimming).
+export const MATCH_INDEXER_VERSION = 'idx-3';
 
 // Ignore ZeroFrame Stream overlay alert text if a stream overlay was encoded into a VOD (B10 defense-in-depth)
 const STREAM_OVERLAY_NOISE_RE =
@@ -228,12 +228,193 @@ export function extractTailEventsFromFrames(
   return events;
 }
 
+export interface DiscoveredMatchSpan {
+  startSec: number;
+  endSec: number;
+  mapName: string | null;
+  gameMode: string | null;
+  result: 'victory' | 'defeat' | 'draw' | null;
+  outcomeSec: number | null;
+  trimmedLeadingNonMatch: boolean;
+  trimmedTrailingNonMatch: boolean;
+}
+
+const OUTCOME_VICTORY_RE = /\bVICTORY\b/i;
+const OUTCOME_DEFEAT_RE = /\bDEFEAT(?:ED)?\b/i;
+const THE_FINALS_WIN_RE = /\b(?:WINNERS?|1ST\s+PLACE|FIRST\s+PLACE|TOURNAMENT\s+WIN|YOU\s+WIN)\b/i;
+
+/**
+ * Pure deterministic offline match-span finder across a full-VOD timeline of OCR frames.
+ * - Excludes Practice Range (STANDARD BOT / TANK BOT / PRACTICE RANGE) and lobby/queue menus.
+ * - Recovers map name & mode from ANY point in the match (map vote, hero select, TAB scoreboard, loading screen).
+ * - Recovers VICTORY / DEFEAT / DRAW / THE FINALS placement banners ANYWHERE in the recording
+ *   (even when trailing menus or Practice Range follow 2+ minutes before EOF).
+ * - Never fabricates a defeat when no explicit final banner/placement was seen.
+ */
+export function discoverMatchSpansFromTimeline(
+  game: GameId,
+  frames: TailOcrFrame[],
+  clipDurationSec: number,
+): DiscoveredMatchSpan[] {
+  if (!frames.length || clipDurationSec <= 0) return [];
+  const sorted = [...frames].sort((a, b) => a.timestampSec - b.timestampSec);
+
+  interface WorkingSpan {
+    startSec: number;
+    lastLiveSec: number;
+    endSec: number;
+    mapName: string | null;
+    gameMode: string | null;
+    result: 'victory' | 'defeat' | 'draw' | null;
+    outcomeSec: number | null;
+    liveFrameCount: number;
+  }
+
+  const spans: WorkingSpan[] = [];
+  let current: WorkingSpan | null = null;
+  let consecutiveNonMatch = 0;
+
+  const finalizeCurrent = (endOverrideSec?: number) => {
+    if (!current) return;
+    const rawEnd = endOverrideSec ?? current.endSec;
+    const dur = rawEnd - current.startSec;
+    // Keep genuine matches (>= 45s OR has explicit outcome banner OR explicit map + >=2 live frames)
+    if (dur >= 45 || current.result !== null || (current.mapName && current.liveFrameCount >= 2)) {
+      current.endSec = Number(Math.min(clipDurationSec, Math.max(current.startSec + 5, rawEnd)).toFixed(2));
+      spans.push(current);
+    }
+    current = null;
+    consecutiveNonMatch = 0;
+  };
+
+  for (const frame of sorted) {
+    const cleanLines = filterNonOverlayLines(frame.lines);
+    const fullText = cleanLines.map((l) => l.text).join(' | ');
+    if (!fullText.trim()) continue;
+
+    const hud = classifyHudLinesForGame(game, cleanLines);
+    const meta = extractMatchMetaForGame(game, cleanLines);
+
+    // Detect explicit final outcome banner on this frame (never mid-match 'ELIMINATED' popups!)
+    let frameResult: 'victory' | 'defeat' | 'draw' | null = null;
+    const tfPlacement = game === 'the_finals' ? matchTheFinalsPlacement(cleanLines) : null;
+    if (
+      tfPlacement?.result === 'victory' ||
+      OUTCOME_VICTORY_RE.test(fullText) ||
+      (game === 'the_finals' && THE_FINALS_WIN_RE.test(fullText))
+    ) {
+      frameResult = 'victory';
+    } else if (tfPlacement?.result === 'defeat' || OUTCOME_DEFEAT_RE.test(fullText)) {
+      frameResult = 'defeat';
+    } else if (
+      /\bDRAW\b/i.test(fullText) &&
+      cleanLines.some((l) => l.yPct >= 28 && l.yPct <= 68 && /\bDRAW\b/i.test(l.text))
+    ) {
+      frameResult = 'draw';
+    }
+
+    const isPracticeOrMenu =
+      hud.classification === 'menu_or_queue' ||
+      /\b(?:PRACTICE\s+RANGE|TRAINING\s+BOT|STANDARD\s+BOT|TANK\s+BOT|FRIENDLY\s+BOT|ENEMY\s+BOT)\b/i.test(
+        fullText,
+      );
+    // Skip OW2 Map Vote selection screens where 3 candidate maps are listed simultaneously (wait for winning map on Hero Select / TAB!)
+    const isMapVoteScreen =
+      game === 'overwatch2' && /\b(?:MAP\s+VOTE|VOTE\s+FOR\s+(?:A\s+)?MAP|VOTING\s+ENDS)\b/i.test(fullText);
+    const trustedMapName = isMapVoteScreen ? null : (meta.mapName ?? null);
+    const isLiveSignal =
+      !isPracticeOrMenu &&
+      (hud.classification === 'in_match' ||
+        hud.classification === 'match_start' ||
+        Boolean(trustedMapName) ||
+        frameResult !== null);
+
+    if (isPracticeOrMenu && !frameResult) {
+      if (current) {
+        consecutiveNonMatch += 1;
+        // Require >= 3 consecutive non-match frames (or >= 2 if an outcome was already seen) so a brief menu/hero-swap never splits a live match
+        const needed = current.outcomeSec !== null ? 2 : 3;
+        if (consecutiveNonMatch >= needed && current.lastLiveSec - current.startSec >= 90) {
+          const padEnd = current.outcomeSec !== null ? current.outcomeSec + 18 : current.lastLiveSec + 12;
+          finalizeCurrent(Math.min(frame.timestampSec, padEnd));
+        }
+      }
+      continue;
+    }
+
+    if (isLiveSignal) {
+      consecutiveNonMatch = 0;
+      if (!current) {
+        current = {
+          startSec: Math.max(0, Number((frame.timestampSec - 6).toFixed(2))),
+          lastLiveSec: frame.timestampSec,
+          endSec: Math.min(clipDurationSec, frame.timestampSec + 15),
+          mapName: trustedMapName,
+          gameMode: meta.gameMode ? String(meta.gameMode) : null,
+          result: frameResult,
+          outcomeSec: frameResult ? frame.timestampSec : null,
+          liveFrameCount: 1,
+        };
+      } else {
+        // If we already recorded an outcome >= 60s earlier and now see a new map/match_start, split into a second match!
+        if (
+          current.outcomeSec !== null &&
+          frame.timestampSec - current.outcomeSec >= 45 &&
+          (hud.classification === 'match_start' ||
+            (trustedMapName && current.mapName && trustedMapName !== current.mapName))
+        ) {
+          finalizeCurrent(Math.min(frame.timestampSec - 2, current.outcomeSec + 20));
+          current = {
+            startSec: Math.max(0, Number((frame.timestampSec - 6).toFixed(2))),
+            lastLiveSec: frame.timestampSec,
+            endSec: Math.min(clipDurationSec, frame.timestampSec + 15),
+            mapName: trustedMapName,
+            gameMode: meta.gameMode ? String(meta.gameMode) : null,
+            result: frameResult,
+            outcomeSec: frameResult ? frame.timestampSec : null,
+            liveFrameCount: 1,
+          };
+          continue;
+        }
+
+        current.lastLiveSec = frame.timestampSec;
+        current.endSec = Math.min(clipDurationSec, frame.timestampSec + 15);
+        current.liveFrameCount += 1;
+        if (trustedMapName && !current.mapName) current.mapName = trustedMapName;
+        if (meta.gameMode && !current.gameMode) current.gameMode = String(meta.gameMode);
+        if (frameResult && !current.result) {
+          current.result = frameResult;
+          current.outcomeSec = frame.timestampSec;
+          current.endSec = Math.min(clipDurationSec, frame.timestampSec + 20);
+        }
+      }
+    }
+  }
+
+  if (current) {
+    const padEnd = current.outcomeSec !== null ? Math.min(clipDurationSec, current.outcomeSec + 20) : clipDurationSec;
+    finalizeCurrent(padEnd);
+  }
+
+  return spans.map((sp) => ({
+    startSec: Number(sp.startSec.toFixed(2)),
+    endSec: Number(sp.endSec.toFixed(2)),
+    mapName: sp.mapName,
+    gameMode: sp.gameMode,
+    result: sp.result,
+    outcomeSec: sp.outcomeSec !== null ? Number(sp.outcomeSec.toFixed(2)) : null,
+    trimmedLeadingNonMatch: sp.startSec >= 25,
+    trimmedTrailingNonMatch: clipDurationSec - sp.endSec >= 25,
+  }));
+}
+
 export interface TailScanResult {
   status: 'COMPLETED' | 'DEFERRED_GAME_ACTIVE' | 'CANCELLED' | 'FAILED';
   markersAdded: number;
   matchResult: 'victory' | 'defeat' | 'draw' | null;
   mapName?: string | null;
   gameMode?: string | null;
+  spans?: DiscoveredMatchSpan[];
   parseErrors?: number;
   events: DetectedTailEvent[];
   detail: string;
@@ -431,18 +612,96 @@ export async function scanClipTailForEvents(opts: {
       };
     }
 
-    const detected = extractTailEventsFromFrames(clip.game, ocrFrames, clipDur);
+    let detected = extractTailEventsFromFrames(clip.game, ocrFrames, clipDur);
     // Recover mapName & gameMode from tail OCR frames
     let recoveredMap: string | null = null;
     let recoveredMode: string | null = null;
+    let tailParseErrors = totalParseErrors;
     for (const f of ocrFrames) {
       const meta = extractMatchMetaForGame(clip.game, filterNonOverlayLines(f.lines));
       if (meta.mapName && !recoveredMap) recoveredMap = meta.mapName;
       if (meta.gameMode && !recoveredMode) recoveredMode = String(meta.gameMode);
     }
+    const tailHasOutcome = detected.some((ev) => Boolean(ev.matchResult));
 
-    // 3. Start-of-match metadata pass (first 120s every 4s) if map or mode is still missing!
+    // 3. Whole-VOD fast keyframe sweep (-skip_frame nokey, ~2-3s for a 20m HEVC VOD!)
+    // Runs on clips > 150s whenever map OR outcome is still missing OR the clip is long (>600s, e.g. Practice Range + Match + Menus or continuous session).
     const existingMatch = clip.match_id && db.isOpen() ? db.getMatch(clip.match_id) : null;
+    const needsFullSweep =
+      clipDur > 150 &&
+      (!recoveredMap || !tailHasOutcome || clipDur >= 480) &&
+      !isGameActive() &&
+      !signal?.aborted;
+
+    let discoveredSpans: DiscoveredMatchSpan[] = [];
+    let fullSweepFrames: TailOcrFrame[] = [];
+
+    if (needsFullSweep) {
+      // Target ~55-75 keyframes across the whole VOD (e.g. every 16s on a 20m VOD) using fast I-frame-only decode
+      const gridStepSec = Math.max(10, Math.min(20, Math.round(clipDur / 68)));
+      await extractKeyframeGrid({
+        filePath: clip.file_path,
+        durationSec: clipDur,
+        stepSec: gridStepSec,
+        outputDir: tempDir,
+        prefix: 'grid',
+        signal,
+      }).catch(() => {});
+
+      const gridEntries = fs
+        .readdirSync(tempDir)
+        .filter((f) => f.startsWith('grid_') && f.endsWith('.jpg'))
+        .sort()
+        .map((f, i) => ({
+          filePath: path.join(tempDir, f),
+          timestampSec: Number(Math.min(clipDur, i * gridStepSec).toFixed(2)),
+        }));
+
+      if (gridEntries.length > 0 && !isGameActive() && !signal?.aborted) {
+        const gridBatch = await runBatchOcrWorker(
+          ocrWorkerScriptPath,
+          gridEntries,
+          'tail',
+          isGameActive,
+          signal,
+        );
+        fullSweepFrames = gridBatch.frames;
+        tailParseErrors += gridBatch.parseErrors;
+
+        // Combine grid + tail frames to discover accurate match spans, hero select / TAB scoreboard, and mid-VOD outcomes
+        const combinedTimeline = [...fullSweepFrames, ...ocrFrames];
+        discoveredSpans = discoverMatchSpansFromTimeline(clip.game, combinedTimeline, clipDur);
+        // Prefer the outcome-bearing / longest span for map & mode (never let an unchosen OW2 map-vote card win!)
+        const rankedSpans = [...discoveredSpans].sort((a, b) => {
+          const scoreA = (a.result ? 10_000 : 0) + (a.endSec - a.startSec);
+          const scoreB = (b.result ? 10_000 : 0) + (b.endSec - b.startSec);
+          return scoreB - scoreA;
+        });
+        const bestSpan = rankedSpans[0] ?? null;
+        if (bestSpan) {
+          if (bestSpan.mapName && !recoveredMap) recoveredMap = bestSpan.mapName;
+          if (bestSpan.gameMode && !recoveredMode) recoveredMode = bestSpan.gameMode;
+        }
+        // Fallback: extract map/mode directly from non-vote grid frames (skipping OW2 Map Vote screens)
+        for (const f of fullSweepFrames) {
+          const clean = filterNonOverlayLines(f.lines);
+          const txt = clean.map((l) => l.text).join(' | ');
+          if (clip.game === 'overwatch2' && /\b(?:MAP\s+VOTE|VOTE\s+FOR\s+(?:A\s+)?MAP|VOTING\s+ENDS)\b/i.test(txt)) {
+            continue;
+          }
+          const meta = extractMatchMetaForGame(clip.game, clean);
+          if (meta.mapName && !recoveredMap) recoveredMap = meta.mapName;
+          if (meta.gameMode && !recoveredMode) recoveredMode = String(meta.gameMode);
+        }
+        // Re-run event extraction across combined frames so outcomes & POTG outside the final 90s (e.g. 120s before EOF) are recovered!
+        const combinedEvents = extractTailEventsFromFrames(clip.game, combinedTimeline, clipDur);
+        if (combinedEvents.length > detected.length || (!tailHasOutcome && combinedEvents.some((e) => e.matchResult))) {
+          detected = combinedEvents;
+        }
+      }
+    }
+
+    // 4. Short-clip start-of-match metadata pass (first 120s every 4s) if map or mode is still missing
     const needsStartPass =
       (!recoveredMap && !existingMatch?.map_name) || (!recoveredMode && !existingMatch?.game_mode);
     if (
@@ -453,8 +712,8 @@ export async function scanClipTailForEvents(opts: {
       !signal?.aborted
     ) {
       const startDur = Math.max(1, Number(startClip.duration_sec || clipDur));
-      const startWindowSec = Math.min(startDur, 120);
-      const startStepSec = 4;
+      const startWindowSec = Math.min(startDur, 180);
+      const startStepSec = 5;
       await extractSparseFrames({
         filePath: startClip.file_path,
         startOffsetSec: 0,
@@ -524,9 +783,10 @@ export async function scanClipTailForEvents(opts: {
         if (after > before) markersAdded += 1;
       }
 
-      // Guard (v7.4.1): NEVER stamp analysis_version if OCR produced 0 frames or >20% parse failures!
+      // Guard (v7.4.1+): NEVER stamp analysis_version if OCR produced 0 frames or >20% parse failures!
+      const totalFramesRead = ocrFrames.length + fullSweepFrames.length;
       const healthyScan =
-        ocrFrames.length > 0 && totalParseErrors / Math.max(1, ocrFrames.length) <= 0.2;
+        totalFramesRead > 0 && tailParseErrors / Math.max(1, totalFramesRead) <= 0.2;
 
       if (clip.match_id) {
         const match = db.getMatch(clip.match_id);
@@ -554,11 +814,41 @@ export async function scanClipTailForEvents(opts: {
           if (Object.keys(patch).length > 0) {
             db.updateMatch(clip.match_id, patch);
           }
+
+          // Non-destructive match_spans trimming: ONLY trim single-match recordings (discoveredSpans.length === 1)
+          // where leading Practice Range or trailing menus exist — NEVER hide Match #2 inside a multi-match recording!
+          if (discoveredSpans.length === 1) {
+            const primarySpan = discoveredSpans[0]!;
+            const spanDur = primarySpan.endSec - primarySpan.startSec;
+            if (
+              (primarySpan.trimmedLeadingNonMatch || primarySpan.trimmedTrailingNonMatch) &&
+              spanDur >= 90 &&
+              spanDur >= clipDur * 0.35
+            ) {
+              db.upsertUnlockedOcrMatchSpan({
+                match_id: clip.match_id,
+                clip_id: clip.id,
+                source_in_ms: Math.round(primarySpan.startSec * 1000),
+                source_out_ms: Math.round(primarySpan.endSec * 1000),
+                confidence: 0.9,
+              });
+            }
+          } else if (discoveredSpans.length > 1) {
+            // Multi-match recording: keep the full recording visible on the match span until split
+            db.upsertUnlockedOcrMatchSpan({
+              match_id: clip.match_id,
+              clip_id: clip.id,
+              source_in_ms: 0,
+              source_out_ms: Math.round(clipDur * 1000),
+              confidence: 0.85,
+            });
+          }
         }
       }
     }
 
-    const detail = `Indexed ${ocrFrames.length} tail frames (${totalParseErrors} parse errors, ${markersAdded} new markers${recoveredMap ? `, map: ${recoveredMap}` : ''}${matchResult ? `, result: ${matchResult}` : ''}).`;
+    const totalFramesRead = ocrFrames.length + fullSweepFrames.length;
+    const detail = `Indexed ${totalFramesRead} frames (${ocrFrames.length} tail + ${fullSweepFrames.length} keyframe grid, ${tailParseErrors} parse errors, ${markersAdded} new markers${recoveredMap ? `, map: ${recoveredMap}` : ''}${matchResult ? `, result: ${matchResult}` : ''}${discoveredSpans.length > 0 ? `, spans: ${discoveredSpans.length}` : ''}).`;
     console.log(`[ZeroFrame][MatchIndexer] ${clip.match_id ?? clip.id} (${clip.game}): ${detail}`);
 
     return {
@@ -567,7 +857,8 @@ export async function scanClipTailForEvents(opts: {
       matchResult,
       mapName: recoveredMap,
       gameMode: recoveredMode,
-      parseErrors: totalParseErrors,
+      spans: discoveredSpans,
+      parseErrors: tailParseErrors,
       events: detected,
       detail,
     };
@@ -595,6 +886,73 @@ export async function scanClipTailForEvents(opts: {
       // ignore cleanup errors
     }
   }
+}
+
+/**
+ * Ultra-fast whole-VOD I-frame grid extractor (`-skip_frame nokey`):
+ * Decodes ONLY 2-second keyframes, extracting ~60-80 960x540 frames across a 20-35 minute HEVC VOD in ~2-3 seconds!
+ */
+function extractKeyframeGrid(opts: {
+  filePath: string;
+  durationSec: number;
+  stepSec: number;
+  outputDir: string;
+  prefix: string;
+  signal?: AbortSignal;
+}): Promise<void> {
+  return new Promise<void>((resolve, reject) => {
+    const ffArgs = [
+      '-hide_banner',
+      '-loglevel',
+      'error',
+      '-threads',
+      '2',
+      '-skip_frame',
+      'nokey',
+      '-i',
+      opts.filePath,
+      '-vf',
+      `fps=1/${opts.stepSec},scale=960:540:flags=fast_bilinear`,
+      '-q:v',
+      '4',
+      '-frames:v',
+      '85',
+      path.join(opts.outputDir, `${opts.prefix}_%03d.jpg`),
+    ];
+    const ff = spawn(resolveFfmpegBinary(), ffArgs, { windowsHide: true, stdio: ['ignore', 'ignore', 'pipe'] });
+    if (ff.pid) {
+      try {
+        os.setPriority(ff.pid, os.constants.priority.PRIORITY_BELOW_NORMAL);
+      } catch {
+        // ignore
+      }
+    }
+    const onAbort = () => {
+      try {
+        ff.kill('SIGKILL');
+      } catch {
+        // ignore
+      }
+    };
+    opts.signal?.addEventListener('abort', onAbort, { once: true });
+    let stderr = '';
+    ff.stderr.on('data', (c) => {
+      stderr += String(c);
+    });
+    ff.on('error', (err) => {
+      opts.signal?.removeEventListener('abort', onAbort);
+      reject(err);
+    });
+    ff.on('close', (code) => {
+      opts.signal?.removeEventListener('abort', onAbort);
+      if (opts.signal?.aborted) {
+        reject(new Error('ABORTED'));
+        return;
+      }
+      if (code === 0) resolve();
+      else reject(new Error(stderr.trim() || `ffmpeg exited with code ${code}`));
+    });
+  });
 }
 
 function extractSparseFrames(opts: {

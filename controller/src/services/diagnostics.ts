@@ -69,10 +69,17 @@ export interface PreflightReport {
     fallbackNote: string;
   };
   vanguardSafe: {
-    policy: 'wgc_only';
-    dllInjection: false;
+    policy: 'wgc_only' | 'game_capture_hook' | 'per_game_hybrid';
+    activeGame: string;
+    activeCaptureMethod: 'window_capture_wgc' | 'game_capture';
+    dllInjection: boolean;
     memoryHooks: false;
     gameBoostDefaultOff: boolean;
+    perGameCapture: {
+      overwatch2: 'game_capture' | 'window_capture_wgc';
+      valorant: 'window_capture_wgc';
+      the_finals: 'window_capture_wgc';
+    };
     badge: string;
   };
   optionalScanners: {
@@ -460,19 +467,39 @@ export async function runPreflightChecks(
       hdrWarning,
       fallbackNote: displayFallbackNote,
     },
-    vanguardSafe: {
-      policy: 'wgc_only',
-      dllInjection: false,
-      memoryHooks: false,
-      gameBoostDefaultOff: !gameBoostEnabled,
-      badge: 'Vanguard-Safe · WGC Only',
-    },
+    vanguardSafe: (() => {
+      const activeGame = backendStatus.game || 'overwatch2';
+      const activeMethod: 'window_capture_wgc' | 'game_capture' =
+        backendStatus.captureMethod === 'wgc' ||
+        backendStatus.captureMethod === 'desktop_duplication' ||
+        activeGame === 'valorant' ||
+        activeGame === 'the_finals'
+          ? 'window_capture_wgc'
+          : 'game_capture';
+      const usesHook = activeMethod === 'game_capture';
+      return {
+        policy: usesHook ? ('game_capture_hook' as const) : ('wgc_only' as const),
+        activeGame,
+        activeCaptureMethod: activeMethod,
+        dllInjection: usesHook,
+        memoryHooks: false as const,
+        gameBoostDefaultOff: !gameBoostEnabled,
+        perGameCapture: {
+          overwatch2: activeGame === 'overwatch2' ? activeMethod : ('game_capture' as const),
+          valorant: 'window_capture_wgc' as const,
+          the_finals: 'window_capture_wgc' as const,
+        },
+        badge: usesHook
+          ? 'OW2: OBS Game Capture Hook · Valorant & THE FINALS: WGC-Only'
+          : 'Valorant & THE FINALS: WGC-Only (Zero DLL Hook)',
+      };
+    })(),
     optionalScanners: {
       pythonAvailable: py.available,
       pythonVersion: py.version,
       note: py.available
-        ? `Python scanner ready (${py.version}) for offline killfeed auto-tagging.`
-        : 'Optional — F8/F9/F10 clipping, Vocal Hype, Audio DSP & Windows OCR work with zero Python installed.',
+        ? `Built-in Node + FFmpeg event scanner active (Python ${py.version} also available for optional legacy scripts).`
+        : 'Built-in Node + FFmpeg event scanner, Vocal Hype, Audio DSP & Windows OCR run with zero Python installed.',
     },
   };
 }

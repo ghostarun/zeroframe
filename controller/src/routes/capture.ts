@@ -3,7 +3,7 @@ import type { ControllerContext } from '../context.js';
 import { validateSrtHost } from '../services/security.js';
 import type { CaptureMethod, CaptureMode, GameId, StreamTarget } from '../types.js';
 
-const VALID_MODES = new Set<CaptureMode>(['competitive_replay', 'full_match']);
+const VALID_MODES = new Set<CaptureMode>(['competitive_replay', 'full_match', 'session_continuous']);
 const VALID_GAMES = new Set<GameId>(['overwatch2', 'valorant', 'the_finals', 'marvel_rivals', 'aaa_generic']);
 
 export function createCaptureRouter(ctx: ControllerContext): Router {
@@ -21,7 +21,8 @@ export function createCaptureRouter(ctx: ControllerContext): Router {
         nextMode = body.mode;
       } else {
         res.status(400).json({
-          error: "Invalid mode. Expected 'competitive_replay', 'full_match', or { toggle: true }.",
+          error:
+            "Invalid mode. Expected 'competitive_replay', 'full_match', 'session_continuous', or { toggle: true }.",
         });
         return;
       }
@@ -36,6 +37,14 @@ export function createCaptureRouter(ctx: ControllerContext): Router {
         }
         status = await ctx.backend.getStatus();
         status.mode = 'full_match';
+      } else if (nextMode === 'session_continuous' && !ctx.gameWatcher.isGameActive()) {
+        // Continuous Session mode: stay in 0%-GPU idle standby until a supported game launches, then record continuously until game exit
+        const standby = ctx.backend as unknown as { enterIdleStandby?: () => Promise<void> };
+        if (typeof standby.enterIdleStandby === 'function') {
+          await standby.enterIdleStandby();
+        }
+        status = await ctx.backend.getStatus();
+        status.mode = 'session_continuous';
       } else {
         status = await ctx.backend.setMode(nextMode);
       }

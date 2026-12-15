@@ -158,6 +158,34 @@ export class StorageQuotaService {
     const settings = this.db.getSettings();
     const agg = this.db.getTotalClipBytes();
     const cacheBytes = measureZeroFrameCacheBytes(settings.clipsDir);
+
+    // Measure untracked orphan media files in clipsDir (non-destructive, transparent accounting)
+    let orphanFilesCount = 0;
+    let orphanFilesBytes = 0;
+    try {
+      if (settings.clipsDir && fs.existsSync(settings.clipsDir)) {
+        const tracked = new Set(
+          this.db
+            .listClips({ limit: 5000 })
+            .map((c) => (c.file_path ? path.resolve(c.file_path).toLowerCase() : '')),
+        );
+        for (const ent of fs.readdirSync(settings.clipsDir, { withFileTypes: true })) {
+          if (!ent.isFile() || !/\.(mkv|mp4|mov|webm)$/i.test(ent.name)) continue;
+          const full = path.resolve(settings.clipsDir, ent.name);
+          if (!tracked.has(full.toLowerCase())) {
+            try {
+              orphanFilesBytes += fs.statSync(full).size;
+              orphanFilesCount += 1;
+            } catch {
+              // ignore
+            }
+          }
+        }
+      }
+    } catch {
+      // ignore
+    }
+
     const totalUsedBytes = agg.usedBytes + cacheBytes;
     const maxBytes = Math.max(1, settings.maxStorageGb * BYTES_PER_GB);
     const purgeable = this.db.listPurgeableSegments();
@@ -167,6 +195,10 @@ export class StorageQuotaService {
       clipsDir: settings.clipsDir,
       usedBytes: totalUsedBytes,
       usedGb: Number((totalUsedBytes / BYTES_PER_GB).toFixed(3)),
+      clipsBytes: agg.usedBytes,
+      cacheBytes,
+      orphanFilesCount,
+      orphanFilesBytes,
       maxStorageGb: settings.maxStorageGb,
       usagePercent: Number(((totalUsedBytes / maxBytes) * 100).toFixed(2)),
       pinnedCount: agg.pinnedCount,

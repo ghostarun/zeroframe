@@ -9,7 +9,7 @@
   - Integrity checksums:   release\ZeroFrame-Dist\SHA256SUMS.txt
 #>
 param(
-    [string]$Version = "7.4.2",
+    [string]$Version = "7.5.0",
     [switch]$SkipInstaller,
     [switch]$UpdateLiveRelease,
     [switch]$SkipTests
@@ -65,28 +65,47 @@ if ($nodeSrc -match '\\shims\\') {
 }
 Write-Host "Source node.exe: $nodeSrc"
 
+# Prefer shared-DLL FFmpeg build (avoids duplicating ~220 MB across static ffmpeg.exe + ffprobe.exe -> ~110 MB installer budget!)
 $ffmpegSrc = $null
 $ffprobeSrc = $null
-$ffCmd = Get-Command ffmpeg -ErrorAction SilentlyContinue
-if ($ffCmd) {
-    $ffPath = $ffCmd.Source
-    if ($ffPath -match '\\shims\\') {
-        $shimFile = $ffPath -replace '\.exe$', '.shim'
-        if (Test-Path $shimFile) {
-            $shimLine = Get-Content $shimFile | Where-Object { $_ -match '^path\s*=' } | Select-Object -First 1
-            if ($shimLine -match 'path\s*=\s*"?([^"]+)"?') { $ffPath = $Matches[1].Trim() }
-        }
+$sharedCandidates = @(
+    (Join-Path $zeroframeRoot 'vendor\ffmpeg-shared\bin'),
+    'G:\dev\scoop\apps\ffmpeg-shared\current\bin',
+    "$env:USERPROFILE\scoop\apps\ffmpeg-shared\current\bin"
+)
+foreach ($candBin in $sharedCandidates) {
+    $candFf = Join-Path $candBin 'ffmpeg.exe'
+    $candFp = Join-Path $candBin 'ffprobe.exe'
+    if ((Test-Path $candFf) -and (Test-Path $candFp)) {
+        $ffmpegSrc = $candFf
+        $ffprobeSrc = $candFp
+        break
     }
-    if (Test-Path $ffPath) {
-        $ffmpegSrc = $ffPath
-        $candProbe = Join-Path (Split-Path -Parent $ffPath) 'ffprobe.exe'
-        if (Test-Path $candProbe) { $ffprobeSrc = $candProbe }
+}
+if (-not $ffmpegSrc) {
+    $ffCmd = Get-Command ffmpeg -ErrorAction SilentlyContinue
+    if ($ffCmd) {
+        $ffPath = $ffCmd.Source
+        if ($ffPath -match '\\shims\\') {
+            $shimFile = $ffPath -replace '\.exe$', '.shim'
+            if (Test-Path $shimFile) {
+                $shimLine = Get-Content $shimFile | Where-Object { $_ -match '^path\s*=' } | Select-Object -First 1
+                if ($shimLine -match 'path\s*=\s*"?([^"]+)"?') { $ffPath = $Matches[1].Trim() }
+            }
+        }
+        if (Test-Path $ffPath) {
+            $ffmpegSrc = $ffPath
+            $candProbe = Join-Path (Split-Path -Parent $ffPath) 'ffprobe.exe'
+            if (Test-Path $candProbe) { $ffprobeSrc = $candProbe }
+        }
     }
 }
 if (-not $ffmpegSrc -or -not $ffprobeSrc) {
     throw "Could not resolve real ffmpeg.exe and ffprobe.exe binaries."
 }
-Write-Host "Source ffmpeg.exe:  $ffmpegSrc"
+$ffmpegBinDir = Split-Path -Parent $ffmpegSrc
+$ffmpegSharedDlls = @(Get-ChildItem -Path $ffmpegBinDir -Filter '*.dll' -ErrorAction SilentlyContinue)
+Write-Host "Source ffmpeg.exe:  $ffmpegSrc (shared DLLs: $($ffmpegSharedDlls.Count))"
 Write-Host "Source ffprobe.exe: $ffprobeSrc"
 
 # 3. Build & test controller & studio production bundles
@@ -148,6 +167,9 @@ foreach ($d in @($rtNodeDir, $rtFfmpegDir, $appCtrlDir, $appStudioDist, $appProf
 Copy-Item $nodeSrc (Join-Path $rtNodeDir 'node.exe') -Force
 Copy-Item $ffmpegSrc (Join-Path $rtFfmpegDir 'ffmpeg.exe') -Force
 Copy-Item $ffprobeSrc (Join-Path $rtFfmpegDir 'ffprobe.exe') -Force
+foreach ($dll in $ffmpegSharedDlls) {
+    Copy-Item $dll.FullName (Join-Path $rtFfmpegDir $dll.Name) -Force
+}
 
 # Copy controller production files & install production-only node_modules
 Copy-Item (Join-Path $zeroframeRoot 'controller\package.json') $appCtrlDir -Force
@@ -190,8 +212,10 @@ ZeroFrame v$Version — Third-Party Software Notices
    License: MIT License (https://github.com/nodejs/node/blob/main/LICENSE)
 
 2. FFmpeg / FFprobe
-   License: LGPL v2.1+ / GPL v2+ (https://ffmpeg.org/legal.html)
-   Bundled unmodified for local video trimming, filmstrip thumbnails, and Discord export encoding.
+   License: GNU General Public License v3.0 (GPLv3) — built with --enable-gpl --enable-version3
+   Full license text: https://www.gnu.org/licenses/gpl-3.0.en.html
+   Corresponding source & build scripts: https://ffmpeg.org/download.html and https://www.gyan.dev/ffmpeg/builds/
+   Bundled unmodified for local video trimming, filmstrip thumbnails, offline scanning, and Discord export encoding.
 
 3. Microsoft Edge WebView2 SDK
    License: Microsoft WebView2 SDK License Terms

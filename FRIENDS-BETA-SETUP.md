@@ -1,10 +1,10 @@
 # ZeroFrame — Friends Beta Setup Guide (Windows 11)
 
-Welcome to **ZeroFrame `v7.4.2`** — a lightweight, zero-FPS-tax gaming clipper, VOD studio, and optional broadcast companion built for **Overwatch 2**, **Valorant**, and **THE FINALS**.
+Welcome to **ZeroFrame `v7.5.0`** — a low-overhead gaming clipper, VOD studio, and optional broadcast companion built for **Overwatch 2**, **Valorant**, and **THE FINALS**.
 
 **No coding tools, no terminal commands, no Python, no Node.js, and no `.NET` install required.** Everything ZeroFrame needs is bundled inside the installer (or Portable ZIP).
 
-> **Anti-Cheat Safe (Riot Vanguard & EAC/Elytra):** ZeroFrame uses **stock OBS Studio + Windows Graphics Capture (WGC)** only. It never injects DLLs into your game, never reads game memory, and never touches anti-cheat services. Both **Auto Game Boost** and **ZeroFrame Stream** default to **OFF** on fresh installs.
+> **Anti-Cheat Honesty (Riot Vanguard & EAC):** **Valorant** and **THE FINALS** use **stock OBS Studio + Windows Graphics Capture (WGC) only** (zero DLL injection). **Overwatch 2** uses stock OBS Game Capture hook by default (configurable to WGC in Capture settings). ZeroFrame itself never reads game memory and never touches anti-cheat services. Both **Auto Game Boost** and **ZeroFrame Stream** default to **OFF** on fresh installs.
 
 ---
 
@@ -19,8 +19,8 @@ Welcome to **ZeroFrame `v7.4.2`** — a lightweight, zero-FPS-tax gaming clipper
 ## Step 1 — Download & Install
 
 You received either:
-- **`ZeroFrame-Setup-v7.4.2.exe`** *(Recommended — normal Windows installer with Start Menu & Desktop shortcuts + seamless in-place upgrades)*, **or**
-- **`ZeroFrame-Portable-v7.4.2-win-x64.zip`** *(No install — unzip anywhere and double-click `ZeroFrame.exe`)*
+- **`ZeroFrame-Setup-v7.5.0.exe`** *(Recommended — normal Windows installer with Start Menu & Desktop shortcuts + seamless in-place upgrades)*, **or**
+- **`ZeroFrame-Portable-v7.5.0-win-x64.zip`** *(No install — unzip anywhere and double-click `ZeroFrame.exe`)*
 
 ### Note on Windows SmartScreen
 Because this is an unsigned Friends Beta build (before enterprise code-signing), Windows Defender SmartScreen may show a blue **"Windows protected your PC"** prompt the first time:
@@ -29,8 +29,8 @@ Because this is an unsigned Friends Beta build (before enterprise code-signing),
 
 *(Optional integrity check)*: Compare the file's SHA-256 hash against the included **`SHA256SUMS.txt`**.
 
-### Running `ZeroFrame-Setup-v7.4.2.exe`
-1. Double-click **`ZeroFrame-Setup-v7.4.2.exe`** (if a previous ZeroFrame is running in the tray, the installer automatically asks it to close cleanly before upgrading).
+### Running `ZeroFrame-Setup-v7.5.0.exe`
+1. Double-click **`ZeroFrame-Setup-v7.5.0.exe`** (if a previous ZeroFrame is running in the tray, the installer automatically asks it to close cleanly before upgrading).
 2. Click **Next → Install** (installs cleanly in your user folder — no admin UAC prompt required).
 3. Leave **Launch ZeroFrame** checked and click **Finish**.
 

@@ -420,6 +420,215 @@ export class ZeroFrameDB {
       CREATE INDEX IF NOT EXISTS idx_match_spans_clip ON match_spans(clip_id);
       CREATE INDEX IF NOT EXISTS idx_reel_items_draft ON reel_items(draft_id, ordinal);
     `);
+
+    // Core Gate v7.5.0: Normalize mixed forward/backslash paths (OBS emits C:/... while scan-folder emits C:\...),
+    // deduplicate any legacy duplicate clips sharing the same file_path BEFORE enforcing UNIQUE index,
+    // and repair bogus match_offset_sec values left behind by placeholder 300s durations.
+    this.deduplicateClipsByFilePath();
+    this.db.exec(`
+      CREATE UNIQUE INDEX IF NOT EXISTS idx_clips_file_path_unique
+      ON clips(file_path COLLATE NOCASE)
+      WHERE TRIM(file_path) != '';
+    `);
+    this.recomputeMatchOffsets();
+  }
+
+  /**
+   * Merges any legacy duplicate `clips` rows referencing the same physical file_path (case-insensitive),
+   * keeping the highest-value canonical row (favorited/pinned/labeled/session-linked) and cleaning up
+   * orphaned empty match shells. Safe & idempotent on every startup.
+   */
+  deduplicateClipsByFilePath(): { duplicatesMerged: number; emptyMatchesRemoved: number } {
+    // Normalize path separators (e.g. OBS C:/Users/... vs Node C:\Users\...) before grouping so cross-slash duplicates merge cleanly!
+    const allRows = this.db
+      .prepare("SELECT id, file_path FROM clips WHERE TRIM(file_path) != ''")
+      .all() as Array<{ id: string; file_path: string }>;
+    const byCanon = new Map<string, string[]>();
+    for (const r of allRows) {
+      const canon = path.normalize(r.file_path.trim()).toLowerCase();
+      const arr = byCanon.get(canon) ?? [];
+      arr.push(r.id);
+      byCanon.set(canon, arr);
+    }
+
+    let duplicatesMerged = 0;
+    const touchedMatchIds = new Set<string>();
+
+    for (const [, ids] of byCanon.entries()) {
+      if (ids.length < 2) continue;
+      const placeholders = ids.map(() => '?').join(',');
+      const rows = this.db
+        .prepare(
+          `SELECT c.*,
+                  (SELECT COUNT(*) FROM favorites f WHERE f.clip_id = c.id) AS fav_cnt,
+                  (SELECT m.map_name FROM matches m WHERE m.id = c.match_id) AS match_map,
+                  (SELECT m.result FROM matches m WHERE m.id = c.match_id) AS match_res
+           FROM clips c
+           WHERE c.id IN (${placeholders})
+           ORDER BY c.created_at ASC, c.id ASC`,
+        )
+        .all(...ids) as Array<Record<string, unknown>>;
+      if (rows.length < 2) continue;
+
+      const scoreRow = (r: Record<string, unknown>): number => {
+        let s = 0;
+        if (Number(r.fav_cnt ?? 0) > 0) s += 100;
+        if (Number(r.pinned ?? 0) > 0) s += 50;
+        if (r.match_map && String(r.match_map).trim()) s += 30;
+        if (r.match_res && String(r.match_res).trim()) s += 25;
+        const g = String(r.game ?? '');
+        // Prefer specific non-generic game attribution (e.g., the_finals over accidental overwatch2/aaa_generic fallback)
+        if (g === 'the_finals' || g === 'valorant') s += 20;
+        else if (g === 'overwatch2') s += 10;
+        if (r.session_id) s += 12;
+        if (r.match_id) s += 8;
+        if (Number(r.tracks_probed ?? 0) > 0) s += 5;
+        return s;
+      };
+
+      rows.sort((a, b) => scoreRow(b) - scoreRow(a));
+      const winner = rows[0]!;
+      const winnerId = String(winner.id);
+      const winnerMatchId = winner.match_id ? String(winner.match_id) : null;
+      if (winnerMatchId) touchedMatchIds.add(winnerMatchId);
+
+      for (const loser of rows.slice(1)) {
+        const loserId = String(loser.id);
+        const loserMatchId = loser.match_id ? String(loser.match_id) : null;
+        if (loserMatchId) touchedMatchIds.add(loserMatchId);
+
+        // Re-parent non-conflicting markers & favorites to winner before deleting duplicate clip
+        try {
+          this.db
+            .prepare(
+              `UPDATE OR IGNORE markers
+               SET clip_id = ?, match_id = COALESCE(?, match_id)
+               WHERE clip_id = ?`,
+            )
+            .run(winnerId, winnerMatchId, loserId);
+        } catch {
+          // ignore duplicate dedupe_key markers
+        }
+        try {
+          this.db
+            .prepare('UPDATE OR IGNORE favorites SET clip_id = ? WHERE clip_id = ?')
+            .run(winnerId, loserId);
+        } catch {
+          // ignore duplicate favorite
+        }
+        this.db.prepare('DELETE FROM match_spans WHERE clip_id = ?').run(loserId);
+        this.db.prepare('DELETE FROM clips WHERE id = ?').run(loserId);
+        duplicatesMerged += 1;
+      }
+    }
+
+    let emptyMatchesRemoved = 0;
+    for (const mid of touchedMatchIds) {
+      const remaining = this.db
+        .prepare('SELECT COUNT(*) AS cnt FROM clips WHERE match_id = ?')
+        .get(mid) as { cnt?: number };
+      if (!remaining?.cnt) {
+        const m = this.getMatch(mid);
+        if (m && m.status !== 'recording' && m.status !== 'finalizing') {
+          this.db.prepare('DELETE FROM analysis_jobs WHERE match_id = ?').run(mid);
+          this.db.prepare('DELETE FROM match_spans WHERE match_id = ?').run(mid);
+          this.db.prepare('DELETE FROM matches WHERE id = ?').run(mid);
+          emptyMatchesRemoved += 1;
+        }
+      } else {
+        this.refreshMatchAggregates(mid);
+      }
+    }
+
+    // After merging duplicates, canonicalize separators on all remaining rows so SQLite UNIQUE index enforces path uniqueness reliably
+    const normStmt = this.db.prepare('UPDATE clips SET file_path = ? WHERE id = ?');
+    const postRows = this.db
+      .prepare("SELECT id, file_path FROM clips WHERE TRIM(file_path) != ''")
+      .all() as Array<{ id: string; file_path: string }>;
+    for (const r of postRows) {
+      const normalized = path.normalize(r.file_path.trim());
+      if (normalized !== r.file_path) {
+        try {
+          normStmt.run(normalized, r.id);
+        } catch {
+          // ignore if constrained
+        }
+      }
+    }
+
+    return { duplicatesMerged, emptyMatchesRemoved };
+  }
+
+  /**
+   * Recomputes deterministic `match_offset_sec` for clips in a match (or all matches when matchId omitted).
+   * Single-clip matches always have offset 0; multi-segment matches use cumulative duration order.
+   */
+  recomputeMatchOffsets(matchId?: string): number {
+    const matchIds: string[] = matchId
+      ? [matchId]
+      : (
+          this.db
+            .prepare('SELECT DISTINCT match_id FROM clips WHERE match_id IS NOT NULL')
+            .all() as Array<{ match_id: string }>
+        ).map((r) => r.match_id);
+
+    let repaired = 0;
+    const updStmt = this.db.prepare('UPDATE clips SET match_offset_sec = ? WHERE id = ?');
+    for (const mid of matchIds) {
+      const clips = this.db
+        .prepare(
+          'SELECT id, duration_sec, match_offset_sec, created_at FROM clips WHERE match_id = ? ORDER BY created_at ASC, id ASC',
+        )
+        .all(mid) as Array<{ id: string; duration_sec: number; match_offset_sec: number; created_at: string }>;
+      if (clips.length === 0) continue;
+
+      let cursorSec = 0;
+      for (const c of clips) {
+        const expected = clips.length === 1 ? 0 : Number(cursorSec.toFixed(2));
+        const current = Number(c.match_offset_sec ?? 0);
+        if (Math.abs(current - expected) > 0.25) {
+          updStmt.run(expected, c.id);
+          repaired += 1;
+        }
+        cursorSec += Math.max(0, Number(c.duration_sec ?? 0));
+      }
+    }
+    return repaired;
+  }
+
+  repairLibrary(): {
+    duplicatesMerged: number;
+    emptyMatchesRemoved: number;
+    offsetsRepaired: number;
+    matchesAggregated: number;
+  } {
+    const { duplicatesMerged, emptyMatchesRemoved } = this.deduplicateClipsByFilePath();
+    const offsetsRepaired = this.recomputeMatchOffsets();
+    const matchRows = this.db.prepare('SELECT id FROM matches').all() as Array<{ id: string }>;
+    for (const row of matchRows) {
+      this.refreshMatchAggregates(row.id);
+    }
+    return {
+      duplicatesMerged,
+      emptyMatchesRemoved,
+      offsetsRepaired,
+      matchesAggregated: matchRows.length,
+    };
+  }
+
+  getClipByFilePath(filePath: string): ClipRecord | null {
+    const trimmed = filePath.trim();
+    if (!trimmed) return null;
+    const normalized = path.normalize(trimmed);
+    const fwd = normalized.replace(/\\/g, '/');
+    const row = this.db
+      .prepare(
+        `SELECT * FROM clips
+         WHERE LOWER(REPLACE(TRIM(file_path), '\\', '/')) = LOWER(?)
+         LIMIT 1`,
+      )
+      .get(fwd) as Record<string, unknown> | undefined;
+    return row ? this.mapClip(row) : null;
   }
 
   private seedDefaultSettings(): void {
@@ -692,6 +901,36 @@ export class ZeroFrameDB {
     const audioTracks = input.audio_tracks ?? DEFAULT_FOUR_TRACK_AUDIO;
     const cleanTags = normalizeClipTags(input.tags ?? []);
 
+    const normalizedFilePath = input.file_path?.trim() ? path.normalize(input.file_path.trim()) : input.file_path;
+    // Idempotent duplicate guard: if this exact physical file_path (ignoring / vs \ and case) is already tracked,
+    // upgrade missing metadata (session_id/match_id/game) on the existing row instead of duplicating!
+    const existingByPath = normalizedFilePath?.trim() ? this.getClipByFilePath(normalizedFilePath) : null;
+    if (existingByPath) {
+      const nextGame =
+        existingByPath.game === 'aaa_generic' && input.game !== 'aaa_generic'
+          ? input.game
+          : existingByPath.game;
+      const nextSession = existingByPath.session_id ?? input.session_id ?? null;
+      const nextMatch = existingByPath.match_id ?? input.match_id ?? null;
+      const nextDur =
+        existingByPath.duration_sec <= 0 && input.duration_sec > 0
+          ? input.duration_sec
+          : existingByPath.duration_sec;
+      const nextSize = Math.max(existingByPath.size_bytes, input.size_bytes || 0);
+      this.db
+        .prepare(
+          `UPDATE clips
+           SET game = ?, session_id = ?, match_id = ?, duration_sec = ?, size_bytes = ?
+           WHERE id = ?`,
+        )
+        .run(nextGame, nextSession, nextMatch, nextDur, nextSize, existingByPath.id);
+      if (nextMatch) {
+        this.recomputeMatchOffsets(nextMatch);
+        this.refreshMatchAggregates(nextMatch);
+      }
+      return this.getClip(existingByPath.id)!;
+    }
+
     this.db
       .prepare(
         `INSERT INTO clips (
@@ -709,7 +948,7 @@ export class ZeroFrameDB {
         input.title,
         input.game,
         input.source_type,
-        input.file_path,
+        normalizedFilePath,
         input.duration_sec,
         input.width ?? 1920,
         input.height ?? 1080,
@@ -2721,6 +2960,51 @@ export class ZeroFrameDB {
       );
     const row = this.db.prepare('SELECT * FROM match_spans WHERE id = ?').get(id) as Record<string, unknown>;
     return this.mapMatchSpan(row);
+  }
+
+  /**
+   * Non-destructively sets an OCR-derived trimmed span on a single-clip match,
+   * replacing an unlocked backfill/ocr span if present, while NEVER touching locked or manual user spans.
+   */
+  upsertUnlockedOcrMatchSpan(input: {
+    match_id: string;
+    clip_id: string;
+    source_in_ms: number;
+    source_out_ms: number;
+    confidence?: number;
+  }): MatchSpanRecord | null {
+    const existing = this.listMatchSpans(input.match_id);
+    if (existing.some((s) => s.locked || s.origin === 'manual')) return null;
+    if (existing.length > 1) return null;
+    if (existing.length === 1) {
+      const only = existing[0]!;
+      if (only.clip_id !== input.clip_id) return null;
+      this.db
+        .prepare(
+          `UPDATE match_spans
+           SET source_in_ms = ?, source_out_ms = ?, origin = 'ocr', confidence = ?
+           WHERE id = ?`,
+        )
+        .run(
+          Math.max(0, Math.round(input.source_in_ms)),
+          Math.max(0, Math.round(input.source_out_ms)),
+          Number(input.confidence ?? 0.9),
+          only.id,
+        );
+      const row = this.db.prepare('SELECT * FROM match_spans WHERE id = ?').get(only.id) as Record<string, unknown>;
+      return this.mapMatchSpan(row);
+    }
+    return this.createMatchSpan({
+      match_id: input.match_id,
+      clip_id: input.clip_id,
+      source_in_ms: input.source_in_ms,
+      source_out_ms: input.source_out_ms,
+      match_offset_ms: 0,
+      ordinal: 0,
+      origin: 'ocr',
+      confidence: input.confidence ?? 0.9,
+      locked: false,
+    });
   }
 
   /**

@@ -422,7 +422,7 @@ export function SetupWayfinderModal(props: SetupWayfinderModalProps) {
         {step === 1 && (
           <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
             <div>
-              <h3 style={{ margin: 0, fontSize: 15 }}>Step 2 · Install Zero-Lag Game Profile &amp; Scenes</h3>
+              <h3 style={{ margin: 0, fontSize: 15 }}>Step 2 · Install Low-Overhead Game Profile &amp; Scenes</h3>
               <div style={{ fontSize: 12, color: 'var(--ink-muted)', marginTop: 3 }}>
                 Auto-tunes OBS for your GPU and native monitor resolution so QHD / 4K / 1080p games fit cleanly with zero zoom-crop.
               </div>
@@ -468,7 +468,7 @@ export function SetupWayfinderModal(props: SetupWayfinderModalProps) {
             >
               <div style={{ fontSize: 12, color: 'var(--ink-muted)', lineHeight: 1.5 }}>
                 Installs <strong>ZeroFrame-Competitive</strong> profile + unlocked auto-scaling scenes for{' '}
-                <strong>Overwatch 2</strong>, <strong>Valorant</strong> (Vanguard-safe WGC), and{' '}
+                <strong>Overwatch 2</strong> (OBS Game Capture), <strong>Valorant</strong> (Vanguard-safe WGC), and{' '}
                 <strong>THE FINALS</strong> (EAC-safe WGC) with 4-track audio separation.
               </div>
 

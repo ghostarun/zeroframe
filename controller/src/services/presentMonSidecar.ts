@@ -19,12 +19,14 @@ export function buildPresentMonArgs(processName: string, durationSec: number): s
     );
   }
   const clampedDuration = Math.max(3, Math.min(120, Math.round(Number(durationSec) || 20)));
-  // Strictly headless stdout capture (--no_top, zero onscreen overlay!) to preserve Independent Flip
+  // Strictly headless stdout capture (--no_top, zero onscreen overlay!) with a dedicated ETW session name
+  // (never passes --stop_existing_session so third-party profilers/tracers are never killed).
   return [
     '--process_name',
     cleanProc,
     '--output_stdout',
-    '--stop_existing_session',
+    '--session_name',
+    `ZeroFrame_PM_${process.pid}`,
     '--no_top',
     '--timed',
     String(clampedDuration),
@@ -308,7 +310,7 @@ export class PresentMonSidecarService {
       completedAt: null,
       message: bin
         ? 'Headless PresentMon CLI ready (zero onscreen overlay).'
-        : 'PresentMon CLI binary not installed yet (run scripts/setup-zeroframe-deps.ps1).',
+        : 'PresentMon CLI is not installed on this PC (optional — install Intel PresentMon for ETW frametime A/B audits; clipping works without it).',
       metrics: null,
     };
   }
@@ -322,21 +324,117 @@ export class PresentMonSidecarService {
     };
   }
 
-  private buildUnavailableMockMetrics(): PresentMonLiveMetrics {
+  /**
+   * Alternating A/B frametime audit (Recording OFF vs Recording ON) using headless PresentMon ETW samples.
+   * Never fabricates numbers: requires a real PresentMon binary and real frame samples in every rep.
+   */
+  async runAbAudit(opts: {
+    processName: string;
+    reps?: number;
+    durationSec?: number;
+    setRecording: (active: boolean) => Promise<void>;
+  }): Promise<{
+    ok: boolean;
+    processName: string;
+    reps: number;
+    durationSec: number;
+    recOff: { meanFps: number; meanFrameMs: number; p99FrameMs: number; low1PctFps: number; sampleCount: number };
+    recOn: { meanFps: number; meanFrameMs: number; p99FrameMs: number; low1PctFps: number; sampleCount: number };
+    deltaFps: number;
+    deltaPct: number;
+    deltaFrameMs: number;
+    ci95DeltaMs: number;
+    pairs: Array<{ rep: number; offFps: number; onFps: number; offP99Ms: number; onP99Ms: number }>;
+    completedAt: string;
+  }> {
+    const binaryPath = this.binaryFinder();
+    if (!binaryPath) {
+      throw Object.assign(
+        new Error('PresentMon CLI is not installed on this PC. Install Intel PresentMon to run real A/B FPS audits.'),
+        { statusCode: 503 },
+      );
+    }
+    const reps = Math.max(1, Math.min(5, Math.round(Number(opts.reps ?? 2))));
+    const durationSec = Math.max(5, Math.min(30, Math.round(Number(opts.durationSec ?? 10))));
+    const offMetrics: PresentMonLiveMetrics[] = [];
+    const onMetrics: PresentMonLiveMetrics[] = [];
+    const pairs: Array<{ rep: number; offFps: number; onFps: number; offP99Ms: number; onP99Ms: number }> = [];
+
+    for (let r = 1; r <= reps; r += 1) {
+      // Alternate order across reps to cancel map/scene drift (AB, BA, AB...)
+      const order: Array<'off' | 'on'> = r % 2 === 1 ? ['off', 'on'] : ['on', 'off'];
+      let offM: PresentMonLiveMetrics | null = null;
+      let onM: PresentMonLiveMetrics | null = null;
+      for (const phase of order) {
+        await opts.setRecording(phase === 'on');
+        await new Promise((resolve) => setTimeout(resolve, 600));
+        const res = await this.startQuickCheck({
+          processName: opts.processName,
+          durationSec,
+          waitForCompletion: true,
+        });
+        if (!res.metrics || res.metrics.sampleCount < 30 || res.metrics.isMock) {
+          throw Object.assign(
+            new Error(
+              `PresentMon collected ${res.metrics?.sampleCount ?? 0} frames for ${opts.processName} (phase=${phase}). Ensure the game is actively rendering and ZeroFrame has ETW permissions.`,
+            ),
+            { statusCode: 422 },
+          );
+        }
+        if (phase === 'off') offM = res.metrics;
+        else onM = res.metrics;
+      }
+      if (offM && onM) {
+        offMetrics.push(offM);
+        onMetrics.push(onM);
+        pairs.push({
+          rep: r,
+          offFps: offM.avgFps,
+          onFps: onM.avgFps,
+          offP99Ms: offM.p99FrameMs,
+          onP99Ms: onM.p99FrameMs,
+        });
+      }
+    }
+
+    const summarize = (list: PresentMonLiveMetrics[]) => {
+      const n = Math.max(1, list.length);
+      const meanFps = Number((list.reduce((a, m) => a + m.avgFps, 0) / n).toFixed(2));
+      const meanFrameMs = Number((meanFps > 0 ? 1000 / meanFps : 0).toFixed(3));
+      const p99FrameMs = Number((list.reduce((a, m) => a + m.p99FrameMs, 0) / n).toFixed(3));
+      const low1PctFps = Number((p99FrameMs > 0 ? 1000 / p99FrameMs : 0).toFixed(2));
+      const sampleCount = list.reduce((a, m) => a + m.sampleCount, 0);
+      return { meanFps, meanFrameMs, p99FrameMs, low1PctFps, sampleCount };
+    };
+
+    const recOff = summarize(offMetrics);
+    const recOn = summarize(onMetrics);
+    const deltaFps = Number((recOn.meanFps - recOff.meanFps).toFixed(2));
+    const deltaPct =
+      recOff.meanFps > 0 ? Number(((deltaFps / recOff.meanFps) * 100).toFixed(2)) : 0;
+    const pairDeltasMs = pairs.map((p) => (p.onFps > 0 ? 1000 / p.onFps : 0) - (p.offFps > 0 ? 1000 / p.offFps : 0));
+    const meanDeltaMs =
+      pairDeltasMs.reduce((a, b) => a + b, 0) / Math.max(1, pairDeltasMs.length);
+    const variance =
+      pairDeltasMs.length > 1
+        ? pairDeltasMs.reduce((a, v) => a + (v - meanDeltaMs) ** 2, 0) / (pairDeltasMs.length - 1)
+        : 0;
+    const se = Math.sqrt(variance / Math.max(1, pairDeltasMs.length));
+    const ci95DeltaMs = Number((1.96 * se).toFixed(3));
+
     return {
-      sampleCount: 0,
-      avgFps: 318.4,
-      low1PctFps: 289.2,
-      low01PctFps: 264.5,
-      p99FrameMs: 3.458,
-      p999FrameMs: 3.781,
-      dominantPresentMode: 'Hardware: Independent Flip',
-      independentFlipPct: 99.8,
-      halfRefreshLockDetected: false,
-      stallCountOver20ms: 0,
-      gpuBusyMs: 2.41,
-      verdict: 'HEALTHY_320HZ',
-      isMock: true,
+      ok: true,
+      processName: opts.processName,
+      reps: pairs.length,
+      durationSec,
+      recOff,
+      recOn,
+      deltaFps,
+      deltaPct,
+      deltaFrameMs: Number(meanDeltaMs.toFixed(3)),
+      ci95DeltaMs,
+      pairs,
+      completedAt: new Date().toISOString(),
     };
   }
 
@@ -376,8 +474,8 @@ export class PresentMonSidecarService {
         startedAt: nowIso,
         completedAt: nowIso,
         message:
-          'PresentMon CLI is not installed yet (run zeroframe/scripts/setup-zeroframe-deps.ps1). Returning simulated 320 Hz reference telemetry.',
-        metrics: this.buildUnavailableMockMetrics(),
+          'PresentMon CLI is not installed on this PC. Install Intel PresentMon (optional) to measure real ETW frametimes — no simulated numbers are fabricated.',
+        metrics: null,
       };
       this.sse.broadcast('telemetry.live', this.state);
       return this.getLiveHealth();

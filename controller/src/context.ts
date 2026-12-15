@@ -121,9 +121,33 @@ export class ControllerContext {
         this.exporter?.onGameActiveChanged(!idleSafe);
       },
       onGameStarted: async ({ game, forcedCaptureMethod }) => {
-        await this.backend.switchGameProfile(game, forcedCaptureMethod);
         const settings = this.db.getSettings();
-        if (
+        this.logLifecycle('GameWatcher', `Game launched: ${game}`, {
+          mode: settings.mode,
+          forcedCaptureMethod: forcedCaptureMethod ?? null,
+        });
+        await this.backend.switchGameProfile(game, forcedCaptureMethod);
+        if (settings.mode === 'session_continuous') {
+          // Core Gate v7.5.0: Continuous Session mode — record cleanly from game launch to exit (zero brittle live OCR boundary stops),
+          // then locate match spans + map + W/L offline via idx-3!
+          await this.backend.setMode('session_continuous');
+          const session = await this.ensureActiveSession({ game, mode: 'session_continuous' });
+          const nowIso = new Date().toISOString();
+          const match = this.db.createMatch({
+            session_id: session.id,
+            game,
+            started_at: nowIso,
+            status: 'recording',
+            label_source: 'inferred',
+          });
+          this.activeMatchId = match.id;
+          this.activeMatchStartedMs = Date.parse(nowIso);
+          this.sse.broadcast('match.created', { match });
+          this.logLifecycle('SessionContinuous', `Started continuous recording for ${game}`, {
+            sessionId: session.id,
+            matchId: match.id,
+          });
+        } else if (
           (game === 'overwatch2' || game === 'valorant' || game === 'the_finals') &&
           settings.mode === 'full_match' &&
           this.matchDetector.getStatus().enabled &&
@@ -134,12 +158,17 @@ export class ControllerContext {
           if (typeof standby.enterIdleStandby === 'function') {
             await standby.enterIdleStandby();
           }
+          await this.ensureActiveSession({ game, mode: settings.mode });
         } else {
           await this.backend.setMode(settings.mode);
+          await this.ensureActiveSession({ game, mode: settings.mode });
         }
-        await this.ensureActiveSession({ game, mode: settings.mode });
       },
       onGameExited: async ({ game, autoScanOnExit }) => {
+        this.logLifecycle('GameWatcher', `Game exited: ${game}`, {
+          autoScanOnExit,
+          activeMatchId: this.activeMatchId,
+        });
         const endedSessionId = this.activeSessionId;
         const endedMatchId = this.activeMatchId;
         // P0-1 & P0-2: Hold finalizing match/session IDs across OBS StopRecord flush so final segment & pending markers attach cleanly!
@@ -160,8 +189,8 @@ export class ControllerContext {
 
         const currentStatus = await this.backend.getStatus();
         const settings = this.db.getSettings();
-        if (settings.mode === 'full_match') {
-          // Drop OBS straight to true 0%-GPU idle standby on game exit (never re-arm Replay Buffer!)
+        if (settings.mode === 'full_match' || settings.mode === 'session_continuous') {
+          // Drop OBS straight to true 0%-GPU idle standby on game exit (only stops OBS if ZeroFrame started it!)
           const standby = this.backend as unknown as { enterIdleStandby?: () => Promise<void> };
           if (typeof standby.enterIdleStandby === 'function') {
             await standby.enterIdleStandby();
@@ -198,7 +227,7 @@ export class ControllerContext {
             const allowAutoAudio = Boolean(this.db.getSettings().autoAudioHighlightsEnabled);
             for (const clip of candidateClips) {
               if (this.disposed || !this.db.isOpen() || this.gameWatcher.isGameActive()) break;
-              if (clip.game === 'overwatch2') {
+              if (clip.game === 'overwatch2' || clip.game === 'valorant' || clip.game === 'the_finals') {
                 await this.scanner.scanClip(clip);
               }
               if (this.disposed || !this.db.isOpen() || this.gameWatcher.isGameActive()) break;
@@ -300,7 +329,12 @@ export class ControllerContext {
         );
       },
       onMatchFound: (reason, meta) => {
-        const activeGame: GameId = this.gameWatcher.getStatus().activeGame ?? 'overwatch2';
+        const activeGame: GameId = this.gameWatcher.getStatus().activeGame ?? 'aaa_generic';
+        this.logLifecycle('MatchDetector', `Match found (${activeGame})`, {
+          reason,
+          map: meta?.mapName ?? null,
+          mode: meta?.gameMode ?? null,
+        });
         this.queueAlerts.notifyMatchFound({
           game: activeGame,
           mapName: meta?.mapName ?? null,
@@ -309,7 +343,11 @@ export class ControllerContext {
         });
       },
       onInactivityWarning: (info) => {
-        const activeGame: GameId = this.gameWatcher.getStatus().activeGame ?? 'overwatch2';
+        const activeGame: GameId = this.gameWatcher.getStatus().activeGame ?? 'aaa_generic';
+        this.logLifecycle('MatchDetector', `Inactivity warning (${activeGame})`, {
+          remainingSec: info.remainingSec,
+          final: info.isFinalCountdown,
+        });
         this.queueAlerts.notifyInactivityWarning({
           game: activeGame,
           matchedText: info.matchedText,
@@ -320,12 +358,17 @@ export class ControllerContext {
       onInactivityCleared: () => {
         this.queueAlerts.clearInactivityBanner();
       },
-      onMatchStarted: async (_reason, meta) => {
+      onMatchStarted: async (reason, meta) => {
         const settings = this.db.getSettings();
         if (settings.mode !== 'full_match') {
           return;
         }
-        const activeGame: GameId = this.gameWatcher.getStatus().activeGame ?? 'overwatch2';
+        const activeGame: GameId = this.gameWatcher.getStatus().activeGame ?? 'aaa_generic';
+        this.logLifecycle('MatchDetector', `Match started (${activeGame})`, {
+          reason,
+          map: meta?.mapName ?? null,
+          mode: meta?.gameMode ?? null,
+        });
         await this.backend.setMode('full_match');
         const session = await this.ensureActiveSession({ game: activeGame, mode: 'full_match' });
         const nowIso = new Date().toISOString();
@@ -431,13 +474,13 @@ export class ControllerContext {
               : '';
         const markerLabel = `Mic ${kindTag} (+${deltaDb.toFixed(1)} dB${detailSuffix}${mergedCount > 1 ? ` x${mergedCount}` : ''}, peak ${peakDb.toFixed(1)} dBFS)`;
 
-        // In full_match mode, NEVER start/save an OBS Replay Buffer!
-        // Only drop a LAUGH / RAGE / HYPE marker if a match is actively recording.
-        if (curStatus.mode === 'full_match') {
+        // In full_match or session_continuous mode, NEVER start/save an OBS Replay Buffer!
+        // Only drop a LAUGH / RAGE / HYPE marker if a match/session is actively recording.
+        if (curStatus.mode === 'full_match' || curStatus.mode === 'session_continuous') {
           if (!curStatus.recordingActive) {
             return null;
           }
-          const session = await this.ensureActiveSession({ mode: 'full_match' });
+          const session = await this.ensureActiveSession({ mode: curStatus.mode });
           const nowIso = new Date().toISOString();
           const marker = this.db.createMarker({
             clip_id: null,
@@ -749,10 +792,16 @@ export class ControllerContext {
     this.db.refreshMatchAggregates(matchId);
     if (updated) {
       this.sse.broadcast('match.updated', { match: updated });
-      // Auto-enqueue offline match indexing (start + tail OCR) on match completion (B3)
-      // Strictly idle-gated: deferred if game is still open, resumes automatically on exit or after finalizing clears.
+      // Auto-enqueue full idle-only analysis (Python-free kill/multikill/death/clutch scanner + idx-3 map/W-L indexer)
+      // Strictly idle-gated: deferred if game is still open, runs automatically once you exit the game.
       try {
-        if (!updated.map_name || !updated.result) {
+        if (
+          updated.game === 'overwatch2' ||
+          updated.game === 'valorant' ||
+          updated.game === 'the_finals'
+        ) {
+          this.analysisScheduler.enqueueMatchAnalysis(matchId, { kind: 'full_match_events' });
+        } else if (!updated.map_name || !updated.result) {
           this.analysisScheduler.enqueueMatchAnalysis(matchId, { kind: 'ow2_tail_ocr' });
         }
       } catch {
@@ -845,8 +894,18 @@ export class ControllerContext {
           size_bytes: probe.sizeBytes || realSize,
         });
         if (updated) {
+          if (updated.match_id) {
+            this.db.recomputeMatchOffsets(updated.match_id);
+            this.db.refreshMatchAggregates(updated.match_id);
+          }
           this.db.attachPendingLiveMarkers(updated);
           this.sse.broadcast('clip.updated', { clip: this.db.getClip(updated.id) ?? updated });
+          this.logLifecycle('MediaProbe', `Probed ${path.basename(filePath)}`, {
+            clipId: updated.id,
+            durationSec: probe.durationSec,
+            fps: probe.fps,
+            tracks: probe.audioTracks.length,
+          });
         }
       }
     } catch {
@@ -868,6 +927,11 @@ export class ControllerContext {
       const diskSize = fs.statSync(clip.file_path).size;
       await this.probePersistedSegment(clip.id, clip.file_path, clip.duration_sec, diskSize);
     }
+  }
+
+  private logLifecycle(category: string, message: string, meta?: Record<string, unknown>): void {
+    const suffix = meta ? ` ${JSON.stringify(meta)}` : '';
+    console.log(`[ZeroFrame][${category}] ${message}${suffix}`);
   }
 
   private rememberHandledReplayPath(filePath: string): void {

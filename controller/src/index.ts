@@ -109,6 +109,13 @@ async function main(): Promise<void> {
               });
               child.unref();
               console.log(`[ZeroFrame] Auto-started OBS Studio in tray (${obsPath}).`);
+              // Retry OBS WebSocket connection cleanly while OBS finishes initializing
+              for (let attempt = 1; attempt <= 4; attempt += 1) {
+                await new Promise((resolve) => setTimeout(resolve, 2500));
+                const st = await proxy.getStatus().catch(() => null);
+                if (st?.connected) break;
+                await proxy.connect().catch(() => {});
+              }
             } catch (err) {
               console.warn('[ZeroFrame] Auto-start OBS skipped:', err instanceof Error ? err.message : String(err));
             }
