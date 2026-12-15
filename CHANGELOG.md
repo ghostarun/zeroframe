@@ -13,6 +13,18 @@ This project follows [Semantic Versioning](https://semver.org/) (`MAJOR.MINOR.PA
 
 ---
 
+## [7.3.0] — 2026-12-15
+
+**Patch log:** [`docs/patches/v7.3.0-review-flow-and-storage-accuracy.md`](./docs/patches/v7.3.0-review-flow-and-storage-accuracy.md) · **Git tags:** `zeroframe` `v7.3.0` / `desktop-apps` `zeroframe-v7.3.0`
+
+### Added & Fixed (Review Flow & Storage Accuracy)
+- **Multi-Match Chapter Pass & Multi-Clip Split (`db.ts`, `vodTailScanner.ts`, `basic.ini`):** Added OBS Advanced `RecSplitFile*` keys, fixed `splitMatchAtTimestamp` to move all trailing clips into the split match, and added keyframe-only (`-skip_frame nokey`) chapter boundary detection (`POST /api/matches/:id/auto-split-chapters`).
+- **Shared OLED Dark Player & VOD Review Shortcuts (`VideoTransport.tsx`, `ReelBuilderView.tsx`, `App.tsx`, `MatchSidebar.tsx`):** Replaced bright-white native `<video controls>` in Reel Builder with OLED dark transport, wired thumbnail `poster` + HEVC preview-prep banner, added full VOD review shortcuts (`J`/`K`/`L`, `,`/`.` frame-step, `[`/`]` speed `0.25×–2×`, `R` `I→O` loop, `F` favorite, `↑`/`↓` matches, `?` cheat sheet), inline Match Notes editor, First-Run Checklist empty state, `1×` overview zoom for long VODs, and moved toasts to top-right.
+- **Storage Honesty & Remux Cache Cap (`quota.ts`, `routes/media.ts`):** Uses resolved bundled `ffmpeg.exe` for MKV remux, caps `.zeroframe-cache/remux` at 2 GB LRU, counts `.zeroframe-cache` in `Used` storage, and cascade-deletes remux/proxy/thumb/filmstrip artifacts on clip delete & quota purge.
+- **Multi-Vendor Hardware Exports & Read-Only `listMatches()` (`exporter.ts`, `montage.ts`, `routes/system.ts`):** Added `NVENC → AMD AMF → Intel QSV → CPU` export paths with game-aware OS priority throttling, vendor/recording guards on `/fps-guard/optimize`, and strictly read-only `GET /api/matches`.
+
+---
+
 ## [7.2.0] — 2026-12-15
 
 **Patch log:** [`docs/patches/v7.2.0-trust-and-labels.md`](./docs/patches/v7.2.0-trust-and-labels.md) · **Git tags:** `zeroframe` `v7.2.0` / `desktop-apps` `zeroframe-v7.2.0`

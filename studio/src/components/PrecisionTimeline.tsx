@@ -148,11 +148,11 @@ export function PrecisionTimeline({
     );
   }, [visibleMarkers.length]);
 
-  // Reset zoom on clip change (auto-zoom gently on >120s segments so 15s trim is easy to grab)
+  // Reset zoom on clip change: long VODs (>10 min) open at 1x full-match overview so entire match is visible first (v7.3.0)
   useEffect(() => {
     setActiveMarkerIdx(0);
-    if (safeDur > 150) {
-      setZoomFactor(Math.min(8, Math.max(2, Math.round(safeDur / 45))));
+    if (safeDur > 150 && safeDur <= 600) {
+      setZoomFactor(Math.min(4, Math.max(2, Math.round(safeDur / 120))));
     } else {
       setZoomFactor(1);
     }

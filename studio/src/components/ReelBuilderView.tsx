@@ -14,7 +14,7 @@ import {
   X,
 } from 'lucide-react';
 import { api } from '../api';
-import { applyMediaVolumeBoost } from '../utils/audioBoost';
+import { VideoTransport } from './VideoTransport';
 import type {
   AudioMixConfig,
   ExportRecord,
@@ -27,6 +27,10 @@ import type {
   ReelMomentCandidate,
   ReelScope,
 } from '../types';
+
+function cleanMomentLabel(label: string): string {
+  return label.replace(/\s*\(\d+(?:\.\d+)?s\s+span\)/gi, '').trim();
+}
 
 interface ReelBuilderViewProps {
   active?: boolean;
@@ -715,7 +719,7 @@ export function ReelBuilderView({
                           {m.kinds.map((k) => KIND_BADGE[k]?.glyph ?? '').join(' ')}
                         </span>
                       )}
-                      {m.label}
+                      {cleanMomentLabel(m.label)}
                     </div>
                     <div className="zf-moment-sub">
                       <span>{m.matchLabel}</span>
@@ -830,24 +834,25 @@ export function ReelBuilderView({
 
         <div className="zf-reel-preview-box">
           {finishedStreamUrl ? (
-            <video
-              key={finishedStreamUrl}
+            <VideoTransport
               src={finishedStreamUrl}
-              className="zf-video"
-              controls
               autoPlay
+              volumePct={volumePct}
+              muted={muted}
             />
           ) : previewMoment ? (
-            <video
-              ref={previewVideoRef}
-              key={`${previewMoment.clipId}_${proxyFallbackClipIds[previewMoment.clipId] ? 'proxy' : 'raw'}`}
+            <VideoTransport
+              videoRef={previewVideoRef}
               src={
                 proxyFallbackClipIds[previewMoment.clipId]
                   ? `/api/clips/${encodeURIComponent(previewMoment.clipId)}/proxy`
                   : `/api/clips/${encodeURIComponent(previewMoment.clipId)}/stream`
               }
-              className="zf-video"
-              controls
+              poster={`/api/clips/${encodeURIComponent(previewMoment.clipId)}/thumb?t=${Math.max(0, Math.round(previewMoment.startSec))}&w=640`}
+              startSec={previewMoment.startSec}
+              endSec={previewMoment.endSec}
+              volumePct={volumePct}
+              muted={muted}
               onError={() => {
                 if (proxyFallbackClipIds[previewMoment.clipId]) return;
                 void api
@@ -858,20 +863,6 @@ export function ReelBuilderView({
                     }
                   })
                   .catch(() => {});
-              }}
-              onLoadedMetadata={(e) => {
-                e.currentTarget.currentTime = previewMoment.startSec;
-              }}
-              onPlay={(e) => {
-                applyMediaVolumeBoost(e.currentTarget, volumePct, muted);
-                if (e.currentTarget.currentTime >= previewMoment.endSec - 0.1) {
-                  e.currentTarget.currentTime = previewMoment.startSec;
-                }
-              }}
-              onTimeUpdate={(e) => {
-                if (e.currentTarget.currentTime >= previewMoment.endSec) {
-                  e.currentTarget.pause();
-                }
               }}
             />
           ) : (

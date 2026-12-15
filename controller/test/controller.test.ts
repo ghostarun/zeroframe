@@ -14,7 +14,15 @@ import { AnalysisSchedulerService } from '../src/services/analysisScheduler.js';
 import { analyzePcmForVocalEmotions } from '../src/services/audioEmotionScanner.js';
 import { redactSensitiveText } from '../src/services/diagnostics.js';
 import { buildFilmstripTileFfmpegArgs } from '../src/services/thumbnailer.js';
-import { extractTailEventsFromFrames } from '../src/services/vodTailScanner.js';
+import {
+  extractTailEventsFromFrames,
+  findChapterSplitsFromClassifications,
+} from '../src/services/vodTailScanner.js';
+import {
+  cleanupClipDerivedArtifacts,
+  measureZeroFrameCacheBytes,
+  pruneRemuxCache,
+} from '../src/services/quota.js';
 import {
   classifyHudLinesForGame,
   classifyOw2HudLines,
@@ -4766,5 +4774,98 @@ describe('ZeroFrame Controller Daemon', () => {
     assert.equal(labelRes.status, 202);
     assert.ok(labelRes.body.totalUnlabeled >= 1);
     assert.ok(db.getMatch(unlabeledMatch.id));
+  });
+
+  it('v7.3.0 Review Flow & Storage Accuracy: multi-clip split, chapter gaps, remux cache cap & cascade cleanup, and AMF/QSV encoders', async () => {
+    // 1. Multi-clip split moves all subsequent clips to secondMatch (B6)
+    const m = db.createMatch({ game: 'the_finals', map_name: 'Seoul', status: 'completed', label_source: 'ocr' });
+    const c1 = db.createClip({
+      match_id: m.id,
+      match_offset_sec: 0,
+      title: 'Part 1',
+      game: 'the_finals',
+      source_type: 'segment',
+      file_path: path.join(tmpDir, 'split_p1.mp4'),
+      duration_sec: 300,
+      size_bytes: 1000,
+    });
+    const c2 = db.createClip({
+      match_id: m.id,
+      match_offset_sec: 300,
+      title: 'Part 2',
+      game: 'the_finals',
+      source_type: 'segment',
+      file_path: path.join(tmpDir, 'split_p2.mp4'),
+      duration_sec: 300,
+      size_bytes: 1000,
+    });
+    const split = db.splitMatchAtTimestamp(m.id, c1.id, { splitSec: 150 });
+    assert.ok(split);
+    assert.equal(split.secondMatch.clips.some((c) => c.id === c1.id), true);
+    assert.equal(split.secondMatch.clips.some((c) => c.id === c2.id), true, 'Trailing clips must move to secondMatch (B6)');
+    assert.equal(db.getClip(c2.id, false)?.match_id, split.secondMatch.id);
+
+    // 2. Chapter split finder detects >=45s menu gaps between matches while ignoring brief 20s round transitions
+    const samples = [
+      { timestampSec: 0, classification: 'in_match' },
+      { timestampSec: 200, classification: 'in_match' },
+      { timestampSec: 220, classification: 'menu_or_queue' }, // 20s brief round transition -> ignore!
+      { timestampSec: 240, classification: 'in_match' },
+      { timestampSec: 400, classification: 'in_match' },
+      { timestampSec: 410, classification: 'menu_or_queue' }, // 60s real lobby gap -> split!
+      { timestampSec: 470, classification: 'in_match' },
+      { timestampSec: 700, classification: 'in_match' },
+    ];
+    const chapters = findChapterSplitsFromClassifications(samples);
+    assert.equal(chapters.length, 1);
+    assert.ok(chapters[0]!.splitSec >= 410 && chapters[0]!.splitSec <= 470);
+
+    // 3. Remux cache cap (LRU), honest storage accounting, and cascade artifact cleanup (B11)
+    const cacheClipsDir = path.join(tmpDir, 'cache_honesty');
+    const remuxDir = path.join(cacheClipsDir, '.zeroframe-cache', 'remux');
+    const thumbsDir = path.join(cacheClipsDir, '.zeroframe-cache', 'thumbs');
+    fs.mkdirSync(remuxDir, { recursive: true });
+    fs.mkdirSync(thumbsDir, { recursive: true });
+    const oldRemux = path.join(remuxDir, 'old_100.mp4');
+    const newRemux = path.join(remuxDir, 'keep_clip_200.mp4');
+    const clipThumb = path.join(thumbsDir, 'clip_del_1_t5_w640.jpg');
+    fs.writeFileSync(oldRemux, Buffer.alloc(6000));
+    fs.utimesSync(oldRemux, new Date(Date.now() - 60_000), new Date(Date.now() - 60_000));
+    fs.writeFileSync(newRemux, Buffer.alloc(6000));
+    fs.writeFileSync(clipThumb, Buffer.alloc(1024));
+    assert.equal(measureZeroFrameCacheBytes(cacheClipsDir), 13024);
+
+    const pruned = pruneRemuxCache(cacheClipsDir, 8000, newRemux);
+    assert.equal(pruned.removedCount, 1);
+    assert.equal(fs.existsSync(oldRemux), false);
+    assert.equal(fs.existsSync(newRemux), true);
+
+    const cleaned = cleanupClipDerivedArtifacts(cacheClipsDir, {
+      id: 'clip_del_1',
+      file_path: path.join(cacheClipsDir, 'keep_clip.mkv'),
+    });
+    assert.ok(cleaned >= 2);
+    assert.equal(fs.existsSync(newRemux), false);
+    assert.equal(fs.existsSync(clipThumb), false);
+
+    // 4. Multi-vendor hardware encoder args (AMD AMF + Intel QSV)
+    const amfArgs = buildFfmpegExportArgs({
+      inputPath: 'in.mp4',
+      outputPath: 'out.mp4',
+      preset: 'discord_10mb',
+      audioMix: { mode: 'passthrough_track1' },
+      smartPlan: computeSmartDiscordEncodePlan({ durationSec: 20, targetMb: 10 }),
+      hwEncoder: 'amf',
+    });
+    assert.ok(amfArgs.includes('h264_amf'));
+
+    const qsvArgs = buildFfmpegExportArgs({
+      inputPath: 'in.mp4',
+      outputPath: 'out.mp4',
+      preset: 'exact_trim',
+      audioMix: { mode: 'passthrough_track1' },
+      hwEncoder: 'qsv',
+    });
+    assert.ok(qsvArgs.includes('hevc_qsv'));
   });
 });

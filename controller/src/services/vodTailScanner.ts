@@ -5,7 +5,7 @@ import path from 'node:path';
 import type { ZeroFrameDB } from '../db.js';
 import type { ClipRecord, GameId, MarkerKind } from '../types.js';
 import { resolveFfmpegBinary, resolveFfprobeBinary } from './binaryResolver.js';
-import type { OcrHudLine } from './matchDetector.js';
+import { classifyHudLinesForGame, type OcrHudLine } from './matchDetector.js';
 import { extractMatchMetaForGame } from './matchLibrary.js';
 import { APP_VERSION } from '../version.js';
 
@@ -733,4 +733,159 @@ function runBatchOcrWorker(
       finish();
     });
   });
+}
+
+export interface DetectedChapterSplit {
+  firstEndSec: number;
+  secondStartSec: number;
+  splitSec: number;
+  menuGapSec: number;
+}
+
+/**
+ * Pure deterministic chapter-gap finder: locates menu/lobby spans >= `minMenuGapSec` (default 45s)
+ * bounded by gameplay on both sides so multi-match VODs (>12 min) split cleanly without splitting
+ * brief THE FINALS round transitions or killcams.
+ */
+export function findChapterSplitsFromClassifications(
+  samples: Array<{ timestampSec: number; classification: string }>,
+  opts?: { minMenuGapSec?: number; minMatchDurationSec?: number },
+): DetectedChapterSplit[] {
+  const minMenuGapSec = opts?.minMenuGapSec ?? 45;
+  const minMatchDurationSec = opts?.minMatchDurationSec ?? 120;
+  const sorted = [...samples].sort((a, b) => a.timestampSec - b.timestampSec);
+  const splits: DetectedChapterSplit[] = [];
+
+  let lastGameplayStartSec: number | null = null;
+  let lastGameplayEndSec: number | null = null;
+  let menuRunStartSec: number | null = null;
+
+  for (const s of sorted) {
+    const isGame = s.classification === 'in_match' || s.classification === 'match_start';
+    const isMenu = s.classification === 'menu_or_queue' || s.classification === 'practice_range';
+
+    if (isGame) {
+      if (
+        menuRunStartSec !== null &&
+        lastGameplayStartSec !== null &&
+        lastGameplayEndSec !== null &&
+        s.timestampSec - menuRunStartSec >= minMenuGapSec &&
+        lastGameplayEndSec - lastGameplayStartSec >= minMatchDurationSec
+      ) {
+        const gap = s.timestampSec - menuRunStartSec;
+        splits.push({
+          firstEndSec: Number(Math.min(s.timestampSec - 5, lastGameplayEndSec + 10).toFixed(1)),
+          secondStartSec: Number(Math.max(menuRunStartSec, s.timestampSec - 5).toFixed(1)),
+          splitSec: Number(((menuRunStartSec + s.timestampSec) / 2).toFixed(1)),
+          menuGapSec: Number(gap.toFixed(1)),
+        });
+        lastGameplayStartSec = s.timestampSec;
+      } else if (lastGameplayStartSec === null) {
+        lastGameplayStartSec = s.timestampSec;
+      }
+      lastGameplayEndSec = s.timestampSec;
+      menuRunStartSec = null;
+    } else if (isMenu) {
+      if (lastGameplayStartSec !== null && menuRunStartSec === null) {
+        menuRunStartSec = s.timestampSec;
+      }
+    }
+  }
+  return splits;
+}
+
+/**
+ * Keyframe-only (`-skip_frame nokey`) idle chapter detector for long VODs (>12 min).
+ * Samples 1 keyframe every 10s via `ffmpeg -threads 2` (BelowNormal) and runs HUD classification.
+ */
+export async function detectLongVodChapters(opts: {
+  clip: ClipRecord;
+  ocrWorkerScriptPath: string;
+  isGameActive: () => boolean;
+  signal?: AbortSignal;
+}): Promise<{
+  status: 'COMPLETED' | 'DEFERRED_GAME_ACTIVE' | 'CANCELLED' | 'SKIPPED' | 'FAILED';
+  sampledFrames: number;
+  splitPointsSec: DetectedChapterSplit[];
+  detail: string;
+}> {
+  const { clip, ocrWorkerScriptPath, isGameActive, signal } = opts;
+  if (isGameActive()) {
+    return { status: 'DEFERRED_GAME_ACTIVE', sampledFrames: 0, splitPointsSec: [], detail: 'Paused while game is active.' };
+  }
+  if (!clip.file_path || !fs.existsSync(clip.file_path) || !fs.existsSync(ocrWorkerScriptPath)) {
+    return { status: 'SKIPPED', sampledFrames: 0, splitPointsSec: [], detail: 'Clip file or OCR worker unavailable.' };
+  }
+  const dur = Math.max(0, Number(clip.duration_sec || 0));
+  if (dur < 720) {
+    return { status: 'SKIPPED', sampledFrames: 0, splitPointsSec: [], detail: 'VOD is under 12 minutes; chapter pass not needed.' };
+  }
+
+  const stepSec = 10;
+  const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'zf_chap_ocr_'));
+  try {
+    await new Promise<void>((resolve, reject) => {
+      const ffArgs = [
+        '-hide_banner',
+        '-loglevel',
+        'error',
+        '-threads',
+        '2',
+        '-skip_frame',
+        'nokey',
+        '-i',
+        clip.file_path,
+        '-vf',
+        `fps=1/${stepSec},scale=800:450:flags=fast_bilinear`,
+        '-q:v',
+        '5',
+        path.join(tempDir, 'chap_%04d.jpg'),
+      ];
+      const ff = spawn(resolveFfmpegBinary(), ffArgs, { windowsHide: true, stdio: ['ignore', 'ignore', 'pipe'] });
+      if (ff.pid) {
+        try { os.setPriority(ff.pid, os.constants.priority.PRIORITY_BELOW_NORMAL); } catch {}
+      }
+      const onAbort = () => { try { ff.kill('SIGKILL'); } catch {} };
+      signal?.addEventListener('abort', onAbort, { once: true });
+      let stderr = '';
+      ff.stderr.on('data', (c) => { stderr += String(c); });
+      ff.on('error', (err) => { signal?.removeEventListener('abort', onAbort); reject(err); });
+      ff.on('close', (code) => {
+        signal?.removeEventListener('abort', onAbort);
+        if (signal?.aborted) reject(new Error('ABORTED'));
+        else if (code === 0) resolve();
+        else reject(new Error(stderr.trim() || `ffmpeg exited ${code}`));
+      });
+    });
+
+    const entries = fs
+      .readdirSync(tempDir)
+      .filter((f) => f.startsWith('chap_') && f.endsWith('.jpg'))
+      .sort()
+      .map((f, i) => ({ filePath: path.join(tempDir, f), timestampSec: i * stepSec }));
+
+    if (entries.length === 0) {
+      return { status: 'COMPLETED', sampledFrames: 0, splitPointsSec: [], detail: 'No keyframes extracted.' };
+    }
+
+    const ocrFrames = await runBatchOcrWorker(ocrWorkerScriptPath, entries, 'pre', isGameActive, signal);
+    const classified = ocrFrames.map((f) => ({
+      timestampSec: f.timestampSec,
+      classification: classifyHudLinesForGame(clip.game, f.lines).classification,
+    }));
+    const splitPointsSec = findChapterSplitsFromClassifications(classified);
+    return {
+      status: 'COMPLETED',
+      sampledFrames: ocrFrames.length,
+      splitPointsSec,
+      detail: `Sampled ${ocrFrames.length} keyframes; found ${splitPointsSec.length} match boundary gap(s).`,
+    };
+  } catch (err) {
+    if (signal?.aborted || (err instanceof Error && err.message === 'ABORTED')) {
+      return { status: isGameActive() ? 'DEFERRED_GAME_ACTIVE' : 'CANCELLED', sampledFrames: 0, splitPointsSec: [], detail: 'Cancelled.' };
+    }
+    return { status: 'FAILED', sampledFrames: 0, splitPointsSec: [], detail: err instanceof Error ? err.message : String(err) };
+  } finally {
+    try { fs.rmSync(tempDir, { recursive: true, force: true }); } catch {}
+  }
 }

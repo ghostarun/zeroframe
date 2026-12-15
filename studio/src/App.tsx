@@ -236,6 +236,10 @@ export function App() {
   const [sessionAlertsOpen, setSessionAlertsOpen] = useState(false);
   const [captureInitialSubTab, setCaptureInitialSubTab] = useState<'play' | 'setup' | 'pro'>('play');
   const [optimizingFps, setOptimizingFps] = useState(false);
+  const [playbackSpeedIdx, setPlaybackSpeedIdx] = useState(3);
+  const [loopSelection, setLoopSelection] = useState(false);
+  const [shortcutsOpen, setShortcutsOpen] = useState(false);
+  const [preparingProxyClipId, setPreparingProxyClipId] = useState<string | null>(null);
   const [toast, setToast] = useState<{ msg: string; tone: 'accent' | 'mint' } | null>(null);
   const toastTimerRef = useRef<number | null>(null);
 
@@ -583,6 +587,16 @@ export function App() {
     }
   }, [auditioning, volumePct, muted]);
 
+  const PLAYBACK_SPEEDS = [0.25, 0.5, 0.75, 1, 1.25, 1.5, 2] as const;
+  const playbackRate = PLAYBACK_SPEEDS[playbackSpeedIdx] ?? 1;
+
+  // Keep HTML5 video playbackRate synced cleanly
+  useEffect(() => {
+    if (videoRef.current) {
+      videoRef.current.playbackRate = playbackRate;
+    }
+  }, [playbackRate, selectedClip?.id, videoProxyClipId]);
+
   // Apply master volume/boost live to main video player whenever slider or mute changes
   useEffect(() => {
     if (!auditioning && videoRef.current) {
@@ -590,15 +604,49 @@ export function App() {
     }
   }, [volumePct, muted, auditioning, selectedClip?.id, videoProxyClipId]);
 
-  // Keyboard shortcuts in Sessions tab
+  // VOD Review Keyboard Shortcuts in Sessions tab (v7.3.0)
   useEffect(() => {
     if (tab !== 'sessions') return;
     const onKey = (e: KeyboardEvent) => {
       const tag = (e.target as HTMLElement | null)?.tagName;
       if (tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA') return;
-      if (e.code === 'Space') {
+      if (e.key === '?' || (e.shiftKey && e.key === '/')) {
+        e.preventDefault();
+        setShortcutsOpen((v) => !v);
+      } else if (e.key === 'Escape' && shortcutsOpen) {
+        e.preventDefault();
+        setShortcutsOpen(false);
+      } else if (e.code === 'Space' || e.key === 'k' || e.key === 'K') {
         e.preventDefault();
         togglePlay();
+      } else if (e.key === 'j' || e.key === 'J') {
+        e.preventDefault();
+        seekTo(playheadSec - 5);
+      } else if (e.key === 'l' || e.key === 'L') {
+        e.preventDefault();
+        seekTo(playheadSec + 5);
+      } else if (e.key === ',') {
+        e.preventDefault();
+        if (videoRef.current && !videoRef.current.paused) videoRef.current.pause();
+        seekTo(playheadSec - 1 / 60);
+      } else if (e.key === '.') {
+        e.preventDefault();
+        if (videoRef.current && !videoRef.current.paused) videoRef.current.pause();
+        seekTo(playheadSec + 1 / 60);
+      } else if (e.key === '[') {
+        e.preventDefault();
+        setPlaybackSpeedIdx((i) => Math.max(0, i - 1));
+      } else if (e.key === ']') {
+        e.preventDefault();
+        setPlaybackSpeedIdx((i) => Math.min(PLAYBACK_SPEEDS.length - 1, i + 1));
+      } else if (e.key === 'r' || e.key === 'R') {
+        e.preventDefault();
+        setLoopSelection((v) => !v);
+      } else if (e.key === 'f' || e.key === 'F') {
+        if (selectedClip) {
+          e.preventDefault();
+          void handleToggleFavoriteClip(selectedClip);
+        }
       } else if (e.key === 'm' || e.key === 'M') {
         e.preventDefault();
         setMuted((v) => !v);
@@ -612,15 +660,27 @@ export function App() {
         setTrimEnd(Number(end.toFixed(1)));
       } else if (e.key === 'ArrowLeft') {
         e.preventDefault();
-        seekTo(playheadSec - 2);
+        seekTo(playheadSec - (e.shiftKey ? 10 : 2));
       } else if (e.key === 'ArrowRight') {
         e.preventDefault();
-        seekTo(playheadSec + 2);
+        seekTo(playheadSec + (e.shiftKey ? 10 : 2));
+      } else if ((e.key === 'ArrowUp' || e.key === 'ArrowDown') && matches.length > 1) {
+        e.preventDefault();
+        const curIdx = matches.findIndex((m) => m.id === selectedMatch?.id);
+        const nextIdx =
+          e.key === 'ArrowUp'
+            ? Math.max(0, (curIdx < 0 ? 0 : curIdx) - 1)
+            : Math.min(matches.length - 1, (curIdx < 0 ? 0 : curIdx) + 1);
+        const target = matches[nextIdx];
+        if (target) {
+          setSelectedMatchId(target.id);
+          setSelectedClipId(target.clips[0]?.id ?? null);
+        }
       }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [tab, togglePlay, playheadSec, trimStart, trimEnd, videoDuration, seekTo]);
+  }, [tab, togglePlay, playheadSec, trimStart, trimEnd, videoDuration, seekTo, shortcutsOpen, selectedClip, matches, selectedMatch]);
 
   const stopStemAudition = useCallback(() => {
     const refs = stemAudioRefs.current;
@@ -1308,6 +1368,11 @@ export function App() {
               await refreshMatches();
               notify(mapName ? `Match updated: ${mapName}` : 'Match metadata saved', 'mint');
             }}
+            onSaveMatchNotes={async (matchId, notes) => {
+              await api.updateMatch(matchId, { notes });
+              await refreshMatches();
+              notify('Match note saved', 'mint');
+            }}
             onBuildMatchReel={(match) => {
               openScopedReel({
                 matchIds: [match.id],
@@ -1483,61 +1548,115 @@ export function App() {
                   )}
                 </div>
 
-                <div className="zf-video-wrap">
+                <div className="zf-video-wrap" style={{ position: 'relative' }}>
                   {selectedClip ? (
-                    <video
-                      ref={videoRef}
-                      key={`${selectedClip.id}_${videoProxyClipId === selectedClip.id ? 'proxy' : 'raw'}`}
-                      src={
-                        videoProxyClipId === selectedClip.id
-                          ? `/api/clips/${encodeURIComponent(selectedClip.id)}/proxy`
-                          : `/api/clips/${encodeURIComponent(selectedClip.id)}/stream`
-                      }
-                      className="zf-video"
-                      preload="metadata"
-                      onClick={togglePlay}
-                      onError={() => {
-                        if (videoProxyClipId === selectedClip.id) return;
-                        void api
-                          .getProxyMeta(selectedClip.id)
-                          .then((meta) => {
-                            if (meta.status === 'READY') {
-                              setVideoProxyClipId(selectedClip.id);
-                              notify('Switched to H.264 preview proxy for WebView2 playback', 'mint');
-                            } else if (meta.status === 'DEFERRED_GAME_ACTIVE') {
-                              notify('HEVC preview fallback deferred while game is running');
-                            }
-                          })
-                          .catch(() => {});
-                      }}
-                      onLoadedMetadata={(e) => {
-                        const d = e.currentTarget.duration;
-                        if (Number.isFinite(d) && d > 0) {
-                          setVideoDuration(d);
-                          setTrimEnd((prev) => Math.min(d, prev > 0 ? prev : Math.min(d, 15)));
+                    <>
+                      <video
+                        ref={videoRef}
+                        key={`${selectedClip.id}_${videoProxyClipId === selectedClip.id ? 'proxy' : 'raw'}`}
+                        src={
+                          videoProxyClipId === selectedClip.id
+                            ? `/api/clips/${encodeURIComponent(selectedClip.id)}/proxy`
+                            : `/api/clips/${encodeURIComponent(selectedClip.id)}/stream`
                         }
-                      }}
-                      onPlay={(e) => {
-                        setIsPlaying(true);
-                        if (!auditioning) {
-                          applyMediaVolumeBoost(e.currentTarget, volumePct, muted);
-                        }
-                      }}
-                      onPause={() => {
-                        setIsPlaying(false);
-                        stopStemAudition();
-                        setAuditioning(false);
-                      }}
-                      onTimeUpdate={(e) => {
-                        const cur = e.currentTarget.currentTime;
-                        setPlayheadSec(cur);
-                        if (auditioning && cur >= trimEnd) {
-                          e.currentTarget.pause();
+                        poster={`/api/clips/${encodeURIComponent(selectedClip.id)}/thumb?t=${Math.min(5, Math.floor((selectedClip.duration_sec || 10) * 0.15))}&w=640`}
+                        className="zf-video"
+                        preload="metadata"
+                        onClick={togglePlay}
+                        onError={() => {
+                          if (videoProxyClipId === selectedClip.id) return;
+                          setPreparingProxyClipId(selectedClip.id);
+                          void api
+                            .getProxyMeta(selectedClip.id)
+                            .then((meta) => {
+                              if (meta.status === 'READY') {
+                                setPreparingProxyClipId(null);
+                                setVideoProxyClipId(selectedClip.id);
+                                notify('Switched to H.264 preview proxy for WebView2 playback', 'mint');
+                              } else if (meta.status === 'DEFERRED_GAME_ACTIVE') {
+                                setPreparingProxyClipId(null);
+                                notify('HEVC preview fallback deferred while game is running');
+                              }
+                            })
+                            .catch(() => setPreparingProxyClipId(null));
+                        }}
+                        onLoadedMetadata={(e) => {
+                          setPreparingProxyClipId(null);
+                          e.currentTarget.playbackRate = playbackRate;
+                          const d = e.currentTarget.duration;
+                          if (Number.isFinite(d) && d > 0) {
+                            setVideoDuration(d);
+                            setTrimEnd((prev) => Math.min(d, prev > 0 ? prev : Math.min(d, 15)));
+                          }
+                        }}
+                        onPlay={(e) => {
+                          setIsPlaying(true);
+                          e.currentTarget.playbackRate = playbackRate;
+                          if (!auditioning) {
+                            applyMediaVolumeBoost(e.currentTarget, volumePct, muted);
+                          }
+                        }}
+                        onPause={() => {
+                          setIsPlaying(false);
                           stopStemAudition();
                           setAuditioning(false);
-                        }
-                      }}
-                    />
+                        }}
+                        onTimeUpdate={(e) => {
+                          const cur = e.currentTarget.currentTime;
+                          setPlayheadSec(cur);
+                          if (loopSelection && trimEnd > trimStart + 0.5 && cur >= trimEnd) {
+                            e.currentTarget.currentTime = trimStart;
+                            return;
+                          }
+                          if (auditioning && cur >= trimEnd) {
+                            e.currentTarget.pause();
+                            stopStemAudition();
+                            setAuditioning(false);
+                          }
+                        }}
+                      />
+                      {preparingProxyClipId === selectedClip.id && (
+                        <div
+                          style={{
+                            position: 'absolute',
+                            bottom: 12,
+                            left: '50%',
+                            transform: 'translateX(-50%)',
+                            padding: '6px 12px',
+                            borderRadius: 6,
+                            background: 'rgba(10, 12, 16, 0.9)',
+                            border: '1px solid var(--border)',
+                            fontSize: 11.5,
+                            color: 'var(--ink)',
+                          }}
+                        >
+                          Preparing H.264 compatible preview for WebView2…
+                        </div>
+                      )}
+                    </>
+                  ) : preflight && !preflight.overallReady ? (
+                    <div className="zf-video-empty" style={{ maxWidth: 440, textAlign: 'left' }}>
+                      <b style={{ fontSize: 15 }}>Welcome to ZeroFrame — 2-Minute Setup</b>
+                      <p style={{ marginTop: 6, fontSize: 12, color: 'var(--ink-muted)' }}>
+                        Finish these checks once and ZeroFrame will auto-record & label every OW2, Valorant, and THE FINALS match:
+                      </p>
+                      <div style={{ marginTop: 12, display: 'flex', flexDirection: 'column', gap: 6, fontSize: 12 }}>
+                        <div>{preflight.obsWebsocket.connected ? '✓' : '○'} OBS WebSocket v5 {preflight.obsWebsocket.connected ? 'connected' : 'not connected yet'}</div>
+                        <div>{preflight.obsScenes.allInstalled ? '✓' : '○'} ZeroFrame OBS profiles & scenes {preflight.obsScenes.allInstalled ? 'installed' : 'ready to 1-click install'}</div>
+                        <div>{preflight.ffmpeg.installed ? '✓' : '○'} Bundled FFmpeg & Windows OCR {preflight.ffmpeg.installed ? 'ready' : 'missing'}</div>
+                      </div>
+                      <button
+                        type="button"
+                        className="zf-cta zf-cta-sm"
+                        style={{ marginTop: 14 }}
+                        onClick={() => {
+                          setCaptureInitialSubTab('setup');
+                          setTab('capture');
+                        }}
+                      >
+                        Open Guided Setup Wizard →
+                      </button>
+                    </div>
                   ) : (
                     <div className="zf-video-empty">
                       <b>No match clips loaded yet</b>
@@ -1583,6 +1702,35 @@ export function App() {
                   </div>
 
                   <div className="zf-transport-right">
+                    <button
+                      type="button"
+                      className={`zf-filter-chip ${loopSelection ? 'active' : ''}`}
+                      style={{ padding: '2px 7px', fontSize: 10.5 }}
+                      title="Loop I→O selection (R)"
+                      disabled={!selectedClip}
+                      onClick={() => setLoopSelection((v) => !v)}
+                    >
+                      Loop I→O
+                    </button>
+                    <button
+                      type="button"
+                      className="zf-filter-chip"
+                      style={{ padding: '2px 7px', fontSize: 10.5 }}
+                      title="Playback speed ([ / ])"
+                      disabled={!selectedClip}
+                      onClick={() => setPlaybackSpeedIdx((i) => (i + 1) % PLAYBACK_SPEEDS.length)}
+                    >
+                      {playbackRate}×
+                    </button>
+                    <button
+                      type="button"
+                      className="zf-filter-chip"
+                      style={{ padding: '2px 6px', fontSize: 10.5 }}
+                      title="Keyboard shortcuts (?)"
+                      onClick={() => setShortcutsOpen((v) => !v)}
+                    >
+                      ?
+                    </button>
                     <div
                       className="zf-vol-control"
                       title="Master playback volume & boost (up to 300% with safety limiter; M to mute)"
@@ -2200,6 +2348,38 @@ export function App() {
           }}
           onDismiss={() => setSessionAlertsOpen(false)}
         />
+      )}
+
+      {shortcutsOpen && (
+        <div
+          className="zf-modal-backdrop"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Keyboard Shortcuts"
+          onClick={() => setShortcutsOpen(false)}
+        >
+          <div className="zf-modal" style={{ maxWidth: 420 }} onClick={(e) => e.stopPropagation()}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 }}>
+              <b style={{ fontSize: 14 }}>VOD Review Shortcuts</b>
+              <button type="button" className="zf-btn zf-btn-ghost" onClick={() => setShortcutsOpen(false)}>
+                Close
+              </button>
+            </div>
+            <div style={{ display: 'grid', gridTemplateColumns: '110px 1fr', gap: '7px 12px', fontSize: 12 }}>
+              <span className="mono" style={{ color: 'var(--accent)' }}>Space / K</span><span>Play / Pause</span>
+              <span className="mono" style={{ color: 'var(--accent)' }}>J / L</span><span>Jump −5s / +5s</span>
+              <span className="mono" style={{ color: 'var(--accent)' }}>← / →</span><span>Jump −2s / +2s (Shift = ±10s)</span>
+              <span className="mono" style={{ color: 'var(--accent)' }}>, / .</span><span>Step backward / forward 1 frame</span>
+              <span className="mono" style={{ color: 'var(--accent)' }}>[ / ]</span><span>Slower / faster (0.25× – 2×)</span>
+              <span className="mono" style={{ color: 'var(--accent)' }}>I / O</span><span>Set trim In / Out point</span>
+              <span className="mono" style={{ color: 'var(--accent)' }}>R</span><span>Toggle I→O selection loop</span>
+              <span className="mono" style={{ color: 'var(--accent)' }}>F</span><span>Toggle ★ Favorite clip</span>
+              <span className="mono" style={{ color: 'var(--accent)' }}>↑ / ↓</span><span>Previous / next match</span>
+              <span className="mono" style={{ color: 'var(--accent)' }}>M</span><span>Mute / Unmute</span>
+              <span className="mono" style={{ color: 'var(--accent)' }}>?</span><span>Toggle this overlay</span>
+            </div>
+          </div>
+        </div>
       )}
 
       {toast && <div className={`zf-toast ${toast.tone}`}>{toast.msg}</div>}

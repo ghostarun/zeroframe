@@ -16,6 +16,7 @@ import {
   computeSmartDiscordEncodePlan,
   formatFfmpegCommand,
   type ExportService,
+  type HardwareVideoEncoder,
 } from './exporter.js';
 import type { SseHub } from './sse.js';
 
@@ -43,6 +44,7 @@ export interface BuildFfmpegMontageOptions {
   audioMix?: AudioMixConfig;
   smartPlan?: SmartDiscordPlan | null;
   useNvenc?: boolean;
+  hwEncoder?: HardwareVideoEncoder;
   sourceWidth?: number;
   sourceHeight?: number;
   sourceFps?: number;
@@ -344,8 +346,8 @@ export function buildFfmpegMontageArgs(opts: BuildFfmpegMontageOptions): string[
     args.push('-an');
   }
 
-  // Video Codec & Rate Control
-  const useNvenc = opts.useNvenc ?? true;
+  // Video Codec & Rate Control (Multi-vendor NVENC / AMD AMF / Intel QSV / CPU libx264)
+  const hwEncoder: HardwareVideoEncoder = opts.hwEncoder ?? (opts.useNvenc === false ? 'cpu' : 'nvenc');
   const isDiscordTarget = opts.preset === 'discord_10mb' || opts.preset === 'discord_25mb';
   const maxKbps = isDiscordTarget
     ? Math.round(videoKbps * 1.02)
@@ -354,27 +356,20 @@ export function buildFfmpegMontageArgs(opts: BuildFfmpegMontageOptions): string[
     ? Math.round(videoKbps * 1.5)
     : Math.round(videoKbps * 2);
 
-  if (useNvenc) {
-    args.push(
-      '-c:v',
-      'h264_nvenc',
-      '-preset',
-      'p4',
-      '-rc',
-      'vbr',
-      '-b:v',
-      `${videoKbps}k`,
-      '-maxrate',
-      `${maxKbps}k`,
-      '-bufsize',
-      `${bufKbps}k`,
-    );
+  if (hwEncoder === 'nvenc') {
+    args.push('-c:v', 'h264_nvenc', '-preset', 'p4', '-rc', 'vbr', '-b:v', `${videoKbps}k`, '-maxrate', `${maxKbps}k`, '-bufsize', `${bufKbps}k`);
+  } else if (hwEncoder === 'amf') {
+    args.push('-c:v', 'h264_amf', '-quality', 'speed', '-rc', 'vbr_peak', '-b:v', `${videoKbps}k`, '-maxrate', `${maxKbps}k`, '-bufsize', `${bufKbps}k`);
+  } else if (hwEncoder === 'qsv') {
+    args.push('-c:v', 'h264_qsv', '-preset', 'veryfast', '-b:v', `${videoKbps}k`, '-maxrate', `${maxKbps}k`, '-bufsize', `${bufKbps}k`);
   } else {
     args.push(
       '-c:v',
       'libx264',
       '-preset',
       isDiscordTarget ? 'medium' : 'fast',
+      '-threads',
+      '2',
       '-b:v',
       `${videoKbps}k`,
       '-maxrate',
@@ -586,12 +581,14 @@ export class MontageService {
       audioMix,
       smartPlan: metrics.smartDiscordPlan,
       useNvenc: ffmpegEnv.nvenc,
+      hwEncoder: ffmpegEnv.hwEncoder,
       ...dims,
     };
     const ffmpegArgs = buildFfmpegMontageArgs(baseOpts);
-    const fallbackCpuArgs = ffmpegEnv.nvenc
-      ? buildFfmpegMontageArgs({ ...baseOpts, useNvenc: false })
-      : undefined;
+    const fallbackCpuArgs =
+      ffmpegEnv.hwEncoder !== 'cpu'
+        ? buildFfmpegMontageArgs({ ...baseOpts, useNvenc: false, hwEncoder: 'cpu' })
+        : undefined;
     const ffmpegCommand = formatFfmpegCommand(ffmpegArgs);
 
     const allSourcesExist = resolved.every((s) => fs.existsSync(s.filePath));

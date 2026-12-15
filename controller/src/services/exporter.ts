@@ -1,5 +1,6 @@
-import { execFile, spawn } from 'node:child_process';
+import { execFile, spawn, type ChildProcess } from 'node:child_process';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
 import type { ZeroFrameDB } from '../db.js';
@@ -141,6 +142,8 @@ export function computeSmartDiscordEncodePlan(input: SmartDiscordPlanInput): Sma
   };
 }
 
+export type HardwareVideoEncoder = 'nvenc' | 'amf' | 'qsv' | 'cpu';
+
 export interface BuildFfmpegExportOptions {
   inputPath: string;
   outputPath: string;
@@ -151,6 +154,7 @@ export interface BuildFfmpegExportOptions {
   audioTrackCount?: number;
   smartPlan?: SmartDiscordPlan | null;
   useNvenc?: boolean;
+  hwEncoder?: HardwareVideoEncoder;
   killfeedZoom?: boolean;
   watermarkText?: string;
 }
@@ -316,42 +320,28 @@ export function buildFfmpegExportArgs(opts: BuildFfmpegExportOptions): string[] 
     args.push('-an');
   }
 
-  // ---- Video Codec & Rate Control ----
-  const useNvenc = opts.useNvenc ?? true;
+  // ---- Video Codec & Rate Control (Multi-vendor: NVENC / AMD AMF / Intel QSV / CPU libx264) ----
+  const hwEncoder: HardwareVideoEncoder = opts.hwEncoder ?? (opts.useNvenc === false ? 'cpu' : 'nvenc');
   if (opts.preset === 'exact_trim') {
-    if (useNvenc) {
+    if (hwEncoder === 'nvenc') {
       // ZF-13: Tag HEVC in MP4 as hvc1 for Apple/Safari/Discord playback compatibility
       args.push('-c:v', 'hevc_nvenc', '-preset', 'p4', '-cq', '20', '-tag:v', 'hvc1');
+    } else if (hwEncoder === 'amf') {
+      args.push('-c:v', 'hevc_amf', '-quality', 'speed', '-rc', 'cqp', '-qp_i', '20', '-qp_p', '20', '-tag:v', 'hvc1');
+    } else if (hwEncoder === 'qsv') {
+      args.push('-c:v', 'hevc_qsv', '-preset', 'veryfast', '-global_quality', '20', '-tag:v', 'hvc1');
     } else {
-      args.push('-c:v', 'libx264', '-preset', 'veryfast', '-crf', '18');
+      args.push('-c:v', 'libx264', '-preset', 'veryfast', '-crf', '18', '-threads', '2');
     }
   } else if (opts.preset === 'shorts_9x16') {
-    if (useNvenc) {
-      args.push(
-        '-c:v',
-        'h264_nvenc',
-        '-preset',
-        'p4',
-        '-b:v',
-        '10000k',
-        '-maxrate',
-        '12000k',
-        '-bufsize',
-        '20000k',
-      );
+    if (hwEncoder === 'nvenc') {
+      args.push('-c:v', 'h264_nvenc', '-preset', 'p4', '-b:v', '10000k', '-maxrate', '12000k', '-bufsize', '20000k');
+    } else if (hwEncoder === 'amf') {
+      args.push('-c:v', 'h264_amf', '-quality', 'speed', '-rc', 'vbr_peak', '-b:v', '10000k', '-maxrate', '12000k', '-bufsize', '20000k');
+    } else if (hwEncoder === 'qsv') {
+      args.push('-c:v', 'h264_qsv', '-preset', 'veryfast', '-b:v', '10000k', '-maxrate', '12000k', '-bufsize', '20000k');
     } else {
-      args.push(
-        '-c:v',
-        'libx264',
-        '-preset',
-        'fast',
-        '-b:v',
-        '10000k',
-        '-maxrate',
-        '12000k',
-        '-bufsize',
-        '20000k',
-      );
+      args.push('-c:v', 'libx264', '-preset', 'fast', '-threads', '2', '-b:v', '10000k', '-maxrate', '12000k', '-bufsize', '20000k');
     }
     args.push('-pix_fmt', 'yuv420p');
   } else if (opts.smartPlan) {
@@ -359,34 +349,14 @@ export function buildFfmpegExportArgs(opts: BuildFfmpegExportOptions): string[] 
     // ZF-06: Tight 1.02x maxrate ceiling prevents 1-pass VBR spikes from breaching Discord MB limits
     const maxKbps = Math.round(vKbps * 1.02);
     const bufKbps = Math.round(vKbps * 1.5);
-    if (useNvenc) {
-      args.push(
-        '-c:v',
-        'h264_nvenc',
-        '-preset',
-        'p4',
-        '-rc',
-        'vbr',
-        '-b:v',
-        `${vKbps}k`,
-        '-maxrate',
-        `${maxKbps}k`,
-        '-bufsize',
-        `${bufKbps}k`,
-      );
+    if (hwEncoder === 'nvenc') {
+      args.push('-c:v', 'h264_nvenc', '-preset', 'p4', '-rc', 'vbr', '-b:v', `${vKbps}k`, '-maxrate', `${maxKbps}k`, '-bufsize', `${bufKbps}k`);
+    } else if (hwEncoder === 'amf') {
+      args.push('-c:v', 'h264_amf', '-quality', 'speed', '-rc', 'vbr_peak', '-b:v', `${vKbps}k`, '-maxrate', `${maxKbps}k`, '-bufsize', `${bufKbps}k`);
+    } else if (hwEncoder === 'qsv') {
+      args.push('-c:v', 'h264_qsv', '-preset', 'veryfast', '-b:v', `${vKbps}k`, '-maxrate', `${maxKbps}k`, '-bufsize', `${bufKbps}k`);
     } else {
-      args.push(
-        '-c:v',
-        'libx264',
-        '-preset',
-        'medium',
-        '-b:v',
-        `${vKbps}k`,
-        '-maxrate',
-        `${maxKbps}k`,
-        '-bufsize',
-        `${bufKbps}k`,
-      );
+      args.push('-c:v', 'libx264', '-preset', 'medium', '-threads', '2', '-b:v', `${vKbps}k`, '-maxrate', `${maxKbps}k`, '-bufsize', `${bufKbps}k`);
     }
     args.push('-pix_fmt', 'yuv420p');
   }
@@ -417,19 +387,38 @@ export class ExportService {
   private ffmpegChecked = false;
   private ffmpegInstalled = false;
   private nvencAvailable = false;
+  private hwEncoder: HardwareVideoEncoder = 'cpu';
+  private gameActive = false;
+  private readonly activeExportProcs = new Set<ChildProcess>();
 
   constructor(
     private readonly db: ZeroFrameDB,
     private readonly sse: SseHub,
   ) {}
 
+  public onGameActiveChanged(active: boolean): void {
+    this.gameActive = active;
+    for (const proc of this.activeExportProcs) {
+      if (proc.pid) {
+        try {
+          os.setPriority(
+            proc.pid,
+            active ? os.constants.priority.PRIORITY_LOW : os.constants.priority.PRIORITY_BELOW_NORMAL,
+          );
+        } catch {
+          // ignore
+        }
+      }
+    }
+  }
+
   /**
-   * ZF-06: Verifies both FFmpeg presence AND real runtime NVENC GPU availability using
-   * a 1-frame null probe instead of trusting compiled-in `-encoders` listings.
+   * ZF-06 + v7.3.0: Verifies FFmpeg + runtime hardware encoder availability (NVENC -> AMD AMF -> Intel QSV -> CPU)
+   * using a 1-frame null probe instead of trusting compiled-in `-encoders` listings.
    */
-  async detectFfmpeg(): Promise<{ installed: boolean; nvenc: boolean }> {
+  async detectFfmpeg(): Promise<{ installed: boolean; nvenc: boolean; hwEncoder: HardwareVideoEncoder }> {
     if (this.ffmpegChecked) {
-      return { installed: this.ffmpegInstalled, nvenc: this.nvencAvailable };
+      return { installed: this.ffmpegInstalled, nvenc: this.nvencAvailable, hwEncoder: this.hwEncoder };
     }
     this.ffmpegChecked = true;
     try {
@@ -439,7 +428,15 @@ export class ExportService {
         windowsHide: true,
       });
       this.ffmpegInstalled = true;
-      if (stdout.includes('h264_nvenc')) {
+      const candidates: Array<{ kind: HardwareVideoEncoder; codec: string }> = [
+        { kind: 'nvenc', codec: 'h264_nvenc' },
+        { kind: 'amf', codec: 'h264_amf' },
+        { kind: 'qsv', codec: 'h264_qsv' },
+      ];
+      this.hwEncoder = 'cpu';
+      this.nvencAvailable = false;
+      for (const cand of candidates) {
+        if (!stdout.includes(cand.codec)) continue;
         try {
           await execFileAsync(
             ffmpegBin,
@@ -454,25 +451,26 @@ export class ExportService {
               '-frames:v',
               '1',
               '-c:v',
-              'h264_nvenc',
+              cand.codec,
               '-f',
               'null',
               '-',
             ],
             { timeout: 4000, windowsHide: true },
           );
-          this.nvencAvailable = true;
+          this.hwEncoder = cand.kind;
+          this.nvencAvailable = cand.kind === 'nvenc';
+          break;
         } catch {
-          this.nvencAvailable = false;
+          // try next hardware vendor
         }
-      } else {
-        this.nvencAvailable = false;
       }
     } catch {
       this.ffmpegInstalled = false;
       this.nvencAvailable = false;
+      this.hwEncoder = 'cpu';
     }
-    return { installed: this.ffmpegInstalled, nvenc: this.nvencAvailable };
+    return { installed: this.ffmpegInstalled, nvenc: this.nvencAvailable, hwEncoder: this.hwEncoder };
   }
 
   getPresetTargetMb(preset: ExportPreset, override?: number): number | null {
@@ -527,13 +525,14 @@ export class ExportService {
       audioTrackCount,
       smartPlan: plan,
       useNvenc: ffmpegEnv.nvenc,
+      hwEncoder: ffmpegEnv.hwEncoder,
       killfeedZoom: Boolean(req.killfeedZoom),
       watermarkText: req.watermarkText,
     };
     const ffmpegArgs = buildFfmpegExportArgs(baseBuildOpts);
     const fallbackCpuArgs =
-      ffmpegEnv.nvenc && req.preset !== 'fast_trim'
-        ? buildFfmpegExportArgs({ ...baseBuildOpts, useNvenc: false })
+      ffmpegEnv.hwEncoder !== 'cpu' && req.preset !== 'fast_trim'
+        ? buildFfmpegExportArgs({ ...baseBuildOpts, useNvenc: false, hwEncoder: 'cpu' })
         : undefined;
 
     const resolution =
@@ -653,6 +652,17 @@ export class ExportService {
     fallbackCpuArgs?: string[],
   ): void {
     const child = spawn(resolveFfmpegBinary(), args, { windowsHide: true });
+    this.activeExportProcs.add(child);
+    if (child.pid) {
+      try {
+        os.setPriority(
+          child.pid,
+          this.gameActive ? os.constants.priority.PRIORITY_LOW : os.constants.priority.PRIORITY_BELOW_NORMAL,
+        );
+      } catch {
+        // ignore
+      }
+    }
     let stderr = '';
     child.stderr.on('data', (chunk) => {
       stderr += String(chunk);
@@ -660,6 +670,7 @@ export class ExportService {
     });
 
     child.on('error', (err) => {
+      this.activeExportProcs.delete(child);
       const updated = this.db.updateExport(exportId, {
         status: 'failed',
         error: err.message,
@@ -668,6 +679,7 @@ export class ExportService {
     });
 
     child.on('close', (code) => {
+      this.activeExportProcs.delete(child);
       if (code === 0 && fs.existsSync(outputPath)) {
         const actualMb = Number((fs.statSync(outputPath).size / (1024 * 1024)).toFixed(2));
         const updated = this.db.updateExport(exportId, {

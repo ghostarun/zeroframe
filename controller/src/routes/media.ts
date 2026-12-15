@@ -11,7 +11,14 @@ import {
   buildReelCandidates,
   lookupCanonicalMapForGame,
 } from '../services/matchLibrary.js';
+import { resolveFfmpegBinary } from '../services/binaryResolver.js';
+import {
+  DEFAULT_REMUX_CACHE_CAP_BYTES,
+  cleanupClipDerivedArtifacts,
+  pruneRemuxCache,
+} from '../services/quota.js';
 import { isPathInsideRoot } from '../services/security.js';
+import { detectLongVodChapters } from '../services/vodTailScanner.js';
 
 const execFileAsync = promisify(execFile);
 const remuxInFlight = new Map<string, Promise<string | null>>();
@@ -131,9 +138,10 @@ async function ensureFaststartMp4ForMkv(
         ffArgs.push('-tag:v', 'hvc1');
       }
       ffArgs.push('-movflags', '+faststart', tmpOut);
-      await execFileAsync('ffmpeg', ffArgs, { windowsHide: true, timeout: timeoutMs });
+      await execFileAsync(resolveFfmpegBinary(), ffArgs, { windowsHide: true, timeout: timeoutMs });
       if (fs.existsSync(tmpOut) && fs.statSync(tmpOut).size > 1024) {
         fs.renameSync(tmpOut, outMp4);
+        pruneRemuxCache(clipsDir, DEFAULT_REMUX_CACHE_CAP_BYTES, outMp4);
         return outMp4;
       }
     } catch {
@@ -797,6 +805,46 @@ export function createMediaRouter(ctx: ControllerContext): Router {
     });
   });
 
+  router.post('/matches/:id/auto-split-chapters', async (req, res) => {
+    const summary = ctx.db.getMatchSummary(req.params.id);
+    if (!summary) {
+      res.status(404).json({ error: `Match not found: ${req.params.id}` });
+      return;
+    }
+    if (ctx.gameWatcher.isGameActive()) {
+      res.status(409).json({ error: 'Chapter detection is idle-only while a competitive game is running.' });
+      return;
+    }
+    const targetClip = summary.clips.find((c) => (c.duration_sec || 0) >= 720) ?? summary.clips[0];
+    if (!targetClip) {
+      res.status(400).json({ error: 'No clips available in this match.' });
+      return;
+    }
+    const result = await detectLongVodChapters({
+      clip: targetClip,
+      ocrWorkerScriptPath: path.resolve(ctx.benchDir ? path.resolve(ctx.benchDir, '..') : process.cwd(), 'scripts', 'ow2-ocr-worker.ps1'),
+      isGameActive: () => ctx.gameWatcher.isGameActive(),
+    });
+    const createdMatches: string[] = [];
+    if (result.status === 'COMPLETED' && result.splitPointsSec.length > 0 && req.body?.apply !== false) {
+      let currentMatchId = summary.id;
+      for (const sp of result.splitPointsSec) {
+        const split = ctx.db.splitMatchAtTimestamp(currentMatchId, targetClip.id, {
+          splitSec: sp.splitSec,
+          firstSpanEndSec: sp.firstEndSec,
+          secondSpanStartSec: sp.secondStartSec,
+          origin: 'ocr',
+        });
+        if (split) {
+          createdMatches.push(split.secondMatch.id);
+          currentMatchId = split.secondMatch.id;
+        }
+      }
+      ctx.sse.broadcast('match.updated', { matchId: summary.id, splitInto: createdMatches });
+    }
+    res.json({ ...result, createdMatches });
+  });
+
   router.post('/matches/:id/analyze', (req, res) => {
     const match = ctx.db.getMatch(req.params.id);
     if (!match) {
@@ -1415,6 +1463,7 @@ export function createMediaRouter(ctx: ControllerContext): Router {
         // Ignore file delete errors
       }
     }
+    cleanupClipDerivedArtifacts(ctx.db.getSettings().clipsDir, clip);
     ctx.db.deleteClip(clip.id);
     res.json({ deleted: true, id: clip.id });
   });

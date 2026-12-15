@@ -70,6 +70,7 @@ interface MatchSidebarProps {
     gameMode: string | null,
     result?: string | null,
   ) => Promise<void>;
+  onSaveMatchNotes?: (matchId: string, notes: string) => Promise<void>;
   onBuildMatchReel: (match: MatchSummary) => void;
   onAnalyzeMatch?: (match: MatchSummary) => void;
   onLabelLibrary?: () => void;
@@ -199,6 +200,9 @@ export function MatchSidebar(props: MatchSidebarProps) {
   const [draftMode, setDraftMode] = useState('');
   const [draftResult, setDraftResult] = useState('');
   const [savingMeta, setSavingMeta] = useState(false);
+  const [draftNotes, setDraftNotes] = useState('');
+  const [notesMatchId, setNotesMatchId] = useState<string | null>(null);
+  const [savingNotes, setSavingNotes] = useState(false);
 
   // Inline clip rename inside Focused Match View
   const [renamingClipId, setRenamingClipId] = useState<string | null>(null);
@@ -520,6 +524,37 @@ export function MatchSidebar(props: MatchSidebarProps) {
                 Build Reel
               </button>
             </div>
+
+            {props.onSaveMatchNotes && (
+              <div style={{ marginTop: 8, display: 'flex', flexDirection: 'column', gap: 4 }}>
+                <textarea
+                  className="zf-input"
+                  rows={2}
+                  placeholder="Match review notes (rotations, positioning, VOD takeaways)..."
+                  style={{ width: '100%', fontSize: 11.5, resize: 'vertical', padding: '5px 7px' }}
+                  value={notesMatchId === focusedMatch.id ? draftNotes : (focusedMatch.notes ?? '')}
+                  onFocus={() => {
+                    if (notesMatchId !== focusedMatch.id) {
+                      setNotesMatchId(focusedMatch.id);
+                      setDraftNotes(focusedMatch.notes ?? '');
+                    }
+                  }}
+                  onChange={(e) => {
+                    setNotesMatchId(focusedMatch.id);
+                    setDraftNotes(e.target.value);
+                  }}
+                  onBlur={() => {
+                    if (notesMatchId === focusedMatch.id && draftNotes !== (focusedMatch.notes ?? '')) {
+                      setSavingNotes(true);
+                      void props.onSaveMatchNotes?.(focusedMatch.id, draftNotes).finally(() => setSavingNotes(false));
+                    }
+                  }}
+                />
+                {savingNotes && (
+                  <span style={{ fontSize: 10, color: 'var(--ink-dim)' }}>Saving note…</span>
+                )}
+              </div>
+            )}
           </div>
         </div>
 

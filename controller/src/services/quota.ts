@@ -6,6 +6,147 @@ import { isPathInsideRoot } from './security.js';
 import type { SseHub } from './sse.js';
 
 const BYTES_PER_GB = 1024 * 1024 * 1024;
+export const DEFAULT_REMUX_CACHE_CAP_BYTES = 2 * BYTES_PER_GB;
+
+/**
+ * Recursively computes total disk usage of ZeroFrame's `.zeroframe-cache` folder
+ * (remux MP4 copies, preview proxies, filmstrips, thumbnails) so storage reporting is 100% honest (B11).
+ */
+export function measureZeroFrameCacheBytes(clipsDir: string): number {
+  const cacheRoot = path.join(clipsDir, '.zeroframe-cache');
+  if (!clipsDir || !fs.existsSync(cacheRoot)) return 0;
+  let total = 0;
+  const walk = (dir: string) => {
+    let entries: fs.Dirent[];
+    try {
+      entries = fs.readdirSync(dir, { withFileTypes: true });
+    } catch {
+      return;
+    }
+    for (const ent of entries) {
+      const full = path.join(dir, ent.name);
+      if (ent.isDirectory()) {
+        walk(full);
+      } else if (ent.isFile()) {
+        try {
+          total += fs.statSync(full).size;
+        } catch {
+          // ignore
+        }
+      }
+    }
+  };
+  walk(cacheRoot);
+  return total;
+}
+
+/**
+ * Enforces an LRU byte cap on `.zeroframe-cache/remux` by deleting oldest-accessed remux files first (B11).
+ */
+export function pruneRemuxCache(
+  clipsDir: string,
+  maxBytes = DEFAULT_REMUX_CACHE_CAP_BYTES,
+  keepFilePath?: string,
+): { removedCount: number; freedBytes: number } {
+  const remuxDir = path.join(clipsDir, '.zeroframe-cache', 'remux');
+  if (!clipsDir || !fs.existsSync(remuxDir)) return { removedCount: 0, freedBytes: 0 };
+  const keepNorm = keepFilePath ? path.resolve(keepFilePath).toLowerCase() : '';
+  const files: Array<{ full: string; size: number; mtimeMs: number }> = [];
+  let total = 0;
+  try {
+    for (const name of fs.readdirSync(remuxDir)) {
+      const full = path.join(remuxDir, name);
+      try {
+        const st = fs.statSync(full);
+        if (!st.isFile()) continue;
+        total += st.size;
+        files.push({ full, size: st.size, mtimeMs: Math.max(st.atimeMs, st.mtimeMs) });
+      } catch {
+        // ignore
+      }
+    }
+  } catch {
+    return { removedCount: 0, freedBytes: 0 };
+  }
+  if (total <= maxBytes) return { removedCount: 0, freedBytes: 0 };
+  files.sort((a, b) => a.mtimeMs - b.mtimeMs);
+  let removedCount = 0;
+  let freedBytes = 0;
+  for (const f of files) {
+    if (total <= maxBytes) break;
+    if (keepNorm && path.resolve(f.full).toLowerCase() === keepNorm) continue;
+    try {
+      fs.unlinkSync(f.full);
+      total = Math.max(0, total - f.size);
+      freedBytes += f.size;
+      removedCount += 1;
+    } catch {
+      // ignore busy file
+    }
+  }
+  return { removedCount, freedBytes };
+}
+
+/**
+ * Removes derived cache artifacts (remux MP4, H.264 proxy, filmstrip tiles, thumbnails) for a deleted clip (B11).
+ */
+export function cleanupClipDerivedArtifacts(
+  clipsDir: string,
+  clip: { id: string; file_path?: string | null },
+): number {
+  if (!clipsDir) return 0;
+  const cacheRoot = path.join(clipsDir, '.zeroframe-cache');
+  if (!fs.existsSync(cacheRoot)) return 0;
+  let removed = 0;
+
+  // 1. Delete matching MKV remux copy in .zeroframe-cache/remux
+  if (clip.file_path && path.extname(clip.file_path).toLowerCase() === '.mkv') {
+    const remuxDir = path.join(cacheRoot, 'remux');
+    const stem = path.basename(clip.file_path, '.mkv').replace(/[^a-zA-Z0-9._-]/g, '_');
+    if (fs.existsSync(remuxDir)) {
+      try {
+        for (const f of fs.readdirSync(remuxDir)) {
+          if (f.startsWith(`${stem}_`) && f.endsWith('.mp4')) {
+            try {
+              fs.unlinkSync(path.join(remuxDir, f));
+              removed += 1;
+            } catch {
+              // ignore
+            }
+          }
+        }
+      } catch {
+        // ignore
+      }
+    }
+  }
+
+  // 2. Delete matching thumbnails, filmstrip sheets/tiles, and preview proxies referencing clip.id
+  const safeId = clip.id.replace(/[^a-zA-Z0-9._-]/g, '_');
+  for (const sub of ['thumbs', 'filmstrip', 'filmstrips', 'tiles', 'proxies', 'proxy']) {
+    const dir = path.join(cacheRoot, sub);
+    if (!fs.existsSync(dir)) continue;
+    try {
+      for (const ent of fs.readdirSync(dir, { withFileTypes: true })) {
+        if (!ent.name.includes(clip.id) && !ent.name.includes(safeId)) continue;
+        const full = path.join(dir, ent.name);
+        try {
+          if (ent.isDirectory()) {
+            fs.rmSync(full, { recursive: true, force: true });
+          } else {
+            fs.unlinkSync(full);
+          }
+          removed += 1;
+        } catch {
+          // ignore
+        }
+      }
+    } catch {
+      // ignore
+    }
+  }
+  return removed;
+}
 
 export class StorageQuotaService {
   constructor(
@@ -16,16 +157,18 @@ export class StorageQuotaService {
   getStatus(): StorageQuotaStatus {
     const settings = this.db.getSettings();
     const agg = this.db.getTotalClipBytes();
+    const cacheBytes = measureZeroFrameCacheBytes(settings.clipsDir);
+    const totalUsedBytes = agg.usedBytes + cacheBytes;
     const maxBytes = Math.max(1, settings.maxStorageGb * BYTES_PER_GB);
     const purgeable = this.db.listPurgeableSegments();
-    const reclaimableBytes = purgeable.reduce((sum, s) => sum + (s.size_bytes || 0), 0);
+    const reclaimableBytes = purgeable.reduce((sum, s) => sum + (s.size_bytes || 0), 0) + cacheBytes;
 
     return {
       clipsDir: settings.clipsDir,
-      usedBytes: agg.usedBytes,
-      usedGb: Number((agg.usedBytes / BYTES_PER_GB).toFixed(3)),
+      usedBytes: totalUsedBytes,
+      usedGb: Number((totalUsedBytes / BYTES_PER_GB).toFixed(3)),
       maxStorageGb: settings.maxStorageGb,
-      usagePercent: Number(((agg.usedBytes / maxBytes) * 100).toFixed(2)),
+      usagePercent: Number(((totalUsedBytes / maxBytes) * 100).toFixed(2)),
       pinnedCount: agg.pinnedCount,
       favoritedCount: agg.favoritedCount,
       protectedBytes: agg.protectedBytes,
@@ -142,6 +285,7 @@ export class StorageQuotaService {
       if (unlinkFailed) continue;
 
       if (this.db.deleteClip(seg.id)) {
+        cleanupClipDerivedArtifacts(settings.clipsDir, seg);
         purgedIds.push(seg.id);
         freedBytes += seg.size_bytes;
         usedBytes = Math.max(0, usedBytes - seg.size_bytes);

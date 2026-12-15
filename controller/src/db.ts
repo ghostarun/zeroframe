@@ -723,6 +723,8 @@ export class ZeroFrameDB {
     }
     if (input.match_id) {
       this.refreshMatchAggregates(input.match_id);
+    } else {
+      this.backfillOrphanMatches();
     }
     return this.getClip(id)!;
   }
@@ -1663,14 +1665,7 @@ export class ZeroFrameDB {
     game?: GameId;
     limit?: number;
   }): MatchSummary[] {
-    // Auto-cluster any newly scanned / legacy orphan clips into Match parents seamlessly
-    const orphanCountRow = this.db
-      .prepare('SELECT COUNT(*) AS cnt FROM clips WHERE match_id IS NULL')
-      .get() as { cnt?: number } | undefined;
-    if (Number(orphanCountRow?.cnt ?? 0) > 0) {
-      this.backfillOrphanMatches();
-    }
-
+    // Strictly read-only (v7.3.0): orphan clustering runs at startup and on scan-folder, never on GET /api/matches!
     const matchRows = opts?.game
       ? (this.db
           .prepare('SELECT * FROM matches WHERE game = ? ORDER BY started_at DESC')
@@ -2806,6 +2801,45 @@ export class ZeroFrameDB {
       origin,
       locked: origin === 'manual',
     });
+
+    // B6 fix: also move ALL subsequent clips (and later spans) belonging to matchId into secondMatch!
+    const allParentClips = this.db
+      .prepare('SELECT * FROM clips WHERE match_id = ? ORDER BY match_offset_sec ASC, created_at ASC')
+      .all(matchId) as Array<Record<string, unknown>>;
+    const targetIdx = allParentClips.findIndex((r) => String(r.id) === clipId);
+    if (targetIdx >= 0 && targetIdx < allParentClips.length - 1) {
+      const trailingClips = allParentClips.slice(targetIdx + 1);
+      const updClip = this.db.prepare('UPDATE clips SET match_id = ? WHERE id = ?');
+      const updMrk = this.db.prepare('UPDATE markers SET match_id = ? WHERE clip_id = ?');
+      const updSpan = this.db.prepare('UPDATE match_spans SET match_id = ? WHERE match_id = ? AND clip_id = ?');
+      let runningOffsetMs = Math.round((baseOutSec - secondStart) * 1000);
+      let ord = 1;
+      for (const tc of trailingClips) {
+        const tcId = String(tc.id);
+        const tcDurMs = Math.max(0, Math.round(Number(tc.duration_sec ?? 0) * 1000));
+        updClip.run(secondMatch.id, tcId);
+        updMrk.run(secondMatch.id, tcId);
+        const movedSpan = updSpan.run(secondMatch.id, matchId, tcId);
+        if (Number(movedSpan.changes ?? 0) === 0 && tcDurMs > 0) {
+          this.createMatchSpan({
+            match_id: secondMatch.id,
+            clip_id: tcId,
+            source_in_ms: 0,
+            source_out_ms: tcDurMs,
+            match_offset_ms: runningOffsetMs,
+            ordinal: ord,
+            origin,
+            locked: origin === 'manual',
+          });
+        }
+        runningOffsetMs += tcDurMs;
+        ord += 1;
+      }
+      this.recomputeMatchClipOffsets(matchId);
+      this.recomputeMatchClipOffsets(secondMatch.id);
+      this.refreshMatchAggregates(matchId);
+      this.refreshMatchAggregates(secondMatch.id);
+    }
 
     const s1 = this.getMatchSummary(matchId);
     const s2 = this.getMatchSummary(secondMatch.id);

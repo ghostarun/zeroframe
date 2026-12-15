@@ -85,6 +85,12 @@ export class ControllerContext {
     this.backend = opts.backend;
     this.benchDir = opts.benchDir;
     this.studioDistDir = opts.studioDistDir;
+    // Cluster any legacy orphan clips once at boot so GET /api/matches stays strictly read-only (v7.3.0)
+    try {
+      this.db.backfillOrphanMatches();
+    } catch {
+      // non-fatal
+    }
 
     const initialSettings = this.db.getSettings();
 
@@ -112,6 +118,7 @@ export class ControllerContext {
       processFetcher: opts.gameWatcherOptions?.processFetcher,
       onIdleStateChanged: (idleSafe) => {
         this.analysisScheduler?.onGameActiveChanged(!idleSafe);
+        this.exporter?.onGameActiveChanged(!idleSafe);
       },
       onGameStarted: async ({ game, forcedCaptureMethod }) => {
         await this.backend.switchGameProfile(game, forcedCaptureMethod);

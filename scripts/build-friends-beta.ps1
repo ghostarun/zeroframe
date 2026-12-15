@@ -9,7 +9,7 @@
   - Integrity checksums:   release\ZeroFrame-Dist\SHA256SUMS.txt
 #>
 param(
-    [string]$Version = "7.2.0",
+    [string]$Version = "7.3.0",
     [switch]$SkipInstaller,
     [switch]$UpdateLiveRelease,
     [switch]$SkipTests

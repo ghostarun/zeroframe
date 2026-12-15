@@ -664,10 +664,19 @@ export function createSystemRouter(ctx: ControllerContext): Router {
     }
   });
 
-  // One-click Zero-FPS-Loss optimizer: disables OBS preview in user.ini/basic.ini, enforces NVENC P1/bf=0, and stops dual-output overlap
+  // One-click Zero-FPS-Loss optimizer: disables OBS preview in user.ini/basic.ini, enforces vendor-safe encoder settings, and stops dual-output overlap
   router.post('/system/fps-guard/optimize', async (_req, res) => {
     const actions: string[] = [];
     try {
+      const liveSt = await ctx.backend.getStatus();
+      if (liveSt.recordingActive || ctx.gameWatcher.isGameActive()) {
+        res.status(409).json({
+          ok: false,
+          error: 'Pause/finish active recording and close the game before modifying OBS encoder profile files.',
+        });
+        return;
+      }
+
       const appData = process.env.APPDATA || '';
       const obsDir = path.join(appData, 'obs-studio');
 
@@ -688,7 +697,9 @@ export function createSystemRouter(ctx: ControllerContext): Router {
         }
       }
 
-      // 2. Enforce NVENC P1 + bf=0 + lookahead=false + aq=false in recordEncoder.json
+      // 2. Enforce vendor-appropriate low-latency encoder settings in recordEncoder.json (never write NVENC keys on AMD/Intel!)
+      const optAudit = await runFpsOptimizerAudit(ctx).catch(() => null);
+      const gpuVendor = optAudit?.hardware.primaryGpu.vendor ?? 'nvidia';
       const encPath = path.join(
         obsDir,
         'basic',
@@ -696,7 +707,7 @@ export function createSystemRouter(ctx: ControllerContext): Router {
         'ZeroFrame-Competitive',
         'recordEncoder.json',
       );
-      if (fs.existsSync(encPath)) {
+      if (fs.existsSync(encPath) && gpuVendor === 'nvidia') {
         const enc = JSON.parse(fs.readFileSync(encPath, 'utf8')) as Record<string, unknown>;
         enc.rate_control = 'VBR';
         enc.bitrate = 6500;
@@ -711,6 +722,8 @@ export function createSystemRouter(ctx: ControllerContext): Router {
         enc.multipass = 'disabled';
         fs.writeFileSync(encPath, JSON.stringify(enc, null, 2), 'utf8');
         actions.push('Enforced NVENC HEVC VBR 6.5 Mbps (~240 MB/5m cap) · P1 · bf=0 · Look-ahead OFF');
+      } else if (fs.existsSync(encPath)) {
+        actions.push(`Skipped NVENC-only encoder overrides for ${gpuVendor.toUpperCase()} GPU (use Auto PC Optimizer for vendor encoder)`);
       }
 
       // 3. Enforce single-output or 0%-GPU idle standby if out of match
