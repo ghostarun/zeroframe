@@ -123,6 +123,8 @@ export function getDefaultSettings(): ZeroFrameSettings {
     streamLanDeckEnabled: false,
     streamLanDeckPort: 4412,
     autoStartObs: false,
+    captureFeedbackChimes: true,
+    captureFeedbackToasts: true,
   };
 }
 
@@ -746,6 +748,14 @@ export class ZeroFrameDB {
       autoStartObs: bool(
         'autoStartObs',
         defaults.autoStartObs ?? false,
+      ),
+      captureFeedbackChimes: bool(
+        'captureFeedbackChimes',
+        defaults.captureFeedbackChimes ?? true,
+      ),
+      captureFeedbackToasts: bool(
+        'captureFeedbackToasts',
+        defaults.captureFeedbackToasts ?? true,
       ),
     };
   }

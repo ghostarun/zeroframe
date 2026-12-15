@@ -5184,5 +5184,44 @@ describe('ZeroFrame Controller Daemon', () => {
     assert.equal(contRes.body.mode, 'session_continuous');
     // Restore competitive_replay for any subsequent assertions
     await api(baseUrl, 'POST', '/api/capture/mode', { mode: 'competitive_replay' });
+
+    // 5. Capture feedback chimes & toasts honor independent opt-out settings and expose test-capture-chime
+    const chimeTest = await api<{ ok: boolean; event: { kind: string; chimeStyle: string; playChime: boolean; showToast: boolean } }>(
+      baseUrl,
+      'POST',
+      '/api/alerts/test-capture-chime',
+      { style: 'rec_start' },
+    );
+    assert.equal(chimeTest.status, 200);
+    assert.equal(chimeTest.body.ok, true);
+    assert.equal(chimeTest.body.event.chimeStyle, 'rec_start');
+    assert.equal(chimeTest.body.event.playChime, true);
+    assert.equal(chimeTest.body.event.showToast, true);
+
+    const silentDb = new ZeroFrameDB(':memory:');
+    try {
+      const qa = new QueueAlertService({ db: silentDb, sse: new SseHub() });
+      // Default ON -> emits event with chime + toast
+      const onEv = qa.notifyCaptureFeedback({
+        kind: 'recording_started',
+        chimeStyle: 'rec_start',
+        game: 'overwatch2',
+        title: 'Recording Active',
+        body: 'Started',
+      });
+      assert.ok(onEv && onEv.playChime === true && onEv.showToast === true && onEv.autoFocus === false);
+      // Both turned OFF -> completely silent (returns null)
+      silentDb.updateSettings({ captureFeedbackChimes: false, captureFeedbackToasts: false });
+      const offEv = qa.notifyCaptureFeedback({
+        kind: 'clip_saved',
+        chimeStyle: 'clip_saved',
+        game: 'the_finals',
+        title: 'Clip Saved',
+        body: 'Saved',
+      });
+      assert.equal(offEv, null);
+    } finally {
+      silentDb.close();
+    }
   });
 });

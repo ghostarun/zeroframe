@@ -52,6 +52,27 @@ export function createCaptureRouter(ctx: ControllerContext): Router {
       const session = await ctx.ensureActiveSession({ mode: nextMode });
       status.activeSessionId = session.id;
 
+      // Notify user cleanly when F9/manual toggle arms or stops live recording
+      if (body.toggle) {
+        if (status.recordingActive) {
+          ctx.queueAlerts.notifyCaptureFeedback({
+            kind: 'recording_started',
+            chimeStyle: 'rec_start',
+            game: status.game,
+            title: 'ZeroFrame — Recording Started (F9)',
+            body: `Capturing ${status.game} (${nextMode}).`,
+          });
+        } else {
+          ctx.queueAlerts.notifyCaptureFeedback({
+            kind: 'recording_stopped',
+            chimeStyle: 'rec_stop',
+            game: status.game,
+            title: 'ZeroFrame — Replay Buffer Armed (F9)',
+            body: 'Continuous recording stopped; press F8 anytime to save last 2 minutes.',
+          });
+        }
+      }
+
       res.json({ mode: nextMode, status, session });
     } catch (err) {
       res.status(500).json({ error: err instanceof Error ? err.message : String(err) });
@@ -187,7 +208,11 @@ export function createCaptureRouter(ctx: ControllerContext): Router {
       // In live full-match recording with no explicit clipId, store as pending live marker with wall-clock `occurred_at`
       // so it binds accurately to the in-progress segment on flush (instead of landing 5 min early on a stale segment!)
       const isLiveFullMatch =
-        !clip && !body.saveReplay && status.mode === 'full_match' && status.recordingActive && !status.replayBufferActive;
+        !clip &&
+        !body.saveReplay &&
+        (status.mode === 'full_match' || status.mode === 'session_continuous') &&
+        status.recordingActive &&
+        !status.replayBufferActive;
 
       if (!clip && body.saveReplay) {
         const saved = await ctx.saveAndPersistReplay({
@@ -226,6 +251,13 @@ export function createCaptureRouter(ctx: ControllerContext): Router {
       });
 
       ctx.sse.broadcast('bookmark.created', { marker, clip });
+      ctx.queueAlerts.notifyCaptureFeedback({
+        kind: 'clip_saved',
+        chimeStyle: 'clip_saved',
+        game: status.game,
+        title: 'ZeroFrame — Bookmark Dropped (F10)',
+        body: marker.label,
+      });
       res.status(201).json({ marker, clip });
     } catch (err) {
       res.status(500).json({ error: err instanceof Error ? err.message : String(err) });

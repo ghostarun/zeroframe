@@ -1139,6 +1139,61 @@ export function CaptureGuardView(props: CaptureGuardViewProps) {
           </div>
 
           <div className="zf-setting-row">
+            <div>
+              <span>In-game capture chimes</span>
+              <div style={{ fontSize: 11, color: 'var(--ink-muted)' }}>
+                Subtle audio ping when match recording starts/stops, F8/F10 saves, or OBS disconnects
+              </div>
+            </div>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+              <button
+                type="button"
+                className="zf-btn"
+                style={{ fontSize: 11, padding: '4px 8px' }}
+                title="Preview the subtle recording-started audio chime"
+                onClick={() => {
+                  void fetch('/api/alerts/test-capture-chime', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ style: 'rec_start' }),
+                  });
+                }}
+              >
+                Test chime
+              </button>
+              <button
+                type="button"
+                className={`zf-switch ${(props.settings?.captureFeedbackChimes ?? true) ? '' : 'off'}`}
+                aria-pressed={props.settings?.captureFeedbackChimes ?? true}
+                onClick={() =>
+                  props.onUpdateAlertSettings?.({
+                    captureFeedbackChimes: !(props.settings?.captureFeedbackChimes ?? true),
+                  })
+                }
+              />
+            </div>
+          </div>
+
+          <div className="zf-setting-row">
+            <div>
+              <span>Tray status notifications</span>
+              <div style={{ fontSize: 11, color: 'var(--ink-muted)' }}>
+                Non-focus-stealing Windows tray popups confirming recording &amp; clipping status
+              </div>
+            </div>
+            <button
+              type="button"
+              className={`zf-switch ${(props.settings?.captureFeedbackToasts ?? true) ? '' : 'off'}`}
+              aria-pressed={props.settings?.captureFeedbackToasts ?? true}
+              onClick={() =>
+                props.onUpdateAlertSettings?.({
+                  captureFeedbackToasts: !(props.settings?.captureFeedbackToasts ?? true),
+                })
+              }
+            />
+          </div>
+
+          <div className="zf-setting-row">
             <span>Vocal trigger threshold (Laugh / Rage)</span>
             <select
               className="zf-select"

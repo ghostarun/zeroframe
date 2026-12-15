@@ -7,7 +7,23 @@ import {
 } from './security.js';
 import type { SseHub } from './sse.js';
 
-export type QueueAlertKind = 'match_found' | 'inactivity_warning' | 'match_summary' | 'test';
+export type QueueAlertKind =
+  | 'match_found'
+  | 'inactivity_warning'
+  | 'match_summary'
+  | 'recording_started'
+  | 'recording_stopped'
+  | 'clip_saved'
+  | 'capture_warning'
+  | 'test';
+
+export type DesktopChimeStyle =
+  | 'match_found'
+  | 'urgent'
+  | 'rec_start'
+  | 'rec_stop'
+  | 'clip_saved'
+  | 'warning';
 
 export interface DesktopQueueAlertEvent {
   seq: number;
@@ -18,6 +34,8 @@ export interface DesktopQueueAlertEvent {
   body: string;
   playChime: boolean;
   urgentChime: boolean;
+  chimeStyle?: DesktopChimeStyle;
+  showToast?: boolean;
   autoFocus: boolean;
   remainingSec?: number | null;
   kickEpoch?: number | null;
@@ -110,6 +128,7 @@ export class QueueAlertService {
   private lastDesktopAlert: DesktopQueueAlertEvent | null = null;
   private activeInactivity: ActiveInactivityCountdown | null = null;
   private lastInactivitySentMs = 0;
+  private readonly lastCaptureFeedbackMs = new Map<string, number>();
 
   constructor(opts: { db: ZeroFrameDB; sse: SseHub; fetchFn?: AlertFetchFn }) {
     this.db = opts.db;
@@ -141,6 +160,97 @@ export class QueueAlertService {
     if (hadActive) {
       this.sse.broadcast('queue.inactivity_cleared', { clearedAt: new Date().toISOString() });
     }
+  }
+
+  /**
+   * Subtle in-game capture status chime & non-focus-stealing Windows tray notification
+   * confirming when recording starts/stops, clips/bookmarks save, or OBS drops out mid-game.
+   * Respects `captureFeedbackChimes` and `captureFeedbackToasts` independently (can be muted anytime).
+   */
+  public notifyCaptureFeedback(input: {
+    kind: 'recording_started' | 'recording_stopped' | 'clip_saved' | 'capture_warning';
+    chimeStyle: DesktopChimeStyle;
+    game?: GameId | null;
+    title: string;
+    body: string;
+    force?: boolean;
+  }): DesktopQueueAlertEvent | null {
+    const settings = this.db.getSettings();
+    const playChime = input.force ? true : Boolean(settings.captureFeedbackChimes ?? true);
+    const showToast = input.force ? true : Boolean(settings.captureFeedbackToasts ?? true);
+    if (!playChime && !showToast) {
+      return null;
+    }
+
+    const nowMs = Date.now();
+    if (!input.force) {
+      const prev = this.lastCaptureFeedbackMs.get(input.kind) ?? 0;
+      if (nowMs - prev < 2500) {
+        return null;
+      }
+      this.lastCaptureFeedbackMs.set(input.kind, nowMs);
+    }
+
+    return this.recordDesktopEvent({
+      kind: input.kind,
+      game: input.game ?? null,
+      activeProcess: gameProcessName(input.game ?? null),
+      title: input.title,
+      body: input.body,
+      playChime,
+      urgentChime: input.chimeStyle === 'urgent',
+      chimeStyle: input.chimeStyle,
+      showToast,
+      autoFocus: false,
+    });
+  }
+
+  public sendTestCaptureChime(style: DesktopChimeStyle = 'rec_start'): DesktopQueueAlertEvent {
+    const labels: Record<DesktopChimeStyle, { title: string; body: string; kind: 'recording_started' | 'recording_stopped' | 'clip_saved' | 'capture_warning' }> = {
+      rec_start: {
+        kind: 'recording_started',
+        title: 'ZeroFrame — Recording Active',
+        body: 'Test chime: subtle rising tone confirms match recording started.',
+      },
+      rec_stop: {
+        kind: 'recording_stopped',
+        title: 'ZeroFrame — Recording Saved',
+        body: 'Test chime: gentle falling tone confirms match recording stopped & saved.',
+      },
+      clip_saved: {
+        kind: 'clip_saved',
+        title: 'ZeroFrame — Clip / Bookmark Saved',
+        body: 'Test chime: bright double-ping confirms F8 clip or F10 bookmark saved.',
+      },
+      warning: {
+        kind: 'capture_warning',
+        title: 'ZeroFrame — Capture Warning',
+        body: 'Test chime: low alert warns if OBS disconnects or recording fails mid-game.',
+      },
+      match_found: {
+        kind: 'recording_started',
+        title: 'ZeroFrame — Match Found Chime',
+        body: 'Test chime: Match Found tone.',
+      },
+      urgent: {
+        kind: 'capture_warning',
+        title: 'ZeroFrame — Urgent Alert Chime',
+        body: 'Test chime: urgent AFK countdown tone.',
+      },
+    };
+    const meta = labels[style] ?? labels.rec_start;
+    return this.recordDesktopEvent({
+      kind: meta.kind,
+      game: null,
+      activeProcess: null,
+      title: meta.title,
+      body: meta.body,
+      playChime: true,
+      urgentChime: style === 'urgent',
+      chimeStyle: style,
+      showToast: true,
+      autoFocus: false,
+    });
   }
 
   public notifyMatchFound(input: {

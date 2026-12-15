@@ -1073,6 +1073,8 @@ export interface ZeroFrameSettings {
   streamLanDeckEnabled?: boolean;
   streamLanDeckPort?: number;
   autoStartObs?: boolean;
+  captureFeedbackChimes?: boolean;
+  captureFeedbackToasts?: boolean;
 }
 
 export interface ScanClipResult {

@@ -464,6 +464,8 @@ export interface ZeroFrameSettings {
   streamLanDeckEnabled?: boolean;
   streamLanDeckPort?: number;
   autoStartObs?: boolean;
+  captureFeedbackChimes?: boolean;
+  captureFeedbackToasts?: boolean;
 }
 
 export type GameWatcherLifecycleState = 'IDLE' | 'GAME_ACTIVE' | 'POST_MATCH_COOLDOWN';

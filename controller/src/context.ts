@@ -127,10 +127,20 @@ export class ControllerContext {
           forcedCaptureMethod: forcedCaptureMethod ?? null,
         });
         await this.backend.switchGameProfile(game, forcedCaptureMethod);
+        const obsStatus = await this.backend.getStatus();
+        if (!obsStatus.connected && obsStatus.backendType === 'obs') {
+          this.queueAlerts.notifyCaptureFeedback({
+            kind: 'capture_warning',
+            chimeStyle: 'warning',
+            game,
+            title: 'ZeroFrame — OBS Not Connected',
+            body: `Launched ${game} while OBS WebSocket is offline — recording will NOT start until OBS is open.`,
+          });
+        }
         if (settings.mode === 'session_continuous') {
           // Core Gate v7.5.0: Continuous Session mode — record cleanly from game launch to exit (zero brittle live OCR boundary stops),
           // then locate match spans + map + W/L offline via idx-3!
-          await this.backend.setMode('session_continuous');
+          const recStatus = await this.backend.setMode('session_continuous');
           const session = await this.ensureActiveSession({ game, mode: 'session_continuous' });
           const nowIso = new Date().toISOString();
           const match = this.db.createMatch({
@@ -147,6 +157,15 @@ export class ControllerContext {
             sessionId: session.id,
             matchId: match.id,
           });
+          if (recStatus.recordingActive) {
+            this.queueAlerts.notifyCaptureFeedback({
+              kind: 'recording_started',
+              chimeStyle: 'rec_start',
+              game,
+              title: `ZeroFrame — Recording Active (${game})`,
+              body: 'Continuous session recording started. Press F8 for instant clip or F10 to bookmark.',
+            });
+          }
         } else if (
           (game === 'overwatch2' || game === 'valorant' || game === 'the_finals') &&
           settings.mode === 'full_match' &&
@@ -176,6 +195,13 @@ export class ControllerContext {
           this.beginMatchFinalizing(endedMatchId, this.activeMatchStartedMs, endedSessionId);
           this.activeMatchId = null;
           this.activeMatchStartedMs = null;
+          this.queueAlerts.notifyCaptureFeedback({
+            kind: 'recording_stopped',
+            chimeStyle: 'rec_stop',
+            game,
+            title: 'ZeroFrame — Recording Saved',
+            body: 'Session ended cleanly; kills, deaths & map will index once idle.',
+          });
         } else if (endedSessionId) {
           this.finalizingSessionId = endedSessionId;
         }
@@ -369,7 +395,7 @@ export class ControllerContext {
           map: meta?.mapName ?? null,
           mode: meta?.gameMode ?? null,
         });
-        await this.backend.setMode('full_match');
+        const recSt = await this.backend.setMode('full_match');
         const session = await this.ensureActiveSession({ game: activeGame, mode: 'full_match' });
         const nowIso = new Date().toISOString();
         const match = this.db.createMatch({
@@ -385,6 +411,24 @@ export class ControllerContext {
         this.activeMatchId = match.id;
         this.activeMatchStartedMs = Date.parse(nowIso);
         this.sse.broadcast('match.created', { match });
+        if (recSt.recordingActive) {
+          const mapSuffix = meta?.mapName ? ` · ${meta.mapName}` : '';
+          this.queueAlerts.notifyCaptureFeedback({
+            kind: 'recording_started',
+            chimeStyle: 'rec_start',
+            game: activeGame,
+            title: `ZeroFrame — Match Recording Started${mapSuffix}`,
+            body: 'Live match recording active. Press F8 to clip or F10 to bookmark.',
+          });
+        } else {
+          this.queueAlerts.notifyCaptureFeedback({
+            kind: 'capture_warning',
+            chimeStyle: 'warning',
+            game: activeGame,
+            title: 'ZeroFrame — Match Started But Not Recording',
+            body: 'OBS did not start recording — check OBS WebSocket connection.',
+          });
+        }
       },
       onMatchMetaDetected: (meta) => {
         if (!this.activeMatchId) return;
@@ -429,6 +473,13 @@ export class ControllerContext {
           });
           this.activeMatchId = null;
           this.activeMatchStartedMs = null;
+          this.queueAlerts.notifyCaptureFeedback({
+            kind: 'recording_stopped',
+            chimeStyle: 'rec_stop',
+            game: (matchSummary?.game as GameId) ?? this.gameWatcher.getStatus().activeGame ?? null,
+            title: 'ZeroFrame — Match Recording Saved',
+            body: 'Match ended cleanly; highlights & map will index once idle.',
+          });
         }
         if (this.db.getSettings().mode !== 'full_match') {
           return;
@@ -538,6 +589,15 @@ export class ControllerContext {
           break;
         case 'disconnected':
           this.sse.broadcast('status.changed', { connected: false, reason: event.reason });
+          if (this.gameWatcher.isGameActive()) {
+            this.queueAlerts.notifyCaptureFeedback({
+              kind: 'capture_warning',
+              chimeStyle: 'warning',
+              game: this.gameWatcher.getStatus().activeGame,
+              title: 'ZeroFrame — OBS Disconnected Mid-Game',
+              body: 'OBS WebSocket disconnected while playing — auto-reconnecting.',
+            });
+          }
           break;
         case 'replay_saving':
           this.sse.broadcast('replay.saving', {
@@ -570,6 +630,15 @@ export class ControllerContext {
             message: event.message,
             timestamp: new Date().toISOString(),
           });
+          if (this.gameWatcher.isGameActive()) {
+            this.queueAlerts.notifyCaptureFeedback({
+              kind: 'capture_warning',
+              chimeStyle: 'warning',
+              game: this.gameWatcher.getStatus().activeGame,
+              title: 'ZeroFrame — Capture Error Mid-Game',
+              body: `${event.action}: ${event.message}`,
+            });
+          }
           break;
       }
     });
@@ -713,6 +782,13 @@ export class ControllerContext {
     });
     if (reason !== 'hype_audio') {
       this.streamKit.notifyReplaySaved(clip, saved.saveDurationMs);
+      this.queueAlerts.notifyCaptureFeedback({
+        kind: 'clip_saved',
+        chimeStyle: 'clip_saved',
+        game: status.game,
+        title: 'ZeroFrame — Clip Saved (F8)',
+        body: `${clip.title} (${Math.round(clip.duration_sec)}s)`,
+      });
     }
 
     return { clip, saveDurationMs: saved.saveDurationMs, feedbackMs };

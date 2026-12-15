@@ -1578,6 +1578,21 @@ export function createSystemRouter(ctx: ControllerContext): Router {
     }
   });
 
+  // ---- 1-Click Capture Feedback Chime Test Endpoint (rec_start / rec_stop / clip_saved / warning) ----
+  router.post('/alerts/test-capture-chime', (req, res) => {
+    const rawStyle = typeof req.body?.style === 'string' ? req.body.style.trim() : 'rec_start';
+    const allowed = new Set(['rec_start', 'rec_stop', 'clip_saved', 'warning', 'match_found', 'urgent']);
+    const style = (allowed.has(rawStyle) ? rawStyle : 'rec_start') as
+      | 'rec_start'
+      | 'rec_stop'
+      | 'clip_saved'
+      | 'warning'
+      | 'match_found'
+      | 'urgent';
+    const event = ctx.queueAlerts.sendTestCaptureChime(style);
+    res.json({ ok: true, event });
+  });
+
   // ---- 100% Read-Only Match Found & Queue Alerts Test Endpoint ----
   router.post('/alerts/test', async (req, res) => {
     try {
