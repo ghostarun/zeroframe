@@ -233,6 +233,13 @@ export async function createStreamExtensionRuntime(
     },
     async dispose() {
       unsubscribeBus();
+      // Hide/unload OBS Browser Source immediately when Stream turns OFF (B10: zero VOD/OCR pollution & 0% GPU)
+      const overlayToggle = ctx.backend as unknown as {
+        setBrowserSourceOverlayVisible?: (v: boolean) => Promise<boolean>;
+      };
+      if (typeof overlayToggle.setBrowserSourceOverlayVisible === 'function') {
+        await overlayToggle.setBrowserSourceOverlayVisible(false).catch(() => {});
+      }
       // Close all SSE client streams FIRST so lanDeck.stop() never deadlocks waiting on live phone EventSource sockets (B9)
       store.dispose();
       await lanDeck.stop();

@@ -13,6 +13,16 @@ This project follows [Semantic Versioning](https://semver.org/) (`MAJOR.MINOR.PA
 
 ---
 
+## [7.4.0] — 2026-12-15
+
+**Patch log:** [`docs/patches/v7.4.0-friends-beta-ga-and-stream-polish.md`](./docs/patches/v7.4.0-friends-beta-ga-and-stream-polish.md) · **Git tags:** `zeroframe` `v7.4.0` / `desktop-apps` `zeroframe-v7.4.0`
+
+### Added & Hardened (Friends Beta GA & Stream Polish)
+- **ZeroFrame Stream Polish (`streamExtensionManager.ts`, `obsBackend.ts`, `stream/*`, `StreamOverlayView.tsx`):** Boot-safe lazy extension persistence, `shutdown: true` + auto-hide OBS Browser Source when Stream turns OFF (zero VOD/OCR pollution), automatic W/L counter sync from completed match outcomes, and automatic `2s→5s` SSE reconnect when OBS starts before ZeroFrame.
+- **API & Packager Hardening (`routes/system.ts`, `build-friends-beta.ps1`):** Disabled `/dev/seed-demo` in packaged builds, restricted diagnostics `outputDir` to safe user folders, added `THIRD-PARTY-NOTICES.txt` + exact bundled Node version metadata, and rebuilt `ZeroFrame-Setup-v7.4.0.exe` + `ZeroFrame-Portable-v7.4.0-win-x64.zip` + `SHA256SUMS.txt`.
+
+---
+
 ## [7.3.0] — 2026-12-15
 
 **Patch log:** [`docs/patches/v7.3.0-review-flow-and-storage-accuracy.md`](./docs/patches/v7.3.0-review-flow-and-storage-accuracy.md) · **Git tags:** `zeroframe` `v7.3.0` / `desktop-apps` `zeroframe-v7.3.0`

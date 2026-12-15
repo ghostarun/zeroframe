@@ -338,6 +338,19 @@ export class ResilientBackendProxy implements CaptureBackend {
     throw new Error('Active capture backend does not support OBS Browser Source provisioning.');
   }
 
+  public async setBrowserSourceOverlayVisible(
+    visible: boolean,
+    sourceName?: string,
+  ): Promise<boolean> {
+    const target = this.primary as CaptureBackend & {
+      setBrowserSourceOverlayVisible?: (v: boolean, s?: string) => Promise<boolean>;
+    };
+    if (typeof target.setBrowserSourceOverlayVisible === 'function') {
+      return target.setBrowserSourceOverlayVisible(visible, sourceName);
+    }
+    return false;
+  }
+
   public async stopZeroFrameStartedOutputs(): Promise<void> {
     const target = this.primary as CaptureBackend & {
       stopZeroFrameStartedOutputs?: () => Promise<void>;

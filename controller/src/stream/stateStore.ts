@@ -319,6 +319,7 @@ export function validateMacroAction(raw: unknown): MacroAction {
 
 export class StreamStateStore {
   private readonly clients = new Map<number, StreamSseClient>();
+  private readonly countedMatchIds = new Set<string>();
   private nextClientId = 1;
   private countdownTimer: ReturnType<typeof setInterval> | null = null;
   private heartbeatTimer: ReturnType<typeof setInterval> | null = null;
@@ -887,7 +888,8 @@ export class StreamStateStore {
     }
 
     if (event === 'match.updated' || event === 'match.created') {
-      const match = (payload.match ?? {}) as { game?: string; map_name?: string; result?: string; status?: string };
+      const match = (payload.match ?? {}) as { id?: string; game?: string; map_name?: string; result?: string; status?: string };
+      let changed = false;
       if (match.game) {
         const display =
           match.game === 'the_finals'
@@ -898,6 +900,19 @@ export class StreamStateStore {
                 ? 'OVERWATCH 2'
                 : String(match.game).toUpperCase();
         this.state.gameTitle = match.map_name ? `${display} · ${match.map_name}` : display;
+        changed = true;
+      }
+      // Auto-sync session W/L score once per completed match result (v7.4.0)
+      if (match.id && (match.result === 'victory' || match.result === 'defeat') && !this.countedMatchIds.has(match.id)) {
+        this.countedMatchIds.add(match.id);
+        if (match.result === 'victory') {
+          this.state.wins = clampCounter(this.state.wins + 1);
+        } else {
+          this.state.losses = clampCounter(this.state.losses + 1);
+        }
+        changed = true;
+      }
+      if (changed) {
         this.state.updatedAt = Date.now();
         this.broadcast('state', this.getState());
       }

@@ -77,19 +77,44 @@ export default function StreamOverlayView() {
   useEffect(() => {
     let closed = false;
     let es: EventSource | null = null;
+    let retryTimer: number | null = null;
+    let retryDelayMs = 2000;
+
+    const scheduleReconnect = () => {
+      if (closed) return;
+      if (retryTimer) window.clearTimeout(retryTimer);
+      retryTimer = window.setTimeout(() => {
+        retryTimer = null;
+        void connect();
+      }, retryDelayMs);
+      retryDelayMs = Math.min(5000, retryDelayMs + 1000);
+    };
 
     const connect = async () => {
       try {
+        es?.close();
+        es = null;
         const res = await fetch('/api/stream/extension/status');
+        if (!res.ok) {
+          scheduleReconnect();
+          return;
+        }
         const st = (await res.json()) as { enabled?: boolean };
         if (closed) return;
         if (!st.enabled) {
           setDisabledMsg('ZeroFrame Stream extension is OFF');
+          scheduleReconnect();
           return;
         }
         setDisabledMsg(null);
+        retryDelayMs = 2000;
 
         es = new EventSource('/api/stream/events');
+        es.onerror = () => {
+          es?.close();
+          es = null;
+          scheduleReconnect();
+        };
         es.addEventListener('snapshot', (ev) => {
           try {
             const parsed = JSON.parse((ev as MessageEvent).data) as { data: OverlayStreamState };
@@ -144,7 +169,8 @@ export default function StreamOverlayView() {
           }
         });
       } catch {
-        // retry silently
+        // OBS started before ZeroFrame — keep retrying cleanly until controller is reachable (B10)
+        scheduleReconnect();
       }
     };
 
@@ -152,6 +178,7 @@ export default function StreamOverlayView() {
     return () => {
       closed = true;
       es?.close();
+      if (retryTimer) window.clearTimeout(retryTimer);
       if (alertTimerRef.current) window.clearTimeout(alertTimerRef.current);
       if (fxTimerRef.current) window.clearTimeout(fxTimerRef.current);
     };

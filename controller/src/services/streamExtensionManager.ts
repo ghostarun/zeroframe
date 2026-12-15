@@ -77,18 +77,26 @@ export class StreamExtensionManager {
 
   /**
    * Called once at startup: only lazy-imports the Stream runtime if the user explicitly left it ON.
+   * Never crashes controller boot if Stream fails to load (P2 boot resilience).
    */
   public async initIfEnabled(): Promise<void> {
     if (this.ctx.db.getSettings().streamExtensionEnabled) {
-      await this.enable();
+      try {
+        await this.enable();
+      } catch (err) {
+        console.error('[ZeroFrame][Stream] Failed to restore Stream extension at boot; falling back to OFF:', err);
+        this.ctx.db.updateSettings({ streamExtensionEnabled: false });
+      }
     }
   }
 
   public async setEnabled(enabled: boolean): Promise<StreamExtensionStatus> {
-    this.ctx.db.updateSettings({ streamExtensionEnabled: enabled });
     if (enabled) {
+      // Load runtime FIRST; only persist enabled=true after startup succeeds (P2 boot resilience)
       await this.enable();
+      this.ctx.db.updateSettings({ streamExtensionEnabled: true });
     } else {
+      this.ctx.db.updateSettings({ streamExtensionEnabled: false });
       await this.disable();
     }
     return this.getStatus();

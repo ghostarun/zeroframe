@@ -441,6 +441,10 @@ export function createSystemRouter(ctx: ControllerContext): Router {
   });
 
   router.post('/dev/seed-demo', (req, res) => {
+    if (process.env.ZEROFRAME_PORTABLE_ROOT && String(process.env.SEED_DEMO).toLowerCase() !== 'true') {
+      res.status(404).json({ error: 'Demo seeding is disabled in packaged production builds.' });
+      return;
+    }
     const force = String(req.query.force) === 'true' || Boolean(req.body?.force);
     const result = ctx.db.seedDemoData(force);
     ctx.sse.broadcast('demo.seeded', result);
@@ -1387,8 +1391,28 @@ export function createSystemRouter(ctx: ControllerContext): Router {
   router.post('/system/diagnostics/export', async (req, res) => {
     try {
       const body = (req.body ?? {}) as { outputDir?: string; fast?: boolean };
+      let safeOutputDir: string | undefined;
+      if (typeof body.outputDir === 'string' && body.outputDir.trim()) {
+        const requested = path.resolve(body.outputDir.trim());
+        const allowedRoots = [
+          path.resolve(os.tmpdir()),
+          path.resolve(path.join(os.homedir(), 'Desktop')),
+          path.resolve(ctx.db.getSettings().clipsDir),
+          process.env.LOCALAPPDATA ? path.resolve(path.join(process.env.LOCALAPPDATA, 'ZeroFrame')) : '',
+        ].filter(Boolean);
+        const insideAllowed = allowedRoots.some((root) => {
+          const r = root.toLowerCase();
+          const t = requested.toLowerCase();
+          return t === r || t.startsWith(r.endsWith(path.sep) ? r : `${r}${path.sep}`);
+        });
+        if (!insideAllowed) {
+          res.status(400).json({ ok: false, error: 'Diagnostics outputDir must be inside Desktop, Clips, AppData\\ZeroFrame, or Temp.' });
+          return;
+        }
+        safeOutputDir = requested;
+      }
       const result = await exportRedactedDiagnosticsZip(ctx, {
-        outputDir: typeof body.outputDir === 'string' && body.outputDir.trim() ? body.outputDir.trim() : undefined,
+        outputDir: safeOutputDir,
         skipHostProbe: Boolean(body.fast),
       });
       res.json(result);

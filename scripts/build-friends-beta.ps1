@@ -9,7 +9,7 @@
   - Integrity checksums:   release\ZeroFrame-Dist\SHA256SUMS.txt
 #>
 param(
-    [string]$Version = "7.3.0",
+    [string]$Version = "7.4.0",
     [switch]$SkipInstaller,
     [switch]$UpdateLiveRelease,
     [switch]$SkipTests
@@ -180,9 +180,31 @@ Copy-Item (Join-Path $zeroframeRoot 'scanner\valorant_event_scanner.py') $appSca
 Copy-Item (Join-Path $zeroframeRoot 'FRIENDS-BETA-SETUP.md') $stageDir -Force
 Copy-Item (Join-Path $zeroframeRoot 'README.md') $stageDir -Force
 
+# Write third-party open-source attribution notices for bundled runtimes (Node.js, FFmpeg, WebView2)
+$nodeVerStr = (& $nodeSrc -v).Trim()
+$noticesText = @"
+ZeroFrame v$Version — Third-Party Software Notices
+==================================================
+
+1. Node.js ($nodeVerStr)
+   License: MIT License (https://github.com/nodejs/node/blob/main/LICENSE)
+
+2. FFmpeg / FFprobe
+   License: LGPL v2.1+ / GPL v2+ (https://ffmpeg.org/legal.html)
+   Bundled unmodified for local video trimming, filmstrip thumbnails, and Discord export encoding.
+
+3. Microsoft Edge WebView2 SDK
+   License: Microsoft WebView2 SDK License Terms
+
+4. obs-websocket-js, Express, React, Vite, Lucide Icons
+   License: MIT / ISC Licenses
+"@
+Set-Content -Path (Join-Path $stageDir 'THIRD-PARTY-NOTICES.txt') -Value $noticesText -Encoding UTF8
+
 # Write relative-path app-config.json so ZeroFrame.exe always prefers bundled runtime
 $appCfg = @{
     version     = $Version
+    nodeVersion = $nodeVerStr
     serverEntry = "app\controller\dist\src\index.js"
     nodeExe     = "runtime\node\node.exe"
     ffmpegDir   = "runtime\ffmpeg"

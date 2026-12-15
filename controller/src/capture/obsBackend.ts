@@ -262,6 +262,36 @@ export class ObsWebsocketBackend implements CaptureBackend {
     return [...this.audioRepairLog];
   }
 
+  /**
+   * Shows or hides the ZeroFrame Stream Overlay scene item across active OBS scenes (B10).
+   * When hidden with `shutdown: true`, OBS completely unloads the browser source (0% GPU/CPU & zero VOD/OCR pollution).
+   */
+  async setBrowserSourceOverlayVisible(
+    visible: boolean,
+    sourceName = 'ZeroFrame Stream Overlay',
+  ): Promise<boolean> {
+    if (!this.connected) return false;
+    try {
+      const cur = (await this.obs.call('GetCurrentProgramScene')) as { currentProgramSceneName?: string };
+      const sceneName = cur?.currentProgramSceneName || this.policy.obsScene;
+      const items = (await this.obs.call('GetSceneItemList', { sceneName })) as {
+        sceneItems?: Array<{ sceneItemId?: number; sourceName?: string }>;
+      };
+      const match = (items?.sceneItems ?? []).find((it) => it.sourceName === sourceName);
+      if (match && typeof match.sceneItemId === 'number') {
+        await this.obs.call('SetSceneItemEnabled', {
+          sceneName,
+          sceneItemId: match.sceneItemId,
+          sceneItemEnabled: visible,
+        });
+        return true;
+      }
+    } catch {
+      // Non-fatal if source isn't in current scene
+    }
+    return false;
+  }
+
   private emit(event: CaptureBackendEvent): void {
     for (const listener of this.listeners) {
       try {
@@ -1840,7 +1870,7 @@ export class ObsWebsocketBackend implements CaptureBackend {
       height,
       fps,
       fps_custom: true,
-      shutdown: false,
+      shutdown: true,
       restart_when_active: false,
       reroute_audio: false,
       css: 'html, body { background-color: rgba(0, 0, 0, 0) !important; margin: 0px auto; overflow: hidden; }',

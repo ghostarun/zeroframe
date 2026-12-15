@@ -4868,4 +4868,52 @@ describe('ZeroFrame Controller Daemon', () => {
     });
     assert.ok(qsvArgs.includes('hevc_qsv'));
   });
+
+  it('v7.4.0 Friends Beta GA & Stream Polish: auto W/L match sync, diagnostics outputDir guard, and /dev/seed-demo prod block', async () => {
+    // 1. Stream auto-syncs W/L once per completed match result without double-counting
+    await api(baseUrl, 'POST', '/api/stream/extension/toggle', { enabled: true });
+    ctx.sse.broadcast('match.updated', {
+      match: { id: 'm_wl_1', game: 'the_finals', map_name: 'Fortune Stadium', result: 'victory' },
+    });
+    ctx.sse.broadcast('match.updated', {
+      match: { id: 'm_wl_1', game: 'the_finals', map_name: 'Fortune Stadium', result: 'victory' },
+    });
+    ctx.sse.broadcast('match.updated', {
+      match: { id: 'm_wl_2', game: 'overwatch2', map_name: "King's Row", result: 'defeat' },
+    });
+    const stRes = await api<{ state: { wins: number; losses: number; gameTitle: string } }>(
+      baseUrl,
+      'GET',
+      '/api/stream/state',
+    );
+    assert.equal(stRes.status, 200);
+    assert.equal(stRes.body.state.wins, 1);
+    assert.equal(stRes.body.state.losses, 1);
+    assert.match(stRes.body.state.gameTitle, /OVERWATCH 2/i);
+    await api(baseUrl, 'POST', '/api/stream/extension/toggle', { enabled: false });
+
+    // 2. Diagnostics outputDir rejects arbitrary system paths outside Desktop/Clips/AppData/Temp
+    const badDiag = await api<{ ok: boolean; error: string }>(
+      baseUrl,
+      'POST',
+      '/api/system/diagnostics/export',
+      { outputDir: 'C:\\Windows\\System32', fast: true },
+    );
+    assert.equal(badDiag.status, 400);
+
+    // 3. /dev/seed-demo returns 404 when packaged portable root is active without SEED_DEMO=true
+    const prevPortable = process.env.ZEROFRAME_PORTABLE_ROOT;
+    const prevSeed = process.env.SEED_DEMO;
+    process.env.ZEROFRAME_PORTABLE_ROOT = tmpDir;
+    process.env.SEED_DEMO = 'false';
+    try {
+      const seedRes = await api<{ error: string }>(baseUrl, 'POST', '/api/dev/seed-demo', {});
+      assert.equal(seedRes.status, 404);
+    } finally {
+      if (prevPortable === undefined) delete process.env.ZEROFRAME_PORTABLE_ROOT;
+      else process.env.ZEROFRAME_PORTABLE_ROOT = prevPortable;
+      if (prevSeed === undefined) delete process.env.SEED_DEMO;
+      else process.env.SEED_DEMO = prevSeed;
+    }
+  });
 });
