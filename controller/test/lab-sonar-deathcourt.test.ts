@@ -371,8 +371,9 @@ describe('Sonar + Death Court HTTP routes', () => {
     assert.ok(r.body.plan.totalSec <= 90);
     assert.equal(r.body.reel.status, 'planned');
     assert.equal(r.body.plan.cards[1].sinceLastDeathSec, 25);
-    assert.equal(r.body.plan.cards[0].commsSilent, true);
-    assert.match(r.body.plan.cards[0].enemyHint ?? '', /Kill chime/);
+    assert.equal(r.body.plan.cards[0].commsSilent, false);
+    assert.match(r.body.plan.cards[0].diagnosis[2], /no transcript/i);
+    assert.equal(r.body.plan.cards[0].enemyHint, null);
     const list = await call('GET', `/api/lab/death-court/reels?matchId=${matchId}`);
     assert.equal(list.body.reels.length, 1);
     assert.equal((await call('GET', '/api/lab/death-court/reels')).status, 400);

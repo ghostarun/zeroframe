@@ -247,7 +247,7 @@ export function WarRoomCrosshairPanel({
       ) : null}
 
       <h2 style={{ fontSize: 15, margin: '0 0 12px', display: 'flex', alignItems: 'center', gap: 8 }}>
-        <Swords size={16} color={C.gold} /> War Room
+        <Swords size={16} color={C.gold} /> War Room · Manual Pace Log
       </h2>
 
       <div style={card}>
@@ -275,7 +275,7 @@ export function WarRoomCrosshairPanel({
       </div>
 
       <div style={card}>
-        <div style={h3}><Gauge size={14} color={C.accent} /> TAB Snapshot · percentile &amp; pace</div>
+        <div style={h3}><Gauge size={14} color={C.accent} /> Manual Scoreboard Snapshot · self-history percentile &amp; pace</div>
         <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
           {(
             [
@@ -309,7 +309,7 @@ export function WarRoomCrosshairPanel({
       </div>
 
       <div style={card}>
-        <div style={h3}><Skull size={14} color={C.bad} /> 6-Frame Death Strip</div>
+        <div style={h3}><Skull size={14} color={C.bad} /> 6-Frame Pre-Death Strip (idle-only)</div>
         {!clip ? (
           <div style={{ fontSize: 12, color: C.mute }}>Select a clip to build a death strip.</div>
         ) : (
@@ -349,6 +349,7 @@ export function WarRoomCrosshairPanel({
       <h2 style={{ fontSize: 15, margin: '18px 0 12px', display: 'flex', alignItems: 'center', gap: 8 }}>
         <Crosshair size={16} color={C.gold} /> Crosshair Truth
         <span style={pill(C.good)}><ShieldCheck size={11} /> Offline-only · finished VODs</span>
+        <span style={pill(C.warn)}>Experimental · center ROI</span>
       </h2>
 
       <div style={card}>

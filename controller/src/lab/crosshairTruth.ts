@@ -145,18 +145,33 @@ export function analyzeCrosshairEngagementFrames(engagements: readonly Crosshair
 
 // ───────────────────────── pixel/audio detectors ─────────────────────────
 
-/** Finds enemy-outline (red highlight) pixels in an RGB24 frame; returns the centroid offset from centre. */
+/**
+ * Finds enemy-outline (red highlight) pixels in an RGB24 frame; returns the centroid offset from centre.
+ * On real VOD frames (>= 160x90) applies a center engagement ROI + HUD mask by default so Valorant/OW2
+ * red portraits, scoreboards, killfeeds, and bottom ability HUDs are never measured as enemies.
+ */
 export function detectEnemyOffset(
   rgb: Uint8Array,
   width: number,
   height: number,
   minPixels = 12,
+  opts?: { centerRoi?: boolean },
 ): { dxPx: number; dyPx: number; pixels: number } | null {
+  const useRoi = opts?.centerRoi ?? (width >= 160 && height >= 90);
+  const xMin = useRoi ? Math.floor(width * 0.2) : 0;
+  const xMax = useRoi ? Math.ceil(width * 0.8) : width;
+  const yMin = useRoi ? Math.floor(height * 0.16) : 0;
+  const yMax = useRoi ? Math.ceil(height * 0.82) : height;
+  // Extra top-right killfeed exclusion on real VODs
+  const kfX = Math.floor(width * 0.72);
+  const kfY = Math.ceil(height * 0.30);
+
   let n = 0;
   let sx = 0;
   let sy = 0;
-  for (let y = 0; y < height; y += 1) {
-    for (let x = 0; x < width; x += 1) {
+  for (let y = yMin; y < yMax; y += 1) {
+    for (let x = xMin; x < xMax; x += 1) {
+      if (useRoi && x >= kfX && y < kfY) continue;
       const i = (y * width + x) * 3;
       const r = rgb[i];
       const g = rgb[i + 1];
@@ -241,6 +256,7 @@ export interface CrosshairAnalyzeResult extends CrosshairTruthSummary {
   game: GameId;
   fovDeg: number;
   metricId: string | null;
+  experimental: true;
   message?: string;
 }
 
@@ -260,12 +276,12 @@ export async function analyzeClipCrosshairTruth(args: {
 }): Promise<CrosshairAnalyzeResult> {
   const { db, clip } = args;
   const fovDeg = args.fovDeg && args.fovDeg > 0 && args.fovDeg < 180 ? args.fovDeg : defaultFovForGame(clip.game);
-  const base = { clipId: clip.id, game: clip.game, fovDeg, metricId: null as string | null };
+  const base = { clipId: clip.id, game: clip.game, fovDeg, metricId: null as string | null, experimental: true as const };
   const empty = analyzeCrosshairEngagementFrames([]);
 
+  const checkActive = () => (typeof args.isGameActive === 'function' ? args.isGameActive() : args.isGameActive);
   // STRICT ANTI-CHEAT INVARIANT — checked first, before any file or FFmpeg access.
-  const active = typeof args.isGameActive === 'function' ? args.isGameActive() : args.isGameActive;
-  if (active) {
+  if (checkActive()) {
     return { ...base, ...empty, status: 'REFUSED_GAME_ACTIVE', message: 'Crosshair Truth is offline-only and refuses to run while a game is active.' };
   }
   const exists = args.fileExists ?? ((p: string) => !!p && fsExists(p));
@@ -274,15 +290,28 @@ export async function analyzeClipCrosshairTruth(args: {
   }
 
   const io = args.io ?? defaultCrosshairIO;
+  // Never count unaccepted audio/sonar suggestions as confirmed kills (P0-2)
   const markers = db
     .listMarkers({ clipId: clip.id })
-    .filter((m) => !m.dismissed && (m.kind === 'kill' || m.kind === 'multikill'));
+    .filter(
+      (m) =>
+        !m.dismissed &&
+        (m.kind === 'kill' || m.kind === 'multikill') &&
+        ((m.source !== 'hype_audio' && m.source !== 'lab_sonar') || m.review_state === 'accepted'),
+    );
 
   const engagements: CrosshairEngagement[] = [];
   for (const marker of markers.slice(0, 40)) {
+    // Re-check mid-loop so launching a game immediately aborts before spawning more FFmpeg calls (P1-2)
+    if (checkActive()) {
+      return { ...base, ...empty, status: 'REFUSED_GAME_ACTIVE', message: 'Game launched during offline analysis — aborted immediately.' };
+    }
     const killSec = marker.timestamp_sec;
     let first: { t: number; off: { dxPx: number; dyPx: number } } | null = null;
     for (const back of PROBE_OFFSETS_SEC) {
+      if (checkActive()) {
+        return { ...base, ...empty, status: 'REFUSED_GAME_ACTIVE', message: 'Game launched during offline analysis — aborted immediately.' };
+      }
       const t = killSec - back;
       if (t < 0) continue;
       const frame = await io.grabFrame(clip.file_path, t, FRAME_W, FRAME_H);
@@ -330,9 +359,9 @@ export async function analyzeClipCrosshairTruth(args: {
       clip.id,
       clip.match_id ?? null,
       clip.game,
-      summary.avgReactionMs ?? 0,
-      summary.medianReactionMs ?? 0,
-      summary.avgPlacementErrDeg ?? 0,
+      summary.avgReactionMs,
+      summary.medianReactionMs,
+      summary.avgPlacementErrDeg,
       summary.sampleCount,
       summary.worstAngleLabel,
       JSON.stringify(summary.engagements),
@@ -353,9 +382,9 @@ export interface StoredCrosshairMetric {
   id: string;
   clipId: string;
   game: GameId;
-  avgReactionMs: number;
-  medianReactionMs: number;
-  avgPlacementErrDeg: number;
+  avgReactionMs: number | null;
+  medianReactionMs: number | null;
+  avgPlacementErrDeg: number | null;
   sampleCount: number;
   worstAngleLabel: string | null;
   engagements: EngagementBreakdown[];
@@ -379,9 +408,9 @@ export function listCrosshairMetrics(db: ZeroFrameDB, clipId?: string, limit = 2
       id: String(r.id),
       clipId: String(r.clip_id),
       game: r.game as GameId,
-      avgReactionMs: Number(r.avg_reaction_ms),
-      medianReactionMs: Number(r.median_reaction_ms),
-      avgPlacementErrDeg: Number(r.avg_placement_err_deg),
+      avgReactionMs: r.avg_reaction_ms == null ? null : Number(r.avg_reaction_ms),
+      medianReactionMs: r.median_reaction_ms == null ? null : Number(r.median_reaction_ms),
+      avgPlacementErrDeg: r.avg_placement_err_deg == null ? null : Number(r.avg_placement_err_deg),
       sampleCount: Number(r.sample_count),
       worstAngleLabel: (r.worst_angle_label as string | null) ?? null,
       engagements,

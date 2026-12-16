@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { PointerEvent as ReactPointerEvent } from 'react';
-import { Copy, Crosshair, Eraser, Flame, Link2, Map as MapIcon, PenLine, Play, Pause, Radio, Tags, Trash2, Users } from 'lucide-react';
+import { Crosshair, Eraser, ExternalLink, Flame, Link2, Map as MapIcon, PenLine, Play, Pause, Radio, Tags, Trash2, Users } from 'lucide-react';
 import type { ClipRecord, MatchSummary } from '../types';
 import { labJson } from './labFetch';
 
@@ -63,10 +63,11 @@ interface Stratboard {
 interface Room {
   id: string;
   title: string;
-  access_token: string;
+  has_token?: boolean;
   playback_sec: number;
   playing: boolean;
   playback_rate: number;
+  updated_at?: string;
 }
 
 export interface CoachMapReviewPanelProps {
@@ -256,7 +257,15 @@ function CoachDesk({ clip, match, onError }: SubProps) {
           </select>
           {playlist.length === 0 && <div style={S.muted}>No tagged moments yet.</div>}
           {playlist.map((t) => (
-            <div key={t.id} style={{ fontSize: 12, marginTop: 4 }}>{t.map_name ?? t.game} · {t.timestamp_sec.toFixed(0)}s</div>
+            <button
+              key={t.id}
+              type="button"
+              onClick={() => window.dispatchEvent(new CustomEvent('zf:seek', { detail: { clipId: t.clip_id, timestampSec: t.timestamp_sec } }))}
+              style={{ ...S.btn, width: '100%', justifyContent: 'space-between', marginTop: 4, fontSize: 12 }}
+            >
+              <span>{t.map_name ?? t.game}</span>
+              <span>{t.timestamp_sec.toFixed(0)}s →</span>
+            </button>
           ))}
         </div>
       </div>
@@ -352,7 +361,7 @@ function MapRoom({ clip, match, onError }: SubProps) {
             <option value="defense">Defense</option>
             <option value="unknown">Unknown</option>
           </select>
-          <span style={S.muted}><Crosshair size={12} /> Click the map to plot a death</span>
+          <span style={S.muted}><Crosshair size={12} /> Manual schematic plot (schematic zones, not in-game minimap)</span>
         </div>
         <svg viewBox="0 0 100 100" onClick={(e) => void plot(e)} style={{ width: '100%', aspectRatio: '1/1', background: '#0a0a0e', border: '1px solid #1d1d22', borderRadius: 8, cursor: 'crosshair' }}>
           {layout?.zones.map((z) => (
@@ -387,16 +396,16 @@ function MapRoom({ clip, match, onError }: SubProps) {
 
 function ReviewRoom({ clip, match, onError }: SubProps) {
   const [rooms, setRooms] = useState<Room[]>([]);
-  const [tunnel, setTunnel] = useState<{ tailscale: string; cloudflared: string; note: string } | null>(null);
-  const [copied, setCopied] = useState<string | null>(null);
+  const [hostTokens, setHostTokens] = useState<Record<string, string>>({});
+  const [notice, setNotice] = useState<string | null>(null);
   const clipId = clip?.id ?? null;
 
   const load = useCallback(async () => {
     if (!clipId) return;
     try {
-      const r = await labJson<{ rooms: Room[]; tunnel: { tailscale: string; cloudflared: string; note: string } }>(`/api/lab/review-room/rooms?clip_id=${encodeURIComponent(clipId)}`);
+      const r = await labJson<{ rooms: Room[]; tunnel?: { note?: string } }>(`/api/lab/review-room/rooms?clip_id=${encodeURIComponent(clipId)}`);
       setRooms(r.rooms);
-      setTunnel(r.tunnel);
+      setNotice(r.tunnel?.note ?? null);
       onError(null);
     } catch (e) {
       onError((e as Error).message);
@@ -408,60 +417,107 @@ function ReviewRoom({ clip, match, onError }: SubProps) {
   const create = async () => {
     if (!clipId) return;
     try {
-      await labJson('/api/lab/review-room/rooms', { method: 'POST', body: JSON.stringify({ clip_id: clipId, match_id: match?.id ?? null, title: `Review: ${clip?.title ?? 'clip'}` }) });
+      const created = await labJson<{ room: Room; access_token: string }>('/api/lab/review-room/rooms', {
+        method: 'POST',
+        body: JSON.stringify({ clip_id: clipId, match_id: match?.id ?? null, title: `Review: ${clip?.title ?? 'clip'}` }),
+      });
+      if (created.room?.id && created.access_token) {
+        setHostTokens((prev) => ({ ...prev, [created.room.id]: created.access_token }));
+      }
       await load();
     } catch (e) {
       onError((e as Error).message);
     }
   };
 
-  const watchUrl = (r: Room) => `${window.location.origin}/api/lab/review-room/${r.id}/watch?token=${r.access_token}`;
-  const copy = async (r: Room) => {
-    await navigator.clipboard?.writeText(watchUrl(r));
-    setCopied(r.id);
+  /** Computes the live playback position based on elapsed time since last sync when playing. */
+  const livePlaybackSec = (r: Room): number => {
+    if (!r.playing || !r.updated_at) return r.playback_sec;
+    const elapsedSec = Math.max(0, (Date.now() - Date.parse(r.updated_at)) / 1000);
+    return Number((r.playback_sec + elapsedSec * (r.playback_rate || 1)).toFixed(2));
   };
+
   const sync = async (r: Room, patch: Partial<{ playbackSec: number; playing: boolean }>) => {
-    try {
-      await labJson(`/api/lab/review-room/${r.id}/sync?token=${r.access_token}`, { method: 'POST', body: JSON.stringify({ playbackSec: r.playback_sec, playing: r.playing, playbackRate: r.playback_rate, ...patch }) });
-      await load();
-    } catch (e) {
-      onError((e as Error).message);
+    const token = hostTokens[r.id];
+    if (!token) {
+      onError('Host token is only held for rooms created in this session. Create a new room to control playback.');
+      return;
     }
-  };
-  const revoke = async (r: Room) => {
     try {
-      await labJson(`/api/lab/review-room/${r.id}/revoke`, { method: 'POST' });
+      const currentPos = livePlaybackSec(r);
+      await labJson(`/api/lab/review-room/${r.id}/sync`, {
+        method: 'POST',
+        headers: { 'x-review-token': token },
+        body: JSON.stringify({ playbackSec: currentPos, playing: r.playing, playbackRate: r.playback_rate, ...patch }),
+      });
       await load();
     } catch (e) {
       onError((e as Error).message);
     }
   };
 
-  if (!clip) return <p style={S.muted}>Select a clip to host a watch party.</p>;
+  const revoke = async (r: Room) => {
+    const token = hostTokens[r.id];
+    if (!token) {
+      onError('Host token required to revoke this room.');
+      return;
+    }
+    try {
+      const res = await labJson<{ access_token: string }>(`/api/lab/review-room/${r.id}/revoke`, {
+        method: 'POST',
+        headers: { 'x-review-token': token },
+      });
+      if (res.access_token) {
+        setHostTokens((prev) => ({ ...prev, [r.id]: res.access_token }));
+      }
+      await load();
+    } catch (e) {
+      onError((e as Error).message);
+    }
+  };
+
+  if (!clip) return <p style={S.muted}>Select a clip to host a local watch-party preview.</p>;
   return (
     <div style={{ display: 'grid', gap: 12 }}>
       <div style={S.card}>
-        <button style={S.btn} onClick={() => void create()}><Radio size={14} /> Create watch party</button>
-        <span style={{ ...S.muted, marginLeft: 10 }}>Viewers need only a browser — no install.</span>
+        <button style={S.btn} onClick={() => void create()}><Radio size={14} /> Create local preview room</button>
+        <span style={{ ...S.muted, marginLeft: 10 }}>Local preview only (127.0.0.1) — remote sharing disabled until dedicated viewer listener ships.</span>
       </div>
-      {rooms.map((r) => (
-        <div key={r.id} style={S.card}>
-          <strong style={{ fontSize: 13 }}>{r.title}</strong>
-          <div style={{ display: 'flex', gap: 6, marginTop: 8, flexWrap: 'wrap' }}>
-            <button style={S.btn} onClick={() => void copy(r)}><Copy size={13} /> {copied === r.id ? 'Copied' : 'Copy watch link'}</button>
-            <button style={S.btn} onClick={() => void sync(r, { playing: !r.playing })}>{r.playing ? <Pause size={13} /> : <Play size={13} />} {r.playing ? 'Pause all' : 'Play all'}</button>
-            <button style={S.btn} onClick={() => void sync(r, { playbackSec: Math.max(0, r.playback_sec + 10) })}>+10s</button>
-            <button style={S.btn} onClick={() => void sync(r, { playbackSec: Math.max(0, r.playback_sec - 10) })}>−10s</button>
-            <button style={S.btn} onClick={() => void revoke(r)}><Link2 size={13} /> Revoke link</button>
+      {rooms.map((r) => {
+        const token = hostTokens[r.id];
+        const currentPos = livePlaybackSec(r);
+        return (
+          <div key={r.id} style={S.card}>
+            <strong style={{ fontSize: 13 }}>{r.title}</strong>
+            <div style={{ display: 'flex', gap: 6, marginTop: 8, flexWrap: 'wrap' }}>
+              {token && (
+                <a
+                  href={`/api/lab/review-room/${r.id}/watch?token=${encodeURIComponent(token)}`}
+                  target="_blank"
+                  rel="noreferrer"
+                  style={{ ...S.btn, textDecoration: 'none' }}
+                >
+                  <ExternalLink size={13} /> Open local preview
+                </a>
+              )}
+              <button style={S.btn} disabled={!token} onClick={() => void sync(r, { playing: !r.playing, playbackSec: currentPos })}>
+                {r.playing ? <Pause size={13} /> : <Play size={13} />} {r.playing ? 'Pause all' : 'Play all'}
+              </button>
+              <button style={S.btn} disabled={!token} onClick={() => void sync(r, { playbackSec: Math.max(0, currentPos + 10) })}>+10s</button>
+              <button style={S.btn} disabled={!token} onClick={() => void sync(r, { playbackSec: Math.max(0, currentPos - 10) })}>−10s</button>
+              <button style={S.btn} disabled={!token} onClick={() => void revoke(r)}><Link2 size={13} /> Rotate token</button>
+            </div>
+            <div style={{ ...S.muted, marginTop: 6 }}>
+              Synced at {r.playback_sec.toFixed(1)}s · {r.playing ? 'playing' : 'paused'} · {r.playback_rate}x
+              {!token ? ' · read-only (created in earlier session)' : ''}
+            </div>
           </div>
-          <div style={{ ...S.muted, marginTop: 6 }}>Synced at {r.playback_sec.toFixed(1)}s · {r.playing ? 'playing' : 'paused'} · {r.playback_rate}x</div>
-        </div>
-      ))}
-      {tunnel && (
-        <div style={S.card}>
-          <strong style={{ fontSize: 13 }}>Share outside your LAN (run it yourself)</strong>
-          <pre style={{ ...S.muted, whiteSpace: 'pre-wrap' }}>{tunnel.tailscale}{'\n'}{tunnel.cloudflared}</pre>
-          <div style={S.muted}>{tunnel.note}</div>
+        );
+      })}
+      {notice && (
+        <div style={{ ...S.card, borderColor: '#2a2a33' }}>
+          <strong style={{ fontSize: 13 }}>Security notice</strong>
+          <div style={{ ...S.muted, marginTop: 4 }}>{notice}</div>
         </div>
       )}
     </div>

@@ -121,9 +121,9 @@ export function cleanupClipDerivedArtifacts(
     }
   }
 
-  // 2. Delete matching thumbnails, filmstrip sheets/tiles, and preview proxies referencing clip.id
+  // 2. Delete matching thumbnails, filmstrip sheets/tiles, death strips, and preview proxies referencing clip.id
   const safeId = clip.id.replace(/[^a-zA-Z0-9._-]/g, '_');
-  for (const sub of ['thumbs', 'filmstrip', 'filmstrips', 'tiles', 'proxies', 'proxy']) {
+  for (const sub of ['thumbs', 'filmstrip', 'filmstrips', 'tiles', 'proxies', 'proxy', 'death-strips']) {
     const dir = path.join(cacheRoot, sub);
     if (!fs.existsSync(dir)) continue;
     try {

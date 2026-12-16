@@ -27,6 +27,8 @@ interface SonarEvent {
 interface DeathCard {
   index: number;
   markerId: string;
+  clipId: string;
+  clipSec: number;
   matchSec: number;
   preSec: number;
   slowSrcSec: number;
@@ -247,7 +249,7 @@ export function SonarDeathCourtPanel({
                 borderRadius: 8,
               }}
             >
-              <button className="zf-btn" title="Jump to timestamp" onClick={() => window.dispatchEvent(new CustomEvent('zf:seek', { detail: { clipId: ev.clip_id, sec: ev.timestamp_sec } }))}>
+              <button className="zf-btn" title="Jump to timestamp" onClick={() => window.dispatchEvent(new CustomEvent('zf:seek', { detail: { clipId: ev.clip_id, timestampSec: ev.timestamp_sec } }))}>
                 <span className="mono">{clock(ev.timestamp_sec)}</span>
               </button>
               <div style={{ minWidth: 0 }}>
@@ -303,6 +305,14 @@ export function SonarDeathCourtPanel({
               <div style={{ height: 8, background: 'var(--border)', borderRadius: 4, overflow: 'hidden' }}>
                 <div style={{ height: '100%', width: `${Math.min(100, (reel.duration_sec / maxSec) * 100)}%`, background: 'var(--accent)' }} />
               </div>
+              {reel.status === 'completed' && reel.output_path && (
+                <video
+                  controls
+                  playsInline
+                  src={`/api/lab/death-court/${encodeURIComponent(reel.id)}/video`}
+                  style={{ width: '100%', maxHeight: 280, marginTop: 8, borderRadius: 8, background: '#000' }}
+                />
+              )}
               {reel.output_path && <div className="mono" style={{ fontSize: 11, marginTop: 6, wordBreak: 'break-all' }}>{reel.output_path}</div>}
               {reel.error && <div style={{ fontSize: 11, marginTop: 6, color: '#ff4655' }}>{reel.error}</div>}
             </div>
@@ -311,7 +321,15 @@ export function SonarDeathCourtPanel({
                 <div key={c.markerId} style={{ border: '1px solid var(--border)', borderRadius: 8, padding: 10 }}>
                   <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 13, fontWeight: 600 }}>
                     <Skull size={14} color="var(--accent)" /> {c.headline}
-                    <span className="mono" style={{ marginLeft: 'auto', fontSize: 11 }}>{c.totalSec.toFixed(1)}s</span>
+                    <button
+                      type="button"
+                      className="zf-btn"
+                      style={{ marginLeft: 'auto', fontSize: 11, padding: '2px 8px' }}
+                      onClick={() => window.dispatchEvent(new CustomEvent('zf:seek', { detail: { clipId: c.clipId, timestampSec: c.clipSec } }))}
+                    >
+                      Jump →
+                    </button>
+                    <span className="mono" style={{ fontSize: 11 }}>{c.totalSec.toFixed(1)}s</span>
                   </div>
                   <div className="mono" style={{ fontSize: 11, margin: '6px 0', display: 'flex', gap: 10, flexWrap: 'wrap' }}>
                     <span>pre {c.preSec.toFixed(1)}s</span>

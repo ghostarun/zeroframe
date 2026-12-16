@@ -1,7 +1,9 @@
+import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { Router, type Request, type Response } from 'express';
 import type { ControllerContext } from '../context.js';
-import { validateDiscordWebhookUrl } from '../services/security.js';
+import { isPathInsideRoot, validateDiscordWebhookUrl } from '../services/security.js';
 import {
   buildBeatMontageFfmpegArgs,
   buildBeatSyncedMontagePlan,
@@ -60,12 +62,17 @@ function asCrop(v: unknown): CropRect | undefined {
   return { x, y, w, h };
 }
 
+class BadRequestError extends Error {
+  readonly status = 400;
+}
+
 function handler(fn: (req: Request, res: Response) => void | Promise<void>) {
   return async (req: Request, res: Response) => {
     try {
       await fn(req, res);
     } catch (err) {
-      if (!res.headersSent) fail(res, 500, err instanceof Error ? err.message : String(err));
+      const status = err instanceof BadRequestError ? err.status : 500;
+      if (!res.headersSent) fail(res, status, err instanceof Error ? err.message : String(err));
     }
   };
 }
@@ -87,6 +94,21 @@ export function createFactorySquadLabRouter(
       .all(clipId, ...kinds) as Array<{ kind: string; timestamp_sec: number; confidence: number }>;
 
   // ── Clip Factory ──
+  const resolveSafeFactoryOutput = (requestedPath: string | undefined, defaultFileName: string): string => {
+    const baseClips = ctx.db.getSettings().clipsDir || os.tmpdir();
+    const factoryRoot = path.resolve(baseClips, 'factory');
+    fs.mkdirSync(factoryRoot, { recursive: true });
+    const safeDefault = path.join(factoryRoot, path.basename(defaultFileName).replace(/[^a-zA-Z0-9._-]/g, '_'));
+    if (!requestedPath) return safeDefault;
+    const resolved = path.isAbsolute(requestedPath)
+      ? path.resolve(requestedPath)
+      : path.resolve(factoryRoot, requestedPath);
+    if (!isPathInsideRoot(factoryRoot, resolved)) {
+      throw new BadRequestError('outputPath must stay inside clipsDir/factory');
+    }
+    return resolved;
+  };
+
   router.get(
     '/factory/jobs',
     handler((_req, res) => {
@@ -100,9 +122,10 @@ export function createFactorySquadLabRouter(
       const clipId = str(req.body?.clipId);
       const clip = clipId ? ctx.db.getClip(clipId) : null;
       if (!clip) return fail(res, 404, 'Clip not found.');
-      const outputPath =
-        str(req.body?.outputPath) ||
-        path.join(path.dirname(clip.file_path), `${path.basename(clip.file_path, path.extname(clip.file_path))}_9x16.mp4`);
+      const outputPath = resolveSafeFactoryOutput(
+        str(req.body?.outputPath),
+        `${path.basename(clip.file_path, path.extname(clip.file_path))}_9x16.mp4`,
+      );
       const build = buildVerticalHudRemixFfmpegArgs({
         inputPath: clip.file_path,
         outputPath,
@@ -115,11 +138,11 @@ export function createFactorySquadLabRouter(
       const job = persistFactoryJob(ctx.db, {
         kind: 'hud_remix',
         clipIds: [clip.id],
-        params: { outW: 1080, outH: 1920 },
+        params: { outW: 1080, outH: 1920, planOnly: true },
         outputPath,
         ffmpegArgs: build.args,
       });
-      res.status(201).json({ job, filtergraph: build.filtergraph, ffmpegArgs: build.args });
+      res.status(201).json({ job, executed: false, filtergraph: build.filtergraph, ffmpegArgs: build.args });
     }),
   );
 
@@ -171,7 +194,7 @@ export function createFactorySquadLabRouter(
       const clipPaths: Record<string, string> = {};
       for (const c of clips) clipPaths[c!.id] = c!.file_path;
       const musicPath = str(body.musicPath);
-      const outputPath = str(body.outputPath) || path.join(path.dirname(clips[0]!.file_path), 'beat_montage.mp4');
+      const outputPath = resolveSafeFactoryOutput(str(body.outputPath), `beat_montage_${Date.now()}.mp4`);
       let ffmpegArgs: string[] = [];
       let filtergraph = '';
       if (musicPath) {
@@ -182,11 +205,11 @@ export function createFactorySquadLabRouter(
       const job = persistFactoryJob(ctx.db, {
         kind: 'beat_montage',
         clipIds,
-        params: { bpm, plan },
+        params: { bpm, plan, planOnly: true },
         outputPath,
         ffmpegArgs,
       });
-      res.status(201).json({ job, plan, filtergraph, ffmpegArgs });
+      res.status(201).json({ job, executed: false, plan, filtergraph, ffmpegArgs });
     }),
   );
 
@@ -216,19 +239,22 @@ export function createFactorySquadLabRouter(
         maxMb: num(req.body?.maxMb),
       });
       if (!plan) return fail(res, 400, 'No laugh/rage markers on this clip.');
-      const outputPath =
-        str(req.body?.outputPath) ||
-        path.join(path.dirname(clip.file_path), `${path.basename(clip.file_path, path.extname(clip.file_path))}_comedy.mp4`);
+      const outputPath = resolveSafeFactoryOutput(
+        str(req.body?.outputPath),
+        `${path.basename(clip.file_path, path.extname(clip.file_path))}_comedy.mp4`,
+      );
       const assPath = outputPath.replace(/\.[^.]+$/, '') + '.ass';
+      // Write the generated karaoke .ass file to disk so the planned FFmpeg command is genuinely runnable (P1-6)
+      fs.writeFileSync(assPath, plan.assText, 'utf8');
       const build = buildComedyClipFfmpegArgs({ plan, inputPath: clip.file_path, assPath, outputPath });
       const job = persistFactoryJob(ctx.db, {
         kind: 'comedy_clip',
         clipIds: [clip.id],
-        params: { plan: { ...plan, assText: undefined }, assPath },
+        params: { plan: { ...plan, assText: undefined }, assPath, planOnly: true },
         outputPath,
         ffmpegArgs: build.args,
       });
-      res.status(201).json({ job, plan, assPath, ffmpegArgs: build.args });
+      res.status(201).json({ job, executed: false, plan, assPath, ffmpegArgs: build.args });
     }),
   );
 

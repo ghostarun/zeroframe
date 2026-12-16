@@ -18,6 +18,7 @@ import {
   pruneRemuxCache,
 } from '../services/quota.js';
 import { isPathInsideRoot } from '../services/security.js';
+import { deleteLabRowsForClip } from '../lab/labDb.js';
 import { detectLongVodChapters } from '../services/vodTailScanner.js';
 
 const execFileAsync = promisify(execFile);
@@ -190,6 +191,7 @@ const VALID_MARKER_KINDS = new Set<MarkerKind>([
 const VALID_MARKER_SOURCES = new Set<MarkerSource>([
   'manual',
   'hype_audio',
+  'lab_sonar',
   'ow2_scanner',
   'ow2_event_ocr',
   'valorant_scanner',
@@ -1503,6 +1505,7 @@ export function createMediaRouter(ctx: ControllerContext): Router {
       }
     }
     cleanupClipDerivedArtifacts(ctx.db.getSettings().clipsDir, clip);
+    deleteLabRowsForClip(ctx.db, clip.id);
     ctx.db.deleteClip(clip.id);
     res.json({ deleted: true, id: clip.id });
   });

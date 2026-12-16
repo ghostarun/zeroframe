@@ -148,7 +148,7 @@ export function FactorySquadPanel({ matches, clips, selectedMatchId, selectedCli
       </div>
       {error && <div style={{ ...card, borderColor: C.bad, color: C.bad, fontSize: 12 }}>{error}</div>}
       <div style={{ fontSize: 11, color: C.mute, marginBottom: 10 }}>
-        {matches.length} matches · {activeClip ? `Clip: ${activeClip.title}` : 'No clip selected'} · renders run idle-only
+        {matches.length} matches · {activeClip ? `Clip: ${activeClip.title}` : 'No clip selected'} · plan-only FFmpeg commands &amp; local previews (no automatic render)
       </div>
       {tab === 'factory' && <FactoryTab clip={activeClip} matchClips={matchClips} run={run} busy={busy} />}
       {tab === 'sync' && <SyncTab run={run} busy={busy} />}
@@ -382,10 +382,18 @@ function BusTab({ run, busy }: { run: Runner; busy: boolean }) {
 
   const share = async () => {
     if (!title.trim()) return;
+    const isEncrypted = Boolean(key.trim());
     const r = await run(() =>
       labJson('/api/lab/squad-bus/feed', {
         method: 'POST',
-        body: JSON.stringify({ squadId, sender, game: 'aaa_generic', title, secret: key || undefined, payload: { title } }),
+        body: JSON.stringify({
+          squadId,
+          sender,
+          game: 'aaa_generic',
+          title: isEncrypted ? 'Encrypted squad clip' : title,
+          secret: key || undefined,
+          payload: { title },
+        }),
       }),
     );
     if (r) {
@@ -408,7 +416,7 @@ function BusTab({ run, busy }: { run: Runner; busy: boolean }) {
         ['Record', `${w.record} · ${w.totalMatches} matches`],
         ['Top Game', w.topGame ? `${w.topGame.game} (${w.topGame.matches})` : '—'],
         ['Most Kills', w.mostKills ? `${w.mostKills.count} · ${w.mostKills.game}` : '—'],
-        ['Died First Award', w.mostDeaths ? `${w.mostDeaths.count} deaths · ${w.mostDeaths.game}` : '—'],
+        ['Most Deaths in a Match', w.mostDeaths ? `${w.mostDeaths.count} deaths · ${w.mostDeaths.game}` : '—'],
         ['Loudest Moment', w.loudestPeak ? `${w.loudestPeak.kind} +${w.loudestPeak.deltaDb.toFixed(1)} dB` : '—'],
         ['Top Catchphrase', w.topCatchphrase ? `“${w.topCatchphrase.phrase}” ×${w.topCatchphrase.count}` : '—'],
       ]

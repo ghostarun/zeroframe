@@ -239,6 +239,7 @@ describe('Sunday Squad Wrapped + HTTP routes', () => {
       label: 'Mic Laugh (+18.5 dB, peak -6.0 dBFS)',
       confidence: 0.9,
       source: 'hype_audio',
+      review_state: 'accepted',
     });
     db.createMarker({
       clip_id: clip1.id,
@@ -248,6 +249,7 @@ describe('Sunday Squad Wrapped + HTTP routes', () => {
       label: 'Mic Rage (+9.0 dB, peak -3.0 dBFS)',
       confidence: 0.7,
       source: 'hype_audio',
+      review_state: 'accepted',
     });
     const now = new Date().toISOString();
     let i = 0;
@@ -409,6 +411,6 @@ describe('Sunday Squad Wrapped + HTTP routes', () => {
     assert.equal(good.status, 200);
     assert.equal(posted.length, 1);
     assert.match(posted[0].url, /discord\.com\/api\/webhooks/);
-    assert.match(posted[0].body, /Sunday Squad Wrapped/);
+    assert.match(posted[0].body, /Weekly Wrapped/);
   });
 });

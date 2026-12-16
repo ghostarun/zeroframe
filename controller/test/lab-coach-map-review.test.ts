@@ -218,10 +218,13 @@ describe('Hallucination Lab — Coach Desk / Map Room / Review Room', () => {
       assert.ok(args[args.length - 1].endsWith('index.m3u8'));
     });
 
-    it('tunnel helper only returns instructions', () => {
-      const t = buildTunnelInstructions(4765);
-      assert.equal(t.tailscale, 'tailscale funnel 4765');
-      assert.match(t.cloudflared, /cloudflared tunnel --url http:\/\/127\.0\.0\.1:4765/);
+    it('tunnel helper disables remote sharing and warns against loopback Host rewriting', () => {
+      const t = buildTunnelInstructions(4410);
+      assert.equal(t.remote_enabled, false);
+      assert.equal(t.port, 4410);
+      assert.equal(t.tailscale, '');
+      assert.equal(t.cloudflared, '');
+      assert.match(t.note, /loopback/i);
     });
 
     it('viewer HTML is self-contained and escapes content', () => {
@@ -284,16 +287,19 @@ describe('Hallucination Lab — Coach Desk / Map Room / Review Room', () => {
       assert.equal((await call('POST', '/api/lab/map-room/stratboards', {})).status, 400);
     });
 
-    it('Review Room routes: token auth, sync, stroke, watch party HTML', async () => {
+    it('Review Room routes: token auth, redacted listing, sync, stroke, authenticated revoke, watch party HTML', async () => {
       events.length = 0;
       const created = await call('POST', '/api/lab/review-room/rooms', { clip_id: clipId, title: 'Friday Review' });
       assert.equal(created.status, 201);
-      const { id, access_token } = created.body.room;
+      const { id } = created.body.room;
+      const access_token: string = created.body.access_token;
+      assert.equal(created.body.room.access_token, undefined);
       assert.ok(created.body.watch_path.includes(access_token));
 
       const listed = await call('GET', `/api/lab/review-room/rooms?clip_id=${clipId}`);
       assert.ok(listed.body.rooms.some((r: any) => r.id === id));
-      assert.ok(listed.body.tunnel.cloudflared);
+      assert.equal(listed.body.rooms.every((r: any) => r.access_token === undefined), true);
+      assert.equal(listed.body.remote_sharing_enabled, false);
 
       // watch: wrong/missing token => 401, valid => 200 HTML, unknown room => 404
       assert.equal((await call('GET', `/api/lab/review-room/${id}/watch?token=wrong`)).status, 401);
@@ -309,6 +315,7 @@ describe('Hallucination Lab — Coach Desk / Map Room / Review Room', () => {
       assert.equal((await call('POST', `/api/lab/review-room/${id}/sync?token=bad`, { playbackSec: 1 })).status, 401);
       const sync = await call('POST', `/api/lab/review-room/${id}/sync?token=${access_token}`, { playbackSec: 42, playing: true, playbackRate: 1.5 });
       assert.equal(sync.status, 200);
+      assert.equal(sync.body.room.access_token, undefined);
       const syncEvt = events.find((e) => e.event === 'review_room.sync');
       assert.ok(syncEvt);
       assert.equal(syncEvt.data.playbackSec, 42);
@@ -323,9 +330,12 @@ describe('Hallucination Lab — Coach Desk / Map Room / Review Room', () => {
       assert.ok(events.some((e) => e.event === 'lab.telestrator.stroke' && e.data.room_id === id));
       assert.equal((await call('POST', `/api/lab/review-room/${id}/stroke?token=${access_token}`, { points: [] })).status, 400);
 
-      // revoke
-      const revoked = await call('POST', `/api/lab/review-room/${id}/revoke`);
+      // revoke requires valid token (P0-1)
+      assert.equal((await call('POST', `/api/lab/review-room/${id}/revoke`)).status, 401);
+      assert.equal((await call('POST', `/api/lab/review-room/${id}/revoke?token=wrong`)).status, 401);
+      const revoked = await call('POST', `/api/lab/review-room/${id}/revoke?token=${access_token}`);
       assert.equal(revoked.status, 200);
+      assert.notEqual(revoked.body.access_token, access_token);
       assert.equal((await call('GET', `/api/lab/review-room/${id}/watch?token=${access_token}`)).status, 401);
     });
   });

@@ -248,6 +248,7 @@ export function App() {
   const [preparingProxyClipId, setPreparingProxyClipId] = useState<string | null>(null);
   const [toast, setToast] = useState<{ msg: string; tone: 'accent' | 'mint' } | null>(null);
   const toastTimerRef = useRef<number | null>(null);
+  const pendingLabSeekRef = useRef<{ clipId?: string; timestampSec: number } | null>(null);
 
   const notify = useCallback((msg: string, tone: 'accent' | 'mint' = 'accent') => {
     setToast({ msg, tone });
@@ -633,20 +634,40 @@ export function App() {
     }
   }, [videoDuration]);
 
-  // Allow Hallucination Lab panels (Sonar, Death Court, Comms Brain, etc.) to jump straight to a clip timestamp
+  // Allow Hallucination Lab panels (Sonar, Death Court, Comms Brain, Coach Desk) to jump straight to a clip timestamp (P1-1)
   useEffect(() => {
     const onLabSeek = (ev: Event) => {
-      const detail = (ev as CustomEvent<{ clipId?: string; timestampSec?: number }>).detail;
-      if (!detail || typeof detail.timestampSec !== 'number') return;
-      if (detail.clipId) {
-        setSelectedClipId(detail.clipId);
+      const detail = (ev as CustomEvent<{ clipId?: string; timestampSec?: number; sec?: number }>).detail;
+      const targetSec = typeof detail?.timestampSec === 'number'
+        ? detail.timestampSec
+        : typeof detail?.sec === 'number'
+          ? detail.sec
+          : null;
+      if (targetSec === null || !Number.isFinite(targetSec)) return;
+      const targetClipId = detail?.clipId;
+      pendingLabSeekRef.current = { clipId: targetClipId, timestampSec: Math.max(0, targetSec) };
+      if (targetClipId) {
+        const ownerMatch = matches.find((m) => m.clips.some((c) => c.id === targetClipId));
+        if (ownerMatch) {
+          setSelectedMatchId(ownerMatch.id);
+        }
+        setSelectedClipId(targetClipId);
       }
       setTab('sessions');
-      window.setTimeout(() => seekTo(detail.timestampSec!), 120);
+      // If already on the target clip and metadata is loaded, seek immediately; otherwise onLoadedMetadata applies pendingLabSeekRef
+      if ((!targetClipId || targetClipId === selectedClip?.id) && videoRef.current && videoRef.current.readyState >= 1) {
+        const d = Number.isFinite(videoRef.current.duration) && videoRef.current.duration > 0
+          ? videoRef.current.duration
+          : videoDuration;
+        const clamped = Math.max(0, Math.min(d, targetSec));
+        videoRef.current.currentTime = clamped;
+        setPlayheadSec(clamped);
+        pendingLabSeekRef.current = null;
+      }
     };
     window.addEventListener('zf:seek', onLabSeek);
     return () => window.removeEventListener('zf:seek', onLabSeek);
-  }, [seekTo]);
+  }, [matches, selectedClip?.id, videoDuration]);
 
   const togglePlay = useCallback(() => {
     const v = videoRef.current;
@@ -1741,6 +1762,14 @@ export function App() {
                           if (Number.isFinite(d) && d > 0) {
                             setVideoDuration(d);
                             setTrimEnd((prev) => Math.min(d, prev > 0 ? prev : Math.min(d, 15)));
+                          }
+                          const pending = pendingLabSeekRef.current;
+                          if (pending && (!pending.clipId || pending.clipId === selectedClip?.id)) {
+                            const maxD = Number.isFinite(d) && d > 0 ? d : Math.max(1, selectedClip?.duration_sec || 30);
+                            const clamped = Math.max(0, Math.min(maxD, pending.timestampSec));
+                            e.currentTarget.currentTime = clamped;
+                            setPlayheadSec(clamped);
+                            pendingLabSeekRef.current = null;
                           }
                         }}
                         onPlay={(e) => {

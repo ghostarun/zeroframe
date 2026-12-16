@@ -39,6 +39,7 @@ export type MarkerKind =
 export type MarkerSource =
   | 'manual'
   | 'hype_audio'
+  | 'lab_sonar'
   | 'ow2_scanner'
   | 'ow2_event_ocr'
   | 'valorant_scanner'

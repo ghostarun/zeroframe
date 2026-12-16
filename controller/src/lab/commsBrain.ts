@@ -7,8 +7,10 @@ import { promisify } from 'node:util';
 import type { ZeroFrameDB } from '../db.js';
 import { resolveFfmpegTool } from '../services/binaryResolver.js';
 import { ensureLabSchema } from './labDb.js';
+import { spawnLowPriority } from './labJobRunner.js';
 
 const execFileAsync = promisify(execFile);
+let cachedWhisperStatus: { value: WhisperRuntimeStatus; expiresAt: number } | null = null;
 
 export type TranscriptTrackKind = 'mic' | 'discord';
 
@@ -105,6 +107,14 @@ function findWhisperCli(env: NodeJS.ProcessEnv, extraDirs: string[]): string | n
  * or an ffmpeg build that exposes the `whisper` filter plus a model file is found.
  */
 export async function detectWhisperRuntime(opts: WhisperDetectOptions = {}): Promise<WhisperRuntimeStatus> {
+  const isDefaultCall =
+    !opts.env &&
+    opts.ffmpegPathOverride === undefined &&
+    !opts.ffmpegFiltersProbe &&
+    !opts.extraDirs;
+  if (isDefaultCall && cachedWhisperStatus && Date.now() < cachedWhisperStatus.expiresAt) {
+    return cachedWhisperStatus.value;
+  }
   const env = opts.env ?? process.env;
   const modelPath =
     env.ZEROFRAME_WHISPER_MODEL && fs.existsSync(env.ZEROFRAME_WHISPER_MODEL)
@@ -134,8 +144,9 @@ export async function detectWhisperRuntime(opts: WhisperDetectOptions = {}): Pro
   }
 
   const cli = findWhisperCli(env, opts.extraDirs ?? []);
+  let status: WhisperRuntimeStatus;
   if (cli) {
-    return {
+    status = {
       available: Boolean(modelPath),
       engine: 'whisper-cli',
       binaryPath: cli,
@@ -146,9 +157,8 @@ export async function detectWhisperRuntime(opts: WhisperDetectOptions = {}): Pro
         ? `Local whisper.cpp CLI ready (${path.basename(cli)}).`
         : `Found ${path.basename(cli)} but no model file — set ZEROFRAME_WHISPER_MODEL to a ggml .bin model.`,
     };
-  }
-  if (ffmpegWhisperFilter) {
-    return {
+  } else if (ffmpegWhisperFilter) {
+    status = {
       available: Boolean(modelPath),
       engine: 'ffmpeg-whisper-filter',
       binaryPath: ffmpegPath,
@@ -159,17 +169,22 @@ export async function detectWhisperRuntime(opts: WhisperDetectOptions = {}): Pro
         ? 'ffmpeg whisper filter ready.'
         : 'ffmpeg exposes the whisper filter but no model file — set ZEROFRAME_WHISPER_MODEL.',
     };
+  } else {
+    status = {
+      available: false,
+      engine: 'none',
+      binaryPath: null,
+      ffmpegPath,
+      ffmpegWhisperFilter: false,
+      modelPath,
+      message:
+        'No local Whisper runtime found (no whisper-cli.exe / whisper.cpp binary and ffmpeg has no whisper filter). Transcription is unavailable; you can still ingest transcripts from an external tool.',
+    };
   }
-  return {
-    available: false,
-    engine: 'none',
-    binaryPath: null,
-    ffmpegPath,
-    ffmpegWhisperFilter: false,
-    modelPath,
-    message:
-      'No local Whisper runtime found (no whisper-cli.exe / whisper.cpp binary and ffmpeg has no whisper filter). Transcription is unavailable; you can still ingest transcripts from an external tool.',
-  };
+  if (isDefaultCall) {
+    cachedWhisperStatus = { value: status, expiresAt: Date.now() + 60_000 };
+  }
+  return status;
 }
 
 function parseSrtTime(s: string): number {
@@ -220,6 +235,8 @@ export interface TranscribeRunOptions {
   trackKind: TranscriptTrackKind;
   runtime: WhisperRuntimeStatus;
   model?: string;
+  signal?: AbortSignal;
+  onChild?: (child: import('node:child_process').ChildProcess) => void;
 }
 
 /**
@@ -237,30 +254,47 @@ export async function runOfflineTranscription(opts: TranscribeRunOptions): Promi
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'zf-comms-'));
   try {
     const wav = path.join(tmp, 'track.wav');
-    await execFileAsync(
+    await spawnLowPriority(
       runtime.ffmpegPath,
       ['-y', '-hide_banner', '-loglevel', 'error', '-i', opts.clipFilePath, '-map', `0:a:${streamIdx}`, '-ac', '1', '-ar', '16000', wav],
-      { timeout: 10 * 60_000, windowsHide: true },
+      { timeoutMs: 10 * 60_000, signal: opts.signal, onChild: opts.onChild },
     );
     if (runtime.engine === 'whisper-cli' && runtime.binaryPath) {
       const base = path.join(tmp, 'out');
-      await execFileAsync(runtime.binaryPath, ['-m', model, '-f', wav, '-ojf', '-of', base], {
-        timeout: 30 * 60_000,
-        windowsHide: true,
-        maxBuffer: 64 * 1024 * 1024,
-      });
+      await spawnLowPriority(
+        runtime.binaryPath,
+        ['-m', model, '-f', wav, '-ojf', '-of', base],
+        { timeoutMs: 30 * 60_000, signal: opts.signal, onChild: opts.onChild },
+      );
       return parseWhisperCppJson(JSON.parse(fs.readFileSync(`${base}.json`, 'utf8')));
     }
     const srt = path.join(tmp, 'out.srt');
-    const esc = (p: string) => p.replace(/\\/g, '/').replace(/:/g, '\\:');
-    await execFileAsync(
+    const esc = (p: string) => p.replace(/\\/g, '/').replace(/:/g, '\\:').replace(/'/g, "\\'");
+    await spawnLowPriority(
       runtime.ffmpegPath,
-      ['-y', '-hide_banner', '-loglevel', 'error', '-i', wav, '-af', `whisper=model=${esc(model)}:destination=${esc(srt)}:format=srt`, '-f', 'null', '-'],
-      { timeout: 30 * 60_000, windowsHide: true },
+      ['-y', '-hide_banner', '-loglevel', 'error', '-i', wav, '-af', `whisper=model='${esc(model)}':destination='${esc(srt)}':format=srt`, '-f', 'null', '-'],
+      { timeoutMs: 30 * 60_000, signal: opts.signal, onChild: opts.onChild },
     );
     return parseSrtSegments(fs.readFileSync(srt, 'utf8'));
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
+  }
+}
+
+/** Deletes all stored Track 3 (Discord) transcript rows & FTS entries when a user revokes consent. */
+export function purgeDiscordTranscripts(zfDb: ZeroFrameDB): number {
+  const raw = ensureLabSchema(zfDb);
+  raw.exec('BEGIN');
+  try {
+    const rows = raw.prepare("SELECT id FROM lab_transcripts WHERE track_kind = 'discord'").all() as Array<{ id: string }>;
+    const delFts = raw.prepare('DELETE FROM lab_transcripts_fts WHERE transcript_id = ?');
+    for (const r of rows) delFts.run(r.id);
+    const res = raw.prepare("DELETE FROM lab_transcripts WHERE track_kind = 'discord'").run();
+    raw.exec('COMMIT');
+    return Number(res.changes ?? rows.length);
+  } catch (err) {
+    raw.exec('ROLLBACK');
+    throw err;
   }
 }
 
@@ -490,7 +524,7 @@ export function buildKaraokeAssSubtitle(segments: TranscriptSegment[], opts: { w
       parts.push(`{\\kf${dur}}${assEscape(wd.word.trim())} `);
       cursor = Math.max(wd.end, start);
     }
-    const name = assEscape(seg.speaker);
+    const name = assEscape(seg.speaker).replace(/,/g, ' ');
     lines.push(
       `Dialogue: 0,${assTime(seg.start_sec)},${assTime(end)},${style},${name},0,0,0,karaoke,${parts.join('').trimEnd()}`,
     );
@@ -572,13 +606,17 @@ export function buildAutoBleepFfmpegArgs(input: AutoBleepArgsInput): AutoBleepPl
   });
   if (count < 4) return empty('Clip has no Track 4 Mic stream (needs 4 audio tracks).');
   const byTrack = new Map<number, BleepWindow[]>();
+  const mixWindows: BleepWindow[] = [];
   for (const w of input.bleepWindows) {
     if (w.end_sec <= w.start_sec) continue;
     const idx = w.trackKind === 'mic' ? 3 : 2;
     if (idx === 2 && input.includeDiscordConsent !== true) continue;
     byTrack.set(idx, [...(byTrack.get(idx) ?? []), w]);
+    mixWindows.push(w);
   }
   if (byTrack.size === 0) return empty('No bleep windows to apply.');
+  // Track 1 (index 0) is the default master mix containing mic + Discord — must also be bleeped so profanity does not leak on playback (P1-4)
+  byTrack.set(0, mixWindows);
 
   const filters: string[] = [];
   const fmt = (n: number) => n.toFixed(3);

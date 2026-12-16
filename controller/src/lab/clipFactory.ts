@@ -295,16 +295,20 @@ export function buildBeatMontageFfmpegArgs(opts: {
   const musicIdx = clipIds.length;
   const parts: string[] = [];
   const labels: string[] = [];
+  let cursorSec = 0;
   opts.plan.segments.forEach((s, i) => {
     const idx = clipIds.indexOf(s.clipId);
     const norm = 'scale=1920:1080:force_original_aspect_ratio=decrease,pad=1920:1080:(ow-iw)/2:(oh-ih)/2,fps=60,setsar=1';
+    const gapSec = Math.max(0, Number((s.outStartSec - cursorSec).toFixed(3)));
+    const padFilter = gapSec > 0.01 ? `,tpad=start_duration=${gapSec}:start_mode=clone` : '';
     parts.push(
-      `[${idx}:v]trim=${s.srcSlowStartSec}:${s.peakSec},setpts=(PTS-STARTPTS)/${s.slowMoRate},${norm}[s${i}a]`,
+      `[${idx}:v]trim=${s.srcSlowStartSec}:${s.peakSec},setpts=(PTS-STARTPTS)/${s.slowMoRate},${norm}${padFilter}[s${i}a]`,
     );
     parts.push(
       `[${idx}:v]trim=${s.peakSec}:${s.srcEndSec},setpts=PTS-STARTPTS,${norm}[s${i}b]`,
     );
     labels.push(`[s${i}a][s${i}b]`);
+    cursorSec = s.outEndSec;
   });
   parts.push(`${labels.join('')}concat=n=${opts.plan.segments.length * 2}:v=1:a=0[vout]`);
   const filtergraph = parts.join(';');
@@ -443,7 +447,7 @@ export function buildComedyClipPlan(input: {
 }
 
 function escapeFilterPath(p: string): string {
-  return p.replace(/\\/g, '/').replace(/:/g, '\\:').replace(/'/g, "\\'");
+  return p.replace(/\\/g, '/').replace(/:/g, '\\:').replace(/'/g, "'\\\\\\''");
 }
 
 export function buildComedyClipFfmpegArgs(opts: {

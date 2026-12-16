@@ -187,22 +187,23 @@ describe('Comms Brain + Teamfight Ledger lab', () => {
     assert.ok(detectProfanityWindows([{ ...segments[0], text: 'noob', words: [{ word: 'Noob!', start: 0, end: 1 }] }], ['noob']).length === 1);
   });
 
-  it('auto-bleep processes Track 4 only and keeps Track 2 Game Audio as stream copy', () => {
+  it('auto-bleep processes Track 1 Mix + Track 4 Mic and keeps Track 2 Game Audio as stream copy', () => {
     const windows = detectProfanityWindows(segments);
     const plan = buildAutoBleepFfmpegArgs({ inputPath: 'in.mp4', outputPath: 'out.mp4', bleepWindows: windows, audioTrackCount: 4 });
     assert.equal(plan.ok, true);
-    assert.deepEqual(plan.processedTracks, [3]);
-    assert.deepEqual(plan.untouchedTracks, [0, 1, 2]);
+    assert.deepEqual(plan.processedTracks, [0, 3]);
+    assert.deepEqual(plan.untouchedTracks, [1, 2]);
     assert.ok(!plan.filterComplex.includes('[0:a:1]'));
     assert.ok(!plan.filterComplex.includes('[0:a:2]'));
     const a = plan.args;
     const i = a.indexOf('0:a:1');
     assert.equal(a[i - 1], '-map');
     assert.deepEqual(a.slice(i + 1, i + 3), ['-c:a:1', 'copy']);
+    assert.ok(a.includes('[bleeped0]'));
     assert.ok(a.includes('[bleeped3]'));
 
     const withDiscord = buildAutoBleepFfmpegArgs({ inputPath: 'in.mp4', outputPath: 'out.mp4', bleepWindows: windows, audioTrackCount: 4, includeDiscordConsent: true });
-    assert.deepEqual(withDiscord.processedTracks, [2, 3]);
+    assert.deepEqual(withDiscord.processedTracks, [0, 2, 3]);
     assert.ok(withDiscord.untouchedTracks.includes(1));
     assert.ok(!withDiscord.filterComplex.includes('[0:a:1]'));
 
@@ -238,7 +239,7 @@ describe('Comms Brain + Teamfight Ledger lab', () => {
     assert.equal(a[0].first_pick, 'ally');
     assert.equal(a[0].ally_ults.length, 2);
     assert.equal(a[0].enemy_ults.length, 1);
-    assert.match(a[0].summary, /^Lost at 7:36: first pick won; ally ults 2 vs enemy 1; comms silent 12s$/);
+    assert.match(a[0].summary, /^Lost at 7:36 \(personal 1K\/2D\): you got first pick; ally ults 2 vs enemy 1; comms silent 12s$/);
     assert.equal(a[1].outcome, 'won'); // single kill at 500
     assert.equal(a[2].outcome, 'won'); // 1 + 3 kills
     assert.equal(a[2].ally_kills, 4);
@@ -290,7 +291,7 @@ describe('Comms Brain + Teamfight Ledger lab', () => {
     assert.ok(plan.json.windowCount >= 1);
     assert.ok(plan.json.windows.every((w: { trackKind: string }) => w.trackKind === 'mic'));
     assert.equal(plan.json.plan.ok, true);
-    assert.deepEqual(plan.json.plan.processedTracks, [3]);
+    assert.deepEqual(plan.json.plan.processedTracks, [0, 3]);
     assert.equal((await call('POST', '/comms/auto-bleep-plan', { clipId: 'nope' })).status, 404);
 
     const empty = await call('GET', `/teamfights?matchId=${matchId}`);

@@ -122,7 +122,7 @@ export default function HallucinationLabWorkspace(props: HallucinationLabWorkspa
               </span>
             </div>
             <div style={{ fontSize: 12, color: 'var(--ink-muted)' }}>
-              All heavy DSP, FFmpeg &amp; offline aim/comms tools strictly idle-gated · zero live FPS tax.
+              Experimental Lab · Heavy FFmpeg/Whisper jobs run at low priority and auto-abort if a game launches.
             </div>
           </div>
         </div>

@@ -111,9 +111,9 @@ export function ensureLabSchema(zeroframeDb: ZeroFrameDB): DatabaseSync {
       clip_id TEXT NOT NULL,
       match_id TEXT,
       game TEXT NOT NULL,
-      avg_reaction_ms REAL NOT NULL,
-      median_reaction_ms REAL NOT NULL,
-      avg_placement_err_deg REAL NOT NULL,
+      avg_reaction_ms REAL,
+      median_reaction_ms REAL,
+      avg_placement_err_deg REAL,
       sample_count INTEGER NOT NULL DEFAULT 0,
       worst_angle_label TEXT,
       samples_json TEXT NOT NULL DEFAULT '[]',
@@ -231,6 +231,69 @@ export function ensureLabSchema(zeroframeDb: ZeroFrameDB): DatabaseSync {
     CREATE INDEX IF NOT EXISTS idx_lab_squad_feed_squad ON lab_squad_feed(squad_id, created_at DESC);
   `);
 
+  // Migrate legacy NOT NULL reaction/placement columns on lab_crosshair_metrics so null reactions are never coerced to 0
+  try {
+    const cols = raw.prepare(`PRAGMA table_info(lab_crosshair_metrics)`).all() as Array<{ name: string; notnull: number }>;
+    const hasNotNullReaction = cols.some((c) => c.name === 'avg_reaction_ms' && c.notnull === 1);
+    if (hasNotNullReaction) {
+      raw.exec(`
+        BEGIN;
+        ALTER TABLE lab_crosshair_metrics RENAME TO lab_crosshair_metrics_legacy;
+        CREATE TABLE lab_crosshair_metrics (
+          id TEXT PRIMARY KEY,
+          clip_id TEXT NOT NULL,
+          match_id TEXT,
+          game TEXT NOT NULL,
+          avg_reaction_ms REAL,
+          median_reaction_ms REAL,
+          avg_placement_err_deg REAL,
+          sample_count INTEGER NOT NULL DEFAULT 0,
+          worst_angle_label TEXT,
+          samples_json TEXT NOT NULL DEFAULT '[]',
+          created_at TEXT NOT NULL
+        );
+        INSERT INTO lab_crosshair_metrics
+          (id, clip_id, match_id, game, avg_reaction_ms, median_reaction_ms, avg_placement_err_deg, sample_count, worst_angle_label, samples_json, created_at)
+        SELECT id, clip_id, match_id, game,
+               CASE WHEN avg_reaction_ms = 0 THEN NULL ELSE avg_reaction_ms END,
+               CASE WHEN median_reaction_ms = 0 THEN NULL ELSE median_reaction_ms END,
+               avg_placement_err_deg, sample_count, worst_angle_label, samples_json, created_at
+        FROM lab_crosshair_metrics_legacy;
+        DROP TABLE lab_crosshair_metrics_legacy;
+        CREATE INDEX IF NOT EXISTS idx_lab_crosshair_clip ON lab_crosshair_metrics(clip_id, created_at DESC);
+        COMMIT;
+      `);
+    }
+  } catch {
+    /* migration best-effort */
+  }
+
   initializedDbs.add(raw);
   return raw;
+}
+
+/** Deletes all Lab rows owned by a deleted clip so no orphaned lab telemetry lingers. */
+export function deleteLabRowsForClip(zeroframeDb: ZeroFrameDB, clipId: string): void {
+  const raw = ensureLabSchema(zeroframeDb);
+  const tables = [
+    'lab_sonar_events',
+    'lab_transcripts',
+    'lab_crosshair_metrics',
+    'lab_coach_annotations',
+    'lab_coach_tags',
+    'lab_map_points',
+    'lab_review_rooms',
+  ];
+  for (const t of tables) {
+    try {
+      raw.prepare(`DELETE FROM ${t} WHERE clip_id = ?`).run(clipId);
+    } catch {
+      /* ignore */
+    }
+  }
+  try {
+    raw.prepare(`DELETE FROM lab_transcripts_fts WHERE clip_id = ?`).run(clipId);
+  } catch {
+    /* ignore */
+  }
 }

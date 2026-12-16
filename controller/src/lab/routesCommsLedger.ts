@@ -10,12 +10,14 @@ import {
   detectWhisperRuntime,
   ingestTranscriptSegments,
   listClipTranscripts,
+  purgeDiscordTranscripts,
   runOfflineTranscription,
   searchComms,
   type TranscriptSegmentInput,
   type TranscriptTrackKind,
 } from './commsBrain.js';
 import { ensureLabSchema } from './labDb.js';
+import { LabJobError, runIdleLabJob } from './labJobRunner.js';
 import {
   buildGroundedFacts,
   buildLocalLlmNarrationPrompt,
@@ -74,25 +76,42 @@ export function createCommsLedgerLabRouter(ctx: ControllerContext): Router {
         return res.status(503).json({ error: runtime.message, runtime });
       }
       const kinds: TranscriptTrackKind[] = consent ? ['mic', 'discord'] : ['mic'];
-      const results: Array<{ trackKind: TranscriptTrackKind; inserted: number }> = [];
-      for (const trackKind of kinds) {
-        if (ctx.gameWatcher.isGameActive()) break;
-        const segments = await runOfflineTranscription({
-          clipFilePath: clip.file_path,
-          trackKind,
-          runtime,
-          model: str(req.body?.model),
-        });
-        const r = ingestTranscriptSegments(ctx.db, {
-          clipId,
-          matchId: clip.match_id ?? null,
-          trackKind,
-          includeDiscordConsent: consent,
-          segments,
-        });
-        results.push({ trackKind, inserted: r.inserted });
-      }
+      const results = await runIdleLabJob(ctx, 'comms_transcribe', clipId, async (signal, trackChild) => {
+        const out: Array<{ trackKind: TranscriptTrackKind; inserted: number }> = [];
+        for (const trackKind of kinds) {
+          if (signal.aborted || ctx.gameWatcher.isGameActive()) break;
+          const segments = await runOfflineTranscription({
+            clipFilePath: clip.file_path,
+            trackKind,
+            runtime,
+            model: str(req.body?.model),
+            signal,
+            onChild: trackChild,
+          });
+          const r = ingestTranscriptSegments(ctx.db, {
+            clipId,
+            matchId: clip.match_id ?? null,
+            trackKind,
+            includeDiscordConsent: consent,
+            segments,
+          });
+          out.push({ trackKind, inserted: r.inserted });
+        }
+        return out;
+      });
       res.json({ ok: true, results });
+    } catch (err) {
+      if (err instanceof LabJobError) {
+        return res.status(err.status).json({ error: err.message, code: err.code, deferred: true });
+      }
+      res.status(500).json({ error: err instanceof Error ? err.message : String(err) });
+    }
+  });
+
+  router.delete('/comms/discord', (_req, res) => {
+    try {
+      const deleted = purgeDiscordTranscripts(ctx.db);
+      res.json({ ok: true, deleted });
     } catch (err) {
       res.status(500).json({ error: err instanceof Error ? err.message : String(err) });
     }
@@ -210,6 +229,8 @@ export function createCommsLedgerLabRouter(ctx: ControllerContext): Router {
         maxEnd = Math.max(maxEnd, offset + (clip.duration_sec ?? 0));
         for (const m of ctx.db.listMarkers({ clipId: clip.id })) {
           if (m.dismissed || m.review_state === 'rejected') continue;
+          // Exclude unaccepted audio/sonar suggestions so fake gunshots never inflate engagement stats (P0-2/P1-5)
+          if ((m.source === 'hype_audio' || m.source === 'lab_sonar') && m.review_state !== 'accepted') continue;
           const count = typeof m.metadata?.count === 'number' ? m.metadata.count : undefined;
           markers.push({ kind: m.kind, timestamp_sec: offset + m.timestamp_sec, label: m.label, count });
         }

@@ -1,8 +1,10 @@
 import { spawn } from 'node:child_process';
+import os from 'node:os';
 import type { ControllerContext } from '../context.js';
 import { resolveFfmpegBinary } from '../services/binaryResolver.js';
 import type { GameId, MarkerKind, MarkerRecord } from '../types.js';
 import { ensureLabSchema } from './labDb.js';
+import { LabJobError, runIdleLabJob } from './labJobRunner.js';
 
 /**
  * Sonar — Game-sound event detection on isolated Track 2 (Game Audio).
@@ -469,24 +471,47 @@ export function buildSonarPcmArgs(filePath: string, audioStream: 0 | 1): string[
   ];
 }
 
-function runFfmpegPcm(args: string[], timeoutMs = 10 * 60_000): Promise<Buffer> {
+function runFfmpegPcm(args: string[], timeoutMs = 10 * 60_000, signal?: AbortSignal): Promise<Buffer> {
   return new Promise((resolve, reject) => {
+    if (signal?.aborted) {
+      reject(new SonarError(409, 'Game started — Sonar extraction aborted', 'DEFERRED'));
+      return;
+    }
     const child = spawn(resolveFfmpegBinary(), args, { windowsHide: true });
+    try {
+      if (child.pid) os.setPriority(child.pid, os.constants.priority.PRIORITY_LOW);
+    } catch {
+      /* best-effort low priority */
+    }
     const chunks: Buffer[] = [];
     let stderr = '';
-    const timer = setTimeout(() => child.kill('SIGKILL'), timeoutMs);
+    let settled = false;
+    const finish = (fn: () => void) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      if (signal && onAbort) signal.removeEventListener('abort', onAbort);
+      fn();
+    };
+    const onAbort = () => {
+      try { child.kill('SIGKILL'); } catch { /* ignore */ }
+      finish(() => reject(new SonarError(409, 'Game started during scan — Sonar aborted', 'DEFERRED')));
+    };
+    if (signal) signal.addEventListener('abort', onAbort, { once: true });
+    const timer = setTimeout(() => {
+      try { child.kill('SIGKILL'); } catch { /* ignore */ }
+      finish(() => reject(new Error(`ffmpeg sonar PCM timed out after ${timeoutMs}ms`)));
+    }, timeoutMs);
     child.stdout.on('data', (c: Buffer) => chunks.push(c));
     child.stderr.on('data', (c: Buffer) => {
       stderr = (stderr + c.toString()).slice(-2000);
     });
-    child.on('error', (e) => {
-      clearTimeout(timer);
-      reject(e);
-    });
+    child.on('error', (e) => finish(() => reject(e)));
     child.on('close', (code) => {
-      clearTimeout(timer);
-      if (code === 0) resolve(Buffer.concat(chunks));
-      else reject(new Error(`ffmpeg exited ${code}: ${stderr.trim()}`));
+      finish(() => {
+        if (code === 0) resolve(Buffer.concat(chunks));
+        else reject(new Error(`ffmpeg exited ${code}: ${stderr.trim()}`));
+      });
     });
   });
 }
@@ -504,16 +529,21 @@ export function setSonarPcmProvider(fn: SonarPcmProvider | null): void {
   pcmProviderOverride = fn;
 }
 
-export async function extractTrack2Pcm(filePath: string): Promise<SonarPcm> {
+export async function extractTrack2Pcm(filePath: string, opts?: { signal?: AbortSignal }): Promise<SonarPcm> {
   if (pcmProviderOverride) return pcmProviderOverride(filePath);
   let buf: Buffer;
   let trackIndex: 1 | 2 = 2;
   try {
-    buf = await runFfmpegPcm(buildSonarPcmArgs(filePath, 1));
+    buf = await runFfmpegPcm(buildSonarPcmArgs(filePath, 1), 10 * 60_000, opts?.signal);
     if (buf.length === 0) throw new Error('empty track 2');
-  } catch {
+  } catch (err) {
+    if (opts?.signal?.aborted) throw err;
+    const msg = err instanceof Error ? err.message : String(err);
+    // Only fall back to Track 1 when stream 0:a:1 is genuinely absent (single-track clip), NOT on timeouts/I/O failures
+    const missingTrack2 = /Stream map '0:a:1' matches no streams|empty track 2|Invalid argument/i.test(msg);
+    if (!missingTrack2) throw err;
     trackIndex = 1;
-    buf = await runFfmpegPcm(buildSonarPcmArgs(filePath, 0));
+    buf = await runFfmpegPcm(buildSonarPcmArgs(filePath, 0), 10 * 60_000, opts?.signal);
   }
   const even = buf.length - (buf.length % 2);
   const copy = new Uint8Array(buf.buffer.slice(buf.byteOffset, buf.byteOffset + even));
@@ -570,7 +600,7 @@ export function listSonarEvents(
 
 const MARKER_KIND_BY_SONAR: Record<SonarKind, MarkerKind> = {
   kill_chime: 'kill',
-  headshot_ping: 'kill',
+  headshot_ping: 'bookmark',
   elim_ping: 'kill',
   elim_chime: 'kill',
   spike_pulse: 'spike_plant',
@@ -602,7 +632,16 @@ export async function scanClipSonar(
   }
   const clip = ctx.db.getClip(clipId, false);
   if (!clip) throw new SonarError(404, 'Clip not found', 'clip_not_found');
-  const pcm = await extractTrack2Pcm(clip.file_path);
+
+  let pcm: SonarPcm;
+  try {
+    pcm = await runIdleLabJob(ctx, 'sonar', clipId, async (signal) => extractTrack2Pcm(clip.file_path, { signal }));
+  } catch (err) {
+    if (err instanceof LabJobError) {
+      throw new SonarError(err.status, err.message, err.code === 'BUSY' ? 'DEFERRED' : 'DEFERRED');
+    }
+    throw err;
+  }
   if (ctx.gameWatcher.isGameActive()) {
     throw new SonarError(409, 'Game started during scan — deferred', 'DEFERRED');
   }
@@ -648,11 +687,11 @@ export async function scanClipSonar(
           kind: MARKER_KIND_BY_SONAR[d.kind],
           label: `Sonar: ${d.label}`,
           confidence: d.confidence,
-          source: 'hype_audio',
+          source: 'lab_sonar',
           dedupe_key: `sonar:${d.kind}:${Math.round(d.timestampSec * 10)}`,
           detector_version: SONAR_DETECTOR_VERSION,
           review_state: 'suggested',
-          metadata: { sonar: true, kind: d.kind, spectralPeakHz: d.spectralPeakHz },
+          metadata: { sonar: true, kind: d.kind, spectralPeakHz: d.spectralPeakHz, trackIndex: pcm.trackIndex },
         }),
       );
     }

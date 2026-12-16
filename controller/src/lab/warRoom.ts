@@ -505,7 +505,7 @@ export function countRecentRage(ctx: DbCtx, nowMs: number = Date.now()): number 
   const row = ctx.db
     .getRawDatabase()
     .prepare(
-      `SELECT COUNT(*) AS n FROM markers WHERE kind = 'rage' AND source = 'hype_audio' AND created_at >= ?`,
+      `SELECT COUNT(*) AS n FROM markers WHERE kind = 'rage' AND source = 'hype_audio' AND COALESCE(occurred_at, created_at) >= ?`,
     )
     .get(since) as { n: number } | undefined;
   return Number(row?.n ?? 0);

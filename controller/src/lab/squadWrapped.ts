@@ -261,10 +261,12 @@ export function computeSundaySquadWrapped(
 
   const markers = raw
     .prepare(
-      `SELECT m.id, m.clip_id, m.kind, m.label, m.confidence,
+      `SELECT m.id, m.clip_id, m.kind, m.label, m.confidence, m.source, m.review_state,
               COALESCE(m.match_id, c.match_id) AS match_id
          FROM markers m LEFT JOIN clips c ON c.id = m.clip_id
         WHERE COALESCE(m.dismissed, 0) = 0
+          AND COALESCE(m.review_state, 'accepted') != 'rejected'
+          AND (COALESCE(m.source, 'manual') NOT IN ('hype_audio', 'lab_sonar') OR m.review_state = 'accepted')
           AND COALESCE(m.occurred_at, m.created_at) >= ?
           AND COALESCE(m.occurred_at, m.created_at) <= ?`,
     )
@@ -274,6 +276,8 @@ export function computeSundaySquadWrapped(
     kind: string;
     label: string;
     confidence: number;
+    source: string | null;
+    review_state: string | null;
     match_id: string | null;
   }>;
 
@@ -285,10 +289,13 @@ export function computeSundaySquadWrapped(
     if (mk.kind === 'kill' || mk.kind === 'multikill') kills.set(mid, (kills.get(mid) ?? 0) + 1);
     if (mk.kind === 'death') deaths.set(mid, (deaths.get(mid) ?? 0) + 1);
     if (mk.kind === 'hype' || mk.kind === 'laugh' || mk.kind === 'rage') {
+      // Only use real measured +dB deltas from the label; never fabricate dB from confidence (P2-9)
       const m = /([+-]?\d+(?:\.\d+)?)\s*dB(?!FS)/i.exec(mk.label);
-      const delta = m ? Number(m[1]) : mk.confidence * 10;
-      if (!loudest || delta > loudest.deltaDb) {
-        loudest = { kind: mk.kind, label: mk.label, deltaDb: delta, clipId: mk.clip_id };
+      if (m) {
+        const delta = Number(m[1]);
+        if (!loudest || delta > loudest.deltaDb) {
+          loudest = { kind: mk.kind, label: mk.label, deltaDb: delta, clipId: mk.clip_id };
+        }
       }
     }
   }
@@ -305,8 +312,9 @@ export function computeSundaySquadWrapped(
     return best;
   };
 
+  // Strict privacy invariant (P1-3): NEVER include Track 3 Discord transcripts in external Wrapped catchphrases
   const transcripts = raw
-    .prepare('SELECT text FROM lab_transcripts WHERE created_at >= ? AND created_at <= ?')
+    .prepare("SELECT text FROM lab_transcripts WHERE track_kind = 'mic' AND created_at >= ? AND created_at <= ?")
     .all(startIso, endIso) as Array<{ text: string }>;
 
   const feed = raw
@@ -359,13 +367,13 @@ export function buildWrappedDiscordPayload(w: SundaySquadWrapped): WrappedDiscor
     username: 'ZeroFrame Squad Wrapped',
     embeds: [
       {
-        title: `🎬 Sunday Squad Wrapped — ${w.record}`,
-        description: `${w.totalMatches} matches · ${w.clipCount} clips in the last ${w.days} days`,
+        title: `🎬 Weekly Wrapped — ${w.record}`,
+        description: `${w.totalMatches} matches · ${w.clipCount} clips in the last ${w.days} days (local PC stats)`,
         color: 0xff4655,
         fields: [
           f('🎮 Top Game', w.topGame ? `${w.topGame.game} (${w.topGame.matches})` : '—'),
           f('🔫 Most Kills', fmt(w.mostKills, 'kills')),
-          f('💀 Died First Award', fmt(w.mostDeaths, 'deaths')),
+          f('💀 Most Deaths in a Match', fmt(w.mostDeaths, 'deaths')),
           f(
             '📣 Loudest Moment',
             w.loudestPeak ? `${w.loudestPeak.kind.toUpperCase()} +${w.loudestPeak.deltaDb.toFixed(1)} dB` : '—',

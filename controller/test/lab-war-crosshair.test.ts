@@ -302,8 +302,8 @@ describe('Lab: War Room + Crosshair Truth integration & HTTP', () => {
         status: 'completed',
         started_at: new Date(t0 + i * 3_600_000).toISOString(),
       });
-      // listMatches hides clip-less completed matches, so give each one a clip.
-      db.createClip({ match_id: m.id, title: `M${i}`, game: 'overwatch2', source_type: 'replay', file_path: path.join(clipsDir, `m${i}.mkv`), duration_sec: 10, size_bytes: 1 });
+      // listMatches hides clip-less completed matches, so give each one a clip with matching deterministic timestamp.
+      db.createClip({ match_id: m.id, title: `M${i}`, game: 'overwatch2', source_type: 'replay', file_path: path.join(clipsDir, `m${i}.mkv`), duration_sec: 10, size_bytes: 1, created_at: new Date(t0 + i * 3_600_000).toISOString() });
     });
     const calm = evaluateTiltStopLoss(ctx, { game: 'overwatch2', nowMs: Date.now() });
     assert.equal(calm.lossStreak, 3);

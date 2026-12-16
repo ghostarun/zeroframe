@@ -649,74 +649,89 @@ export function PrecisionTimeline({
         })}
 
         {(() => {
-          // Spread up to 18 non-overlapping pin chips across the ENTIRE visible window
-          // (instead of .slice(0, 18) which only showed the first 5 minutes on long VODs!).
+          // Always-on greedy percentage-gap layout so marker chips never stack/overlap
+          // (even in dense clusters <= 18), while boosting deaths alongside kills & showing a +N overflow badge (P3-1).
+          const MIN_PIN_GAP_PCT = 5.4;
           const MAX_PINS = 18;
           const pinPriority = (kind: string): number => {
             if (kind === 'ace' || kind === 'potg' || kind === 'victory' || kind === 'defeat') return 5;
             if (kind === 'multikill' || kind === 'bookmark') return 4;
-            if (kind === 'clutch' || kind === 'kill') return 3;
+            if (kind === 'clutch' || kind === 'kill' || kind === 'death') return 3;
             if (kind === 'laugh' || kind === 'rage' || kind === 'hype') return 2;
             return 1;
           };
-          let displayMarkers = windowMarkers;
-          if (windowMarkers.length > MAX_PINS) {
-            const slots = new Map<number, MarkerRecord>();
-            for (const m of windowMarkers) {
-              const frac = Math.max(0, Math.min(0.9999, (m.timestamp_sec - viewStart) / Math.max(1, viewLen)));
-              const slot = Math.floor(frac * MAX_PINS);
-              const existing = slots.get(slot);
-              if (
-                !existing ||
-                pinPriority(m.kind) > pinPriority(existing.kind) ||
-                (pinPriority(m.kind) === pinPriority(existing.kind) && (m.confidence ?? 0) > (existing.confidence ?? 0))
-              ) {
-                slots.set(slot, m);
-              }
-            }
-            const activeM = visibleMarkers[activeMarkerIdx];
-            if (activeM && windowMarkers.some((wm) => wm.id === activeM.id)) {
-              const frac = Math.max(0, Math.min(0.9999, (activeM.timestamp_sec - viewStart) / Math.max(1, viewLen)));
-              slots.set(Math.floor(frac * MAX_PINS), activeM);
-            }
-            displayMarkers = [...slots.values()].sort((a, b) => a.timestamp_sec - b.timestamp_sec);
-          }
-          return displayMarkers.map((m) => {
-            const pct = secToViewPct(m.timestamp_sec);
-            const meta = PIN_META[m.kind] ?? PIN_META.bookmark;
-            const globalIdx = visibleMarkers.findIndex((vm) => vm.id === m.id);
-            return (
-              <div
-                key={m.id}
-                className={`zf-pin ${globalIdx === activeMarkerIdx ? 'active' : ''}`}
-                style={{
-                  left: `${pct}%`,
-                  color: meta.color,
-                  transform: pct > 88 ? 'translateX(-100%)' : undefined,
-                }}
-                title={`${m.label} (${fmtMmSs(m.timestamp_sec)})`}
-                onClick={() => {
-                  if (globalIdx >= 0) setActiveMarkerIdx(globalIdx);
-                  onSelectMarker(m);
-                }}
-              >
-                <span>
-                  {meta.glyph} {meta.short}
-                </span>
-                <button
-                  type="button"
-                  className="zf-pin-x"
-                  title="Dismiss marker"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    onDismissMarker(m.id);
-                  }}
-                >
-                  ×
-                </button>
-              </div>
-            );
+          const activeM = visibleMarkers[activeMarkerIdx];
+          const ranked = [...windowMarkers].sort((a, b) => {
+            const aAct = activeM && a.id === activeM.id ? 1 : 0;
+            const bAct = activeM && b.id === activeM.id ? 1 : 0;
+            if (aAct !== bAct) return bAct - aAct;
+            const dp = pinPriority(b.kind) - pinPriority(a.kind);
+            if (dp !== 0) return dp;
+            return (b.confidence ?? 0) - (a.confidence ?? 0) || a.timestamp_sec - b.timestamp_sec;
           });
+          const picked: Array<{ m: MarkerRecord; pct: number }> = [];
+          for (const m of ranked) {
+            if (picked.length >= MAX_PINS) break;
+            const pct = secToViewPct(m.timestamp_sec);
+            if (picked.some((p) => Math.abs(p.pct - pct) < MIN_PIN_GAP_PCT)) continue;
+            picked.push({ m, pct });
+          }
+          picked.sort((a, b) => a.m.timestamp_sec - b.m.timestamp_sec);
+          const hiddenCount = Math.max(0, windowMarkers.length - picked.length);
+          return (
+            <>
+              {picked.map(({ m, pct }) => {
+                const meta = PIN_META[m.kind] ?? PIN_META.bookmark;
+                const globalIdx = visibleMarkers.findIndex((vm) => vm.id === m.id);
+                return (
+                  <div
+                    key={m.id}
+                    className={`zf-pin ${globalIdx === activeMarkerIdx ? 'active' : ''}`}
+                    style={{
+                      left: `${pct}%`,
+                      color: meta.color,
+                      transform: pct > 88 ? 'translateX(-100%)' : undefined,
+                    }}
+                    title={`${m.label} (${fmtMmSs(m.timestamp_sec)})`}
+                    onClick={() => {
+                      if (globalIdx >= 0) setActiveMarkerIdx(globalIdx);
+                      onSelectMarker(m);
+                    }}
+                  >
+                    <span>
+                      {meta.glyph} {meta.short}
+                    </span>
+                    <button
+                      type="button"
+                      className="zf-pin-x"
+                      title="Dismiss marker"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onDismissMarker(m.id);
+                      }}
+                    >
+                      ×
+                    </button>
+                  </div>
+                );
+              })}
+              {hiddenCount > 0 && (
+                <div
+                  className="zf-pin mono"
+                  style={{
+                    right: 4,
+                    left: 'auto',
+                    color: 'var(--ink-muted)',
+                    opacity: 0.85,
+                    pointerEvents: 'none',
+                  }}
+                  title={`${hiddenCount} additional markers hidden at this zoom — zoom in (2×–16×) to inspect all`}
+                >
+                  +{hiddenCount} more
+                </div>
+              )}
+            </>
+          );
         })()}
 
         <div

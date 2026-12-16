@@ -145,7 +145,9 @@ export function CommsLedgerPanel({ matches, clips, selectedMatchId, selectedClip
       <section style={card}>
         <h3 style={{ margin: '0 0 10px', display: 'flex', alignItems: 'center', gap: 8, fontSize: 15 }}>
           <Mic size={16} /> Comms Brain
-          <span style={pill(C.won)}><ShieldCheck size={12} /> Mic-only (Track 4)</span>
+          <span style={pill(consent ? C.gold : C.won)}>
+            <ShieldCheck size={12} /> {consent ? 'Mic + Discord Track 3 (local only)' : 'Mic-only (Track 4)'}
+          </span>
           {status && <span style={pill(status.runtime.available ? C.won : C.mute)}>Whisper: {status.runtime.available ? status.runtime.engine : 'unavailable'}</span>}
         </h3>
         {status && !status.runtime.available && <div style={{ fontSize: 12, color: C.mute, marginBottom: 8 }}>{status.runtime.message}</div>}
@@ -160,18 +162,33 @@ export function CommsLedgerPanel({ matches, clips, selectedMatchId, selectedClip
           />
         </div>
         {hits.map((h) => (
-          <div key={h.transcriptId} style={{ fontSize: 12, padding: '6px 0', borderBottom: `1px solid ${C.border}` }}>
-            <span style={{ color: h.speaker === 'You' ? C.gold : C.accent, fontWeight: 700 }}>{h.speaker}</span>{' '}
-            <span style={{ color: C.mute }}>{clock(h.start_sec)}–{clock(h.end_sec)} · clip {h.clipId.slice(0, 10)}</span>
-            <div><Snippet text={h.snippet} /></div>
+          <div key={h.transcriptId} style={{ fontSize: 12, padding: '6px 0', borderBottom: `1px solid ${C.border}`, display: 'flex', gap: 8, alignItems: 'center' }}>
+            <div style={{ flex: 1 }}>
+              <span style={{ color: h.speaker === 'You' ? C.gold : C.accent, fontWeight: 700 }}>{h.speaker}</span>{' '}
+              <span style={{ color: C.mute }}>{clock(h.start_sec)}–{clock(h.end_sec)} · clip {h.clipId.slice(0, 10)}</span>
+              <div><Snippet text={h.snippet} /></div>
+            </div>
+            <button
+              type="button"
+              style={btn}
+              onClick={() => window.dispatchEvent(new CustomEvent('zf:seek', { detail: { clipId: h.clipId, timestampSec: h.start_sec } }))}
+            >
+              Jump →
+            </button>
           </div>
         ))}
 
         <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 10, marginTop: 12 }}>
           <label style={{ fontSize: 12, color: C.mute, display: 'flex', alignItems: 'center', gap: 6 }}>
             <input type="checkbox" checked={consent} onChange={(e) => setConsent(e.target.checked)} />
-            Also transcribe Track 3 Discord (opt-in; stays local, never auto-posted)
+            Also transcribe Track 3 Discord (opt-in; stays local, excluded from Wrapped)
           </label>
+          <button style={btn} disabled={busy !== null} onClick={() => run('purge-discord', async () => {
+            const r = await labJson<{ deleted: number }>('/api/lab/comms/discord', { method: 'DELETE' });
+            setConsent(false);
+            setMsg(`Purged ${r.deleted} Discord transcript line(s) from local DB.`);
+            setStatus(await labJson<CommsStatus>('/api/lab/comms/status'));
+          })}>Purge Discord lines</button>
           <button style={btn} disabled={!clipId || busy !== null} onClick={() => run('tx', async () => {
             const r = await post<{ results: Array<{ trackKind: string; inserted: number }> }>('/api/lab/comms/transcribe', { clipId, includeDiscordConsent: consent });
             setMsg(`Transcribed: ${r.results.map((x) => `${x.trackKind} ${x.inserted}`).join(', ')}`);
@@ -182,7 +199,7 @@ export function CommsLedgerPanel({ matches, clips, selectedMatchId, selectedClip
           })}><FileText size={12} /> Karaoke .ass</button>
           <button style={btn} disabled={!clipId || busy !== null} onClick={() => run('bleep', async () => {
             setBleep(await post<BleepPlan>('/api/lab/comms/auto-bleep-plan', { clipId, includeDiscordConsent: consent }));
-          })}><VolumeX size={12} /> Auto-Bleep windows</button>
+          })}><VolumeX size={12} /> Auto-Bleep plan (no render)</button>
         </div>
         {!clipId && <div style={{ fontSize: 11, color: C.mute, marginTop: 6 }}>Select a clip to transcribe or generate subtitles.</div>}
 
@@ -195,8 +212,8 @@ export function CommsLedgerPanel({ matches, clips, selectedMatchId, selectedClip
         {bleep && (
           <div style={{ marginTop: 10, fontSize: 12 }}>
             <div style={{ color: C.mute }}>
-              {bleep.windowCount} window(s) · Track 2 Game Audio untouched ·{' '}
-              {bleep.plan.ok ? `processed tracks [${bleep.plan.processedTracks.map((t) => t + 1).join(', ')}]` : bleep.plan.error}
+              Plan only (no file written) · {bleep.windowCount} window(s) · Track 2 Game Audio untouched ·{' '}
+              {bleep.plan.ok ? `bleeps tracks [${bleep.plan.processedTracks.map((t) => t + 1).join(', ')}] (incl. Track 1 Mix)` : bleep.plan.error}
             </div>
             {bleep.windows.map((w, i) => (
               <div key={i}>{clock(w.start_sec)}–{clock(w.end_sec)} · <b>{w.word}</b> · {w.trackKind}</div>
@@ -207,7 +224,7 @@ export function CommsLedgerPanel({ matches, clips, selectedMatchId, selectedClip
 
       <section style={card}>
         <h3 style={{ margin: '0 0 10px', display: 'flex', alignItems: 'center', gap: 8, fontSize: 15 }}>
-          <Swords size={16} /> Teamfight Ledger {matchLabel && <span style={{ color: C.mute, fontWeight: 400, fontSize: 12 }}>{matchLabel}</span>}
+          <Swords size={16} /> Your Engagements Ledger {matchLabel && <span style={{ color: C.mute, fontWeight: 400, fontSize: 12 }}>{matchLabel}</span>}
         </h3>
         <div style={{ display: 'flex', gap: 8, marginBottom: 10 }}>
           <button style={btn} disabled={!matchId || busy !== null} onClick={() => run('tf', async () => {

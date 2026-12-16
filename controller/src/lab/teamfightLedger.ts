@@ -43,6 +43,7 @@ export interface TeamfightRecord {
   first_pick: FirstPick;
   ally_ults: UltUse[];
   enemy_ults: UltUse[];
+  unknown_ults?: UltUse[];
   ally_kills: number;
   ally_deaths: number;
   comms_silent_sec: number | null;
@@ -61,7 +62,7 @@ interface Ev {
   t: number;
   type: 'kill' | 'death' | 'ult';
   count: number;
-  side: 'ally' | 'enemy';
+  side: 'ally' | 'enemy' | 'unknown';
   label: string;
 }
 
@@ -70,9 +71,11 @@ export function formatClock(sec: number): string {
   return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
 }
 
-function ultSide(e: LedgerSonarEvent): 'ally' | 'enemy' {
-  if (e.side) return e.side;
-  return /enemy|foe|opponent/i.test(e.label) ? 'enemy' : 'ally';
+function ultSide(e: LedgerSonarEvent): 'ally' | 'enemy' | 'unknown' {
+  if (e.side === 'ally' || e.side === 'enemy') return e.side;
+  if (/enemy|foe|opponent/i.test(e.label)) return 'enemy';
+  if (/ally|friendly|team/i.test(e.label)) return 'ally';
+  return 'unknown';
 }
 
 function coveredSec(transcripts: LedgerTranscript[], start: number, end: number): number {
@@ -134,6 +137,7 @@ export function segmentMatchTeamfights(input: SegmentInput): TeamfightRecord[] {
     const toUse = (e: Ev): UltUse => ({ timestamp_sec: e.t, label: e.label });
     const allyUlts = cluster.filter((e) => e.type === 'ult' && e.side === 'ally').map(toUse);
     const enemyUlts = cluster.filter((e) => e.type === 'ult' && e.side === 'enemy').map(toUse);
+    const unknownUlts = cluster.filter((e) => e.type === 'ult' && e.side === 'unknown').map(toUse);
     const start = Math.max(0, cluster[0].t - 1.5);
     const end = duration > 0 ? Math.min(duration, cluster[cluster.length - 1].t + 1.5) : cluster[cluster.length - 1].t + 1.5;
     const silent =
@@ -141,9 +145,13 @@ export function segmentMatchTeamfights(input: SegmentInput): TeamfightRecord[] {
         ? Math.max(0, Math.round(end - start - coveredSec(transcripts, start, end)))
         : null;
     const fpText =
-      firstPick === 'ally' ? 'first pick won' : firstPick === 'enemy' ? 'first pick lost' : 'first pick unknown';
+      firstPick === 'ally' ? 'you got first pick' : firstPick === 'enemy' ? 'you died first' : 'first pick unknown';
     const outcomeText = outcome === 'won' ? 'Won' : outcome === 'lost' ? 'Lost' : 'Traded';
     const commsText = silent === null ? 'no comms transcript' : `comms silent ${silent}s`;
+    const ultText =
+      unknownUlts.length > 0
+        ? `ults ${allyUlts.length} ally / ${enemyUlts.length} enemy / ${unknownUlts.length} unattributed`
+        : `ally ults ${allyUlts.length} vs enemy ${enemyUlts.length}`;
     fights.push({
       fight_index: fights.length + 1,
       start_sec: Number(start.toFixed(2)),
@@ -152,10 +160,11 @@ export function segmentMatchTeamfights(input: SegmentInput): TeamfightRecord[] {
       first_pick: firstPick,
       ally_ults: allyUlts,
       enemy_ults: enemyUlts,
+      unknown_ults: unknownUlts,
       ally_kills: kills,
       ally_deaths: deaths,
       comms_silent_sec: silent,
-      summary: `${outcomeText} at ${formatClock(start)}: ${fpText}; ally ults ${allyUlts.length} vs enemy ${enemyUlts.length}; ${commsText}`,
+      summary: `${outcomeText} at ${formatClock(start)} (personal ${kills}K/${deaths}D): ${fpText}; ${ultText}; ${commsText}`,
     });
   }
   return fights;

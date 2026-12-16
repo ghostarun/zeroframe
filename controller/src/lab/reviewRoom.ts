@@ -160,6 +160,12 @@ export function publicRoomState(room: ReviewRoom) {
   };
 }
 
+/** Redacted room metadata for list/sync responses: never exposes live access_token. */
+export function sanitizeRoomForList(room: ReviewRoom): Omit<ReviewRoom, 'access_token'> & { has_token: boolean } {
+  const { access_token, ...rest } = room;
+  return { ...rest, has_token: access_token.length > 0 };
+}
+
 /**
  * Zero-re-encode fMP4 HLS remux plan. Stream-copies video + audio (`-c copy`) into CMAF segments,
  * so a watch-party viewer can scrub the VOD without any transcoding cost on the gaming PC.
@@ -195,13 +201,21 @@ export function buildHlsRemuxFfmpegArgs(inputPath: string, outDir: string, opts:
   ];
 }
 
-/** Suggestion text only; ZeroFrame NEVER launches a tunnel without explicit user action. */
-export function buildTunnelInstructions(port: number): { tailscale: string; cloudflared: string; note: string } {
+/** Local-only notice: main controller is strictly loopback-bound and must never be tunnelled with Host rewriting. */
+export function buildTunnelInstructions(port = 4410): {
+  remote_enabled: false;
+  port: number;
+  tailscale: string;
+  cloudflared: string;
+  note: string;
+} {
   const p = Math.max(1, Math.min(65535, Math.floor(port)));
   return {
-    tailscale: `tailscale funnel ${p}`,
-    cloudflared: `cloudflared tunnel --url http://127.0.0.1:${p}`,
-    note: 'Run one of these yourself to expose the Watch Party link publicly. ZeroFrame never starts a tunnel automatically. Anyone with the link and token can watch and draw; revoke the token to cut access.',
+    remote_enabled: false,
+    port: p,
+    tailscale: '',
+    cloudflared: '',
+    note: `Local preview only on 127.0.0.1:${p}. ZeroFrame's main controller enforces strict loopback Host validation and must NOT be exposed through a reverse proxy or tunnel (rewriting Host would expose local controller routes). Remote Watch Party requires a dedicated isolated viewer listener.`,
   };
 }
 

@@ -1,4 +1,3 @@
-import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -7,6 +6,7 @@ import { resolveFfmpegBinary } from '../services/binaryResolver.js';
 import { escapeFfmpegDrawtext } from '../services/exporter.js';
 import type { GameId } from '../types.js';
 import { ensureLabSchema } from './labDb.js';
+import { LabJobError, runIdleLabJob, spawnLowPriority } from './labJobRunner.js';
 
 /**
  * Death Court — every death in a match as a <= 90 second review reel.
@@ -43,7 +43,8 @@ export interface DeathInput {
   clipSec: number;
   matchSec: number;
   enemyHint: string | null;
-  commsLines: number;
+  /** Number of comms lines in the 8s window, or null when no transcript has been scanned for the clip. */
+  commsLines: number | null;
 }
 
 export interface DeathCard {
@@ -116,12 +117,16 @@ export function buildDeathCourtPlan(
       const since = prevMatchSec === null ? null : r2(d.matchSec - prevMatchSec);
       prevMatchSec = d.matchSec;
       const commsSilent = d.commsLines === 0;
+      const commsLine =
+        d.commsLines === null
+          ? 'Comms: no transcript scanned for this clip'
+          : commsSilent
+            ? 'Comms: silent in the 8s before death - no callout heard'
+            : `Comms: ${d.commsLines} line${d.commsLines === 1 ? '' : 's'} in the 8s before death`;
       const diagnosis: string[] = [
         `Time since last death: ${since === null ? 'first death of the match' : `${since.toFixed(0)}s`}`,
-        d.enemyHint ? `Nearest enemy / ult hint: ${d.enemyHint}` : 'Nearest enemy / ult hint: none detected',
-        commsSilent
-          ? 'Comms: silent in the 8s before death - no callout heard'
-          : `Comms: ${d.commsLines} line${d.commsLines === 1 ? '' : 's'} in the 8s before death`,
+        d.enemyHint ? `Nearest ult / objective audio cue: ${d.enemyHint}` : 'Nearest ult / objective audio cue: none detected',
+        commsLine,
       ];
       cards.push({
         index: i + 1,
@@ -140,7 +145,7 @@ export function buildDeathCourtPlan(
         sinceLastDeathSec: since,
         enemyHint: d.enemyHint,
         commsSilent,
-        commsLines: d.commsLines,
+        commsLines: d.commsLines ?? 0,
         headline: `DEATH #${i + 1} - ${formatClock(d.matchSec)} into match`,
         diagnosis,
       });
@@ -279,15 +284,24 @@ export function collectDeaths(
     for (const m of ctx.db.listMarkers({ clipId: clip.id })) {
       if (m.kind !== 'death' || m.dismissed || m.review_state === 'rejected') continue;
       const clipSec = m.timestamp_sec;
+      // Only use ult/objective cues (never mislabel the player's own kill chimes as enemy hints)
       const hintRow = sonar
-        .filter((s) => s.clip_id === clip.id && s.timestamp_sec >= clipSec - 8 && s.timestamp_sec <= clipSec + 1)
+        .filter(
+          (s) =>
+            s.clip_id === clip.id &&
+            (s.kind === 'ult_voice' || s.kind === 'spike_pulse' || s.kind === 'cashout_siren') &&
+            s.timestamp_sec >= clipSec - 8 &&
+            s.timestamp_sec <= clipSec + 1,
+        )
         .sort((a, b) => Math.abs(a.timestamp_sec - clipSec) - Math.abs(b.timestamp_sec - clipSec))[0];
       const enemyHint = hintRow
         ? `${hintRow.label} ${Math.abs(clipSec - hintRow.timestamp_sec).toFixed(1)}s ${hintRow.timestamp_sec <= clipSec ? 'before' : 'after'}`
         : null;
-      const commsLines = transcripts.filter(
-        (t) => t.clip_id === clip.id && t.end_sec >= clipSec - 8 && t.start_sec <= clipSec,
-      ).length;
+      const clipTranscripts = transcripts.filter((t) => t.clip_id === clip.id);
+      const commsLines =
+        clipTranscripts.length === 0
+          ? null
+          : clipTranscripts.filter((t) => t.end_sec >= clipSec - 8 && t.start_sec <= clipSec).length;
       candidates.push({
         markerId: m.id,
         clipId: clip.id,
@@ -403,30 +417,11 @@ export function setDeathCourtRenderRunner(fn: DeathCourtRenderRunner | null): vo
   renderRunnerOverride = fn;
 }
 
-function runFfmpeg(args: string[]): Promise<void> {
-  return new Promise((resolve, reject) => {
-    const child = spawn(resolveFfmpegBinary(), args, { windowsHide: true });
-    let stderr = '';
-    const timer = setTimeout(() => child.kill('SIGKILL'), 15 * 60_000);
-    child.stderr.on('data', (c: Buffer) => {
-      stderr = (stderr + c.toString()).slice(-3000);
-    });
-    child.on('error', (e) => {
-      clearTimeout(timer);
-      reject(e);
-    });
-    child.on('close', (code) => {
-      clearTimeout(timer);
-      if (code === 0) resolve();
-      else reject(new Error(`ffmpeg exited ${code}: ${stderr.trim().split('\n').slice(-4).join(' | ')}`));
-    });
-  });
-}
-
 export async function renderDeathCourt(
   ctx: ControllerContext,
   matchId: string,
   reelId?: string,
+  externalRunner?: { signal: AbortSignal; trackChild: (child: import('node:child_process').ChildProcess) => void },
 ): Promise<DeathReelRow> {
   if (ctx.gameWatcher.isGameActive()) {
     throw new DeathCourtError(409, 'Game is running — render deferred until idle', 'DEFERRED');
@@ -463,13 +458,33 @@ export async function renderDeathCourt(
   const args = buildDeathCourtFfmpegArgs(plan, outputPath);
   const raw = ensureLabSchema(ctx.db);
   raw.prepare("UPDATE lab_death_reels SET status = 'rendering', error = NULL WHERE id = ?").run(reel.id);
+  const execWork = async (signal: AbortSignal, trackChild: (child: import('node:child_process').ChildProcess) => void) => {
+    if (renderRunnerOverride) {
+      await renderRunnerOverride(args, outputPath);
+    } else {
+      await spawnLowPriority(resolveFfmpegBinary(), args, {
+        signal,
+        timeoutMs: 15 * 60_000,
+        onChild: trackChild,
+      });
+    }
+  };
   try {
-    if (renderRunnerOverride) await renderRunnerOverride(args, outputPath);
-    else await runFfmpeg(args);
+    if (externalRunner) {
+      await execWork(externalRunner.signal, externalRunner.trackChild);
+    } else {
+      await runIdleLabJob(ctx, 'death_court', reel.id, execWork);
+    }
     raw
       .prepare("UPDATE lab_death_reels SET status = 'completed', output_path = ?, error = NULL WHERE id = ?")
       .run(outputPath, reel.id);
   } catch (e) {
+    if (e instanceof LabJobError) {
+      raw
+        .prepare("UPDATE lab_death_reels SET status = 'planned', error = ? WHERE id = ?")
+        .run(e.message, reel.id);
+      throw new DeathCourtError(e.status, e.message, e.code);
+    }
     raw
       .prepare("UPDATE lab_death_reels SET status = 'failed', error = ? WHERE id = ?")
       .run(e instanceof Error ? e.message : String(e), reel.id);
