@@ -20,6 +20,8 @@ import type {
   InviteResult,
   ShareExpiry,
   ShareLink,
+  SquadReviewRoom,
+  SquadReviewSession,
   SquadStack,
   SquadStatusDto,
   UploadJobStatus,
@@ -28,6 +30,15 @@ import type { PovClipItem } from './SquadPovStudioModal';
 
 // Multi-POV Studio is heavy (synced players + director tools): keep it out of the Squad chunk.
 const SquadPovStudioModal = lazy(() => import('./SquadPovStudioModal'));
+// VOD Review Room (synced player + telestrator + WebSocket): its own lazy chunk too.
+const SquadReviewRoomModal = lazy(() => import('./SquadReviewRoomModal'));
+
+type OpenReview = SquadReviewSession & { shareUrl?: string };
+/**
+ * Browser review links (`/s/review/:roomToken`) are only revealed when a room is created (the hub stores a hash),
+ * so keep them for this Studio session only — never persisted.
+ */
+const reviewShareUrls = new Map<string, string>();
 
 export interface SquadHubViewProps {
   /** Library clips for the "Share a Clip" picker. Fetched lazily from /api/clips when omitted. */
@@ -296,6 +307,56 @@ export default function SquadHubView({ clips, defaultDisplayName = '', onToast }
 
   const activeMode: Mode = mode ?? 'host';
   const clientOnline = status?.client.state === 'online';
+  const hubOnline = clientOnline || status?.host.hubState === 'ready';
+
+  // ---------- Phase 3: VOD review rooms ----------
+  const [review, setReview] = useState<OpenReview | null>(null);
+  const [reviewNonce, setReviewNonce] = useState(0);
+
+  const startReview = useCallback(
+    async (assetId: string, title?: string) => {
+      const r = await run(
+        `review:${assetId}`,
+        () => squadApi.createSquadReview({ assetId, title }),
+        'VOD review room is live — copy the browser link for your coach or squad.',
+      );
+      if (!r) return;
+      reviewShareUrls.set(r.room.id, r.shareUrl);
+      setReview(r);
+      setReviewNonce((n) => n + 1);
+    },
+    [run],
+  );
+
+  const openReview = useCallback(
+    async (roomId: string) => {
+      const r = await run(`review:${roomId}`, () => squadApi.openSquadReview(roomId));
+      if (r) setReview({ ...r, shareUrl: reviewShareUrls.get(roomId) });
+    },
+    [run],
+  );
+
+  const revokeReview = useCallback(
+    async (roomId: string) => {
+      const r = await run(
+        `review-revoke:${roomId}`,
+        () => squadApi.revokeSquadReview(roomId),
+        'Review room revoked — browser guests were disconnected.',
+      );
+      if (!r) return;
+      reviewShareUrls.delete(roomId);
+      setReview((cur) => (cur?.room.id === roomId ? null : cur));
+      setReviewNonce((n) => n + 1);
+    },
+    [run],
+  );
+
+  /** Modal's own Revoke Room button: let errors propagate so the modal shows them. */
+  const revokeFromModal = useCallback(async (roomId: string) => {
+    await squadApi.revokeSquadReview(roomId);
+    reviewShareUrls.delete(roomId);
+    setReviewNonce((n) => n + 1);
+  }, []);
 
   return (
     <div className="zf-squad">
@@ -368,12 +429,13 @@ export default function SquadHubView({ clips, defaultDisplayName = '', onToast }
             )}
             <LockerRoomFeed
               status={status}
-              online={clientOnline || status.host.hubState === 'ready'}
+              online={hubOnline}
               clips={clips}
               run={run}
               busy={busy}
               notify={notify}
               feedNonce={feedNonce}
+              onStartReview={startReview}
             />
           </div>
         )}
@@ -381,12 +443,46 @@ export default function SquadHubView({ clips, defaultDisplayName = '', onToast }
         {status ? (
           <SquadStacksCard
             status={status}
-            online={clientOnline || status.host.hubState === 'ready'}
+            online={hubOnline}
             run={run}
             busy={busy}
             notify={notify}
             refreshNonce={feedNonce}
           />
+        ) : null}
+
+        {status ? (
+          <ReviewRoomsCard
+            online={hubOnline}
+            busy={busy}
+            notify={notify}
+            refreshNonce={reviewNonce + feedNonce}
+            activeRoomId={review?.room.id ?? null}
+            onOpen={openReview}
+            onRevoke={revokeReview}
+          />
+        ) : null}
+
+        {review ? (
+          <Suspense fallback={<div className="zf-squad-dim">Loading Review Room…</div>}>
+            <SquadReviewRoomModal
+              open
+              roomId={review.room.id}
+              title={review.room.title}
+              mediaUrl={review.mediaUrl}
+              wsUrl={review.wsUrl}
+              authToken={review.authToken}
+              displayName={review.displayName || status?.client.displayName || 'Host'}
+              isHost={review.isHost}
+              shareUrl={review.shareUrl}
+              initialControlMode={review.room.controlMode}
+              onRevokeRoom={revokeFromModal}
+              onClose={() => {
+                setReview(null);
+                setReviewNonce((n) => n + 1);
+              }}
+            />
+          </Suspense>
         ) : null}
       </div>
     </div>
@@ -904,6 +1000,7 @@ function LockerRoomFeed({
   busy,
   notify,
   feedNonce,
+  onStartReview,
 }: {
   status: SquadStatusDto;
   online: boolean;
@@ -912,6 +1009,8 @@ function LockerRoomFeed({
   busy: string | null;
   notify: (text: string, tone?: 'info' | 'error') => void;
   feedNonce: number;
+  /** Phase 3: create a frame-synced VOD review room for this hub asset and open it. */
+  onStartReview?: (assetId: string, title?: string) => void | Promise<void>;
 }) {
   const [items, setItems] = useState<FeedItem[]>([]);
   const [nextBefore, setNextBefore] = useState<string | null>(null);
@@ -1071,6 +1170,17 @@ function LockerRoomFeed({
                   <button type="button" className="zf-btn" disabled={linkBusy} onClick={() => void openLink(asset.id)}>
                     Open in Browser
                   </button>
+                  {onStartReview ? (
+                    <button
+                      type="button"
+                      className="zf-btn"
+                      disabled={busy === `review:${asset.id}`}
+                      onClick={() => void onStartReview(asset.id, asset.title || undefined)}
+                      title="Frame-synced review with a shared telestrator — guests join from a browser link"
+                    >
+                      {busy === `review:${asset.id}` ? 'Starting…' : 'Start VOD Review'}
+                    </button>
+                  ) : null}
                   {link?.share ? (
                     <button
                       type="button"
@@ -1093,6 +1203,141 @@ function LockerRoomFeed({
           ) : loading && clipItems.length === 0 ? (
             <span className="zf-squad-dim">Loading feed…</span>
           ) : null}
+        </div>
+      )}
+    </section>
+  );
+}
+
+// ---------------------------------------------------------------------------------------
+// Phase 3: VOD Review Rooms
+// ---------------------------------------------------------------------------------------
+function ReviewRoomsCard({
+  online,
+  busy,
+  notify,
+  refreshNonce,
+  activeRoomId,
+  onOpen,
+  onRevoke,
+}: {
+  online: boolean;
+  busy: string | null;
+  notify: (text: string, tone?: 'info' | 'error') => void;
+  refreshNonce: number;
+  activeRoomId: string | null;
+  onOpen: (roomId: string) => void | Promise<void>;
+  onRevoke: (roomId: string) => void | Promise<void>;
+}) {
+  const [rooms, setRooms] = useState<SquadReviewRoom[]>([]);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [armed, setArmed] = useState<string | null>(null);
+
+  const load = useCallback(async () => {
+    setLoading(true);
+    try {
+      const res = await squadApi.listSquadReviews();
+      setRooms(res.rooms.filter((r) => !r.revokedAt));
+      setLoadError(null);
+    } catch (err) {
+      setLoadError(errorText(err));
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (online) void load();
+    else setRooms([]);
+  }, [online, refreshNonce, load]);
+
+  const copyLink = async (roomId: string) => {
+    const url = reviewShareUrls.get(roomId);
+    if (!url) return;
+    const ok = await copyText(url);
+    notify(ok ? 'Browser review link copied — anyone with it can join this room.' : 'Copy failed.', ok ? 'info' : 'error');
+  };
+
+  return (
+    <section className="zf-bench-card" style={{ marginTop: 16 }} aria-label="VOD Review Rooms">
+      <h3>
+        VOD Review Rooms
+        <span className="zf-squad-row" style={{ marginLeft: 'auto', gap: 6 }}>
+          <button type="button" className="zf-btn" disabled={!online || loading} onClick={() => void load()}>
+            {loading ? 'Refreshing…' : 'Refresh'}
+          </button>
+        </span>
+      </h3>
+      {!online ? (
+        <div className="zf-squad-empty">Start or join a Squad Hub to review VODs together.</div>
+      ) : (
+        <div className="zf-squad-col">
+          <span className="zf-squad-dim">
+            Frame-synced playback, a shared telestrator and coach tags. Use "Start VOD Review" on any Locker Room clip.
+          </span>
+          {loadError ? (
+            <div className="zf-squad-notice error" style={{ marginTop: 0 }}>
+              <span>{loadError}</span>
+              <button type="button" className="zf-btn" onClick={() => void load()}>
+                Retry
+              </button>
+            </div>
+          ) : null}
+          {rooms.length === 0 && !loading && !loadError ? (
+            <div className="zf-squad-empty">No active review rooms.</div>
+          ) : null}
+          {rooms.map((room) => {
+            const link = reviewShareUrls.get(room.id);
+            const openBusy = busy === `review:${room.id}`;
+            const revokeBusy = busy === `review-revoke:${room.id}`;
+            return (
+              <article key={room.id} className="zf-squad-feed-item">
+                <div className="zf-squad-row" style={{ flexWrap: 'nowrap' }}>
+                  <span style={{ fontSize: 13, fontWeight: 600 }}>{room.title || 'Untitled review'}</span>
+                  {activeRoomId === room.id ? <span className="zf-squad-dim">· open</span> : null}
+                  <span className="zf-squad-dim" style={{ marginLeft: 'auto' }}>
+                    {room.controlMode === 'host_leads' ? 'Host leads' : 'Shared control'} · {timeAgo(room.createdAt)}
+                  </span>
+                </div>
+                {link ? (
+                  <span className="zf-squad-url" title={link}>
+                    {link}
+                  </span>
+                ) : null}
+                <div className="zf-squad-row">
+                  <button type="button" className="zf-cta zf-cta-sm" disabled={openBusy} onClick={() => void onOpen(room.id)}>
+                    {openBusy ? 'Opening…' : 'Open Review Room'}
+                  </button>
+                  <button
+                    type="button"
+                    className="zf-btn"
+                    disabled={!link}
+                    onClick={() => void copyLink(room.id)}
+                    title={link ? link : 'The browser link is only shown to the session that created the room'}
+                  >
+                    Copy Browser Link
+                  </button>
+                  <button
+                    type="button"
+                    className="zf-btn-ghost zf-btn"
+                    disabled={revokeBusy}
+                    onClick={() => {
+                      if (armed !== room.id) {
+                        setArmed(room.id);
+                        return;
+                      }
+                      setArmed(null);
+                      void onRevoke(room.id);
+                    }}
+                    onBlur={() => setArmed((a) => (a === room.id ? null : a))}
+                  >
+                    {revokeBusy ? 'Revoking…' : armed === room.id ? 'Confirm Revoke' : 'Revoke Room'}
+                  </button>
+                </div>
+              </article>
+            );
+          })}
         </div>
       )}
     </section>

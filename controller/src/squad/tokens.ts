@@ -214,6 +214,46 @@ export function parseSignedMediaQuery(
 }
 
 // =====================================================================================
+// Phase 3: member review tickets — room-scoped, short-lived, member-bound (HMAC-SHA256).
+// Lets Studio join a review room's WebSocket / media without ever holding the member bearer token.
+// =====================================================================================
+export interface ReviewTicketGrant {
+  roomId: string;
+  memberId: string;
+  authVersion: number;
+  expMs: number;
+}
+
+const REVIEW_TICKET_RE = /^rvt1\.([A-Za-z0-9_-]{8,512})\.([A-Za-z0-9_-]{43})$/;
+
+function reviewTicketSig(keyB64: string, body: string): string {
+  return crypto.createHmac('sha256', Buffer.from(keyB64, 'base64')).update(`zf-review-ticket-v1|${body}`).digest('base64url');
+}
+
+export function mintReviewTicket(keyB64: string, g: ReviewTicketGrant): string {
+  const body = Buffer.from(JSON.stringify({ r: g.roomId, m: g.memberId, v: Math.trunc(g.authVersion), e: Math.trunc(g.expMs) }), 'utf8').toString('base64url');
+  return `rvt1.${body}.${reviewTicketSig(keyB64, body)}`;
+}
+
+/** Verifies HMAC + expiry only. Callers MUST also check the member is active, authVersion current, room not revoked. */
+export function verifyReviewTicket(keyB64: string, ticket: unknown, nowMs = Date.now()): ReviewTicketGrant | null {
+  if (typeof ticket !== 'string') return null;
+  const m = REVIEW_TICKET_RE.exec(ticket);
+  if (!m) return null;
+  const want = Buffer.from(reviewTicketSig(keyB64, m[1]));
+  const got = Buffer.from(m[2]);
+  if (want.length !== got.length || !crypto.timingSafeEqual(want, got)) return null;
+  try {
+    const p = JSON.parse(Buffer.from(m[1], 'base64url').toString('utf8'));
+    if (typeof p?.r !== 'string' || typeof p?.m !== 'string' || !Number.isInteger(p?.v) || !Number.isInteger(p?.e)) return null;
+    if (p.e < nowMs) return null;
+    return { roomId: p.r, memberId: p.m, authVersion: p.v, expMs: p.e };
+  } catch {
+    return null;
+  }
+}
+
+// =====================================================================================
 // A1: IPC nonce
 // =====================================================================================
 export function generateIpcNonce(bytes = 32): string {

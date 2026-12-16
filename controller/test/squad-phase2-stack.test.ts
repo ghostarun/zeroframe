@@ -112,7 +112,7 @@ describe('P2-W1 hubDb v2', () => {
       raw.close();
 
       const s2 = new SquadHubStore({ dbPath });
-      assert.equal(SQUAD_HUB_SCHEMA_VERSION, 2);
+      assert.equal(SQUAD_HUB_SCHEMA_VERSION, 3);
       assert.ok(isPhase2Store(s2));
       assert.equal(s2.getConfig().hubId, hubId);
       assert.equal(s2.getMember(member.id)?.displayName, 'Old Timer');
@@ -129,7 +129,7 @@ describe('P2-W1 hubDb v2', () => {
       s2.close();
 
       const raw2 = new DatabaseSync(dbPath);
-      assert.equal(Number(raw2.prepare('PRAGMA user_version').get()!.user_version), 2);
+      assert.equal(Number(raw2.prepare('PRAGMA user_version').get()!.user_version), 3);
       const tables = raw2.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all().map((r) => String(r.name));
       for (const t of ['hub_presence', 'squad_matches', 'squad_moments', 'members', 'assets']) assert.ok(tables.includes(t), t);
       const cols = raw2.prepare('PRAGMA table_info(squad_moments)').all().map((r) => String(r.name));

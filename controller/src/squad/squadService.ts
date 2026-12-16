@@ -30,7 +30,8 @@ import {
 } from './contracts.js';
 import { CloudflaredManager } from './cloudflaredManager.js';
 import { HubSupervisor } from './hubSupervisor.js';
-import { SquadClient, type SquadClientOptions } from './squadClient.js';
+import { SquadClient, type ReviewRoomSession, type SquadClientOptions } from './squadClient.js';
+import type { ReviewControlMode, ReviewRoom } from './reviewRoomProtocol.js';
 import { canonicalizeOrigin } from './tokens.js';
 import {
   MultiPovError,
@@ -466,6 +467,28 @@ export class SquadService {
 
   getMoment(momentId: string): Promise<unknown> {
     return this.requireActiveClient().getMoment(momentId);
+  }
+
+  // ===================================================================================
+  // Phase 3: frame-synced review rooms (on the connected hub, or the host's own hub while hosting)
+  // ===================================================================================
+  listReviews(): Promise<{ rooms: ReviewRoom[] }> {
+    return this.requireActiveClient().listReviews();
+  }
+
+  async createReview(input: { assetId: string; title?: string; controlMode?: ReviewControlMode }): Promise<ReviewRoomSession & { roomToken: string; shareUrl: string }> {
+    const client = this.requireActiveClient();
+    const out = await client.createReview(input);
+    // wsUrl / mediaUrl stay on the client's own origin (loopback for the host); the browser link must be public.
+    return { ...out, shareUrl: this.publicUrlFor(client, out.shareUrl) };
+  }
+
+  openReview(roomId: string): Promise<ReviewRoomSession & { strokes: unknown[]; tags: unknown[] }> {
+    return this.requireActiveClient().openReview(roomId);
+  }
+
+  revokeReview(roomId: string): Promise<{ ok: boolean; room: ReviewRoom | null; closedSockets: number }> {
+    return this.requireActiveClient().revokeReview(roomId);
   }
 
   private exportsDir(): string {

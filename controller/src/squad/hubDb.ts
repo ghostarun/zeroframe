@@ -1,5 +1,5 @@
 // ZeroFrame Squad Hub — SQLite store (W1). Opened ONLY by the hub child process.
-// Separate database file (squad-hub.sqlite), WAL, PRAGMA user_version = 2 (v2 = Phase 2 additive tables).
+// Separate database file (squad-hub.sqlite), WAL, PRAGMA user_version = 3 (v2 = Phase 2, v3 = Phase 3 review rooms; additive).
 // Never receives ControllerContext; only contracts + tokens helpers.
 import fs from 'node:fs';
 import path from 'node:path';
@@ -50,10 +50,22 @@ import {
   type SquadMoment,
   type SquadMomentStatus,
 } from './stackMatcher.js';
+import {
+  MAX_TAG_LABEL,
+  isReviewControlMode,
+  isTelestratorTool,
+  sanitizePoints,
+  type ReviewControlMode,
+  type ReviewRoom,
+  type ReviewStroke,
+  type ReviewTag,
+  type TelestratorPoint,
+  type TelestratorTool,
+} from './reviewRoomProtocol.js';
 
 export const SQUAD_HUB_DB_FILENAME = 'squad-hub.sqlite';
-/** v1 = Phase 1 core; v2 = Phase 2 presence / squad_matches / squad_moments (additive). */
-export const SQUAD_HUB_SCHEMA_VERSION = 2;
+/** v1 = Phase 1 core; v2 = Phase 2 presence / squad_matches / squad_moments; v3 = Phase 3 review rooms (all additive). */
+export const SQUAD_HUB_SCHEMA_VERSION = 3;
 const LAST_SEEN_THROTTLE_MS = 30_000;
 const ASSET_KINDS: readonly AssetKind[] = ['pov_clip', 'shared_clip', 'multipov_export', 'review_source'];
 const REACTIONS: readonly ReactionEmoji[] = ['fire', 'skull', 'laugh', 'trophy'];
@@ -131,7 +143,33 @@ export function isPhase2Store(s: unknown): s is ISquadPhase2Store {
   return !!o && typeof o.upsertPresence === 'function' && typeof o.createSquadMatch === 'function' && typeof o.createSquadMoment === 'function';
 }
 
-export class SquadHubStore implements ISquadHubStore, ISquadPhase2Store {
+/** Phase 3 (v3) review-room store surface. Feature-detected by the server/realtime (isReviewStore). */
+export interface ISquadReviewStore {
+  createReviewRoom(input: { assetId: string; title: string; hostMemberId: string; controlMode?: ReviewControlMode }): { room: ReviewRoom; roomToken: string };
+  getReviewRoom(id: string): ReviewRoom | null;
+  /** Looks up by capability token (only the sha256 is stored). Returns revoked rooms too; callers check revokedAt. */
+  getReviewRoomByToken(roomToken: string): ReviewRoom | null;
+  listReviewRooms(opts?: { includeRevoked?: boolean }): ReviewRoom[];
+  revokeReviewRoom(id: string): ReviewRoom | null;
+  setReviewRoomControlMode(id: string, mode: ReviewControlMode): ReviewRoom;
+  appendReviewStroke(input: { roomId: string; authorId: string; authorName: string; color: string; tool: TelestratorTool; points: TelestratorPoint[]; timeSec: number }): ReviewStroke;
+  /** Removes the author's most recent stroke; null when there is none. */
+  undoReviewStroke(roomId: string, authorId: string): ReviewStroke | null;
+  /** Clears every stroke in the room, or only one author's when authorId is given. Returns rows removed. */
+  clearReviewStrokes(roomId: string, authorId?: string | null): number;
+  listReviewStrokes(roomId: string): ReviewStroke[];
+  addReviewTag(input: { roomId: string; authorId: string; authorName: string; label: string; timeSec: number }): ReviewTag;
+  listReviewTags(roomId: string): ReviewTag[];
+}
+
+export function isReviewStore(s: unknown): s is ISquadReviewStore {
+  const o = s as Partial<ISquadReviewStore> | null;
+  return !!o && typeof o.createReviewRoom === 'function' && typeof o.getReviewRoomByToken === 'function' && typeof o.appendReviewStroke === 'function';
+}
+
+const REVIEW_TOKEN_RE = /^[A-Za-z0-9_-]{16,128}$/;
+
+export class SquadHubStore implements ISquadHubStore, ISquadPhase2Store, ISquadReviewStore {
   readonly dbPath: string;
   private readonly db: DatabaseSync;
   private readonly now: () => number;
@@ -164,8 +202,29 @@ export class SquadHubStore implements ISquadHubStore, ISquadPhase2Store {
     this.tx(() => {
       if (version < 1) this.migrateV1();
       if (version < 2) this.migrateV2();
+      if (version < 3) this.migrateV3();
       this.db.exec(`PRAGMA user_version = ${SQUAD_HUB_SCHEMA_VERSION};`);
     });
+  }
+
+  /** v3 (Phase 3, additive): frame-synced review rooms, telestrator strokes, timeline tags. */
+  private migrateV3(): void {
+    this.db.exec(`
+      CREATE TABLE IF NOT EXISTS squad_review_rooms (
+        id TEXT PRIMARY KEY, room_token TEXT UNIQUE NOT NULL, asset_id TEXT NOT NULL, title TEXT NOT NULL,
+        host_member_id TEXT NOT NULL, control_mode TEXT NOT NULL DEFAULT 'host_leads', revoked_at TEXT, created_at TEXT NOT NULL
+      );
+      CREATE TABLE IF NOT EXISTS squad_review_strokes (
+        id TEXT PRIMARY KEY, room_id TEXT NOT NULL, author_id TEXT NOT NULL, author_name TEXT NOT NULL, color TEXT NOT NULL,
+        tool TEXT NOT NULL, points_json TEXT NOT NULL, time_sec REAL NOT NULL, created_at TEXT NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS squad_review_strokes_room ON squad_review_strokes(room_id, created_at);
+      CREATE TABLE IF NOT EXISTS squad_review_tags (
+        id TEXT PRIMARY KEY, room_id TEXT NOT NULL, author_id TEXT NOT NULL, author_name TEXT NOT NULL, label TEXT NOT NULL,
+        time_sec REAL NOT NULL, created_at TEXT NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS squad_review_tags_room ON squad_review_tags(room_id, time_sec);
+    `);
   }
 
   /** v2 (Phase 2, additive): presence, squad matches (stacks), squad moments. */
@@ -1016,6 +1075,161 @@ export class SquadHubStore implements ISquadHubStore, ISquadPhase2Store {
       this.db.prepare('UPDATE assets SET moment_id = ?, squad_match_id = ? WHERE id = ?').run(momentId, m.squadMatchId, assetId);
       return this.getSquadMoment(momentId)!;
     });
+  }
+
+  // ===================================================================================
+  // Phase 3 (v3): review rooms, telestrator strokes, tags
+  // ===================================================================================
+  private mapReviewRoom(r: Row): ReviewRoom {
+    const mode = str(r.control_mode);
+    return {
+      id: str(r.id), assetId: str(r.asset_id), title: str(r.title), hostMemberId: str(r.host_member_id),
+      controlMode: isReviewControlMode(mode) ? mode : 'host_leads', revokedAt: strOrNull(r.revoked_at), createdAt: str(r.created_at),
+    };
+  }
+
+  private mapReviewStroke(r: Row): ReviewStroke {
+    let points: TelestratorPoint[] = [];
+    try { points = sanitizePoints(JSON.parse(str(r.points_json))) ?? []; } catch { points = []; }
+    return {
+      id: str(r.id), roomId: str(r.room_id), authorId: str(r.author_id), authorName: str(r.author_name), color: str(r.color),
+      tool: str(r.tool) as TelestratorTool, points, timeSec: num(r.time_sec), createdAt: str(r.created_at),
+    };
+  }
+
+  private mapReviewTag(r: Row): ReviewTag {
+    return {
+      id: str(r.id), roomId: str(r.room_id), authorId: str(r.author_id), authorName: str(r.author_name), label: str(r.label),
+      timeSec: num(r.time_sec), createdAt: str(r.created_at),
+    };
+  }
+
+  private cleanTimeSec(v: unknown): number {
+    const t = Number(v);
+    if (!Number.isFinite(t) || t < 0 || t > 86_400) throw new SquadError('invalid_request', 'timeSec must be 0..86400', 400);
+    return Math.round(t * 1000) / 1000;
+  }
+
+  createReviewRoom(input: { assetId: string; title: string; hostMemberId: string; controlMode?: ReviewControlMode }): { room: ReviewRoom; roomToken: string } {
+    const mode = input.controlMode ?? 'host_leads';
+    if (!isReviewControlMode(mode)) throw new SquadError('invalid_request', 'invalid controlMode', 400);
+    const hostMemberId = String(input.hostMemberId ?? '');
+    if (!hostMemberId) throw new SquadError('invalid_request', 'hostMemberId required', 400);
+    return this.tx(() => {
+      const asset = this.getAsset(input.assetId);
+      if (!asset) throw new SquadError('not_found', 'asset not found', 404);
+      const roomToken = generateOpaqueToken();
+      const id = newId('rvr');
+      this.db.prepare(`INSERT INTO squad_review_rooms(id, room_token, asset_id, title, host_member_id, control_mode, revoked_at, created_at)
+        VALUES(?, ?, ?, ?, ?, ?, NULL, ?)`).run(
+        id, hashTokenSha256(roomToken), asset.id, cleanText(input.title, 120) || asset.title, hostMemberId, mode, this.iso(),
+      );
+      return { room: this.getReviewRoom(id)!, roomToken };
+    });
+  }
+
+  getReviewRoom(id: string): ReviewRoom | null {
+    this.assertOpen();
+    const r = this.db.prepare('SELECT * FROM squad_review_rooms WHERE id = ?').get(String(id ?? ''));
+    return r ? this.mapReviewRoom(r) : null;
+  }
+
+  getReviewRoomByToken(roomToken: string): ReviewRoom | null {
+    this.assertOpen();
+    if (typeof roomToken !== 'string' || !REVIEW_TOKEN_RE.test(roomToken)) return null;
+    const r = this.db.prepare('SELECT * FROM squad_review_rooms WHERE room_token = ?').get(hashTokenSha256(roomToken));
+    if (!r || !verifyTokenHash(roomToken, str(r.room_token))) return null;
+    return this.mapReviewRoom(r);
+  }
+
+  /** Newest first; active rooms only unless includeRevoked. */
+  listReviewRooms(opts?: { includeRevoked?: boolean }): ReviewRoom[] {
+    this.assertOpen();
+    const sql = opts?.includeRevoked
+      ? 'SELECT * FROM squad_review_rooms ORDER BY created_at DESC, rowid DESC'
+      : 'SELECT * FROM squad_review_rooms WHERE revoked_at IS NULL ORDER BY created_at DESC, rowid DESC';
+    return this.db.prepare(sql).all().map((r) => this.mapReviewRoom(r));
+  }
+
+  revokeReviewRoom(id: string): ReviewRoom | null {
+    return this.tx(() => {
+      const room = this.getReviewRoom(id);
+      if (!room) return null;
+      if (!room.revokedAt) this.db.prepare('UPDATE squad_review_rooms SET revoked_at = ? WHERE id = ?').run(this.iso(), room.id);
+      return this.getReviewRoom(room.id);
+    });
+  }
+
+  setReviewRoomControlMode(id: string, mode: ReviewControlMode): ReviewRoom {
+    if (!isReviewControlMode(mode)) throw new SquadError('invalid_request', 'invalid controlMode', 400);
+    return this.tx(() => {
+      const room = this.getReviewRoom(id);
+      if (!room) throw new SquadError('not_found', 'review room not found', 404);
+      this.db.prepare('UPDATE squad_review_rooms SET control_mode = ? WHERE id = ?').run(mode, room.id);
+      return this.getReviewRoom(room.id)!;
+    });
+  }
+
+  appendReviewStroke(input: { roomId: string; authorId: string; authorName: string; color: string; tool: TelestratorTool; points: TelestratorPoint[]; timeSec: number }): ReviewStroke {
+    if (!isTelestratorTool(input.tool)) throw new SquadError('invalid_request', 'tool must be pen|arrow|circle', 400);
+    const points = sanitizePoints(input.points);
+    if (!points) throw new SquadError('invalid_request', 'points must be 1..512 normalized {x,y}', 400);
+    const color = /^#[0-9A-Fa-f]{6}$/.test(String(input.color ?? '')) ? String(input.color).toUpperCase() : '#FF5A36';
+    const timeSec = this.cleanTimeSec(input.timeSec);
+    return this.tx(() => {
+      const room = this.getReviewRoom(input.roomId);
+      if (!room || room.revokedAt) throw new SquadError('not_found', 'review room not found', 404);
+      const id = newId('rvs');
+      this.db.prepare(`INSERT INTO squad_review_strokes(id, room_id, author_id, author_name, color, tool, points_json, time_sec, created_at)
+        VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(
+        id, room.id, String(input.authorId), cleanText(input.authorName, 32) || 'Guest', color, input.tool, JSON.stringify(points), timeSec, this.iso(),
+      );
+      return this.mapReviewStroke(this.db.prepare('SELECT * FROM squad_review_strokes WHERE id = ?').get(id)!);
+    });
+  }
+
+  undoReviewStroke(roomId: string, authorId: string): ReviewStroke | null {
+    return this.tx(() => {
+      const r = this.db.prepare('SELECT * FROM squad_review_strokes WHERE room_id = ? AND author_id = ? ORDER BY created_at DESC, rowid DESC LIMIT 1')
+        .get(String(roomId ?? ''), String(authorId ?? ''));
+      if (!r) return null;
+      this.db.prepare('DELETE FROM squad_review_strokes WHERE id = ?').run(str(r.id));
+      return this.mapReviewStroke(r);
+    });
+  }
+
+  clearReviewStrokes(roomId: string, authorId?: string | null): number {
+    this.assertOpen();
+    const res = authorId
+      ? this.db.prepare('DELETE FROM squad_review_strokes WHERE room_id = ? AND author_id = ?').run(String(roomId ?? ''), String(authorId))
+      : this.db.prepare('DELETE FROM squad_review_strokes WHERE room_id = ?').run(String(roomId ?? ''));
+    return num(res.changes);
+  }
+
+  listReviewStrokes(roomId: string): ReviewStroke[] {
+    this.assertOpen();
+    return this.db.prepare('SELECT * FROM squad_review_strokes WHERE room_id = ? ORDER BY created_at ASC, rowid ASC')
+      .all(String(roomId ?? '')).map((r) => this.mapReviewStroke(r));
+  }
+
+  addReviewTag(input: { roomId: string; authorId: string; authorName: string; label: string; timeSec: number }): ReviewTag {
+    const label = cleanText(input.label, MAX_TAG_LABEL);
+    if (!label) throw new SquadError('invalid_request', `label must be 1..${MAX_TAG_LABEL} characters`, 400);
+    const timeSec = this.cleanTimeSec(input.timeSec);
+    return this.tx(() => {
+      const room = this.getReviewRoom(input.roomId);
+      if (!room || room.revokedAt) throw new SquadError('not_found', 'review room not found', 404);
+      const id = newId('rvt');
+      this.db.prepare(`INSERT INTO squad_review_tags(id, room_id, author_id, author_name, label, time_sec, created_at)
+        VALUES(?, ?, ?, ?, ?, ?, ?)`).run(id, room.id, String(input.authorId), cleanText(input.authorName, 32) || 'Guest', label, timeSec, this.iso());
+      return this.mapReviewTag(this.db.prepare('SELECT * FROM squad_review_tags WHERE id = ?').get(id)!);
+    });
+  }
+
+  listReviewTags(roomId: string): ReviewTag[] {
+    this.assertOpen();
+    return this.db.prepare('SELECT * FROM squad_review_tags WHERE room_id = ? ORDER BY time_sec ASC, rowid ASC')
+      .all(String(roomId ?? '')).map((r) => this.mapReviewTag(r));
   }
 
   // ===================================================================================

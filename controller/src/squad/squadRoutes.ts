@@ -205,6 +205,24 @@ export function createSquadRouter(squad: SquadService): Router {
     return squad.exportDirectorCut({ cuts, format: b.format, title: optStr(b.title, 'title', 120) });
   }));
 
+  // ---------------- Phase 3: frame-synced VOD review rooms ----------------
+  r.get('/client/reviews', wrap(() => squad.listReviews()));
+  r.post('/client/reviews', wrap((req, res) => {
+    const b = req.body ?? {};
+    if (typeof b.assetId !== 'string' || !ID_RE.test(b.assetId)) throw new SquadError('invalid_request', 'assetId required');
+    let controlMode: 'host_leads' | 'shared' | undefined;
+    if (b.controlMode !== undefined && b.controlMode !== null) {
+      if (b.controlMode !== 'host_leads' && b.controlMode !== 'shared') throw new SquadError('invalid_request', 'controlMode must be host_leads|shared');
+      controlMode = b.controlMode;
+    }
+    return squad.createReview({ assetId: b.assetId, title: optStr(b.title, 'title', 120), controlMode }).then((out) => {
+      res.status(201);
+      return out; // { room, roomToken, shareUrl, wsUrl, mediaUrl, authToken (room-scoped ticket), isHost, displayName }
+    });
+  }));
+  r.get('/client/reviews/:id', wrap((req) => squad.openReview(id(req, 'id'))));
+  r.post('/client/reviews/:id/revoke', wrap((req) => squad.revokeReview(id(req, 'id'))));
+
   r.use('/', (_req: Request, res: Response) => {
     res.status(404).json({ error: { code: 'not_found', message: 'squad route not found' } });
   });

@@ -42,7 +42,8 @@ import {
   type UploadSession,
   type UploadStatusResponse,
 } from './contracts.js';
-import type { ISquadPhase2Store } from './hubDb.js';
+import { isReviewStore, type ISquadPhase2Store, type ISquadReviewStore } from './hubDb.js';
+import { isReviewControlMode, type ReviewControlMode, type ReviewRoom } from './reviewRoomProtocol.js';
 import { SquadRealtimeHub } from './hubRealtime.js';
 import {
   PRESENCE_STATES,
@@ -56,11 +57,14 @@ import {
   type SquadMoment,
 } from './stackMatcher.js';
 import { SHARE_PAGE_CSP, renderSharePage, renderShareUnavailablePage, safeDownloadName } from './hubSharePage.js';
+import { REVIEW_PAGE_CSP, renderReviewRoomHtml } from './hubReviewPage.js';
 import {
   canonicalizeOrigin,
   createRebindProof,
   hostKeyFingerprint,
+  mintReviewTicket,
   newId,
+  verifyReviewTicket,
   parseSignedMediaQuery,
   sha256Hex,
   signedMediaQuery,
@@ -78,6 +82,17 @@ const REACTIONS: readonly ReactionEmoji[] = ['fire', 'skull', 'laugh', 'trophy']
 const CLIENT_UPLOAD_ID_RE = /^[A-Za-z0-9_-]{16,64}$/;
 const SHARE_TOKEN_RE = /^[A-Za-z0-9_-]{16,128}$/;
 const ID_RE = /^[A-Za-z0-9_-]{1,80}$/;
+/** Member review tickets cover a long review session; revocation / authVersion bump ends them early. */
+const REVIEW_TICKET_TTL_MS = 12 * 60 * 60_000;
+
+/** Static page for unknown / revoked review rooms (no scripts; safe under REVIEW_PAGE_CSP). */
+const REVIEW_ENDED_HTML = `<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer"><meta name="robots" content="noindex,nofollow">
+<title>Review Room Ended or Not Found</title>
+<style>body{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;background:#0b0d12;color:#e6e8ee;font:15px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;text-align:center;padding:24px}
+div{background:#121621;border:1px solid #252c3e;border-radius:12px;padding:28px 32px;max-width:420px}h1{font-size:20px;margin:0 0 8px}p{margin:0;color:#8b93a7}</style>
+</head><body><div><h1>Review Room Ended or Not Found</h1><p>This review link was revoked by the host or never existed.</p></div></body></html>`;
 
 // =====================================================================================
 // Rate limiting (fixed window). Key is NEVER derived from X-Forwarded-For.
@@ -292,6 +307,9 @@ export class SquadHubServer {
         const r = this.store.resolveShare(t);
         return r ? { shareId: r.share.id } : null;
       },
+      reviewStore: isReviewStore(opts.store) ? opts.store : null,
+      resolveReviewTicket: (t) => this.resolveReviewTicket(t),
+      now: this.now,
     });
     this.app = this.buildApp();
     this.httpServer = http.createServer(this.app);
@@ -889,6 +907,60 @@ export class SquadHubServer {
       res.json(next);
     });
 
+    // ---------------- Phase 3: frame-synced review rooms ----------------
+    app.post('/hub/reviews', auth, json, (req, res) => {
+      const rv = this.reviews();
+      const member = res.locals.member as HubMember;
+      const b = req.body ?? {};
+      if (typeof b.assetId !== 'string' || !ID_RE.test(b.assetId)) throw bad('assetId required');
+      const asset = this.store.getAsset(b.assetId);
+      if (!asset) throw new SquadError('not_found', 'asset not found', 404);
+      const title = b.title == null || b.title === '' ? asset.title : cleanText(b.title, 'title', 1, 120);
+      let controlMode: ReviewControlMode = 'host_leads';
+      if (b.controlMode != null) {
+        if (!isReviewControlMode(b.controlMode)) throw bad('controlMode must be host_leads|shared');
+        controlMode = b.controlMode;
+      }
+      const { room, roomToken } = rv.createReviewRoom({ assetId: asset.id, title, hostMemberId: member.id, controlMode });
+      res.setHeader('Cache-Control', 'no-store');
+      res.status(201).json({ room, roomToken, shareUrl: `/s/review/${roomToken}`, ...this.reviewTicketFor(member, room.id) });
+    });
+
+    app.get('/hub/reviews', auth, (_req, res) => {
+      res.json({ rooms: this.reviews().listReviewRooms() });
+    });
+
+    app.get('/hub/reviews/:id', auth, (req, res) => {
+      const rv = this.reviews();
+      const member = res.locals.member as HubMember;
+      const room = rv.getReviewRoom(paramId(req, 'id'));
+      if (!room || room.revokedAt) throw new SquadError('not_found', 'review room not found', 404);
+      res.setHeader('Cache-Control', 'no-store');
+      res.json({ room, strokes: rv.listReviewStrokes(room.id), tags: rv.listReviewTags(room.id), ...this.reviewTicketFor(member, room.id) });
+    });
+
+    app.post('/hub/reviews/:id/revoke', auth, (req, res) => {
+      const rv = this.reviews();
+      const member = res.locals.member as HubMember;
+      const room = rv.getReviewRoom(paramId(req, 'id'));
+      if (!room) throw new SquadError('not_found', 'review room not found', 404);
+      if (room.hostMemberId !== member.id && member.role !== 'host') throw new SquadError('forbidden', 'only the room host or hub host may revoke', 403);
+      const revoked = rv.revokeReviewRoom(room.id);
+      const closedSockets = this.realtime.closeReviewRoomSockets(room.id);
+      res.json({ ok: true, room: revoked, closedSockets });
+    });
+
+    app.get('/hub/reviews/:id/media', async (req, res) => {
+      const rv = this.reviews();
+      const room = this.authorizeReviewMedia(rv, req, paramId(req, 'id'));
+      const asset = this.store.getAsset(room.assetId);
+      if (!asset) throw new SquadError('not_found', 'asset not found', 404);
+      // Capability-gated (roomToken / ticket / bearer, re-checked per Range request), so Studio's <video> on the
+      // loopback controller origin may load it cross-origin.
+      res.setHeader('Cross-Origin-Resource-Policy', 'cross-origin');
+      await sendMediaFile(req, res, this.vault.resolveRel(asset.fileRelPath));
+    });
+
     // ---------------- shares ----------------
     app.post('/hub/shares', auth, json, (req, res) => {
       const member = res.locals.member as HubMember;
@@ -959,6 +1031,29 @@ export class SquadHubServer {
       await sendMediaFile(req, res, this.vault.resolveRel(r.asset.thumbRelPath));
     });
 
+    // ---------------- public review-room capability (browser guests) ----------------
+    app.get('/s/review/:roomToken', (req, res) => {
+      res.setHeader('Content-Security-Policy', REVIEW_PAGE_CSP);
+      res.setHeader('Cache-Control', 'no-store');
+      res.setHeader('Content-Type', 'text/html; charset=utf-8');
+      const roomToken = req.params.roomToken;
+      const rv = isReviewStore(this.store) ? this.store : null;
+      const room = rv && typeof roomToken === 'string' && SHARE_TOKEN_RE.test(roomToken) ? rv.getReviewRoomByToken(roomToken) : null;
+      if (!rv || !room || room.revokedAt) return void res.status(404).send(REVIEW_ENDED_HTML);
+      res.status(200).send(
+        renderReviewRoomHtml({
+          roomId: room.id,
+          roomToken,
+          title: room.title,
+          hubName: this.store.getConfig().hubName,
+          mediaUrl: `/hub/reviews/${encodeURIComponent(room.id)}/media?roomToken=${encodeURIComponent(roomToken)}`,
+          controlMode: room.controlMode,
+          initialStrokes: rv.listReviewStrokes(room.id),
+          initialTags: rv.listReviewTags(room.id),
+        }),
+      );
+    });
+
     // ---------------- fallbacks ----------------
     app.use((_req, res) => sendError(res, new SquadError('not_found', 'not found', 404)));
     app.use((err: any, _req: Request, res: Response, _next: NextFunction) => {
@@ -980,6 +1075,56 @@ export class SquadHubServer {
       throw new SquadError('hub_disabled', 'squad presence/stacks are not supported by this hub store', 503);
     }
     return s as ISquadPhase2Store;
+  }
+
+  private reviews(): ISquadReviewStore {
+    if (!isReviewStore(this.store)) throw new SquadError('hub_disabled', 'review rooms are not supported by this hub store', 503);
+    return this.store;
+  }
+
+  /** Room-scoped member ticket (Studio WS + media). Never the member bearer token. */
+  private reviewTicketFor(member: HubMember, roomId: string): { memberTicket: string; memberTicketExpiresAtMs: number } {
+    const expMs = this.now() + REVIEW_TICKET_TTL_MS;
+    const memberTicket = mintReviewTicket(this.store.getConfig().signingKeyB64, { roomId, memberId: member.id, authVersion: member.authVersion, expMs });
+    return { memberTicket, memberTicketExpiresAtMs: expMs };
+  }
+
+  /** HMAC + expiry + member still active at the same authVersion (revocation kills tickets instantly). */
+  private resolveReviewTicket(ticket: unknown): { member: HubMember; roomId: string } | null {
+    try {
+      const g = verifyReviewTicket(this.store.getConfig().signingKeyB64, ticket, this.now());
+      if (!g || !ID_RE.test(g.roomId)) return null;
+      const member = this.store.getMember(g.memberId);
+      if (!member || member.status !== 'active' || member.authVersion !== g.authVersion) return null;
+      return { member, roomId: g.roomId };
+    } catch {
+      return null;
+    }
+  }
+
+  /**
+   * Review media: member Bearer (room must exist and be active => else 404) OR `?roomToken=` capability
+   * (must resolve to this exact, non-revoked room => else 401). Re-checked on every Range request.
+   */
+  private authorizeReviewMedia(rv: ISquadReviewStore, req: Request, roomId: string): ReviewRoom {
+    if (req.headers.authorization) {
+      if (!this.bearer(req)) throw new SquadError('unauthorized', 'invalid member token', 401);
+      const room = rv.getReviewRoom(roomId);
+      if (!room || room.revokedAt) throw new SquadError('not_found', 'review room not found', 404);
+      return room;
+    }
+    if (typeof req.query.ticket === 'string') {
+      const t = this.resolveReviewTicket(req.query.ticket);
+      if (!t || t.roomId !== roomId) throw new SquadError('unauthorized', 'review ticket invalid or expired', 401);
+      const room = rv.getReviewRoom(roomId);
+      if (!room || room.revokedAt) throw new SquadError('unauthorized', 'review room revoked', 401);
+      return room;
+    }
+    const token = typeof req.query.roomToken === 'string' ? req.query.roomToken : null;
+    if (!token || !SHARE_TOKEN_RE.test(token)) throw new SquadError('unauthorized', 'room token required', 401);
+    const room = rv.getReviewRoomByToken(token);
+    if (!room || room.id !== roomId || room.revokedAt) throw new SquadError('unauthorized', 'room token invalid or revoked', 401);
+    return room;
   }
 
   /**

@@ -340,7 +340,71 @@ export const squadApi = {
     post<MultiPovExportResult>('/api/squad/client/multipov/quad', input),
   exportDirectorCut: (input: ExportDirectorCutInput) =>
     post<MultiPovExportResult>('/api/squad/client/multipov/director', input),
+
+  // Phase 3: frame-synced VOD review rooms
+  listSquadReviews: () => listSquadReviews(),
+  createSquadReview: (input: CreateSquadReviewInput) => createSquadReview(input),
+  openSquadReview: (roomId: string) => openSquadReview(roomId),
+  revokeSquadReview: (roomId: string) => revokeSquadReview(roomId),
 };
+
+// ---------------------------------------------------------------------------------------
+// Phase 3: review rooms. `authToken` is a short-lived, room-scoped hub review ticket (never the member token).
+// ---------------------------------------------------------------------------------------
+export type SquadReviewControlMode = 'host_leads' | 'shared';
+
+export interface SquadReviewRoom {
+  id: string;
+  assetId: string;
+  title: string;
+  hostMemberId: string;
+  controlMode: SquadReviewControlMode;
+  revokedAt: string | null;
+  createdAt: string;
+}
+
+export interface SquadReviewSession {
+  room: SquadReviewRoom;
+  wsUrl: string;
+  mediaUrl: string;
+  authToken: string;
+  authTokenExpiresAtMs: number;
+  isHost: boolean;
+  displayName: string;
+}
+
+export interface CreateSquadReviewResult extends SquadReviewSession {
+  /** Browser guest capability; only revealed at creation. */
+  roomToken: string;
+  /** Public `/s/review/:roomToken` link (tunnel origin while hosting). */
+  shareUrl: string;
+}
+
+export interface CreateSquadReviewInput {
+  assetId: string;
+  title?: string;
+  controlMode?: SquadReviewControlMode;
+}
+
+export function listSquadReviews(): Promise<{ rooms: SquadReviewRoom[] }> {
+  return request<{ rooms: SquadReviewRoom[] }>('/api/squad/client/reviews');
+}
+
+export function createSquadReview(input: CreateSquadReviewInput): Promise<CreateSquadReviewResult> {
+  return post<CreateSquadReviewResult>('/api/squad/client/reviews', input);
+}
+
+export function openSquadReview(roomId: string): Promise<SquadReviewSession & { strokes: unknown[]; tags: unknown[] }> {
+  return request<SquadReviewSession & { strokes: unknown[]; tags: unknown[] }>(
+    `/api/squad/client/reviews/${encodeURIComponent(roomId)}`,
+  );
+}
+
+export function revokeSquadReview(roomId: string): Promise<{ ok: boolean; room: SquadReviewRoom | null; closedSockets: number }> {
+  return post<{ ok: boolean; room: SquadReviewRoom | null; closedSockets: number }>(
+    `/api/squad/client/reviews/${encodeURIComponent(roomId)}/revoke`,
+  );
+}
 // ---------------------------------------------------------------------------------------
 // Live updates: core SSE emits 'squad.status' | 'squad.feed' | 'squad.job'.
 // ---------------------------------------------------------------------------------------

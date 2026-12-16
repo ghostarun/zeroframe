@@ -37,8 +37,23 @@ import {
 } from './contracts.js';
 import { canonicalizeOrigin, newId, verifyRebindProof } from './tokens.js';
 import { uploadFileChunked, type ChunkUploadOptions, type ChunkUploadProgress } from './chunkUploader.js';
+import type { ReviewControlMode, ReviewRoom } from './reviewRoomProtocol.js';
 
 export const CLIENT_CREDENTIAL_FILE = 'squad-client.json';
+
+/**
+ * Everything Studio needs to open a review room. `authToken` is a room-scoped, short-lived hub review ticket
+ * (`rvt1.*`), never the member bearer token.
+ */
+export interface ReviewRoomSession {
+  room: ReviewRoom;
+  wsUrl: string;
+  mediaUrl: string;
+  authToken: string;
+  authTokenExpiresAtMs: number;
+  isHost: boolean;
+  displayName: string;
+}
 
 export interface SquadClientOptions {
   /** Directory for the persisted credential file. */
@@ -371,6 +386,48 @@ export class SquadClient implements ISquadClient {
 
   async getMoment(momentId: string): Promise<unknown> {
     return (await this.authed<unknown>('GET', `/hub/moments/${encodeURIComponent(momentId)}`)).json;
+  }
+
+  // ---------------- Phase 3: frame-synced review rooms ----------------
+  /** Active review rooms on the hub. */
+  async listReviews(): Promise<{ rooms: ReviewRoom[] }> {
+    const { json } = await this.authed<{ rooms?: ReviewRoom[] }>('GET', '/hub/reviews');
+    return { rooms: Array.isArray(json?.rooms) ? json.rooms.filter((r) => r && !r.revokedAt) : [] };
+  }
+
+  /** Create a review room. URLs are absolute on this client's hub origin (the service maps shareUrl public). */
+  async createReview(body: { assetId: string; title?: string; controlMode?: ReviewControlMode }): Promise<ReviewRoomSession & { roomToken: string; shareUrl: string }> {
+    const { json } = await this.authed<{ room: ReviewRoom; roomToken: string; shareUrl: string; memberTicket: string; memberTicketExpiresAtMs: number }>(
+      'POST', '/hub/reviews', body,
+    );
+    const base = this.requireCred().hubUrl;
+    return { ...this.reviewSession(json.room, json.memberTicket, json.memberTicketExpiresAtMs), roomToken: json.roomToken, shareUrl: base + json.shareUrl };
+  }
+
+  /** Re-open an active room (fresh member ticket; the browser roomToken is only revealed at creation). */
+  async openReview(roomId: string): Promise<ReviewRoomSession & { strokes: unknown[]; tags: unknown[] }> {
+    const { json } = await this.authed<{ room: ReviewRoom; strokes: unknown[]; tags: unknown[]; memberTicket: string; memberTicketExpiresAtMs: number }>(
+      'GET', `/hub/reviews/${encodeURIComponent(roomId)}`,
+    );
+    return { ...this.reviewSession(json.room, json.memberTicket, json.memberTicketExpiresAtMs), strokes: json.strokes ?? [], tags: json.tags ?? [] };
+  }
+
+  async revokeReview(roomId: string): Promise<{ ok: boolean; room: ReviewRoom | null; closedSockets: number }> {
+    const { json } = await this.authed<{ ok: boolean; room: ReviewRoom | null; closedSockets: number }>('POST', `/hub/reviews/${encodeURIComponent(roomId)}/revoke`);
+    return { ok: !!json?.ok, room: json?.room ?? null, closedSockets: Number(json?.closedSockets ?? 0) };
+  }
+
+  private reviewSession(room: ReviewRoom, ticket: string, expMs: number): ReviewRoomSession {
+    const base = this.requireCred().hubUrl;
+    return {
+      room,
+      wsUrl: base.replace(/^http/, 'ws') + '/hub/ws',
+      mediaUrl: `${base}/hub/reviews/${encodeURIComponent(room.id)}/media?ticket=${encodeURIComponent(ticket)}`,
+      authToken: ticket,
+      authTokenExpiresAtMs: Number(expMs) || 0,
+      isHost: room.hostMemberId === this.cred?.memberId,
+      displayName: this.cred?.displayName ?? '',
+    };
   }
 
   /** Download a hub asset (via a short-lived signed stream URL) to `destPath` (atomic rename). */
