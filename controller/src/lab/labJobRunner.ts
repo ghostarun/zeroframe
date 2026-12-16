@@ -2,7 +2,7 @@ import { spawn, type ChildProcess } from 'node:child_process';
 import os from 'node:os';
 import type { ControllerContext } from '../context.js';
 
-export type LabJobKind = 'sonar' | 'death_court' | 'comms_transcribe';
+export type LabJobKind = 'sonar' | 'death_court' | 'match_reel' | 'comms_transcribe';
 
 export type LabJobStatus = 'running' | 'completed' | 'aborted_game_active' | 'cancelled' | 'failed';
 

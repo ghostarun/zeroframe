@@ -55,6 +55,7 @@ const KIND_BADGE: Record<MarkerKind, { glyph: string; label: string; color: stri
   potg: { glyph: '🏆', label: 'POTG', color: 'var(--pin-potg)' },
   ace: { glyph: '♛', label: 'Ace', color: 'var(--pin-ace)' },
   clutch: { glyph: '❖', label: 'Clutch', color: 'var(--pin-clutch)' },
+  objective_banner: { glyph: '◈', label: 'Objective', color: 'var(--ink-dim)' },
   victory: { glyph: '▲', label: 'Win', color: 'var(--pin-victory)' },
   defeat: { glyph: '▼', label: 'Loss', color: 'var(--pin-defeat)' },
   laugh: { glyph: '☺', label: 'Laugh', color: 'var(--pin-laugh)' },

@@ -536,11 +536,10 @@ export function MatchSidebar(props: MatchSidebarProps) {
                   className="zf-btn"
                   style={{ flex: 1, padding: '5px 8px', fontSize: 11.5 }}
                   onClick={() => props.onOpenDeathReel?.(focusedMatch)}
-                  title="Pick deaths from this match and render a slow-mo Death Reel"
+                  title="Open Match Reels Studio (Kills, Hype, Laughs, Rage & slow-mo Death Reel)"
                 >
                   <Skull size={12} />
-                  Death Reel
-                  {focusedMatch.marker_counts.death > 0 ? ` (${focusedMatch.marker_counts.death})` : ''}
+                  Match Reels
                 </button>
               )}
             </div>

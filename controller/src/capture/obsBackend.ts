@@ -184,6 +184,8 @@ export class ObsWebsocketBackend implements CaptureBackend {
   private readonly silentSinceMs = new Map<2 | 3 | 4, number>();
   private readonly lastWasapiBounceMs = new Map<2 | 3 | 4, number>();
   private lastMeterEvalMs = 0;
+  private lastDiscordSampleMs = 0;
+  private readonly discordMeterRing: Array<{ tsMs: number; peakDb: number }> = [];
   private lastWindowRebindAtMs = 0;
 
   constructor(opts: ObsBackendOptions) {
@@ -431,9 +433,17 @@ export class ObsWebsocketBackend implements CaptureBackend {
       }
     });
 
-    // 4-Track WASAPI Dead-Stream Watchdog via InputVolumeMeters (throttled to ~1 Hz)
+    // 4-Track WASAPI Dead-Stream Watchdog + Live Discord Meter Ring via InputVolumeMeters
     this.obs.on('InputVolumeMeters', (data) => {
       const nowMs = Date.now();
+      const inputs = Array.isArray(data?.inputs)
+        ? (data.inputs as Array<Record<string, unknown>>)
+        : [];
+      // Lightweight ~10 Hz sample of Track 3 (Discord) peak dB for live Squad Laugh/Hype correlation (0 extra OS hooks!)
+      if (inputs.length > 0 && nowMs - this.lastDiscordSampleMs >= 100) {
+        this.lastDiscordSampleMs = nowMs;
+        this.recordDiscordMeterSample(inputs, nowMs);
+      }
       if (
         this.options.volumeMeterThrottleMs > 0 &&
         nowMs - this.lastMeterEvalMs < this.options.volumeMeterThrottleMs
@@ -441,11 +451,60 @@ export class ObsWebsocketBackend implements CaptureBackend {
         return;
       }
       this.lastMeterEvalMs = nowMs;
-      const inputs = Array.isArray(data?.inputs)
-        ? (data.inputs as Array<Record<string, unknown>>)
-        : [];
       void this.processVolumeMeters(inputs, nowMs);
     });
+  }
+
+  private recordDiscordMeterSample(inputs: Array<Record<string, unknown>>, nowMs: number): void {
+    const discordSpec = EXPECTED_AUDIO_SOURCES.find((s) => s.track === 3);
+    if (!discordSpec) return;
+    for (const rawInput of inputs) {
+      const lowerName = String(rawInput.inputName ?? '').toLowerCase();
+      if (!discordSpec.keywords.some((kw) => lowerName.includes(kw))) continue;
+      const { peakDb } = extractPeakDbFromMeterEntry(rawInput);
+      this.discordMeterRing.push({ tsMs: nowMs, peakDb });
+      // Keep rolling 60s window (<= 600 tiny numbers)
+      const cutoff = nowMs - 60_000;
+      while (this.discordMeterRing.length > 600 || (this.discordMeterRing.length > 0 && this.discordMeterRing[0]!.tsMs < cutoff)) {
+        this.discordMeterRing.shift();
+      }
+      break;
+    }
+  }
+
+  public getLiveDiscordCorrelation(windowMs = 2500): {
+    correlated: boolean;
+    peakDb: number | null;
+    baselineDb: number | null;
+    deltaDb: number | null;
+    sampleCount: number;
+  } {
+    const nowMs = Date.now();
+    const cutoff = nowMs - 60_000;
+    const valid = this.discordMeterRing.filter((s) => s.tsMs >= cutoff && Number.isFinite(s.peakDb));
+    if (valid.length < 3) {
+      return { correlated: false, peakDb: null, baselineDb: null, deltaDb: null, sampleCount: valid.length };
+    }
+    const recentCutoff = nowMs - Math.max(500, windowMs);
+    const recent = valid.filter((s) => s.tsMs >= recentCutoff);
+    if (recent.length === 0) {
+      return { correlated: false, peakDb: null, baselineDb: null, deltaDb: null, sampleCount: valid.length };
+    }
+    const active = valid.map((s) => s.peakDb).filter((db) => db > -52).sort((a, b) => a - b);
+    const baselineDb =
+      active.length >= 5
+        ? active[Math.floor(active.length * 0.5)]!
+        : -42;
+    const recentPeakDb = recent.reduce((m, s) => (s.peakDb > m ? s.peakDb : m), -96);
+    const deltaDb = Number((recentPeakDb - baselineDb).toFixed(1));
+    const correlated = recentPeakDb >= -26 && deltaDb >= 7.5;
+    return {
+      correlated,
+      peakDb: Number(recentPeakDb.toFixed(1)),
+      baselineDb: Number(baselineDb.toFixed(1)),
+      deltaDb,
+      sampleCount: valid.length,
+    };
   }
 
   private async processVolumeMeters(

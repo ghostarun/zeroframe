@@ -1,0 +1,67 @@
+{
+  "version": "1.0",
+  "description": "Ground-truth synthetic + real-clip evaluation suite for ZeroFrame Engine A/B vocal DSP and event detectors.",
+  "audioCases": [
+    {
+      "id": "gated_normal_speech_zero_fp",
+      "description": "Gated mic with quiet floor (-65 dBFS) and continuous normal speech (-22 dBFS, 5 Hz syllables). MUST emit 0 laugh/hype/rage markers (reproduces P0-3 talk-as-laugh bug).",
+      "durationSec": 20,
+      "segments": [
+        { "kind": "normal_speech", "startSec": 1.0, "endSec": 5.5, "ampDb": -22, "syllableHz": 4.8 },
+        { "kind": "normal_speech", "startSec": 7.5, "endSec": 12.0, "ampDb": -21, "syllableHz": 5.2 },
+        { "kind": "normal_speech", "startSec": 14.0, "endSec": 18.5, "ampDb": -22, "syllableHz": 4.5 }
+      ],
+      "expected": []
+    },
+    {
+      "id": "desk_thump_and_click_rejection",
+      "description": "Normal speech baseline + 80 Hz desk slams + unvoiced impulse clicks. MUST reject desk thumps and clicks.",
+      "durationSec": 18,
+      "segments": [
+        { "kind": "normal_speech", "startSec": 1.0, "endSec": 6.0, "ampDb": -23, "syllableHz": 4.5 },
+        { "kind": "desk_thump", "startSec": 8.0, "endSec": 8.35, "ampDb": -4 },
+        { "kind": "normal_speech", "startSec": 10.0, "endSec": 14.0, "ampDb": -23, "syllableHz": 4.5 },
+        { "kind": "impulse_click", "startSec": 15.5, "endSec": 15.62, "ampDb": -3 }
+      ],
+      "expected": []
+    },
+    {
+      "id": "true_laugh_hype_rage_over_speech",
+      "description": "Active speaker (-24 dBFS speech anchor) with 1 real intermittent laugh (8.0s), 1 real hype shout (17.0s), and 1 real clipped rage (26.0s).",
+      "durationSec": 32,
+      "segments": [
+        { "kind": "normal_speech", "startSec": 0.8, "endSec": 5.5, "ampDb": -24, "syllableHz": 4.6 },
+        { "kind": "laugh", "startSec": 8.0, "endSec": 9.4, "ampDb": -14, "bursts": 5 },
+        { "kind": "normal_speech", "startSec": 11.5, "endSec": 14.8, "ampDb": -24, "syllableHz": 4.4 },
+        { "kind": "hype", "startSec": 17.0, "endSec": 17.85, "ampDb": -10 },
+        { "kind": "normal_speech", "startSec": 20.5, "endSec": 24.0, "ampDb": -24, "syllableHz": 4.8 },
+        { "kind": "rage", "startSec": 26.0, "endSec": 26.9, "ampDb": -1 }
+      ],
+      "expected": [
+        { "kind": "laugh", "timestampSec": 8.7, "toleranceSec": 1.2 },
+        { "kind": "hype", "timestampSec": 17.4, "toleranceSec": 1.0 },
+        { "kind": "rage", "timestampSec": 26.4, "toleranceSec": 1.0 }
+      ]
+    }
+  ],
+  "eventCases": [
+    {
+      "id": "finals_flash_cofire_and_objective_demotion",
+      "game": "the_finals",
+      "raw": [
+        { "timestampSec": 100.0, "kind": "kill", "confidence": 0.72, "label": "Kill", "signalMargin": 0.05 },
+        { "timestampSec": 100.2, "kind": "death", "confidence": 0.88, "label": "Death", "signalMargin": 0.14 },
+        { "timestampSec": 100.2, "kind": "objective_banner", "confidence": 0.80, "label": "Cashout", "signalMargin": 0.09 },
+        { "timestampSec": 140.0, "kind": "kill", "confidence": 0.86, "label": "Kill 1", "signalMargin": 0.12 },
+        { "timestampSec": 143.4, "kind": "kill", "confidence": 0.88, "label": "Kill 2", "signalMargin": 0.14 },
+        { "timestampSec": 146.1, "kind": "kill", "confidence": 0.91, "label": "Kill 3", "signalMargin": 0.16 },
+        { "timestampSec": 210.0, "kind": "objective_banner", "confidence": 0.76, "label": "Cashout", "signalMargin": 0.08 }
+      ],
+      "expected": [
+        { "kind": "death", "timestampSec": 100.2, "toleranceSec": 0.5 },
+        { "kind": "multikill", "timestampSec": 140.0, "toleranceSec": 0.5, "killCount": 3 },
+        { "kind": "objective_banner", "timestampSec": 210.0, "toleranceSec": 0.5 }
+      ]
+    }
+  ]
+}

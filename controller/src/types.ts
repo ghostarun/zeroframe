@@ -30,6 +30,7 @@ export type MarkerKind =
   | 'round_start'
   | 'spike_plant'
   | 'clutch'
+  | 'objective_banner'
   | 'ace'
   | 'hype'
   | 'laugh'
@@ -42,6 +43,7 @@ export type MarkerSource =
   | 'lab_sonar'
   | 'ow2_scanner'
   | 'ow2_event_ocr'
+  | 'the_finals_event_scan'
   | 'valorant_scanner'
   | 'match_detector';
 
@@ -312,6 +314,7 @@ export interface MatchMarkerCounts {
   round_start: number;
   spike_plant: number;
   clutch: number;
+  objective_banner: number;
   ace: number;
   laugh: number;
   rage: number;
@@ -654,6 +657,13 @@ export interface HypeEventInput {
   source?: string;
   game?: GameId;
   timestamp?: string;
+  eventStartUtc?: string;
+  peakUtc?: string;
+  speechAnchorDb?: number;
+  intermittency?: number;
+  voicingRatio?: number;
+  discordCorrelated?: boolean;
+  discordDeltaDb?: number;
 }
 
 export interface ScannerState {

@@ -710,6 +710,7 @@ const MARKER_WINDOW_SPEC: Record<MarkerKind, { pre: number; post: number; weight
   kill: { pre: 7, post: 3, weight: 1.5 },
   death: { pre: 12, post: 4, weight: 0.6 },
   round_start: { pre: 2, post: 6, weight: 0.5 },
+  objective_banner: { pre: 0, post: 0, weight: 0 },
 };
 
 /**

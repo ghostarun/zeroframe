@@ -28,7 +28,7 @@ import {
 import { api, subscribeEvents } from './api';
 import { AudioRack } from './components/AudioRack';
 import { CaptureGuardView } from './components/CaptureGuardView';
-import { DeathReelModal } from './components/DeathReelModal';
+import { MatchReelsModal } from './components/MatchReelsModal';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { PlayerTelestrator } from './components/PlayerTelestrator';
 import { SessionAlertsPrompt } from './components/SessionAlertsPrompt';
@@ -248,6 +248,7 @@ export function App() {
   // Native Graduated Surface state (Telestrator, Death Reel, Weekly Recap, Tilt, Wayfinder)
   const [drawMode, setDrawMode] = useState(false);
   const [deathReelMatch, setDeathReelMatch] = useState<MatchSummary | null>(null);
+  const [matchReelsInitialMode, setMatchReelsInitialMode] = useState<import('./types').MatchReelMode | undefined>(undefined);
   const [weeklyRecapOpen, setWeeklyRecapOpen] = useState(false);
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [tiltRefreshKey, setTiltRefreshKey] = useState(0);
@@ -1379,6 +1380,23 @@ export function App() {
         },
       },
       {
+        id: 'kills-reel',
+        group: 'Review & Clip',
+        title: 'Match Reels Studio (Kills, Hype, Laughs & Rage)',
+        description: 'Curate kills, multikills, squad laughs, hype pop-offs, or rage moments into 16:9, Shorts 9:16 +HUD, or Discord <10 MB.',
+        location: 'Sessions › Focused Match',
+        keywords: 'match reels kills hype laughs rage comedy compilation montage shorts',
+        icon: 'reel',
+        disabled: !selectedMatch,
+        onSelect: () => {
+          setTab('sessions');
+          if (selectedMatch) {
+            setMatchReelsInitialMode('kills');
+            setDeathReelMatch(selectedMatch);
+          }
+        },
+      },
+      {
         id: 'death-reel',
         group: 'Review & Clip',
         title: 'Match Death Reel Picker',
@@ -1389,7 +1407,10 @@ export function App() {
         disabled: !selectedMatch,
         onSelect: () => {
           setTab('sessions');
-          if (selectedMatch) setDeathReelMatch(selectedMatch);
+          if (selectedMatch) {
+            setMatchReelsInitialMode('deaths');
+            setDeathReelMatch(selectedMatch);
+          }
         },
       },
       {
@@ -1814,7 +1835,10 @@ export function App() {
                 sources: ['favorites', 'suggested', 'custom'],
               });
             }}
-            onOpenDeathReel={(match) => setDeathReelMatch(match)}
+            onOpenDeathReel={(match) => {
+              setMatchReelsInitialMode(undefined);
+              setDeathReelMatch(match);
+            }}
             onOpenWeeklyRecap={() => setWeeklyRecapOpen(true)}
             onAnalyzeMatch={(match) => void handleAnalyzeMatch(match.id)}
             onLabelLibrary={() => {
@@ -2298,14 +2322,17 @@ export function App() {
               onQuickTrim={handleQuickTrim}
               onTrimComedyMoment={(marker) => {
                 const dur = Math.max(1, videoDuration);
-                const s = Math.max(0, Number((marker.timestamp_sec - 6).toFixed(1)));
-                const e = Math.min(dur, Number((marker.timestamp_sec + 4).toFixed(1)));
+                // Unified smart reaction window table: Laugh -10/+3, Hype -6/+4, Rage -7/+2
+                const pre = marker.kind === 'laugh' ? 10 : marker.kind === 'rage' ? 7 : 6;
+                const post = marker.kind === 'laugh' ? 3 : marker.kind === 'rage' ? 2 : 4;
+                const s = Math.max(0, Number((marker.timestamp_sec - pre).toFixed(1)));
+                const e = Math.min(dur, Number((marker.timestamp_sec + post).toFixed(1)));
                 setTrimStart(s);
                 setTrimEnd(Math.max(s + 1, e));
                 setExportPreset('discord_10mb');
                 setExportDoneCopied(false);
                 seekTo(s);
-                notify(`Trimmed 10s around "${marker.label || marker.kind}" for Discord <10 MB`, 'mint');
+                notify(`Clip Reaction (${Math.round(e - s)}s) around "${marker.label || marker.kind}" for Discord <10 MB`, 'mint');
               }}
               onSplitMatchHere={(sec) => void handleSplitMatchHere(sec)}
               onScanAudio={() => void handleScanAudio()}
@@ -3116,10 +3143,14 @@ export function App() {
       />
 
       {deathReelMatch && (
-        <ErrorBoundary name="Death Reel">
-          <DeathReelModal
+        <ErrorBoundary name="Match Reels">
+          <MatchReelsModal
             match={deathReelMatch}
-            onClose={() => setDeathReelMatch(null)}
+            initialMode={matchReelsInitialMode}
+            onClose={() => {
+              setDeathReelMatch(null);
+              setMatchReelsInitialMode(undefined);
+            }}
             onJumpToClip={(clipId, ts) => {
               const owner = matches.find((m) => m.clips.some((c) => c.id === clipId));
               if (owner) setSelectedMatchId(owner.id);
@@ -3132,6 +3163,7 @@ export function App() {
             }}
             onNotify={notify}
             onRevealFile={handleRevealFile}
+            onMarkersChanged={() => void refreshMatches()}
           />
         </ErrorBoundary>
       )}

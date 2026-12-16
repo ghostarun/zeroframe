@@ -69,6 +69,7 @@ export class ControllerContext {
   public activeSessionId: string | null = null;
   public activeMatchId: string | null = null;
   public activeMatchStartedMs: number | null = null;
+  private lastLiveVocalEventMs = 0;
   private finalizingMatchId: string | null = null;
   private finalizingMatchStartedMs: number | null = null;
   private finalizingSessionId: string | null = null;
@@ -792,6 +793,145 @@ export class ControllerContext {
     }
 
     return { clip, saveDurationMs: saved.saveDurationMs, feedbackMs };
+  }
+
+  /**
+   * P0-1 Fix: In full_match / session_continuous mode, bypass HypeCoordinator's 8s aftermath timer & 8s cooldown
+   * so live vocal markers are stamped immediately at `eventStartUtc` (not 8-10s late!) with full acoustic
+   * telemetry + live OBS InputVolumeMeters Discord correlation in `metadata_json`.
+   */
+  public async recordLiveVocalMarker(
+    input: import('./types.js').HypeEventInput,
+  ): Promise<import('./services/hype.js').HypeHandleResult> {
+    const settings = this.db.getSettings();
+    const kind: import('./types.js').VocalEmotionKind =
+      input.kind === 'laugh' || input.kind === 'rage' ? input.kind : 'hype';
+    const burstCount = Math.max(0, Math.round(Number(input.burstCount ?? 0)));
+    const clipRatio = Math.max(0, Math.min(1, Number(input.clipRatio ?? 0)));
+    const effectiveThreshold =
+      kind === 'laugh' && burstCount >= 3
+        ? Math.max(5, settings.hypeThresholdDb - 4)
+        : Math.max(6, settings.hypeThresholdDb - 2);
+
+    if (input.deltaDb < effectiveThreshold || input.durationMs < settings.hypeMinMs) {
+      return {
+        accepted: false,
+        action: 'below_threshold',
+        kind,
+        aftermathSec: 0,
+        cooldownRemainingSec: 0,
+        mergedCount: 0,
+      };
+    }
+
+    const curStatus = await this.backend.getStatus();
+    if (!curStatus.recordingActive) {
+      return {
+        accepted: false,
+        action: 'cooldown_suppressed',
+        kind,
+        aftermathSec: 0,
+        cooldownRemainingSec: 0,
+        mergedCount: 0,
+      };
+    }
+
+    const parseIso = (raw?: string): number | null => {
+      if (!raw) return null;
+      const t = Date.parse(raw);
+      return Number.isFinite(t) ? t : null;
+    };
+    const nowMs = Date.now();
+    const rawEventMs = parseIso(input.eventStartUtc) ?? parseIso(input.timestamp) ?? nowMs;
+    const eventMs = Math.max(nowMs - 60_000, Math.min(nowMs + 5_000, rawEventMs));
+
+    // Full-match de-bounce: merge bursts within 2.0s without losing subsequent moments 10s later
+    if (this.lastLiveVocalEventMs > 0 && Math.abs(eventMs - this.lastLiveVocalEventMs) < 2000) {
+      return {
+        accepted: true,
+        action: 'merged',
+        kind,
+        aftermathSec: 0,
+        cooldownRemainingSec: 0,
+        mergedCount: 1,
+      };
+    }
+    this.lastLiveVocalEventMs = eventMs;
+
+    const obsDiscord = this.backend.getLiveDiscordCorrelation
+      ? this.backend.getLiveDiscordCorrelation(2500)
+      : { correlated: false, peakDb: null, baselineDb: null, deltaDb: null, sampleCount: 0 };
+    const discordCorrelated = Boolean(input.discordCorrelated || obsDiscord.correlated);
+    const discordDeltaDb = input.discordDeltaDb ?? obsDiscord.deltaDb ?? null;
+
+    const baseConf = Math.max(0.5, Math.min(0.95, Number(input.confidence ?? 0.78)));
+    const confidence = Number(Math.min(0.97, baseConf + (discordCorrelated ? 0.1 : 0)).toFixed(2));
+    const kindTag = kind === 'laugh' ? 'Laugh' : kind === 'rage' ? 'Rage' : 'Hype';
+    const squadTag = discordCorrelated ? 'Squad ' : 'Mic ';
+    const detailSuffix =
+      kind === 'laugh' && burstCount >= 3
+        ? ` · ${burstCount} bursts`
+        : kind === 'rage' && clipRatio >= 0.03
+          ? ' · clipped'
+          : '';
+    const markerLabel = `${squadTag}${kindTag} (+${input.deltaDb.toFixed(1)} dB${detailSuffix}, peak ${input.peakDb.toFixed(1)} dBFS)`;
+
+    const session = await this.ensureActiveSession({ mode: curStatus.mode });
+    const occurredIso = new Date(eventMs).toISOString();
+    const bucket2s = Math.floor(eventMs / 2000);
+    const marker = this.db.createMarker({
+      clip_id: null,
+      session_id: session.id,
+      match_id: this.activeMatchId,
+      timestamp_sec: 0,
+      occurred_at: occurredIso,
+      kind,
+      label: markerLabel,
+      confidence,
+      source: 'hype_audio',
+      detector_version: 'live_dsp_v2',
+      dedupe_key: `live_vocal:${kind}:${bucket2s}`,
+      review_state: 'suggested',
+      metadata: {
+        engine: 'live_dsp_v2',
+        rawSource: input.source ?? 'winmm_vocal_dsp',
+        peakDb: Number(input.peakDb.toFixed(1)),
+        baselineDb: Number(input.baselineDb.toFixed(1)),
+        speechAnchorDb:
+          input.speechAnchorDb !== undefined ? Number(input.speechAnchorDb.toFixed(1)) : null,
+        deltaDb: Number(input.deltaDb.toFixed(1)),
+        durationMs: Math.round(input.durationMs),
+        burstCount,
+        clipRatio: Number(clipRatio.toFixed(4)),
+        intermittency:
+          input.intermittency !== undefined ? Number(input.intermittency.toFixed(3)) : null,
+        voicingRatio:
+          input.voicingRatio !== undefined ? Number(input.voicingRatio.toFixed(3)) : null,
+        discordCorrelated,
+        discordDeltaDb,
+        eventStartUtc: occurredIso,
+        peakUtc: input.peakUtc ?? null,
+      },
+    });
+    this.sse.broadcast('bookmark.created', { marker, clip: null });
+    this.sse.broadcast('hype.triggered', {
+      kind,
+      action: 'scheduled',
+      deltaDb: input.deltaDb,
+      peakDb: input.peakDb,
+      discordCorrelated,
+      occurredAt: occurredIso,
+      mode: curStatus.mode,
+    });
+
+    return {
+      accepted: true,
+      action: 'scheduled',
+      kind,
+      aftermathSec: 0,
+      cooldownRemainingSec: 0,
+      mergedCount: 1,
+    };
   }
 
   private async persistExternalReplay(saved: {

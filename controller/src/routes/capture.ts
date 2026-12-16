@@ -290,6 +290,13 @@ export function createCaptureRouter(ctx: ControllerContext): Router {
       source?: string;
       game?: GameId;
       timestamp?: string;
+      eventStartUtc?: string;
+      peakUtc?: string;
+      speechAnchorDb?: number;
+      intermittency?: number;
+      voicingRatio?: number;
+      discordCorrelated?: boolean;
+      discordDeltaDb?: number;
     };
 
     const peakDb = Number(body.peakDb ?? -10);
@@ -335,19 +342,48 @@ export function createCaptureRouter(ctx: ControllerContext): Router {
       return;
     }
 
-    const result = ctx.hype.handleEvent({
-      kind,
-      peakDb,
-      baselineDb,
-      deltaDb,
-      durationMs,
-      burstCount: body.burstCount !== undefined ? Number(body.burstCount) : undefined,
-      clipRatio: body.clipRatio !== undefined ? Number(body.clipRatio) : undefined,
-      confidence: body.confidence !== undefined ? Number(body.confidence) : undefined,
-      source: body.source ?? 'mic_hype',
-      game: body.game,
-      timestamp: body.timestamp,
-    });
+    const result =
+      curStatus.mode === 'full_match' || curStatus.mode === 'session_continuous'
+        ? await ctx.recordLiveVocalMarker({
+            kind,
+            peakDb,
+            baselineDb,
+            deltaDb,
+            durationMs,
+            burstCount: body.burstCount !== undefined ? Number(body.burstCount) : undefined,
+            clipRatio: body.clipRatio !== undefined ? Number(body.clipRatio) : undefined,
+            confidence: body.confidence !== undefined ? Number(body.confidence) : undefined,
+            source: body.source ?? 'mic_hype',
+            game: body.game,
+            timestamp: body.timestamp,
+            eventStartUtc: body.eventStartUtc,
+            peakUtc: body.peakUtc,
+            speechAnchorDb: body.speechAnchorDb !== undefined ? Number(body.speechAnchorDb) : undefined,
+            intermittency: body.intermittency !== undefined ? Number(body.intermittency) : undefined,
+            voicingRatio: body.voicingRatio !== undefined ? Number(body.voicingRatio) : undefined,
+            discordCorrelated: body.discordCorrelated,
+            discordDeltaDb: body.discordDeltaDb !== undefined ? Number(body.discordDeltaDb) : undefined,
+          })
+        : ctx.hype.handleEvent({
+            kind,
+            peakDb,
+            baselineDb,
+            deltaDb,
+            durationMs,
+            burstCount: body.burstCount !== undefined ? Number(body.burstCount) : undefined,
+            clipRatio: body.clipRatio !== undefined ? Number(body.clipRatio) : undefined,
+            confidence: body.confidence !== undefined ? Number(body.confidence) : undefined,
+            source: body.source ?? 'mic_hype',
+            game: body.game,
+            timestamp: body.timestamp,
+            eventStartUtc: body.eventStartUtc,
+            peakUtc: body.peakUtc,
+            speechAnchorDb: body.speechAnchorDb !== undefined ? Number(body.speechAnchorDb) : undefined,
+            intermittency: body.intermittency !== undefined ? Number(body.intermittency) : undefined,
+            voicingRatio: body.voicingRatio !== undefined ? Number(body.voicingRatio) : undefined,
+            discordCorrelated: body.discordCorrelated,
+            discordDeltaDb: body.discordDeltaDb !== undefined ? Number(body.discordDeltaDb) : undefined,
+          });
 
     res.status(result.accepted ? 202 : 200).json(result);
   });

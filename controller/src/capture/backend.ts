@@ -39,6 +39,14 @@ export type CaptureEventListener = (event: CaptureBackendEvent) => void;
  * a future native C++20/NVENC backend can drop in behind this exact contract
  * without modifying a single line of the controller, SQLite layer, or Clip Studio.
  */
+export interface LiveDiscordMeterCorrelation {
+  correlated: boolean;
+  peakDb: number | null;
+  baselineDb: number | null;
+  deltaDb: number | null;
+  sampleCount: number;
+}
+
 export interface CaptureBackend {
   connect(): Promise<void>;
   disconnect(): Promise<void>;
@@ -54,6 +62,7 @@ export interface CaptureBackend {
   getAudioHealth(): Promise<AudioHealthReport>;
   getObsStats?(): Promise<ObsTelemetryStats | null>;
   getCurrentRecordingPath?(): string | null;
+  getLiveDiscordCorrelation?(windowMs?: number): LiveDiscordMeterCorrelation;
   startStream(opts?: StreamStartOptions): Promise<CaptureStatus>;
   stopStream(): Promise<CaptureStatus>;
   onEvent(listener: CaptureEventListener): () => void;

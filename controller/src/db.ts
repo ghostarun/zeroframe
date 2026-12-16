@@ -1781,6 +1781,7 @@ export class ZeroFrameDB {
       spike_plant: 3,
       kill: 2,
       round_start: 1,
+      objective_banner: 0,
       death: 1,
     };
 
@@ -1842,6 +1843,7 @@ export class ZeroFrameDB {
         round_start: 0,
         spike_plant: 0,
         clutch: 0,
+        objective_banner: 0,
         ace: 0,
         bookmark: 0,
         total: 0,
@@ -1870,7 +1872,7 @@ export class ZeroFrameDB {
           if (m.kind in counts) {
             counts[m.kind] += 1;
           }
-          if (m.kind !== 'death' && m.kind !== 'round_start') counts.total += 1;
+          if (m.kind !== 'death' && m.kind !== 'round_start' && m.kind !== 'objective_banner') counts.total += 1;
           const prio = kindPriority[m.kind] ?? 1;
           if (prio > bestPriority) {
             bestPriority = prio;

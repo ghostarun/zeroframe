@@ -958,6 +958,51 @@ export const api = {
         body: JSON.stringify(body),
       },
     ),
+  getMatchReelsOverview: (matchId: string) =>
+    request<import('./types').MatchReelsOverview>(
+      `/api/lab/match-reels/overview?matchId=${encodeURIComponent(matchId)}`,
+    ),
+  listMatchReels: (matchId: string, mode?: import('./types').MatchReelMode) =>
+    request<{ reels: import('./types').MatchReelRecord[] }>(
+      `/api/lab/match-reels/list?matchId=${encodeURIComponent(matchId)}${mode ? `&mode=${encodeURIComponent(mode)}` : ''}`,
+    ),
+  planMatchReel: (body: {
+    matchId: string;
+    mode: import('./types').MatchReelMode;
+    selectedMarkerIds?: string[];
+    format?: import('./types').MatchReelFormat;
+    audioMode?: import('./types').MatchReelAudioMode;
+    includeDiscordAudio?: boolean;
+    allowLonger?: boolean;
+    previewOnly?: boolean;
+  }) =>
+    request<{
+      plan: import('./types').MatchReelPlan;
+      candidates: import('./types').MatchReelCandidate[];
+      reel: import('./types').MatchReelRecord | null;
+    }>('/api/lab/match-reels/plan', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+  renderMatchReelAsync: (reelId: string) =>
+    request<{ accepted: boolean; job: LabAsyncJob; reel: import('./types').MatchReelRecord }>(
+      '/api/lab/match-reels/render',
+      {
+        method: 'POST',
+        body: JSON.stringify({ reelId, async: true }),
+      },
+    ),
+  copyMatchReelToClipboard: (reelId: string) =>
+    request<{ copied: boolean; outputPath?: string; error?: string }>(
+      `/api/lab/match-reels/${encodeURIComponent(reelId)}/copy-clipboard`,
+      { method: 'POST' },
+    ),
+  getAiAudioStatus: () =>
+    request<import('./types').AiAudioEngineStatus>('/api/lab/ai-audio/status'),
+  removeAiAudioPack: () =>
+    request<{ removed: boolean; aiRuntimeDir: string }>('/api/lab/ai-audio/pack', {
+      method: 'DELETE',
+    }),
 };
 
 export const SSE_EVENT_TYPES = [

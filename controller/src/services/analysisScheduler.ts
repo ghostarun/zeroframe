@@ -372,13 +372,22 @@ export class AnalysisSchedulerService {
       totalMarkersAdded += tailRes.markersAdded;
     }
 
-    // 3. Audio Emotion DSP (Laugh / Rage / Hype)
+    // 3. Audio Emotion DSP (Laugh / Rage / Hype) — abortable & surfaces real errors on explicit audio jobs
     if (runAudio) {
       for (const clip of targetClips) {
         if (signal.aborted || !this.canRunAnalysis()) return { markersAdded: totalMarkersAdded };
-        const audioRes = await this.opts.audioScanner.scanClipAudio(clip).catch(() => null);
-        if (audioRes && audioRes.markers.length > 0) {
-          totalMarkersAdded += audioRes.markers.length;
+        try {
+          const audioRes = await this.opts.audioScanner.scanClipAudio(clip, { signal });
+          if (audioRes && audioRes.markers.length > 0) {
+            totalMarkersAdded += audioRes.markers.length;
+          }
+        } catch (err) {
+          if (signal.aborted || !this.canRunAnalysis()) {
+            return { markersAdded: totalMarkersAdded };
+          }
+          if (job.kind === 'audio_emotion') {
+            throw err;
+          }
         }
       }
     }

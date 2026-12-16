@@ -477,6 +477,13 @@ export class ResilientBackendProxy implements CaptureBackend {
     return this.primary.getObsStats();
   }
 
+  getLiveDiscordCorrelation(windowMs?: number) {
+    if (!this.primaryConnected || !this.primary.getLiveDiscordCorrelation) {
+      return { correlated: false, peakDb: null, baselineDb: null, deltaDb: null, sampleCount: 0 };
+    }
+    return this.primary.getLiveDiscordCorrelation(windowMs);
+  }
+
   async startStream(opts?: StreamStartOptions): Promise<CaptureStatus> {
     if (!this.primaryConnected) {
       const reconnected = await this.tryReconnectOnce();

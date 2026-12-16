@@ -13,6 +13,29 @@ This project follows [Semantic Versioning](https://semver.org/) (`MAJOR.MINOR.PA
 
 ---
 
+## [7.6.0-canary.4] — 2026-12-16 *(Canary Branch `exp/hallucination` — Dual-Engine Audio v2, Kill Precision & Unified Match Reels Studio)*
+
+**Audit basis:** Opus High `$critic` audit (`CRITIC-REVIEW-OPUS-HIGH-DUAL-AUDIO-MATCH-REELS.md`) · **Matching desktop host:** `desktop-apps` `exp/hallucination` (`ZeroFrameDesktop 7.6.0-canary.4`)
+
+### Added & Fixed (Phase 0 + Phase 1 + Phase 2 Foundation)
+- **Live Vocal Timestamp & Non-Destructive Marker Plumbing (`context.ts`, `routes/capture.ts`, `audioEmotionScanner.ts`, `markerTrust.ts`):**
+  - Fixed P0-1: In `full_match` / `session_continuous` modes, `/api/capture/hype-event` now bypasses `HypeCoordinator`'s 8s aftermath timer and 8s cooldown, stamping `occurred_at = eventStartUtc` immediately with full acoustic metadata + live OBS `InputVolumeMeters` Track 3 Discord correlation (`obsBackend.ts`, `resilientBackend.ts`) and 2s burst deduplication.
+  - Fixed P0-2: `AudioEmotionScannerService.scanClipAudio()` now scopes rescan deletions strictly to its own unaccepted `offline_dsp_v2` rows—never deleting `live_dsp_v2` or `review_state === 'accepted'` markers—and reconciles matching live markers within `±3s` in-place.
+  - Added pure `markerProvenance(marker)` helper in `markerTrust.ts` alongside strict `isTrustedMarker()` enforcement, abortable `spawnLowPriority` audio decoding, and real error surfacing in `analysisScheduler.ts`.
+- **Speech-Anchor Audio DSP v2 + Dual-Track Synergy (`audioEmotionScanner.ts`, `tools/evalDetectors.ts`, `test/fixtures/detector-eval-v1.json`):**
+  - Fixed P0-3 talk-as-laugh saturation: Added 95–3800 Hz Butterworth vocal bandpass, 40 ms normalized pitch/voicing autocorrelation, active voiced speech-level anchoring (fixing gated-mic floor collapse), voicing-intermittency laugh discrimination, and Mic × Discord `Squad Laugh` / `Squad Hype` correlation + gameplay `Rage Death` / `Clutch Hype` cross-tagging.
+  - Added deterministic evaluation harness `npm run eval:detectors` (4/4 ground-truth suites passing at `P=1.00, R=1.00, F1=1.00, MAE=0.17s` + real-clip probe mode reducing a 31m THE FINALS recording from 51 noisy hits to 9 Mic / 17 Discord excursions).
+- **Kill-Precision Pass & Signal Truth (`nodeEventScanner.ts` -> `node_event_v2`):**
+  - Fixed P0-4: Added symmetric same-frame / `±1.4s` kill↔death flash co-fire suppression, demoted THE FINALS Cashout/Team Wipe banners to `objective_banner` (zero reel weight) with proper `the_finals_event_scan` source, preserved per-kill `killTimestamps[]` inside multikills, scaled confidence continuously by signal margin, and added bounded `±1.8s` @ 5 fps fine-pass refinement on coarse keyframe hits.
+- **Unified `Match Reels` Studio & All 4 FFmpeg Fixes (`lab/matchReels.ts`, `lab/routesAudioDeath.ts`, `MatchReelsModal.tsx`, `PrecisionTimeline.tsx`, `App.tsx`):**
+  - Generalized Death Reel into unified **`Match Reels`** (`Kills`, `Hype`, `Laughs`, `Rage`, `Deaths`, `All/Mix`) showing only non-empty tabs with counts, one shared Mix preview player (`/api/clips/:id/stream`), strict `markerTrust` unverified badges with 1-click **Accept**, privacy-first **`Game + Mic` default** (opt-in Track 3 Discord with `"Includes friends' voices"` banner), and `Clip Reaction` replacing `Comedy Trim` (`Laugh -10/+3`, `Hype -6/+4`, `Rage -7/+2`).
+  - Built all 4 Opus High FFmpeg fixes into `buildMatchReelFfmpegArgs`: `alimiter=limit=-1.5dB:level=disabled`, exact-duration per-card `afade` (zero `acrossfade` drift), source-resolution per-card `9:16 +HUD` crop before concat, two-pass `loudnorm` (`linear=true`), and strict `60s` cap on `Discord <10 MB`.
+- **Zero-CUDA Optional AI Pack Manager (`services/aiAudioPack.ts`):**
+  - Added on-demand `sherpa-onnx` CPU INT8 pack inspection & cleanup (`/api/lab/ai-audio/status`, `DELETE /api/lab/ai-audio/pack`) isolated inside `%LOCALAPPDATA%\ZeroFrame[-Canary]\ai-runtime\` with honest runtime+model sizing (`34 MB`, `requiresCuda: false`, zero bloat in base installer).
+- **Verification:** **132/132** controller unit tests passing (including 4 new P0–P2 regression suites in `test/dual-audio-match-reels.test.ts`), `npm run eval:detectors` 4/4 green, Studio `tsc --noEmit && vite build` clean.
+
+---
+
 ## [7.6.0-canary.3] — 2026-12-16 *(Canary Branch `exp/hallucination` — Opus High Critic Fix Wave + Wayfinder Implicit UI Architecture)*
 
 **Audit basis:** Opus High `$critic` live audit (`CRITIC-REVIEW-OPUS-HIGH-CANARY-NATIVE-V760.md`) · **Matching desktop host:** `desktop-apps` `exp/hallucination` (`ZeroFrameDesktop 7.6.0-canary.3`)

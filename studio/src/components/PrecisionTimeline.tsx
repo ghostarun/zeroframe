@@ -54,6 +54,7 @@ const PIN_META: Record<MarkerKind, { glyph: string; short: string; color: string
   potg: { glyph: '🏆', short: 'POTG', color: 'var(--pin-potg)' },
   ace: { glyph: '♛', short: 'ACE', color: 'var(--pin-ace)' },
   clutch: { glyph: '❖', short: 'Clutch', color: 'var(--pin-clutch)' },
+  objective_banner: { glyph: '◈', short: 'Obj', color: 'var(--ink-dim)' },
   victory: { glyph: '▲', short: 'Win', color: 'var(--pin-victory)' },
   defeat: { glyph: '▼', short: 'Loss', color: 'var(--pin-defeat)' },
   multikill: { glyph: '✦', short: 'Multi', color: 'var(--pin-multikill)' },
@@ -442,7 +443,7 @@ export function PrecisionTimeline({
                 {activeMarkerIdx + 1}/{visibleMarkers.length}
               </span>
               {onTrimComedyMoment &&
-                (activeMarker.kind === 'laugh' || activeMarker.kind === 'rage') && (
+                (activeMarker.kind === 'laugh' || activeMarker.kind === 'rage' || activeMarker.kind === 'hype') && (
                   <button
                     type="button"
                     className="zf-btn"
@@ -452,11 +453,11 @@ export function PrecisionTimeline({
                       borderColor: 'rgba(250, 204, 21, 0.45)',
                       color: '#fde047',
                     }}
-                    title="Trim around this laugh/rage moment and switch preset to Discord <10 MB"
+                    title="Snap In/Out to this reaction's smart setup-to-punchline window and switch preset to Discord <10 MB"
                     onClick={() => onTrimComedyMoment(activeMarker)}
                   >
                     <Scissors size={11} />
-                    Trim &lt;10 MB
+                    Clip Reaction
                   </button>
                 )}
             </>

@@ -30,6 +30,7 @@ export type MarkerKind =
   | 'round_start'
   | 'spike_plant'
   | 'clutch'
+  | 'objective_banner'
   | 'ace'
   | 'hype'
   | 'laugh'
@@ -42,6 +43,7 @@ export type MarkerSource =
   | 'lab_sonar'
   | 'ow2_scanner'
   | 'ow2_event_ocr'
+  | 'the_finals_event_scan'
   | 'valorant_scanner'
   | 'match_detector';
 
@@ -828,6 +830,7 @@ export interface MatchMarkerCounts {
   round_start: number;
   spike_plant: number;
   clutch: number;
+  objective_banner?: number;
   ace: number;
   laugh: number;
   rage: number;
@@ -1334,4 +1337,121 @@ export interface WeeklyRecapData {
   topCatchphrase: { phrase: string; count: number } | null;
   feedPosts: number;
   topPoster: { sender: string; posts: number } | null;
+}
+
+export type MatchReelMode = 'kills' | 'hype' | 'laughs' | 'rage' | 'deaths' | 'custom';
+export type MatchReelFormat = 'landscape_16x9' | 'shorts_9x16_hud' | 'discord_10mb';
+export type MatchReelAudioMode = 'game_mic' | 'game_mic_discord' | 'game_only';
+
+export interface MatchReelProvenance {
+  tier: 'manual' | 'accepted' | 'ai_verified' | 'fusion_verified' | 'live_dsp' | 'unverified';
+  label: string;
+  engine: string | null;
+  trusted: boolean;
+}
+
+export interface MatchReelCandidate {
+  markerId: string;
+  clipId: string;
+  filePath: string;
+  clipDurationSec: number;
+  audioTrackCount: number;
+  kind: string;
+  label: string;
+  matchSec: number;
+  clipSec: number;
+  startSec: number;
+  endSec: number;
+  durationSec: number;
+  confidence: number;
+  score: number;
+  trusted: boolean;
+  reviewState: string;
+  provenance: MatchReelProvenance;
+  killCount?: number;
+  squadCorrelated?: boolean;
+  gameplayCorrelated?: boolean;
+  badge: string;
+  thumbSec: number;
+}
+
+export interface MatchReelPlan {
+  matchId: string;
+  game: GameId | null;
+  mode: MatchReelMode;
+  format: MatchReelFormat;
+  audioMode: MatchReelAudioMode;
+  includeDiscordAudio: boolean;
+  maxDurationSec: number;
+  totalCandidates: number;
+  trustedCount: number;
+  includedCount: number;
+  truncated: number;
+  totalSec: number;
+  cards: Array<{
+    index: number;
+    markerId: string;
+    clipId: string;
+    badge: string;
+    label: string;
+    matchSec: number;
+    srcStartSec: number;
+    srcDurationSec: number;
+  }>;
+  warnings: string[];
+}
+
+export interface MatchReelRecord {
+  id: string;
+  match_id: string;
+  mode: MatchReelMode;
+  format: MatchReelFormat;
+  audio_mode: MatchReelAudioMode;
+  card_count: number;
+  duration_sec: number;
+  status: 'planned' | 'rendering' | 'completed' | 'failed';
+  output_path: string | null;
+  error: string | null;
+  created_at: string;
+  completed_at: string | null;
+}
+
+export interface MatchReelsOverview {
+  matchId: string;
+  game: GameId | null;
+  countsByMode: Record<MatchReelMode, { total: number; trusted: number }>;
+  availableModes: MatchReelMode[];
+}
+
+export interface AiAudioEngineStatus {
+  engineA: {
+    id: string;
+    mode: string;
+    gpuImpact: string;
+    features: string[];
+  };
+  engineB: {
+    activeTier: 'tier0_dsp_v2' | 'tier1_sherpa_cpu';
+    activeDetectorVersion: string;
+    aiRuntimeDir: string;
+    packInstalled: boolean;
+    runtimePresent: boolean;
+    modelPresent: boolean;
+    verifiedSha256: string | null;
+    hardwareExecution: 'cpu_int8';
+    requiresCuda: false;
+    pack: {
+      id: string;
+      name: string;
+      runtime: string;
+      requiresCuda: false;
+      requiresPython: false;
+      runtimeSizeMb: number;
+      modelSizeMb: number;
+      totalSizeMb: number;
+      license: string;
+      gatingStrategy: string;
+      classes: string[];
+    };
+  };
 }
