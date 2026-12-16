@@ -1,5 +1,20 @@
 import { useCallback, useEffect, useState } from 'react';
-import { ExternalLink, Monitor, QrCode, RefreshCw, ShieldAlert, Smartphone, Sparkles, Zap } from 'lucide-react';
+import {
+  ArrowRight,
+  CheckCircle2,
+  ChevronDown,
+  ChevronRight,
+  ExternalLink,
+  HelpCircle,
+  Monitor,
+  Radio,
+  RefreshCw,
+  ShieldAlert,
+  Smartphone,
+  Sparkles,
+  Tv,
+  Zap,
+} from 'lucide-react';
 
 interface StreamMacro {
   id: string;
@@ -30,15 +45,39 @@ interface LanDeckStatus {
   qrDataUrl: string | null;
 }
 
+const SCENE_CARDS: Array<{
+  id: StreamState['activeScene'];
+  label: string;
+  hint: string;
+  badgeColor: string;
+}> = [
+  { id: 'starting', label: 'Starting Soon', hint: 'Warm-up screen while viewers join', badgeColor: '#facc15' },
+  { id: 'live_gameplay', label: 'Live Gameplay', hint: 'Clean HUD over your game (W/L + alerts)', badgeColor: '#34d399' },
+  { id: 'brb', label: 'Be Right Back', hint: 'Break screen when stepping away', badgeColor: '#38bdf8' },
+  { id: 'ending', label: 'Stream Ending', hint: 'Outro screen with session recap', badgeColor: '#f472b6' },
+];
+
+const THEME_OPTIONS: Array<{ id: StreamState['theme']; label: string; color: string }> = [
+  { id: 'astra_crimson', label: 'Astra Coral', color: '#ff6b4a' },
+  { id: 'obsidian_minimal', label: 'Obsidian Clean', color: '#e2e8f0' },
+  { id: 'cyber_mint', label: 'Cyber Mint', color: '#34d399' },
+  { id: 'ember_gold', label: 'Ember Gold', color: '#facc15' },
+];
+
 /**
- * Lazy-loaded `ZeroFrame Stream` control console.
- * NEVER imported or bundled into initial Studio load while extension is OFF!
+ * Beginner-Friendly `ZeroFrame Stream` Console (v8.0 rework):
+ * - Sequential 3-step visual flow (1. Add OBS Overlay -> 2. Control Live Scene & Alerts -> 3. Optional Phone Remote)
+ * - Built-in live visual mini-preview so new streamers immediately see what viewers will see
+ * - Plain-English beginner Twitch/YouTube quick guide + collapsible security/token details
  */
 export default function StreamExtensionPanel() {
   const [state, setState] = useState<StreamState | null>(null);
   const [lanDeck, setLanDeck] = useState<LanDeckStatus | null>(null);
   const [busy, setBusy] = useState(false);
-  const [statusMsg, setStatusMsg] = useState<string | null>(null);
+  const [overlayAdded, setOverlayAdded] = useState(false);
+  const [statusMsg, setStatusMsg] = useState<{ text: string; tone: 'ok' | 'err' } | null>(null);
+  const [showBeginnerGuide, setShowBeginnerGuide] = useState(false);
+  const [showAdvancedToken, setShowAdvancedToken] = useState(false);
 
   const refresh = useCallback(async () => {
     try {
@@ -77,11 +116,16 @@ export default function StreamExtensionPanel() {
         height: 1080,
         fps: 60,
       });
-      setStatusMsg(
-        `OBS Browser Source "${res.sourceName}" ${res.action} in scene "${res.sceneName}" (1920×1080 transparent)!`,
-      );
+      setOverlayAdded(true);
+      setStatusMsg({
+        text: `Overlay added to OBS scene "${res.sceneName}" (${res.action}). You're ready to stream!`,
+        tone: 'ok',
+      });
     } catch (err) {
-      setStatusMsg(err instanceof Error ? err.message : 'OBS Browser Source setup failed');
+      setStatusMsg({
+        text: err instanceof Error ? err.message : 'Connect OBS in Settings → OBS & Setup first.',
+        tone: 'err',
+      });
     } finally {
       setBusy(false);
     }
@@ -93,178 +137,594 @@ export default function StreamExtensionPanel() {
     try {
       const res = await post('/api/stream/lan-deck/toggle', { enabled: nextEnabled });
       setLanDeck(res.lanDeck);
-      setStatusMsg(
-        nextEnabled
-          ? `Phone Deck LAN listener active on :${res.lanDeck.port} (scan QR to pair)`
-          : 'Phone Deck LAN listener stopped (0 external ports open)',
-      );
+      setStatusMsg({
+        text: nextEnabled
+          ? 'Phone Remote is ON — scan the QR code below with your phone camera (same Wi-Fi).'
+          : 'Phone Remote turned OFF (zero local network ports open).',
+        tone: 'ok',
+      });
     } catch (err) {
-      setStatusMsg(err instanceof Error ? err.message : 'Failed to toggle LAN Phone Deck');
+      setStatusMsg({
+        text: err instanceof Error ? err.message : 'Failed to toggle Phone Remote',
+        tone: 'err',
+      });
     } finally {
       setBusy(false);
     }
   };
 
+  const activeThemeColor =
+    THEME_OPTIONS.find((t) => t.id === state?.theme)?.color ?? '#ff6b4a';
+  const activeSceneMeta =
+    SCENE_CARDS.find((s) => s.id === state?.activeScene) ?? SCENE_CARDS[1]!;
+
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 12, marginTop: 10 }}>
-      {/* 1-Click OBS Transparent Browser Source Provisioning */}
-      <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 14, marginTop: 10 }}>
+      {/* Visual 3-Step Beginner Progress Rail */}
+      <div
+        style={{
+          display: 'flex',
+          flexWrap: 'wrap',
+          alignItems: 'center',
+          gap: 8,
+          padding: '10px 14px',
+          borderRadius: 10,
+          background: 'rgba(255,255,255,0.03)',
+          border: '1px solid var(--border)',
+        }}
+      >
+        <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12.5, fontWeight: 650 }}>
+          <span
+            style={{
+              width: 22,
+              height: 22,
+              borderRadius: 999,
+              display: 'inline-flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              background: overlayAdded ? 'rgba(52,211,153,0.2)' : 'var(--accent)',
+              color: overlayAdded ? '#34d399' : '#0b0c10',
+              fontWeight: 800,
+              fontSize: 11.5,
+            }}
+          >
+            {overlayAdded ? '✓' : '1'}
+          </span>
+          <span style={{ color: 'var(--ink)' }}>Add Overlay to OBS</span>
+        </div>
+
+        <ArrowRight size={14} style={{ color: 'var(--ink-dim)' }} />
+
+        <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12.5, fontWeight: 650 }}>
+          <span
+            style={{
+              width: 22,
+              height: 22,
+              borderRadius: 999,
+              display: 'inline-flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              background: 'rgba(34,211,238,0.18)',
+              color: '#22d3ee',
+              fontWeight: 800,
+              fontSize: 11.5,
+            }}
+          >
+            2
+          </span>
+          <span style={{ color: 'var(--ink)' }}>Pick Scene &amp; Fire Alerts</span>
+        </div>
+
+        <ArrowRight size={14} style={{ color: 'var(--ink-dim)' }} />
+
+        <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12.5, fontWeight: 650 }}>
+          <span
+            style={{
+              width: 22,
+              height: 22,
+              borderRadius: 999,
+              display: 'inline-flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              background: lanDeck?.enabled ? 'rgba(52,211,153,0.2)' : 'rgba(255,255,255,0.09)',
+              color: lanDeck?.enabled ? '#34d399' : 'var(--ink-muted)',
+              fontWeight: 800,
+              fontSize: 11.5,
+            }}
+          >
+            3
+          </span>
+          <span style={{ color: 'var(--ink-muted)' }}>Optional Phone Remote</span>
+        </div>
+
         <button
           type="button"
-          className="zf-cta zf-cta-sm"
-          disabled={busy}
-          onClick={() => void handleProvisionObsOverlay()}
+          className="zf-btn zf-btn-ghost"
+          style={{ marginLeft: 'auto', fontSize: 12, padding: '4px 10px', color: '#38bdf8' }}
+          onClick={() => setShowBeginnerGuide((v) => !v)}
         >
-          <Monitor size={12} />
-          Add / Update OBS Browser Source (1920×1080)
-        </button>
-        <button
-          type="button"
-          className="zf-btn"
-          onClick={() => window.open(`${window.location.origin}/?view=stream-overlay`, '_blank')}
-        >
-          <ExternalLink size={12} />
-          Preview Overlay
-        </button>
-        <button
-          type="button"
-          className="zf-btn"
-          onClick={async () => {
-            await post('/api/stream/alerts', {
-              type: 'clutch',
-              title: 'ZEROFRAME OVERLAY TEST',
-              subtitle: 'Transparent 1920×1080 Astra Broadcast Ready',
-              sound: 'clutch',
-            });
-            setStatusMsg('Fired live test alert to OBS overlay!');
-          }}
-        >
-          <Sparkles size={12} />
-          Test Alert
+          <HelpCircle size={13} />
+          {showBeginnerGuide ? 'Hide Beginner Guide' : 'First time streaming?'}
         </button>
       </div>
 
-      {statusMsg && (
-        <div style={{ fontSize: 11.5, color: 'var(--mint)', lineHeight: 1.4 }}>{statusMsg}</div>
+      {/* Collapsible Beginner Twitch / YouTube Quick Guide */}
+      {showBeginnerGuide && (
+        <div
+          style={{
+            padding: '12px 14px',
+            borderRadius: 10,
+            background: 'rgba(56, 189, 248, 0.08)',
+            border: '1px solid rgba(56, 189, 248, 0.35)',
+            fontSize: 12.5,
+            lineHeight: 1.55,
+            color: 'var(--ink)',
+          }}
+        >
+          <div style={{ fontWeight: 700, marginBottom: 6, display: 'flex', alignItems: 'center', gap: 6, color: '#7dd3fc' }}>
+            <Tv size={14} /> How to Go Live on Twitch or YouTube in 60 Seconds
+          </div>
+          <ol style={{ margin: 0, paddingLeft: 18, display: 'flex', flexDirection: 'column', gap: 4 }}>
+            <li>
+              In <strong>OBS Studio</strong>, open <strong>Settings → Stream</strong>, select <strong>Twitch</strong> or <strong>YouTube</strong>, and click <strong>Connect Account</strong>.
+            </li>
+            <li>
+              Click the bright <strong>Step 1 · Add Overlay to OBS</strong> button below. ZeroFrame adds a clean transparent HUD on top of your game automatically.
+            </li>
+            <li>
+              Click <strong>Start Streaming</strong> in OBS, then use <strong>Step 2</strong> below (or your phone in <strong>Step 3</strong>) to switch scenes, track Win/Loss score, and trigger Clutch/Ace pop-ups!
+            </li>
+          </ol>
+        </div>
       )}
 
-      {/* Scene & Theme Controls */}
-      {state && (
-        <>
-          <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
-            <span style={{ fontSize: 11, color: 'var(--ink-muted)' }}>Scene:</span>
-            {(['starting', 'live_gameplay', 'brb', 'ending'] as const).map((sc) => (
-              <button
-                key={sc}
-                type="button"
-                className={`zf-filter-chip ${state.activeScene === sc ? 'active' : ''}`}
-                onClick={async () => {
-                  const res = await post('/api/stream/scene', { scene: sc });
-                  if (res.state) setState(res.state);
-                }}
-              >
-                {sc === 'live_gameplay' ? 'Live' : sc.toUpperCase()}
-              </button>
-            ))}
-            <span style={{ fontSize: 11, color: 'var(--ink-muted)', marginLeft: 6 }}>
-              Score: <b style={{ color: 'var(--mint)' }}>{state.wins}W</b>–
-              <b style={{ color: 'var(--accent)' }}>{state.losses}L</b>
+      {statusMsg && (
+        <div
+          style={{
+            padding: '9px 12px',
+            borderRadius: 8,
+            fontSize: 12.5,
+            background: statusMsg.tone === 'ok' ? 'rgba(52,211,153,0.12)' : 'rgba(239,68,68,0.14)',
+            border: `1px solid ${statusMsg.tone === 'ok' ? 'rgba(52,211,153,0.4)' : 'rgba(239,68,68,0.42)'}`,
+            color: statusMsg.tone === 'ok' ? '#6ee7b7' : '#fca5a5',
+            display: 'flex',
+            alignItems: 'center',
+            gap: 8,
+          }}
+        >
+          {statusMsg.tone === 'ok' ? <CheckCircle2 size={14} /> : <ShieldAlert size={14} />}
+          <span>{statusMsg.text}</span>
+        </div>
+      )}
+
+      {/* STEP 1 CARD: OBS OVERLAY + INTERACTIVE MINI PREVIEW */}
+      <div
+        style={{
+          padding: 16,
+          borderRadius: 12,
+          background: 'var(--surface-1)',
+          border: `1px solid ${overlayAdded ? 'rgba(52,211,153,0.35)' : 'rgba(255,140,90,0.45)'}`,
+          display: 'grid',
+          gridTemplateColumns: 'minmax(0, 1.25fr) minmax(240px, 0.9fr)',
+          gap: 16,
+          alignItems: 'center',
+        }}
+      >
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+            <span
+              style={{
+                padding: '2px 8px',
+                borderRadius: 6,
+                background: 'var(--accent)',
+                color: '#0c0d10',
+                fontWeight: 800,
+                fontSize: 11,
+              }}
+            >
+              STEP 1
+            </span>
+            <strong style={{ fontSize: 14.5, color: 'var(--ink)' }}>Connect Live Overlay to OBS</strong>
+          </div>
+          <p style={{ margin: 0, fontSize: 12.5, color: 'var(--ink-muted)', lineHeight: 1.5 }}>
+            Adds a <strong>transparent 1920×1080 overlay</strong> directly inside your active OBS scene—showing your live{' '}
+            <strong>Win/Loss counter</strong>, <strong>scene banner</strong>, and <strong>Clutch / Ace alerts</strong> without blocking your game.
+          </p>
+
+          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+            <button
+              type="button"
+              className="zf-cta"
+              style={{ padding: '8px 14px', fontSize: 13 }}
+              disabled={busy}
+              onClick={() => void handleProvisionObsOverlay()}
+            >
+              <Monitor size={14} />
+              {overlayAdded ? 'Update OBS Overlay' : 'Add Overlay to OBS'}
+            </button>
+            <button
+              type="button"
+              className="zf-btn"
+              style={{ padding: '8px 12px', fontSize: 12.5 }}
+              onClick={() => window.open(`${window.location.origin}/?view=stream-overlay`, '_blank')}
+            >
+              <ExternalLink size={13} />
+              Full Preview
+            </button>
+            <button
+              type="button"
+              className="zf-btn"
+              style={{ padding: '8px 12px', fontSize: 12.5 }}
+              onClick={async () => {
+                try {
+                  await post('/api/stream/alerts', {
+                    type: 'clutch',
+                    title: 'CLUTCH PLAY SAVED',
+                    subtitle: 'ZeroFrame Live Broadcast Overlay',
+                    sound: 'clutch',
+                  });
+                  setStatusMsg({ text: 'Fired a live test pop-up alert to your overlay!', tone: 'ok' });
+                } catch (err) {
+                  setStatusMsg({
+                    text: err instanceof Error ? err.message : 'Test alert failed',
+                    tone: 'err',
+                  });
+                }
+              }}
+            >
+              <Sparkles size={13} />
+              Test Alert
+            </button>
+          </div>
+        </div>
+
+        {/* Live Visual Mini-Preview of What Viewers See */}
+        <div
+          style={{
+            aspectRatio: '16 / 9',
+            borderRadius: 10,
+            background:
+              'linear-gradient(135deg, rgba(16,20,28,0.95) 0%, rgba(9,11,16,0.98) 100%)',
+            border: `1px solid ${activeThemeColor}55`,
+            padding: 12,
+            display: 'flex',
+            flexDirection: 'column',
+            justifyContent: 'space-between',
+            position: 'relative',
+            overflow: 'hidden',
+          }}
+        >
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: 11 }}>
+            <span
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: 5,
+                padding: '2px 8px',
+                borderRadius: 999,
+                background: `${activeSceneMeta.badgeColor}22`,
+                border: `1px solid ${activeSceneMeta.badgeColor}66`,
+                color: activeSceneMeta.badgeColor,
+                fontWeight: 700,
+              }}
+            >
+              <Radio size={10} /> {activeSceneMeta.label.toUpperCase()}
+            </span>
+            <span
+              className="mono"
+              style={{
+                padding: '2px 7px',
+                borderRadius: 6,
+                background: 'rgba(0,0,0,0.6)',
+                border: '1px solid rgba(255,255,255,0.12)',
+                fontSize: 11,
+                fontWeight: 700,
+              }}
+            >
+              <span style={{ color: '#34d399' }}>{state?.wins ?? 0}W</span>
+              <span style={{ color: '#9ca3af' }}> – </span>
+              <span style={{ color: '#fb7185' }}>{state?.losses ?? 0}L</span>
             </span>
           </div>
 
-          {/* Atomic Declarative Macro Pads */}
-          <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+          <div style={{ textAlign: 'center', opacity: 0.85 }}>
+            <div style={{ fontSize: 11, color: '#9ca3af', letterSpacing: '0.08em', textTransform: 'uppercase' }}>
+              Viewer Preview · Transparent Over Game
+            </div>
+            <div style={{ fontSize: 13.5, fontWeight: 700, color: activeThemeColor, marginTop: 2 }}>
+              {state?.gameTitle || 'Overwatch 2 / Valorant / THE FINALS'}
+            </div>
+          </div>
+
+          <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 10.5, color: '#9ca3af' }}>
+            <span>Theme: {THEME_OPTIONS.find((t) => t.id === state?.theme)?.label ?? 'Astra Coral'}</span>
+            <span>{state?.connectedClients ?? 0} OBS source(s) live</span>
+          </div>
+        </div>
+      </div>
+
+      {/* STEP 2 CARD: LIVE SCENE, THEME & STREAM DECK MACROS */}
+      {state && (
+        <div
+          style={{
+            padding: 16,
+            borderRadius: 12,
+            background: 'var(--surface-1)',
+            border: '1px solid var(--border)',
+            display: 'flex',
+            flexDirection: 'column',
+            gap: 14,
+          }}
+        >
+          <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 10 }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+              <span
+                style={{
+                  padding: '2px 8px',
+                  borderRadius: 6,
+                  background: 'rgba(34,211,238,0.2)',
+                  color: '#22d3ee',
+                  fontWeight: 800,
+                  fontSize: 11,
+                }}
+              >
+                STEP 2
+              </span>
+              <strong style={{ fontSize: 14.5, color: 'var(--ink)' }}>Live Scene, Score &amp; On-Screen Triggers</strong>
+            </div>
+
+            {/* Overlay Accent Theme Picker */}
+            <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+              <span style={{ fontSize: 11.5, color: 'var(--ink-muted)' }}>Overlay style:</span>
+              {THEME_OPTIONS.map((t) => {
+                const active = state.theme === t.id;
+                return (
+                  <button
+                    key={t.id}
+                    type="button"
+                    className={`zf-filter-chip ${active ? 'active' : ''}`}
+                    style={{
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: 5,
+                      borderColor: active ? t.color : undefined,
+                    }}
+                    onClick={async () => {
+                      const res = await post('/api/stream/state', { theme: t.id });
+                      if (res?.state) setState(res.state);
+                    }}
+                  >
+                    <span
+                      style={{
+                        width: 8,
+                        height: 8,
+                        borderRadius: 999,
+                        background: t.color,
+                        display: 'inline-block',
+                      }}
+                    />
+                    {t.label}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* 4 Clear Scene Cards */}
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(175px, 1fr))', gap: 8 }}>
+            {SCENE_CARDS.map((sc) => {
+              const active = state.activeScene === sc.id;
+              return (
+                <button
+                  key={sc.id}
+                  type="button"
+                  onClick={async () => {
+                    const res = await post('/api/stream/state', { activeScene: sc.id });
+                    if (res?.state) setState(res.state);
+                  }}
+                  style={{
+                    textAlign: 'left',
+                    padding: '10px 12px',
+                    borderRadius: 10,
+                    cursor: 'pointer',
+                    background: active ? `${sc.badgeColor}18` : 'var(--bg-card)',
+                    border: `1.5px solid ${active ? sc.badgeColor : 'var(--border)'}`,
+                    color: 'var(--ink)',
+                  }}
+                >
+                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', fontWeight: 700, fontSize: 13 }}>
+                    <span>{sc.label}</span>
+                    {active && <span style={{ fontSize: 10, color: sc.badgeColor }}>LIVE</span>}
+                  </div>
+                  <div style={{ fontSize: 11.5, color: 'var(--ink-muted)', marginTop: 3 }}>{sc.hint}</div>
+                </button>
+              );
+            })}
+          </div>
+
+          {/* Quick Win/Loss Score Controls + One-Tap Macro Buttons */}
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center' }}>
+            <div
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: 6,
+                padding: '5px 10px',
+                borderRadius: 8,
+                background: 'var(--bg-card)',
+                border: '1px solid var(--border)',
+                fontSize: 12,
+              }}
+            >
+              <span style={{ color: 'var(--ink-muted)' }}>Score:</span>
+              <strong className="mono" style={{ color: '#34d399' }}>{state.wins}W</strong>
+              <span style={{ color: 'var(--ink-dim)' }}>–</span>
+              <strong className="mono" style={{ color: '#fb7185' }}>{state.losses}L</strong>
+              <button
+                type="button"
+                className="zf-btn"
+                style={{ padding: '2px 7px', fontSize: 11 }}
+                onClick={async () => {
+                  const res = await post('/api/stream/state', { wins: state.wins + 1 });
+                  if (res?.state) setState(res.state);
+                }}
+              >
+                +1 Win
+              </button>
+              <button
+                type="button"
+                className="zf-btn"
+                style={{ padding: '2px 7px', fontSize: 11 }}
+                onClick={async () => {
+                  const res = await post('/api/stream/state', { losses: state.losses + 1 });
+                  if (res?.state) setState(res.state);
+                }}
+              >
+                +1 Loss
+              </button>
+            </div>
+
             {state.macros.map((m) => (
               <button
                 key={m.id}
                 type="button"
                 className="zf-btn"
+                style={{
+                  fontSize: 12,
+                  padding: '6px 11px',
+                  borderColor: 'rgba(255,255,255,0.16)',
+                  fontWeight: 650,
+                }}
                 title={m.description}
                 onClick={async () => {
-                  const res = await post(`/api/stream/macros/${encodeURIComponent(m.id)}/run`);
-                  if (res.state) setState(res.state);
-                  setStatusMsg(`Ran macro: ${m.name} (${res.run?.actionsExecuted ?? 0} actions)`);
+                  try {
+                    const res = await post(`/api/stream/macros/${encodeURIComponent(m.id)}/execute`);
+                    if (res?.state) setState(res.state);
+                    setStatusMsg({ text: `Triggered "${m.name}" — ${m.description}`, tone: 'ok' });
+                  } catch (err) {
+                    setStatusMsg({
+                      text: err instanceof Error ? err.message : 'Macro failed',
+                      tone: 'err',
+                    });
+                  }
                 }}
               >
-                <Zap size={11} />
+                <Zap size={12} style={{ color: 'var(--accent)' }} />
                 {m.shortLabel}
               </button>
             ))}
           </div>
-        </>
+        </div>
       )}
 
-      {/* Opt-In LAN Mobile Macro Deck (QR-Paired, Revocable Macro-Only Token) */}
+      {/* STEP 3 CARD: OPTIONAL PHONE REMOTE (FREE STREAM DECK ON YOUR PHONE) */}
       <div
         style={{
-          padding: 10,
-          borderRadius: 8,
+          padding: 16,
+          borderRadius: 12,
+          background: 'var(--surface-1)',
           border: '1px solid var(--border)',
-          background: 'var(--surface)',
-          display: 'flex',
-          flexDirection: 'column',
-          gap: 8,
         }}
       >
-        <div className="zf-setting-row">
-          <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 12 }}>
-            <Smartphone size={13} />
-            <b>Phone Deck LAN Access</b>
-            <small style={{ color: 'var(--ink-dim)' }}>(macro-only · core :4410 stays loopback)</small>
-          </span>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10 }}>
+          <div>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+              <span
+                style={{
+                  padding: '2px 8px',
+                  borderRadius: 6,
+                  background: 'rgba(255,255,255,0.10)',
+                  color: 'var(--ink-muted)',
+                  fontWeight: 800,
+                  fontSize: 11,
+                }}
+              >
+                STEP 3 · OPTIONAL
+              </span>
+              <strong style={{ fontSize: 14, display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                <Smartphone size={14} /> Use Your Phone as a Free Stream Deck
+              </strong>
+            </div>
+            <div style={{ fontSize: 12, color: 'var(--ink-muted)', marginTop: 4 }}>
+              Switch scenes, update Win/Loss, or fire Clutch alerts from your phone on the same Wi-Fi—no app install required.
+            </div>
+          </div>
+
           <button
             type="button"
-            className={`zf-switch ${lanDeck?.running ? '' : 'off'}`}
-            aria-pressed={Boolean(lanDeck?.running)}
+            className={`zf-switch ${lanDeck?.enabled ? '' : 'off'}`}
             disabled={busy}
-            onClick={() => void handleToggleLanDeck(!lanDeck?.running)}
+            aria-pressed={Boolean(lanDeck?.enabled)}
+            aria-label="Toggle Phone Remote"
+            onClick={() => void handleToggleLanDeck(!lanDeck?.enabled)}
           />
         </div>
 
-        {lanDeck?.running && (
-          <div style={{ display: 'flex', gap: 12, alignItems: 'center', flexWrap: 'wrap' }}>
+        {lanDeck?.enabled && lanDeck.running && (
+          <div style={{ display: 'flex', gap: 16, alignItems: 'center', flexWrap: 'wrap', marginTop: 14 }}>
             {lanDeck.qrDataUrl && (
               <img
                 src={lanDeck.qrDataUrl}
-                alt="QR code for ZeroFrame Phone Deck"
-                width={118}
-                height={118}
-                style={{ borderRadius: 8, background: '#fff', padding: 4 }}
+                alt="Phone Remote QR Code"
+                style={{
+                  width: 118,
+                  height: 118,
+                  borderRadius: 10,
+                  background: '#fff',
+                  padding: 6,
+                  flex: 'none',
+                }}
               />
             )}
-            <div style={{ flex: 1, minWidth: 180, display: 'flex', flexDirection: 'column', gap: 6 }}>
-              <div style={{ fontSize: 11.5, color: 'var(--ink-muted)' }}>
-                <QrCode size={11} style={{ marginRight: 4, verticalAlign: 'middle' }} />
-                Scan on your phone (same Wi-Fi / Tailscale) for zero-overflow 390×844 deck.
+            <div style={{ flex: 1, minWidth: 220, display: 'flex', flexDirection: 'column', gap: 8 }}>
+              <div style={{ fontSize: 13, fontWeight: 650, color: 'var(--ink)' }}>
+                Point your phone camera at this QR code
               </div>
-              <div className="mono" style={{ fontSize: 10.5, color: 'var(--ink-dim)', wordBreak: 'break-all' }}>
-                Token: {lanDeck.tokenHint || 'Revoked'} · Port :{lanDeck.port}
+              <div style={{ fontSize: 12, color: 'var(--ink-muted)', lineHeight: 1.5 }}>
+                Your phone opens a clean touch remote automatically. It can only trigger stream buttons—it cannot access your files or PC settings.
               </div>
-              <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+
+              <div>
                 <button
                   type="button"
-                  className="zf-btn"
-                  onClick={async () => {
-                    const res = await post('/api/stream/lan-deck/rotate-token');
-                    setLanDeck(res.lanDeck);
-                    setStatusMsg('Rotated LAN Phone Deck pairing token (old QR invalidated).');
-                  }}
+                  className="zf-btn zf-btn-ghost"
+                  style={{ fontSize: 11.5, padding: '2px 6px', color: 'var(--ink-muted)' }}
+                  onClick={() => setShowAdvancedToken((v) => !v)}
                 >
-                  <RefreshCw size={11} />
-                  Rotate QR Token
+                  {showAdvancedToken ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
+                  Security &amp; Pairing Controls
                 </button>
-                <button
-                  type="button"
-                  className="zf-btn zf-btn-danger"
-                  onClick={async () => {
-                    const res = await fetch('/api/stream/lan-deck/token', { method: 'DELETE' }).then((r) => r.json());
-                    setLanDeck(res.lanDeck);
-                    setStatusMsg('Revoked active phone deck token.');
-                  }}
-                >
-                  <ShieldAlert size={11} />
-                  Revoke Token
-                </button>
+                {showAdvancedToken && (
+                  <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center', marginTop: 8 }}>
+                    <span className="mono" style={{ fontSize: 11, color: 'var(--ink-dim)' }}>
+                      Pair key: {lanDeck.tokenHint ?? 'none'} · Port :{lanDeck.port}
+                    </span>
+                    <button
+                      type="button"
+                      className="zf-btn"
+                      style={{ fontSize: 11.5, padding: '4px 9px' }}
+                      onClick={async () => {
+                        const res = await post('/api/stream/lan-deck/rotate-token');
+                        if (res?.lanDeck) setLanDeck(res.lanDeck);
+                        setStatusMsg({ text: 'Generated a fresh QR code (old phone sessions logged out).', tone: 'ok' });
+                      }}
+                    >
+                      <RefreshCw size={11} /> New QR Code
+                    </button>
+                    <button
+                      type="button"
+                      className="zf-btn"
+                      style={{ fontSize: 11.5, padding: '4px 9px' }}
+                      onClick={async () => {
+                        const res = await post('/api/stream/lan-deck/revoke-token');
+                        if (res?.lanDeck) setLanDeck(res.lanDeck);
+                        setStatusMsg({ text: 'Revoked active phone remote access.', tone: 'ok' });
+                      }}
+                    >
+                      <ShieldAlert size={11} /> Disconnect Phones
+                    </button>
+                  </div>
+                )}
               </div>
             </div>
           </div>

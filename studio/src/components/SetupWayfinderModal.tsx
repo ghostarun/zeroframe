@@ -17,6 +17,7 @@ import {
   X,
 } from 'lucide-react';
 import type {
+  FpsGuardReport,
   FpsOptimizerReport,
   PreflightReport,
   SetupCheckResponse,
@@ -27,10 +28,12 @@ export interface SetupWayfinderModalProps {
   open: boolean;
   preflight: PreflightReport | null;
   optimizer: FpsOptimizerReport | null;
+  fpsGuard?: FpsGuardReport | null;
   settings: ZeroFrameSettings | null;
   setup: SetupCheckResponse | null;
   onClose: (markCompleted?: boolean) => void;
   onRefreshLive: () => Promise<void>;
+  onSampleFpsGuard?: () => Promise<void>;
   onInstallObs: () => Promise<void>;
   onLaunchObs: () => Promise<void>;
   onToggleAutoStartObs: (enabled: boolean) => Promise<void>;
@@ -664,6 +667,48 @@ export function SetupWayfinderModal(props: SetupWayfinderModalProps) {
                 ))}
               </div>
             )}
+
+            {/* Integrated FPS Guard First-Run Check */}
+            <div
+              style={{
+                padding: '10px 12px',
+                borderRadius: 9,
+                background: 'rgba(255,255,255,0.03)',
+                border: '1px solid var(--border)',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                gap: 10,
+                flexWrap: 'wrap',
+              }}
+            >
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                <Gauge size={15} style={{ color: 'var(--mint)' }} />
+                <div>
+                  <div style={{ fontSize: 12.5, fontWeight: 650 }}>
+                    FPS Guard Check ·{' '}
+                    <span className="mono" style={{ color: 'var(--mint)' }}>
+                      {props.fpsGuard ? `Grade ${props.fpsGuard.grade}` : 'Ready'}
+                    </span>
+                  </div>
+                  <div style={{ fontSize: 11, color: 'var(--ink-muted)' }}>
+                    {props.fpsGuard?.gradeLabel || 'Run a quick 1-second check to confirm 0% OBS GPU contention before playing.'}
+                  </div>
+                </div>
+              </div>
+              {props.onSampleFpsGuard && (
+                <button
+                  type="button"
+                  className="zf-btn"
+                  style={{ fontSize: 11.5, padding: '4px 10px' }}
+                  disabled={busy !== null}
+                  onClick={() => void runBusy('sampleFpsGuard', props.onSampleFpsGuard!)}
+                >
+                  <RefreshCw size={12} />
+                  {busy === 'sampleFpsGuard' ? 'Sampling…' : 'Run FPS Guard Check'}
+                </button>
+              )}
+            </div>
           </div>
         )}
 

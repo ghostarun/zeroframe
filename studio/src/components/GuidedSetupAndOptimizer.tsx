@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import {
+  ArrowRight,
   CheckCircle2,
   Cpu,
   Download,
@@ -152,19 +153,91 @@ export function GuidedSetupAndOptimizer(props: GuidedSetupAndOptimizerProps) {
           </div>
         </summary>
 
+        {/* Sequential Visual Progress Rail (1 -> 2 -> 3 -> 4) */}
+        {(() => {
+          const steps = [
+            { num: 1, title: 'OBS Installed', done: obsRunning || obsInstalled, active: !obsRunning },
+            { num: 2, title: 'Connect WebSocket', done: obsConnected, active: (obsRunning || obsInstalled) && !obsConnected },
+            { num: 3, title: 'GPU Profile & Scenes', done: scenesInstalled, active: obsConnected && !scenesInstalled },
+            { num: 4, title: 'RTSS FPS (Optional)', done: rtssRunning || rtssInstalled, active: false },
+          ];
+          return (
+            <div
+              style={{
+                display: 'flex',
+                flexWrap: 'wrap',
+                alignItems: 'center',
+                gap: 6,
+                marginTop: 12,
+                padding: '8px 10px',
+                borderRadius: 9,
+                background: 'rgba(255,255,255,0.03)',
+                border: '1px solid var(--border)',
+              }}
+            >
+              {steps.map((st, idx) => (
+                <div key={st.num} style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                  <span
+                    style={{
+                      width: 20,
+                      height: 20,
+                      borderRadius: 999,
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      fontSize: 11,
+                      fontWeight: 800,
+                      background: st.done
+                        ? 'rgba(52,211,153,0.22)'
+                        : st.active
+                          ? 'var(--accent)'
+                          : 'rgba(255,255,255,0.08)',
+                      color: st.done ? '#34d399' : st.active ? '#0b0c10' : 'var(--ink-muted)',
+                    }}
+                  >
+                    {st.done ? '✓' : st.num}
+                  </span>
+                  <span
+                    style={{
+                      fontSize: 12,
+                      fontWeight: st.active ? 750 : 600,
+                      color: st.done ? '#6ee7b7' : st.active ? 'var(--ink)' : 'var(--ink-muted)',
+                    }}
+                  >
+                    {st.title}
+                  </span>
+                  {idx < steps.length - 1 && <ArrowRight size={13} style={{ color: 'var(--ink-dim)', marginLeft: 2 }} />}
+                </div>
+              ))}
+            </div>
+          );
+        })()}
+
         <div
           style={{
             display: 'grid',
-            gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))',
+            gridTemplateColumns: 'repeat(auto-fit, minmax(230px, 1fr))',
             gap: 10,
-            marginTop: 12,
+            marginTop: 10,
             fontSize: 12,
           }}
         >
           {/* Step 1: OBS Studio */}
-          <div style={{ padding: '10px 11px', borderRadius: 8, background: 'rgba(255,255,255,0.025)', border: '1px solid var(--border)' }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 4 }}>
-              <strong>1. OBS Studio</strong>
+          <div
+            style={{
+              padding: '11px 12px',
+              borderRadius: 10,
+              background: !obsRunning ? 'rgba(255,140,90,0.07)' : 'rgba(52,211,153,0.05)',
+              border: `1.5px solid ${obsRunning ? 'rgba(52,211,153,0.35)' : !obsInstalled || !obsRunning ? 'rgba(255,140,90,0.55)' : 'var(--border)'}`,
+            }}
+          >
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 }}>
+              <strong style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                <span style={{ padding: '1px 6px', borderRadius: 999, fontSize: 10.5, fontWeight: 800, background: obsRunning ? 'rgba(52,211,153,0.2)' : 'var(--accent)', color: obsRunning ? '#34d399' : '#0b0c10' }}>
+                  {obsRunning ? '✓ 1' : '1'}
+                </span>
+                OBS Studio
+              </strong>
               <span className="mono" style={{ fontSize: 10.5, color: obsRunning ? 'var(--mint)' : 'var(--accent)' }}>
                 {obsRunning ? '● Running' : obsInstalled ? '● Installed' : '▲ Not Found'}
               </span>
@@ -225,11 +298,23 @@ export function GuidedSetupAndOptimizer(props: GuidedSetupAndOptimizerProps) {
           </div>
 
           {/* Step 2: OBS WebSocket v5 */}
-          <div style={{ padding: '10px 11px', borderRadius: 8, background: 'rgba(255,255,255,0.025)', border: '1px solid var(--border)' }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 4 }}>
-              <strong>2. Connect OBS WebSocket v5</strong>
+          <div
+            style={{
+              padding: '11px 12px',
+              borderRadius: 10,
+              background: obsConnected ? 'rgba(52,211,153,0.05)' : obsRunning ? 'rgba(255,140,90,0.07)' : 'rgba(255,255,255,0.025)',
+              border: `1.5px solid ${obsConnected ? 'rgba(52,211,153,0.35)' : obsRunning ? 'rgba(255,140,90,0.55)' : 'var(--border)'}`,
+            }}
+          >
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 }}>
+              <strong style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                <span style={{ padding: '1px 6px', borderRadius: 999, fontSize: 10.5, fontWeight: 800, background: obsConnected ? 'rgba(52,211,153,0.2)' : obsRunning ? 'var(--accent)' : 'rgba(255,255,255,0.1)', color: obsConnected ? '#34d399' : obsRunning ? '#0b0c10' : 'var(--ink-muted)' }}>
+                  {obsConnected ? '✓ 2' : '2'}
+                </span>
+                Connect WebSocket
+              </strong>
               <span className="mono" style={{ fontSize: 10.5, color: obsConnected ? 'var(--mint)' : 'var(--accent)' }}>
-                {obsConnected ? '● Connected' : '▲ Waiting'}
+                {obsConnected ? '● Connected' : '▲ Next Step'}
               </span>
             </div>
             <div style={{ fontSize: 11.5, color: 'var(--ink-muted)', lineHeight: 1.45, marginBottom: 8 }}>
@@ -248,8 +333,8 @@ export function GuidedSetupAndOptimizer(props: GuidedSetupAndOptimizerProps) {
                 />
                 <button
                   type="button"
-                  className="zf-btn"
-                  style={{ fontSize: 11.5, padding: '4px 9px' }}
+                  className={obsRunning ? 'zf-cta' : 'zf-btn'}
+                  style={{ fontSize: 11.5, padding: '5px 11px' }}
                   disabled={busy !== null}
                   onClick={() =>
                     void runBusy('connectObs', async () => {
@@ -268,11 +353,23 @@ export function GuidedSetupAndOptimizer(props: GuidedSetupAndOptimizerProps) {
           </div>
 
           {/* Step 3: Multi-GPU OBS Profile & Vanguard-Safe Scenes */}
-          <div style={{ padding: '10px 11px', borderRadius: 8, background: 'rgba(255,255,255,0.025)', border: '1px solid var(--border)' }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 4 }}>
-              <strong>3. Auto GPU Profile &amp; Scenes</strong>
+          <div
+            style={{
+              padding: '11px 12px',
+              borderRadius: 10,
+              background: scenesInstalled ? 'rgba(52,211,153,0.05)' : obsConnected ? 'rgba(255,140,90,0.07)' : 'rgba(255,255,255,0.025)',
+              border: `1.5px solid ${scenesInstalled ? 'rgba(52,211,153,0.35)' : obsConnected ? 'rgba(255,140,90,0.55)' : 'var(--border)'}`,
+            }}
+          >
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 }}>
+              <strong style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                <span style={{ padding: '1px 6px', borderRadius: 999, fontSize: 10.5, fontWeight: 800, background: scenesInstalled ? 'rgba(52,211,153,0.2)' : obsConnected ? 'var(--accent)' : 'rgba(255,255,255,0.1)', color: scenesInstalled ? '#34d399' : obsConnected ? '#0b0c10' : 'var(--ink-muted)' }}>
+                  {scenesInstalled ? '✓ 3' : '3'}
+                </span>
+                GPU Profile &amp; Scenes
+              </strong>
               <span className="mono" style={{ fontSize: 10.5, color: scenesInstalled ? 'var(--mint)' : 'var(--accent)' }}>
-                {scenesInstalled ? '● Installed' : '▲ 1-Click Install'}
+                {scenesInstalled ? '● Installed' : '▲ 1-Click'}
               </span>
             </div>
             <div style={{ fontSize: 11.5, color: 'var(--ink-muted)', lineHeight: 1.45, marginBottom: 8 }}>
@@ -295,9 +392,14 @@ export function GuidedSetupAndOptimizer(props: GuidedSetupAndOptimizerProps) {
           </div>
 
           {/* Step 4: Optional RTSS Setup */}
-          <div style={{ padding: '10px 11px', borderRadius: 8, background: 'rgba(255,255,255,0.025)', border: '1px solid var(--border)' }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 4 }}>
-              <strong>4. RTSS FPS Telemetry (Optional)</strong>
+          <div style={{ padding: '11px 12px', borderRadius: 10, background: 'rgba(255,255,255,0.025)', border: '1px solid var(--border)' }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 }}>
+              <strong style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                <span style={{ padding: '1px 6px', borderRadius: 999, fontSize: 10.5, fontWeight: 800, background: rtssRunning ? 'rgba(52,211,153,0.2)' : 'rgba(255,255,255,0.1)', color: rtssRunning ? '#34d399' : 'var(--ink-muted)' }}>
+                  {rtssRunning ? '✓ 4' : '4'}
+                </span>
+                RTSS FPS (Optional)
+              </strong>
               <span className="mono" style={{ fontSize: 10.5, color: rtssRunning ? 'var(--mint)' : 'var(--ink-muted)' }}>
                 {rtssRunning ? '● Running' : rtssInstalled ? '● Installed' : 'Optional'}
               </span>
@@ -360,7 +462,7 @@ export function GuidedSetupAndOptimizer(props: GuidedSetupAndOptimizerProps) {
               </span>
               <span className="mono" style={{ fontSize: 10.5, color: 'var(--ink-muted)' }}>
                 <ShieldCheck size={10} style={{ display: 'inline', marginRight: 3, verticalAlign: '-1px' }} />
-                Rule-Based · Zero LLM · 100% Reversible
+                {/Windows NT 10/.test(navigator.userAgent) ? 'Windows 10/11 Detected' : 'Windows PC'} · 100% Reversible
               </span>
             </div>
 
@@ -408,6 +510,42 @@ export function GuidedSetupAndOptimizer(props: GuidedSetupAndOptimizerProps) {
                     : 'All Safe Checks Optimal'}
               </button>
             </div>
+          </div>
+
+          {/* Direct Windows Settings Deep Links (works on any Windows 10/11 PC!) */}
+          <div
+            style={{
+              display: 'flex',
+              flexWrap: 'wrap',
+              alignItems: 'center',
+              gap: 6,
+              marginTop: 10,
+              padding: '8px 10px',
+              borderRadius: 8,
+              background: 'rgba(255,255,255,0.025)',
+              border: '1px solid var(--border)',
+              fontSize: 11.5,
+            }}
+          >
+            <span style={{ color: 'var(--ink-muted)', fontWeight: 650, marginRight: 2 }}>Open Windows Settings:</span>
+            {[
+              { label: 'Game Mode', uri: 'ms-settings:gaming-gamemode' },
+              { label: 'GPU Scheduling (HAGS)', uri: 'ms-settings:display-advancedgraphics' },
+              { label: 'Sound & Mic', uri: 'ms-settings:sound' },
+              { label: 'Power Plan', uri: 'ms-settings:powersleep' },
+              { label: 'Startup Apps', uri: 'ms-settings:startupapps' },
+            ].map((lnk) => (
+              <button
+                key={lnk.uri}
+                type="button"
+                className="zf-btn"
+                style={{ fontSize: 11, padding: '3px 8px' }}
+                onClick={() => props.onOpenExternalUrl(lnk.uri)}
+              >
+                <ExternalLink size={10} />
+                {lnk.label}
+              </button>
+            ))}
           </div>
 
           {lastResult && (lastResult.applied.length > 0 || lastResult.failed.length > 0) && (

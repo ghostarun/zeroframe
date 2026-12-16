@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import './styles/studio.css';
 import {
   Check,
@@ -11,6 +11,7 @@ import {
   Eye,
   Film,
   FolderOpen,
+  Palette,
   Pause,
   Pencil,
   Pin,
@@ -27,19 +28,31 @@ import {
 } from 'lucide-react';
 import { api, subscribeEvents } from './api';
 import { AudioRack } from './components/AudioRack';
-import { CaptureGuardView } from './components/CaptureGuardView';
-import { MatchReelsModal } from './components/MatchReelsModal';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { PlayerTelestrator } from './components/PlayerTelestrator';
-import { SessionAlertsPrompt } from './components/SessionAlertsPrompt';
-import { SetupWayfinderModal } from './components/SetupWayfinderModal';
+import { ALERTS_PROMPT_SUPPRESS_KEY, SessionAlertsPrompt } from './components/SessionAlertsPrompt';
 import { MatchSidebar } from './components/MatchSidebar';
 import { PrecisionTimeline } from './components/PrecisionTimeline';
-import { ReelBuilderView } from './components/ReelBuilderView';
 import { TiltChip } from './components/TiltChip';
 import { WayfinderPalette, type WayfinderAction } from './components/WayfinderPalette';
-import { WeeklyRecapModal } from './components/WeeklyRecapModal';
 import { applyMediaVolumeBoost, resumeAudioBooster } from './utils/audioBoost';
+
+// Lazy-loaded heavy workspaces & modals (keeps initial Studio paint lean and fast!)
+const CaptureGuardView = lazy(() =>
+  import('./components/CaptureGuardView').then((m) => ({ default: m.CaptureGuardView })),
+);
+const ReelBuilderView = lazy(() =>
+  import('./components/ReelBuilderView').then((m) => ({ default: m.ReelBuilderView })),
+);
+const MatchReelsModal = lazy(() =>
+  import('./components/MatchReelsModal').then((m) => ({ default: m.MatchReelsModal })),
+);
+const SetupWayfinderModal = lazy(() =>
+  import('./components/SetupWayfinderModal').then((m) => ({ default: m.SetupWayfinderModal })),
+);
+const WeeklyRecapModal = lazy(() =>
+  import('./components/WeeklyRecapModal').then((m) => ({ default: m.WeeklyRecapModal })),
+);
 import type {
   ActiveInactivityCountdown,
   AudioMixConfig,
@@ -106,13 +119,24 @@ const DEFAULT_AUDIO_MIX: AudioMixConfig = {
   },
 };
 
-type ThemeProfileId = 'oled-pitch' | 'oled-crimson' | 'oled-ember' | 'astra-charcoal';
+type ThemeProfileId =
+  | 'oled-pitch'
+  | 'oled-crimson'
+  | 'oled-ember'
+  | 'astra-charcoal'
+  | 'cyber-mint'
+  | 'cobalt-contrast';
+
+type FontSizePreset = 'compact' | 'standard' | 'large';
+type SurfacePreset = 'solid' | 'subtle' | 'glass';
 
 const THEME_PROFILES: Array<{ id: ThemeProfileId; label: string; swatch: string; ring: string }> = [
-  { id: 'oled-pitch', label: 'OLED Pitch Black', swatch: '#000000', ring: '#ff8c5a' },
+  { id: 'oled-pitch', label: 'OLED Pitch', swatch: '#000000', ring: '#ff8c5a' },
   { id: 'oled-crimson', label: 'OLED Crimson', swatch: '#000000', ring: '#ff4655' },
-  { id: 'oled-ember', label: 'OLED Ember Gold', swatch: '#000000', ring: '#f2b84b' },
+  { id: 'oled-ember', label: 'OLED Ember', swatch: '#000000', ring: '#f2b84b' },
   { id: 'astra-charcoal', label: 'Astra Charcoal', swatch: '#1b1c1f', ring: '#ff9261' },
+  { id: 'cyber-mint', label: 'Cyber Mint', swatch: '#081115', ring: '#2ee6b8' },
+  { id: 'cobalt-contrast', label: 'Cobalt Contrast', swatch: '#0c1322', ring: '#38bdf8' },
 ];
 
 export function App() {
@@ -120,20 +144,46 @@ export function App() {
     try {
       const saved = window.localStorage.getItem('zf_theme') as ThemeProfileId | null;
       if (saved && THEME_PROFILES.some((t) => t.id === saved)) return saved;
-    } catch {
-      // ignore storage errors
-    }
+    } catch {}
     return 'oled-pitch';
   });
+  const [fontSizePreset, setFontSizePreset] = useState<FontSizePreset>(() => {
+    try {
+      const s = window.localStorage.getItem('zf_font_size') as FontSizePreset | null;
+      if (s === 'compact' || s === 'standard' || s === 'large') return s;
+    } catch {}
+    return 'standard';
+  });
+  const [surfacePreset, setSurfacePreset] = useState<SurfacePreset>(() => {
+    try {
+      const s = window.localStorage.getItem('zf_surface_mode') as SurfacePreset | null;
+      if (s === 'solid' || s === 'subtle' || s === 'glass') return s;
+    } catch {}
+    return 'solid';
+  });
+  const [appearanceOpen, setAppearanceOpen] = useState(false);
+  const [hasMountedReels, setHasMountedReels] = useState(false);
 
   useEffect(() => {
     document.documentElement.dataset.theme = theme;
     try {
       window.localStorage.setItem('zf_theme', theme);
-    } catch {
-      // ignore
-    }
+    } catch {}
   }, [theme]);
+
+  useEffect(() => {
+    document.documentElement.dataset.fontSize = fontSizePreset;
+    try {
+      window.localStorage.setItem('zf_font_size', fontSizePreset);
+    } catch {}
+  }, [fontSizePreset]);
+
+  useEffect(() => {
+    document.documentElement.dataset.surface = surfacePreset;
+    try {
+      window.localStorage.setItem('zf_surface_mode', surfacePreset);
+    } catch {}
+  }, [surfacePreset]);
 
   // Playback master volume (0..300% Web Audio Gain + Limiter boost!)
   const [volumePct, setVolumePct] = useState<number>(() => {
@@ -393,12 +443,15 @@ export function App() {
     void refreshMatches();
   }, [refreshMatches]);
 
-  // Prompt once per app launch so the user can effortlessly choose ntfy / Discord alerts for this session
+  // Only prompt on startup if user has configured at least one alert channel AND hasn't opted out
   useEffect(() => {
     if (!settings) return;
     try {
+      if (window.localStorage.getItem(ALERTS_PROMPT_SUPPRESS_KEY) === '1') return;
       if (sessionStorage.getItem('zf_session_alerts_prompted_v1')) return;
+      const anyConfigured = Boolean(settings.queueAlertNtfyUrlSet || settings.queueAlertDiscordWebhookSet);
       sessionStorage.setItem('zf_session_alerts_prompted_v1', '1');
+      if (!anyConfigured) return;
       setSessionAlertsOpen(true);
     } catch {
       // ignore storage restrictions
@@ -1475,12 +1528,15 @@ export function App() {
       {
         id: 'reel-builder',
         group: 'Export & Share',
-        title: 'Multi-Clip Highlight Reel Builder',
-        description: 'Combine favorites and best moments across matches into one smooth montage.',
-        location: 'Top Nav › Reel Builder',
-        keywords: 'montage reel builder highlights favorites combine',
+        title: 'Clip Studio (Montages & Sharing)',
+        description: 'Combine favorites and best moments across matches into one smooth montage for Discord or YouTube.',
+        location: 'Top Nav › Clip Studio',
+        keywords: 'clip studio montage reel builder highlights favorites combine share',
         icon: 'reel',
-        onSelect: () => setTab('reels'),
+        onSelect: () => {
+          setHasMountedReels(true);
+          setTab('reels');
+        },
       },
       {
         id: 'capture-console',
@@ -1538,6 +1594,38 @@ export function App() {
           setTab('settings');
         },
       },
+      {
+        id: 'game-hubs-fps',
+        group: 'Performance',
+        title: 'Game Hubs, Per-Game FPS History & Widget Fixer',
+        description: 'View Overwatch 2, Valorant & THE FINALS capture profiles, per-game match FPS history, FPS Guard schedule, and 2nd-monitor widget self-troubleshooter.',
+        location: 'Top Nav › Capture',
+        keywords: 'game hub overwatch valorant finals fps history widget monitor troubleshoot',
+        icon: 'capture',
+        onSelect: () => setTab('capture'),
+      },
+      {
+        id: 'fps-guard-check',
+        group: 'Performance',
+        title: 'Run FPS Guard Health Check Now',
+        description: 'Verify OBS GPU 3D usage and render lag are near 0% before queueing ranked.',
+        location: 'Capture › FPS Guard',
+        keywords: 'fps guard gpu health check obs lag benchmark',
+        icon: 'fps',
+        onSelect: () => {
+          setTab('capture');
+          void api
+            .getFpsGuard(true)
+            .then((res) => {
+              setFpsGuard(res.fpsGuard);
+              notify(
+                `FPS Guard: Grade ${res.fpsGuard.grade} (${(res.fpsGuard.latest?.obsSmPct ?? 0).toFixed(1)}% OBS GPU)`,
+                'mint',
+              );
+            })
+            .catch(() => notify('FPS Guard check failed'));
+        },
+      },
     ],
     [selectedClip, selectedMatch, notify],
   );
@@ -1591,9 +1679,12 @@ export function App() {
           <button
             type="button"
             className={`zf-nav-btn ${tab === 'reels' ? 'active' : ''}`}
-            onClick={() => setTab('reels')}
+            onClick={() => {
+              setHasMountedReels(true);
+              setTab('reels');
+            }}
           >
-            Reel Builder
+            Clip Studio
             {reelDraftCount > 0 ? (
               <span className="zf-nav-count">{reelDraftCount}</span>
             ) : totalFavorites > 0 ? (
@@ -1660,16 +1751,17 @@ export function App() {
               className="mono"
               style={{
                 fontSize: 10.5,
-                fontWeight: 650,
+                fontWeight: 700,
                 padding: '3px 8px',
                 borderRadius: 999,
                 background: 'rgba(34, 211, 238, 0.14)',
                 border: '1px solid rgba(34, 211, 238, 0.45)',
                 color: '#67e8f9',
+                whiteSpace: 'nowrap',
               }}
               title="Canary channel: reads your stable VOD library without modifying or deleting any VODs"
             >
-              Canary · Read-Only
+              Canary · RO
             </span>
           )}
           <ErrorBoundary name="Tilt indicator">
@@ -1698,47 +1790,160 @@ export function App() {
               ⚠ KICKOUT IN {Math.max(0, inactivityCountdown.kickEpoch - inactivityNowSec)}s
             </span>
           )}
-          {settings && (
+          {settings && (() => {
+            const ntfyActive = Boolean(
+              settings.queueAlertsEnabled &&
+                settings.queueAlertNtfyUrlSet &&
+                (settings.queueAlertNtfyEnabled ?? true),
+            );
+            const discActive = Boolean(
+              settings.queueAlertsEnabled &&
+                settings.queueAlertDiscordWebhookSet &&
+                (settings.queueAlertDiscordEnabled ?? true),
+            );
+            const anyConfigured = Boolean(settings.queueAlertNtfyUrlSet || settings.queueAlertDiscordWebhookSet);
+            const activeStr = [ntfyActive ? 'ntfy' : null, discActive ? 'Discord' : null]
+              .filter(Boolean)
+              .join('+');
+            return (
+              <button
+                type="button"
+                className={`zf-alert-pill ${activeStr ? 'on' : ''}`}
+                title="Configure or toggle ntfy Phone Push & Discord Alerts"
+                onClick={() => setSessionAlertsOpen(true)}
+              >
+                <span>
+                  Alerts: {!anyConfigured ? 'Setup' : activeStr || 'Off'}
+                </span>
+              </button>
+            );
+          })()}
+
+          {/* Sleek Appearance Popover (6 Color Profiles · Transparency · Readability Font Scale) */}
+          <div style={{ position: 'relative' }}>
             <button
               type="button"
-              className={`zf-alert-pill ${
-                settings.queueAlertsEnabled &&
-                ((settings.queueAlertNtfyEnabled ?? true) || (settings.queueAlertDiscordEnabled ?? true))
-                  ? 'on'
-                  : ''
-              }`}
-              title="Toggle ntfy Phone Push & Discord Alerts for this session"
-              onClick={() => setSessionAlertsOpen(true)}
+              className="zf-btn zf-btn-ghost"
+              style={{ padding: '4px 8px', fontSize: 11.5, border: '1px solid var(--border)', borderRadius: 999 }}
+              title="Appearance: Color profiles, transparency & font size"
+              onClick={() => setAppearanceOpen((v) => !v)}
             >
-              <span>
-                Alerts:{' '}
-                {!settings.queueAlertsEnabled
-                  ? 'Off'
-                  : [
-                      (settings.queueAlertNtfyEnabled ?? true) ? 'ntfy' : null,
-                      (settings.queueAlertDiscordEnabled ?? true) ? 'Discord' : null,
-                    ]
-                      .filter(Boolean)
-                      .join(' + ') || 'Local'}
-              </span>
+              <Palette size={13} style={{ color: 'var(--accent)' }} />
             </button>
-          )}
-          <div className="zf-theme-picker" role="group" aria-label="Theme color profile">
-            {THEME_PROFILES.map((tp) => (
-              <button
-                key={tp.id}
-                type="button"
-                className={`zf-theme-dot ${theme === tp.id ? 'active' : ''}`}
-                title={`Theme: ${tp.label}`}
+            {appearanceOpen && (
+              <div
                 style={{
-                  background: `radial-gradient(circle at 68% 32%, ${tp.ring} 0%, ${tp.ring} 34%, ${tp.swatch} 38%, ${tp.swatch} 100%)`,
+                  position: 'absolute',
+                  top: 'calc(100% + 8px)',
+                  right: 0,
+                  zIndex: 92,
+                  width: 268,
+                  padding: 12,
+                  borderRadius: 12,
+                  background: 'var(--surface-1)',
+                  border: '1px solid var(--border)',
+                  boxShadow: '0 18px 48px rgba(0,0,0,0.75)',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: 11,
+                  whiteSpace: 'normal',
                 }}
-                onClick={() => {
-                  setTheme(tp.id);
-                  notify(`Theme: ${tp.label}`, 'mint');
-                }}
-              />
-            ))}
+              >
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                  <strong style={{ fontSize: 12.5 }}>Appearance &amp; Readability</strong>
+                  <button
+                    type="button"
+                    className="zf-btn zf-btn-ghost"
+                    style={{ padding: 2 }}
+                    onClick={() => setAppearanceOpen(false)}
+                  >
+                    <X size={13} />
+                  </button>
+                </div>
+
+                <div>
+                  <div style={{ fontSize: 11, color: 'var(--ink-muted)', marginBottom: 6 }}>Color Profile</div>
+                  <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 5 }}>
+                    {THEME_PROFILES.map((tp) => (
+                      <button
+                        key={tp.id}
+                        type="button"
+                        onClick={() => {
+                          setTheme(tp.id);
+                          notify(`Theme: ${tp.label}`, 'mint');
+                        }}
+                        style={{
+                          display: 'flex',
+                          alignItems: 'center',
+                          gap: 6,
+                          padding: '5px 8px',
+                          borderRadius: 7,
+                          fontSize: 11.5,
+                          fontWeight: theme === tp.id ? 700 : 500,
+                          border: `1px solid ${theme === tp.id ? tp.ring : 'var(--border)'}`,
+                          background: theme === tp.id ? 'var(--surface-2)' : 'var(--bg-card)',
+                          color: 'var(--ink)',
+                          cursor: 'pointer',
+                        }}
+                      >
+                        <span
+                          style={{
+                            width: 11,
+                            height: 11,
+                            borderRadius: 999,
+                            background: `radial-gradient(circle at 65% 35%, ${tp.ring} 0%, ${tp.ring} 42%, ${tp.swatch} 48%)`,
+                            flex: 'none',
+                          }}
+                        />
+                        <span>{tp.label}</span>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div>
+                  <div style={{ fontSize: 11, color: 'var(--ink-muted)', marginBottom: 5 }}>Text Size &amp; Readability</div>
+                  <div style={{ display: 'flex', gap: 5 }}>
+                    {([
+                      { id: 'compact', label: 'Compact' },
+                      { id: 'standard', label: 'Standard' },
+                      { id: 'large', label: 'Large' },
+                    ] as const).map((f) => (
+                      <button
+                        key={f.id}
+                        type="button"
+                        className={`zf-filter-chip ${fontSizePreset === f.id ? 'active' : ''}`}
+                        style={{ flex: 1, justifyContent: 'center' }}
+                        onClick={() => setFontSizePreset(f.id)}
+                      >
+                        {f.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div>
+                  <div style={{ fontSize: 11, color: 'var(--ink-muted)', marginBottom: 5 }}>Surface Transparency</div>
+                  <div style={{ display: 'flex', gap: 5 }}>
+                    {([
+                      { id: 'solid', label: 'Solid' },
+                      { id: 'subtle', label: 'Subtle' },
+                      { id: 'glass', label: 'Glass' },
+                    ] as const).map((s) => (
+                      <button
+                        key={s.id}
+                        type="button"
+                        className={`zf-filter-chip ${surfacePreset === s.id ? 'active' : ''}`}
+                        style={{ flex: 1, justifyContent: 'center' }}
+                        onClick={() => setSurfacePreset(s.id)}
+                      >
+                        {s.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              </div>
+            )}
           </div>
 
           <button
@@ -2505,30 +2710,35 @@ export function App() {
         </div>
       )}
 
-      {/* TAB 2: REEL BUILDER (kept mounted across tab switches so curated reel state is never lost!) */}
-      <div style={{ display: tab === 'reels' ? 'contents' : 'none' }}>
-        <ErrorBoundary name="Reel Builder">
-          <ReelBuilderView
-            active={tab === 'reels'}
-            matches={matches}
-            initialMatchId={reelScopeMatchId ?? selectedMatch?.id ?? null}
-            initialScope={reelScope}
-            explicitScopeNonce={reelScopeNonce}
-            audioMix={audioMix}
-            volumePct={volumePct}
-            muted={muted}
-            onDraftCountChange={setReelDraftCount}
-            onBackToSessions={() => setTab('sessions')}
-            onNotify={notify}
-            onRevealFile={handleRevealFile}
-          />
-        </ErrorBoundary>
-      </div>
+      {/* TAB 2: CLIP STUDIO (lazy-loaded on first open, kept mounted afterwards so curated reel state is never lost!) */}
+      {(tab === 'reels' || hasMountedReels) && (
+        <div style={{ display: tab === 'reels' ? 'contents' : 'none' }}>
+          <ErrorBoundary name="Clip Studio">
+            <Suspense fallback={<div style={{ padding: 32, color: 'var(--ink-muted)' }}>Loading Clip Studio…</div>}>
+              <ReelBuilderView
+                active={tab === 'reels'}
+                matches={matches}
+                initialMatchId={reelScopeMatchId ?? selectedMatch?.id ?? null}
+                initialScope={reelScope}
+                explicitScopeNonce={reelScopeNonce}
+                audioMix={audioMix}
+                volumePct={volumePct}
+                muted={muted}
+                onDraftCountChange={setReelDraftCount}
+                onBackToSessions={() => setTab('sessions')}
+                onNotify={notify}
+                onRevealFile={handleRevealFile}
+              />
+            </Suspense>
+          </ErrorBoundary>
+        </div>
+      )}
 
-      {/* TAB 3 / 4 / 5: CAPTURE · STREAM · SETTINGS (Clean Dedicated Workspaces) */}
+      {/* TAB 3 / 4 / 5: CAPTURE · STREAM · SETTINGS (Lazy-loaded Dedicated Workspaces) */}
       {(tab === 'capture' || tab === 'stream' || tab === 'settings') && (
         <ErrorBoundary name="Workspace">
-          <CaptureGuardView
+          <Suspense fallback={<div style={{ padding: 32, color: 'var(--ink-muted)' }}>Loading workspace…</div>}>
+            <CaptureGuardView
           workspace={tab}
           initialSettingsTab={settingsInitialTab}
           onOpenWayfinder={() => setWayfinderOpen(true)}
@@ -2910,16 +3120,45 @@ export function App() {
               window.open(url, '_blank', 'noopener,noreferrer');
             }
           }}
+          onWidgetTroubleshoot={(action) => {
+            if (!postNativeMessage({ type: 'widgetTroubleshoot', action })) {
+              notify('Widget Troubleshooter requires the ZeroFrame desktop app window.');
+            } else {
+              const labels: Record<typeof action, string> = {
+                test_spawn: 'Widget forced visible (TopMost, zero focus steal)',
+                snap_secondary: 'Widget snapped to 2nd monitor top-right',
+                snap_primary: 'Widget snapped to primary monitor top-right',
+                reset_defaults: 'Widget position & defaults reset',
+              };
+              notify(labels[action], 'mint');
+            }
+          }}
         />
+          </Suspense>
         </ErrorBoundary>
       )}
 
-      <SetupWayfinderModal
+      {wayfinderOpen && (
+        <Suspense fallback={null}>
+          <SetupWayfinderModal
         open={wayfinderOpen}
         preflight={preflight}
         optimizer={optimizer}
+        fpsGuard={fpsGuard}
         settings={settings}
         setup={setup}
+        onSampleFpsGuard={async () => {
+          try {
+            const res = await api.getFpsGuard(true);
+            setFpsGuard(res.fpsGuard);
+            notify(
+              `FPS Guard: Grade ${res.fpsGuard.grade} (${(res.fpsGuard.latest?.obsSmPct ?? 0).toFixed(1)}% OBS GPU)`,
+              'mint',
+            );
+          } catch (err) {
+            notify(err instanceof Error ? err.message : 'FPS Guard check failed');
+          }
+        }}
         onClose={(markCompleted) => {
           setWayfinderOpen(false);
           if (markCompleted) {
@@ -3075,6 +3314,8 @@ export function App() {
           setTab('capture');
         }}
       />
+        </Suspense>
+      )}
 
       {settings && (
         <SessionAlertsPrompt
@@ -3144,45 +3385,49 @@ export function App() {
 
       {deathReelMatch && (
         <ErrorBoundary name="Match Reels">
-          <MatchReelsModal
-            match={deathReelMatch}
-            initialMode={matchReelsInitialMode}
-            onClose={() => {
-              setDeathReelMatch(null);
-              setMatchReelsInitialMode(undefined);
-            }}
-            onJumpToClip={(clipId, ts) => {
-              const owner = matches.find((m) => m.clips.some((c) => c.id === clipId));
-              if (owner) setSelectedMatchId(owner.id);
-              setSelectedClipId(clipId);
-              pendingLabSeekRef.current = { clipId, timestampSec: ts };
-              if (selectedClip?.id === clipId) {
-                seekTo(ts);
-                pendingLabSeekRef.current = null;
-              }
-            }}
-            onNotify={notify}
-            onRevealFile={handleRevealFile}
-            onMarkersChanged={() => void refreshMatches()}
-          />
+          <Suspense fallback={null}>
+            <MatchReelsModal
+              match={deathReelMatch}
+              initialMode={matchReelsInitialMode}
+              onClose={() => {
+                setDeathReelMatch(null);
+                setMatchReelsInitialMode(undefined);
+              }}
+              onJumpToClip={(clipId, ts) => {
+                const owner = matches.find((m) => m.clips.some((c) => c.id === clipId));
+                if (owner) setSelectedMatchId(owner.id);
+                setSelectedClipId(clipId);
+                pendingLabSeekRef.current = { clipId, timestampSec: ts };
+                if (selectedClip?.id === clipId) {
+                  seekTo(ts);
+                  pendingLabSeekRef.current = null;
+                }
+              }}
+              onNotify={notify}
+              onRevealFile={handleRevealFile}
+              onMarkersChanged={() => void refreshMatches()}
+            />
+          </Suspense>
         </ErrorBoundary>
       )}
 
       {weeklyRecapOpen && (
         <ErrorBoundary name="Weekly Recap">
-          <WeeklyRecapModal
-            defaultDiscordWebhook={settings?.queueAlertDiscordWebhookUrl}
-            onClose={() => setWeeklyRecapOpen(false)}
-            onJumpToMatch={(matchId) => {
-              const m = matches.find((x) => x.id === matchId);
-              if (m) {
-                setSelectedMatchId(m.id);
-                setSelectedClipId(m.clips[0]?.id ?? null);
-                setTab('sessions');
-              }
-            }}
-            onNotify={notify}
-          />
+          <Suspense fallback={null}>
+            <WeeklyRecapModal
+              defaultDiscordWebhook={settings?.queueAlertDiscordWebhookUrl}
+              onClose={() => setWeeklyRecapOpen(false)}
+              onJumpToMatch={(matchId) => {
+                const m = matches.find((x) => x.id === matchId);
+                if (m) {
+                  setSelectedMatchId(m.id);
+                  setSelectedClipId(m.clips[0]?.id ?? null);
+                  setTab('sessions');
+                }
+              }}
+              onNotify={notify}
+            />
+          </Suspense>
         </ErrorBoundary>
       )}
 

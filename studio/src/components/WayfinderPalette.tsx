@@ -74,29 +74,42 @@ function ActionIcon({ kind }: { kind: WayfinderAction['icon'] }) {
  */
 export function WayfinderPalette({ open, actions, onClose }: WayfinderPaletteProps) {
   const [query, setQuery] = useState('');
+  const [activeGroup, setActiveGroup] = useState<'All' | WayfinderAction['group']>('All');
   const [activeIdx, setActiveIdx] = useState(0);
   const inputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
     if (open) {
       setQuery('');
+      setActiveGroup('All');
       setActiveIdx(0);
       window.setTimeout(() => inputRef.current?.focus(), 10);
     }
   }, [open]);
 
+  const groupTabs: Array<'All' | WayfinderAction['group']> = [
+    'All',
+    'Review & Clip',
+    'Export & Share',
+    'Record & OBS',
+    'Alerts & Stream',
+    'Performance',
+  ];
+
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
-    if (!q) return actions;
-    return actions.filter(
-      (a) =>
+    return actions.filter((a) => {
+      if (activeGroup !== 'All' && a.group !== activeGroup) return false;
+      if (!q) return true;
+      return (
         a.title.toLowerCase().includes(q) ||
         a.description.toLowerCase().includes(q) ||
         a.location.toLowerCase().includes(q) ||
         a.group.toLowerCase().includes(q) ||
-        a.keywords.toLowerCase().includes(q),
-    );
-  }, [actions, query]);
+        a.keywords.toLowerCase().includes(q)
+      );
+    });
+  }, [actions, query, activeGroup]);
 
   useEffect(() => {
     if (activeIdx >= filtered.length) setActiveIdx(0);
@@ -208,6 +221,45 @@ export function WayfinderPalette({ open, actions, onClose }: WayfinderPalettePro
           >
             <X size={14} />
           </button>
+        </div>
+
+        {/* Browseable Master Directory Category Tabs (zero guessing what to type!) */}
+        <div
+          style={{
+            display: 'flex',
+            flexWrap: 'wrap',
+            gap: 5,
+            padding: '8px 12px',
+            borderBottom: '1px solid var(--border)',
+            background: 'rgba(255,255,255,0.02)',
+          }}
+        >
+          {groupTabs.map((g) => {
+            const cnt = g === 'All' ? actions.length : actions.filter((a) => a.group === g).length;
+            const isSel = activeGroup === g;
+            return (
+              <button
+                key={g}
+                type="button"
+                onClick={() => {
+                  setActiveGroup(g);
+                  setActiveIdx(0);
+                }}
+                style={{
+                  padding: '3px 9px',
+                  borderRadius: 999,
+                  fontSize: 11.5,
+                  fontWeight: isSel ? 700 : 550,
+                  border: `1px solid ${isSel ? 'var(--accent)' : 'var(--border)'}`,
+                  background: isSel ? 'color-mix(in srgb, var(--accent) 18%, transparent)' : 'var(--bg-card)',
+                  color: isSel ? 'var(--ink)' : 'var(--ink-muted)',
+                  cursor: 'pointer',
+                }}
+              >
+                {g} <span style={{ opacity: 0.7 }}>({cnt})</span>
+              </button>
+            );
+          })}
         </div>
 
         <div style={{ padding: '10px 12px', overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 12 }}>

@@ -180,6 +180,102 @@
   --muted-pill-ink: #ffb290;
 }
 
+[data-theme="cyber-mint"] {
+  --bg-surround: #04080a;
+  --bg-stage: #04090b;
+  --bg-rail: #081014;
+  --bg-paper: #0b151a;
+  --bg-timeline: #070e12;
+  --bg-panel-alt: #0b1419;
+  --bg-live: #081115;
+  --bg-card: #0f1c22;
+  --bg-card-hover: #152730;
+  --surface-1: #101e25;
+  --surface-2: #172b34;
+  --bg-selected: #163038;
+  --bg-hover: #14262e;
+  --bg-btn: #152730;
+  --bg-btn-hover: #1d3541;
+  --bg-input: #081116;
+  --bg-quality-active: #10322c;
+  --bg-muted-pill: #133e36;
+
+  --ink: #eefaf7;
+  --ink-muted: #9dc2bc;
+  --ink-dim: #6e928d;
+  --ink-on-accent: #041914;
+
+  --line: #1d3640;
+  --border: #264652;
+  --line-btn: #294c59;
+  --line-sep: #0d1a20;
+  --line-muted-pill: #2a7866;
+
+  --accent: #2ee6b8;
+  --accent-rec: #ff5d6c;
+  --amber: #facc15;
+  --mint: #4af2c8;
+  --mint-bg: #0f2f28;
+  --muted-pill-ink: #8ff8dd;
+}
+
+[data-theme="cobalt-contrast"] {
+  --bg-surround: #070a12;
+  --bg-stage: #080b14;
+  --bg-rail: #0c1220;
+  --bg-paper: #10182b;
+  --bg-timeline: #0b101d;
+  --bg-panel-alt: #0f1728;
+  --bg-live: #0c1322;
+  --bg-card: #151f36;
+  --bg-card-hover: #1d2a47;
+  --surface-1: #141e34;
+  --surface-2: #1d2a47;
+  --bg-selected: #203156;
+  --bg-hover: #1a2744;
+  --bg-btn: #1c2a48;
+  --bg-btn-hover: #263861;
+  --bg-input: #0b1120;
+  --bg-quality-active: #1a2f57;
+  --bg-muted-pill: #1e3562;
+
+  --ink: #f8fafc;
+  --ink-muted: #b8c7e0;
+  --ink-dim: #8296b8;
+  --ink-on-accent: #071021;
+
+  --line: #273759;
+  --border: #334873;
+  --line-btn: #3a5182;
+  --line-sep: #11192c;
+  --line-muted-pill: #4f78c4;
+
+  --accent: #38bdf8;
+  --accent-rec: #ff5a67;
+  --amber: #fde047;
+  --mint: #34d399;
+  --mint-bg: #10322b;
+  --muted-pill-ink: #93c5fd;
+}
+
+/* User-Configurable Font Size / Readability Scale */
+:root { --ui-font-size: 13.5px; }
+[data-font-size="compact"] { --ui-font-size: 12px; }
+[data-font-size="standard"] { --ui-font-size: 13.5px; }
+[data-font-size="large"] { --ui-font-size: 15px; }
+
+/* User-Configurable Surface Transparency / Glass Depth */
+[data-surface="subtle"] .zf-bench-card,
+[data-surface="subtle"] .zf-card {
+  background: color-mix(in srgb, var(--bg-card) 88%, transparent);
+  backdrop-filter: blur(8px);
+}
+[data-surface="glass"] .zf-bench-card,
+[data-surface="glass"] .zf-card {
+  background: color-mix(in srgb, var(--bg-card) 74%, transparent);
+  backdrop-filter: blur(14px);
+}
+
 * {
   box-sizing: border-box;
 }
@@ -193,7 +289,7 @@ body,
   width: 100%;
   background: var(--bg-surround);
   color: var(--ink);
-  font: 13px/1.4 var(--font-ui);
+  font: var(--ui-font-size)/1.45 var(--font-ui);
   -webkit-font-smoothing: antialiased;
   overflow: hidden;
 }
@@ -270,22 +366,24 @@ kbd {
 }
 
 .zf-header {
-  height: 55px;
+  height: 54px;
   flex: none;
   display: flex;
   align-items: center;
-  gap: 24px;
-  padding: 0 20px;
+  gap: 14px;
+  padding: 0 14px;
   background: var(--bg-paper);
   border-bottom: 1px solid var(--line-sep);
+  overflow: visible;
 }
 
 .zf-brand {
   display: flex;
   align-items: center;
-  gap: 9px;
-  margin-right: 16px;
+  gap: 8px;
+  margin-right: 4px;
   user-select: none;
+  flex-shrink: 0;
 }
 
 .zf-logo {
@@ -309,7 +407,8 @@ kbd {
   display: flex;
   align-items: stretch;
   height: 100%;
-  gap: 22px;
+  gap: 14px;
+  flex-shrink: 0;
 }
 
 .zf-nav-btn {
@@ -317,13 +416,15 @@ kbd {
   border: none;
   border-bottom: 2px solid transparent;
   padding: 0 2px;
-  height: 55px;
+  height: 54px;
   display: inline-flex;
   align-items: center;
-  gap: 7px;
+  gap: 6px;
   color: var(--ink-muted);
   font-size: 13px;
-  font-weight: 500;
+  font-weight: 550;
+  white-space: nowrap;
+  flex-shrink: 0;
   transition: color 0.14s ease, border-color 0.14s ease;
 }
 
@@ -352,7 +453,12 @@ kbd {
   margin-left: auto;
   display: flex;
   align-items: center;
-  gap: 12px;
+  gap: 7px;
+  flex-shrink: 0;
+}
+.zf-header-right > * {
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .zf-theme-picker {
@@ -463,18 +569,19 @@ kbd {
   justify-content: center;
   gap: 7px;
   background: var(--accent);
-  border: 1px solid var(--accent);
+  border: 1px solid color-mix(in srgb, var(--accent) 82%, #ffffff);
   color: var(--ink-on-accent);
-  border-radius: 5px;
+  border-radius: 7px;
   padding: 9px 15px;
   font-size: 13px;
-  font-weight: 650;
+  font-weight: 700;
   white-space: nowrap;
-  transition: filter 0.14s ease;
+  box-shadow: 0 2px 12px color-mix(in srgb, var(--accent) 28%, transparent);
+  transition: filter 0.14s ease, transform 0.1s ease;
 }
 
 .zf-cta:hover:not(:disabled) {
-  filter: brightness(1.08);
+  filter: brightness(1.12);
 }
 
 .zf-cta-sm {

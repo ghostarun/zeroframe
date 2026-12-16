@@ -13,6 +13,29 @@ This project follows [Semantic Versioning](https://semver.org/) (`MAJOR.MINOR.PA
 
 ---
 
+## [7.6.0-canary.5] — 2026-12-16 *(Canary Branch `exp/hallucination` — Beginner Stream Console, Game Hubs, Studio Performance Budget & UI Overhaul)*
+
+**Matching desktop host:** `desktop-apps` `exp/hallucination` (`ZeroFrameDesktop 7.6.0-canary.5`)
+
+### Added & Improved
+- **Beginner-Friendly Stream Tab Full Rework (`stream/StreamExtensionPanel.tsx`):** Rebuilt into a clear 3-step sequential streamer console (`1. Add Overlay to OBS → 2. Switch Scenes & Live Score → 3. Phone Remote`), interactive live mini-preview of the transparent overlay with 4 themes, collapsible 60-second Twitch/YouTube guide, `+1 Win` / `+1 Loss` score buttons, and collapsible Security & Pairing controls.
+- **Game Hubs + Per-Game Match FPS History + Promoted FPS Guard (`components/GameHubPanel.tsx`, `CaptureGuardView.tsx`, `SetupWayfinderModal.tsx`):**
+  - Unified **Overwatch 2**, **Valorant**, and **THE FINALS** into bespoke visual Game Hub cards with original vector crests, auto-detection status, anti-cheat capture badges, and **per-game match FPS history logs** (Avg FPS, 1% Low, Render Lag, Delta/Duration filtered per game).
+  - Promoted **FPS Guard** out of the bottom fold with user-configurable idle maintenance schedules (`Before Ranked`, `Daily`, `Weekly`, `Manual`) and integrated an FPS Guard check directly into Step 3 of the Setup Wayfinder.
+  - Added **2nd-Monitor Widget Self-Troubleshooter** (`Test Spawn Now`, `Snap to 2nd Monitor`, `Snap to Primary`, `Reset Defaults`, `Windows Displays` deep-link).
+- **Sequential Visual Onboarding & OS Deep-Links (`GuidedSetupAndOptimizer.tsx`, `CaptureGuardView.tsx`):** Added colored numbered `1 → 2 → 3 → 4` progress rail with bright next-step CTAs, Windows 10/11 OS detection, direct `ms-settings:` links (`Game Mode`, `GPU Scheduling`, `Sound & Mic`, `Power Plan`, `Startup Apps`, `Display`), and deduplicated redundant controls across the 4 Settings tabs.
+- **Honest `ntfy.sh` & Discord Alerts + Stop Persistent Startup Prompt (`SessionAlertsPrompt.tsx`, `CaptureGuardView.tsx`, `App.tsx`):** Unconfigured channels now clearly show `Not Configured` / `Set Up →` (never `ON`), added a 60-second step-by-step setup guide, and added a persistent **"Don't show automatically when ZeroFrame opens"** option (plus automatic suppression when no channels are configured).
+- **UI Polish, Appearance Popover & Browseable Master Directory (`studio.css`, `App.tsx`, `WayfinderPalette.tsx`):**
+  - Renamed `Reel Builder` → **`Clip Studio`**.
+  - Added **Appearance Popover** with 6 Color Profiles (including new `Cyber Mint` & `Cobalt High-Contrast`), 3 Text Size readability presets (`Compact` / `Standard` / `Large`), and 3 Surface Transparency modes (`Solid` / `Subtle` / `Glass`), plus brighter primary CTAs and non-wrapping top-bar pills.
+  - Upgraded Feature Finder (`Ctrl+K`) into a **Browseable Master Directory** with clickable category filter tabs and live counts.
+- **App Speed Optimization + Automated Performance Budget Gate (`App.tsx`, `scripts/bench-build.mjs`, `package.json`):**
+  - Converted 5 heavy views (`CaptureGuardView`, `ReelBuilderView`, `MatchReelsModal`, `SetupWayfinderModal`, `WeeklyRecapModal`) to `React.lazy` chunks and deferred mounting off-screen tabs.
+  - Slashed initial `App.js` bundle by **47%** (`337 KB` → **`177.6 KB` raw / `49.3 KB` gzip**) and enforced hard bundle & lazy-chunk budgets via `npm run bench:perf`.
+- **Verification:** `studio` `npm run bench:perf` PASS (`177.6 KB` raw / `49.3 KB` gzip, CSS `39.2 KB`, all 5 lazy chunks verified), `controller` **132/132** tests PASS, `eval:detectors` 4/4 PASS, `ZeroFrameDesktop` Release build 0 errors.
+
+---
+
 ## [7.6.0-canary.4] — 2026-12-16 *(Canary Branch `exp/hallucination` — Dual-Engine Audio v2, Kill Precision & Unified Match Reels Studio)*
 
 **Audit basis:** Opus High `$critic` audit (`CRITIC-REVIEW-OPUS-HIGH-DUAL-AUDIO-MATCH-REELS.md`) · **Matching desktop host:** `desktop-apps` `exp/hallucination` (`ZeroFrameDesktop 7.6.0-canary.4`)
