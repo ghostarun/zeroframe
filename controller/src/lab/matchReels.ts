@@ -164,7 +164,14 @@ function markerMatchesMode(m: MarkerRecord, mode: MatchReelMode): boolean {
   if (m.kind === 'objective_banner' || m.kind === 'round_start') return false;
   switch (mode) {
     case 'kills':
-      return m.kind === 'kill' || m.kind === 'multikill' || m.kind === 'ace' || m.kind === 'potg' || m.kind === 'clutch';
+      return (
+        m.kind === 'kill' ||
+        m.kind === 'multikill' ||
+        m.kind === 'ace' ||
+        m.kind === 'potg' ||
+        m.kind === 'clutch' ||
+        m.kind === 'team_wipe'
+      );
     case 'laughs':
       return m.kind === 'laugh';
     case 'rage':
@@ -176,7 +183,10 @@ function markerMatchesMode(m: MarkerRecord, mode: MatchReelMode): boolean {
         m.kind === 'ace' ||
         m.kind === 'clutch' ||
         m.kind === 'potg' ||
-        m.kind === 'bookmark'
+        m.kind === 'bookmark' ||
+        m.kind === 'team_wipe' ||
+        m.kind === 'cashout_steal' ||
+        m.kind === 'spike_defuse'
       );
     case 'deaths':
       return m.kind === 'death';
@@ -197,6 +207,10 @@ function scoreCandidate(m: MarkerRecord, mode: MatchReelMode, trusted: boolean):
   else if (m.kind === 'potg') score += 70;
   else if (m.kind === 'multikill') score += 40 + killCount * 12;
   else if (m.kind === 'clutch') score += 45;
+  else if (m.kind === 'team_wipe') score += 50;
+  else if (m.kind === 'cashout_steal' || m.kind === 'spike_defuse') score += 42;
+  else if (m.kind === 'cashout_complete') score += 30;
+  else if (m.kind === 'ultimate') score += 15;
   else if (m.kind === 'kill') score += 25;
 
   if (meta.squadCorrelated || meta.discordCorrelated) score += 32;
@@ -220,6 +234,11 @@ function buildBadge(m: MarkerRecord): string {
   if (m.kind === 'death') return 'DEATH';
   if (m.kind === 'potg') return 'POTG';
   if (m.kind === 'clutch') return 'CLUTCH';
+  if (m.kind === 'team_wipe') return 'TEAM WIPE';
+  if (m.kind === 'cashout_steal') return meta.stealActor === 'self' ? 'CASHOUT STEAL' : 'TEAM STEAL';
+  if (m.kind === 'cashout_complete') return 'CASHOUT';
+  if (m.kind === 'spike_defuse') return 'DEFUSE';
+  if (m.kind === 'ultimate') return 'ULT';
   return 'MOMENT';
 }
 

@@ -1,6 +1,7 @@
 import path from 'node:path';
 import type { ClipRecord, GameId, MarkerKind, MarkerRecord } from '../types.js';
 import type { OcrHudLine } from './matchDetector.js';
+import { GAME_EVENT_WEIGHTS } from '../games/gameEventTaxonomy.js';
 
 export type Ow2GameMode = 'escort' | 'hybrid' | 'control' | 'push' | 'flashpoint' | 'clash';
 
@@ -711,6 +712,12 @@ const MARKER_WINDOW_SPEC: Record<MarkerKind, { pre: number; post: number; weight
   death: { pre: 12, post: 4, weight: 0.6 },
   round_start: { pre: 2, post: 6, weight: 0.5 },
   objective_banner: { pre: 0, post: 0, weight: 0 },
+  // Game-specific highlights (weights mirror GAME_EVENT_WEIGHTS in src/games/gameEventTaxonomy.ts)
+  team_wipe: { pre: 10, post: 4, weight: GAME_EVENT_WEIGHTS.team_wipe },
+  cashout_steal: { pre: 12, post: 4, weight: GAME_EVENT_WEIGHTS.cashout_steal },
+  spike_defuse: { pre: 10, post: 4, weight: GAME_EVENT_WEIGHTS.spike_defuse },
+  cashout_complete: { pre: 10, post: 4, weight: GAME_EVENT_WEIGHTS.cashout_complete },
+  ultimate: { pre: 3, post: 7, weight: GAME_EVENT_WEIGHTS.ultimate },
 };
 
 /**

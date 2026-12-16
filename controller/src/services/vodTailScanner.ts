@@ -7,6 +7,7 @@ import type { ClipRecord, GameId, MarkerKind } from '../types.js';
 import { resolveFfmpegBinary, resolveFfprobeBinary } from './binaryResolver.js';
 import { classifyHudLinesForGame, type OcrHudLine } from './matchDetector.js';
 import { extractMatchMetaForGame, matchTheFinalsPlacement } from './matchLibrary.js';
+import { classifyGameEventText } from '../games/gameEventTaxonomy.js';
 
 // Independent Match Indexer schema revision (decoupled from App SemVer so normal app updates don't
 // wastefully re-scan already-indexed VODs; idx-3 adds whole-VOD -skip_frame nokey sweep + Practice Range span trimming).
@@ -69,6 +70,7 @@ export function extractTailEventsFromFrames(
   let potgFeaturedHint: string | null = null;
   let foundAce = false;
   let foundClutch = false;
+  const lastGameEventSec = new Map<string, number>();
 
   const sorted = [...frames].sort((a, b) => a.timestampSec - b.timestampSec);
 
@@ -180,28 +182,21 @@ export function extractTailEventsFromFrames(
       }
     }
 
-    // 4. THE FINALS Team Wipe & Cashout Steal banners
-    if (game === 'the_finals') {
-      if (!foundAce && /\bTEAM\s+WIPED?\b/i.test(fullText)) {
-        foundAce = true;
-        events.push({
-          kind: 'multikill',
-          timestampSec: Number(frame.timestampSec.toFixed(2)),
-          label: 'THE FINALS Team Wipe',
-          confidence: 0.9,
-          dedupeKey: `tail_ocr:tf_wipe:${Math.round(frame.timestampSec / 5)}`,
-        });
-      }
-      if (!foundClutch && /\bCASHOUT\s+(?:STOLEN|COMPLETE)\b/i.test(fullText)) {
-        foundClutch = true;
-        events.push({
-          kind: 'clutch',
-          timestampSec: Number(frame.timestampSec.toFixed(2)),
-          label: 'THE FINALS Cashout Clutch',
-          confidence: 0.88,
-          dedupeKey: `tail_ocr:tf_cashout:${Math.round(frame.timestampSec / 5)}`,
-        });
-      }
+    // 4. Game-specific banners via the SHARED taxonomy (identical to nodeEventScanner):
+    //    THE FINALS Team Wipe / Cashout Steal (self OR team) / Cashout Complete, OW2 Ultimate, Valorant Spike Defused.
+    for (const gev of classifyGameEventText(game, fullText)) {
+      const lastSec = lastGameEventSec.get(gev.kind);
+      const minGap = gev.kind === 'ultimate' ? 20 : 12;
+      if (lastSec !== undefined && frame.timestampSec - lastSec < minGap) continue;
+      lastGameEventSec.set(gev.kind, frame.timestampSec);
+      events.push({
+        kind: gev.kind,
+        timestampSec: Number(frame.timestampSec.toFixed(2)),
+        label: gev.label,
+        confidence: gev.confidence,
+        dedupeKey: `tail_ocr:${gev.kind}:${Math.round(frame.timestampSec / 5)}`,
+        metadata: { ...gev.metadata, highlightWeight: gev.weight },
+      });
     }
   }
 

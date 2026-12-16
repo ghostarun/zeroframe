@@ -35,7 +35,13 @@ export type MarkerKind =
   | 'hype'
   | 'laugh'
   | 'rage'
-  | 'bookmark';
+  | 'bookmark'
+  // Game-specific highlight markers (shared taxonomy: src/games/gameEventTaxonomy.ts)
+  | 'ultimate'
+  | 'spike_defuse'
+  | 'cashout_steal'
+  | 'cashout_complete'
+  | 'team_wipe';
 
 export type MarkerSource =
   | 'manual'
@@ -204,6 +210,8 @@ export interface SessionRecord {
   segment_count: number;
   total_bytes: number;
   scan_status: ScanStatus;
+  heroOrAgent?: string | null;
+  scoreSummary?: string | null;
 }
 
 export type MatchStatus = 'recording' | 'finalizing' | 'completed';
@@ -302,6 +310,10 @@ export interface MatchRecord {
   notes: string | null;
   analysis_version?: string | null;
   label_confidence?: number | null;
+  /** Hero (OW2) / Agent (Valorant) / Build (THE FINALS) played, when known. */
+  heroOrAgent?: string | null;
+  /** Final score line, e.g. '13-11' or '2nd place'. */
+  scoreSummary?: string | null;
 }
 
 export interface MatchMarkerCounts {
@@ -320,6 +332,11 @@ export interface MatchMarkerCounts {
   rage: number;
   hype: number;
   bookmark: number;
+  ultimate: number;
+  spike_defuse: number;
+  cashout_steal: number;
+  cashout_complete: number;
+  team_wipe: number;
   total: number;
 }
 

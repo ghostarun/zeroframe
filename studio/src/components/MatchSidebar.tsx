@@ -31,6 +31,23 @@ import type {
   TheFinalsMapEntry,
   ValorantMapEntry,
 } from '../types';
+import { resolveGameTheme } from '../games/gameThemes';
+import { GameEmblem } from './GameEmblem';
+
+/** Optional enrichment fields a match row may carry (camelCase or controller snake_case). */
+type MatchEnrichment = {
+  heroOrAgent?: string | null;
+  hero_or_agent?: string | null;
+  scoreSummary?: string | null;
+  score_summary?: string | null;
+};
+
+function readMatchPills(match: MatchSummary): { heroOrAgent: string | null; scoreSummary: string | null } {
+  const m = match as MatchSummary & MatchEnrichment;
+  const hero = (m.heroOrAgent ?? m.hero_or_agent ?? '').toString().trim();
+  const score = (m.scoreSummary ?? m.score_summary ?? '').toString().trim();
+  return { heroOrAgent: hero || null, scoreSummary: score || null };
+}
 
 interface MatchSidebarProps {
   mode?: SessionsViewMode;
@@ -416,7 +433,13 @@ export function MatchSidebar(props: MatchSidebarProps) {
             </div>
 
             <div className="zf-match-badges-row" style={{ flexWrap: 'wrap' }}>
-              <span className="zf-result-pill clips">{formatGameShort(focusedMatch.game)}</span>
+              <span
+                className="zf-result-pill clips"
+                style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}
+              >
+                <GameEmblem game={focusedMatch.game} size={14} />
+                {formatGameShort(focusedMatch.game)}
+              </span>
               {resBadge && <span className={`zf-result-pill ${resBadge.cls}`}>{resBadge.label}</span>}
               <span className="zf-mode-tag">{modeLabel}</span>
               <span className="zf-match-time mono">
@@ -1262,11 +1285,18 @@ export function MatchSidebar(props: MatchSidebarProps) {
                 if (match.game_mode) subParts.push(formatModeLabel(match.game_mode));
                 subParts.push(formatClockTime(match.started_at));
                 subParts.push(`${match.clip_count} ${match.clip_count === 1 ? 'clip' : 'clips'}`);
+                const theme = resolveGameTheme(match.game);
+                const pills = readMatchPills(match);
 
                 return (
                   <div
                     key={match.id}
                     className={`zf-match-card ${isSelected ? 'selected' : ''}`}
+                    data-game={theme.id}
+                    style={{
+                      borderLeft: `2px solid ${isSelected ? theme.accent : `${theme.accent}66`}`,
+                      boxShadow: isSelected ? `inset 2px 0 ${theme.accent}, 0 0 14px ${theme.accent}1f` : undefined,
+                    }}
                   >
                     <div
                       className="zf-match-row"
@@ -1310,7 +1340,27 @@ export function MatchSidebar(props: MatchSidebarProps) {
                             }
                           />
                         ) : (
-                          <span className="zf-thumb-placeholder">{formatGameShort(match.game)}</span>
+                          <span
+                            className="zf-thumb-placeholder"
+                            aria-label={`${formatGameName(match.game)} match`}
+                            style={{
+                              position: 'absolute',
+                              inset: 0,
+                              display: 'flex',
+                              alignItems: 'center',
+                              justifyContent: 'center',
+                              gap: 4,
+                              background: theme.gradient,
+                              boxShadow: `inset 0 0 0 1px ${theme.accent}40`,
+                              color: theme.accent,
+                              fontWeight: 750,
+                              fontSize: 9.5,
+                              letterSpacing: '0.4px',
+                            }}
+                          >
+                            <GameEmblem game={match.game} size={28} />
+                            {theme.id === 'universal' ? formatGameShort(match.game) : theme.shortCode}
+                          </span>
                         )}
                         <span className="zf-match-dur-tag">{formatDuration(match.duration_sec)}</span>
                       </div>
@@ -1318,6 +1368,7 @@ export function MatchSidebar(props: MatchSidebarProps) {
                       <div className="zf-match-meta" style={{ gap: 4 }}>
                         {/* Line 1: Clean Map / Match Title + optional crisp WIN/LOSS badge */}
                         <div className="zf-match-title-line">
+                          <GameEmblem game={match.game} size={18} label={formatGameName(match.game)} />
                           <span className={`zf-match-title ${titleInfo.unlabeled ? 'unlabeled' : ''}`}>
                             {titleInfo.text}
                           </span>
@@ -1325,6 +1376,48 @@ export function MatchSidebar(props: MatchSidebarProps) {
                             <span className={`zf-result-pill ${resBadge.cls}`}>{resBadge.label}</span>
                           )}
                         </div>
+
+                        {(pills.heroOrAgent || pills.scoreSummary) && (
+                          <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap', minWidth: 0 }}>
+                            {pills.heroOrAgent && (
+                              <span
+                                title={`${theme.rosterLabel}: ${pills.heroOrAgent}`}
+                                style={{
+                                  fontSize: 10,
+                                  fontWeight: 650,
+                                  padding: '1px 6px',
+                                  borderRadius: 999,
+                                  background: theme.accentSoft,
+                                  border: `1px solid ${theme.accent}55`,
+                                  color: theme.accent,
+                                  whiteSpace: 'nowrap',
+                                  maxWidth: 120,
+                                  overflow: 'hidden',
+                                  textOverflow: 'ellipsis',
+                                }}
+                              >
+                                {pills.heroOrAgent}
+                              </span>
+                            )}
+                            {pills.scoreSummary && (
+                              <span
+                                className="mono"
+                                title="Score summary"
+                                style={{
+                                  fontSize: 10,
+                                  padding: '1px 6px',
+                                  borderRadius: 999,
+                                  background: 'rgba(255,255,255,0.05)',
+                                  border: '1px solid var(--border)',
+                                  color: 'var(--ink-muted)',
+                                  whiteSpace: 'nowrap',
+                                }}
+                              >
+                                {pills.scoreSummary}
+                              </span>
+                            )}
+                          </div>
+                        )}
 
                         {/* Line 2: Clean unified meta line */}
                         <div className="zf-match-foot">

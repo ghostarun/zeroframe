@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { streamSoundEngine, type StreamSoundCueId } from './soundEngine';
+import { resolveGameTheme } from '../games/gameThemes';
+import { GameEmblem } from '../components/GameEmblem';
 
 interface StreamAlert {
   id: string;
@@ -188,7 +190,14 @@ export default function StreamOverlayView() {
     return null; // Stay 100% invisible/transparent in OBS when Stream extension is disabled!
   }
 
-  const colors = THEME_ACCENT[state?.theme ?? 'astra_crimson'] ?? THEME_ACCENT.astra_crimson;
+  // The default theme (astra_crimson) auto-adapts to the active game's accent so OW2 / THE FINALS /
+  // any-game streams are no longer painted Valorant red; an explicitly chosen theme still wins.
+  const gameTheme = resolveGameTheme(state?.gameTitle);
+  const overlayTheme = state?.theme ?? 'astra_crimson';
+  const colors =
+    overlayTheme === 'astra_crimson'
+      ? { primary: gameTheme.accent, secondary: gameTheme.accentSecondary }
+      : (THEME_ACCENT[overlayTheme] ?? THEME_ACCENT.astra_crimson);
   const isBreakScene = state && state.activeScene !== 'live_gameplay';
 
   return (
@@ -253,6 +262,7 @@ export default function StreamOverlayView() {
               boxShadow: `0 0 10px ${colors.primary}`,
             }}
           />
+          <GameEmblem game={state.gameTitle} size={20} glow />
           <span style={{ fontWeight: 700, fontSize: 14, letterSpacing: '0.4px' }}>
             {state.gameTitle}
           </span>

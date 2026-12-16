@@ -1783,6 +1783,11 @@ export class ZeroFrameDB {
       round_start: 1,
       objective_banner: 0,
       death: 1,
+      team_wipe: 7,
+      cashout_steal: 6,
+      spike_defuse: 6,
+      cashout_complete: 4,
+      ultimate: 3,
     };
 
     for (const match of matches) {
@@ -1846,6 +1851,11 @@ export class ZeroFrameDB {
         objective_banner: 0,
         ace: 0,
         bookmark: 0,
+        ultimate: 0,
+        spike_defuse: 0,
+        cashout_steal: 0,
+        cashout_complete: 0,
+        team_wipe: 0,
         total: 0,
       };
 

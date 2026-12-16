@@ -216,6 +216,11 @@ const VALID_MARKER_KINDS = new Set<MarkerKind>([
   'laugh',
   'rage',
   'bookmark',
+  'ultimate',
+  'spike_defuse',
+  'cashout_steal',
+  'cashout_complete',
+  'team_wipe',
 ]);
 const VALID_MARKER_SOURCES = new Set<MarkerSource>([
   'manual',
@@ -506,6 +511,11 @@ export function createMediaRouter(ctx: ControllerContext): Router {
       potg: { rank: 100, tag: 'POTG' },
       ace: { rank: 98, tag: 'Ace' },
       clutch: { rank: 92, tag: 'Clutch' },
+      team_wipe: { rank: 90, tag: 'Wipe' },
+      cashout_steal: { rank: 88, tag: 'Steal' },
+      spike_defuse: { rank: 87, tag: 'Defuse' },
+      cashout_complete: { rank: 76, tag: 'Cashout' },
+      ultimate: { rank: 58, tag: 'Ult' },
       multikill: { rank: 86, tag: 'Multi' },
       victory: { rank: 78, tag: 'Win' },
       defeat: { rank: 74, tag: 'Loss' },

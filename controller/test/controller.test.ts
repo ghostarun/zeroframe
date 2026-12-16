@@ -4042,8 +4042,9 @@ describe('ZeroFrame Controller Daemon', () => {
       ],
       180,
     );
-    assert.ok(tail.some((e) => e.kind === 'multikill' && e.label.includes('Team Wipe')));
-    assert.ok(tail.some((e) => e.kind === 'clutch' && e.label.includes('Cashout')));
+    // Unified THE FINALS taxonomy: Team Wipe is its own kind; Cashout Steal (team) is a weighted cashout_steal highlight
+    assert.ok(tail.some((e) => e.kind === 'team_wipe' && e.label.includes('Team Wipe')));
+    assert.ok(tail.some((e) => e.kind === 'cashout_steal' && e.label.includes('Cashout')));
     assert.ok(tail.some((e) => e.kind === 'victory' && e.matchResult === 'victory'));
 
     // 5. OBS WebSocket live scene provisioning + dynamic window auto-bind for Discovery-d.exe

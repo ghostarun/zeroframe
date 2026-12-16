@@ -4,6 +4,8 @@
 // Auth is always the FIRST WebSocket message (never in the URL).
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { CSSProperties, PointerEvent as ReactPointerEvent } from 'react';
+import { resolveGameTheme } from '../games/gameThemes';
+import { GameEmblem } from './GameEmblem';
 
 export type ReviewControlMode = 'host_leads' | 'shared';
 
@@ -36,6 +38,8 @@ export type SquadReviewRoomModalProps = {
   isHost: boolean;
   shareUrl?: string;
   initialControlMode?: ReviewControlMode;
+  /** Game id / name for per-game Coach Tag Presets; falls back to detecting it from `title`. */
+  game?: string | null;
   onRevokeRoom?: (roomId: string) => Promise<void> | void;
   onClose: () => void;
 };
@@ -270,9 +274,11 @@ export default function SquadReviewRoomModal({
   isHost,
   shareUrl,
   initialControlMode = 'host_leads',
+  game,
   onRevokeRoom,
   onClose,
 }: SquadReviewRoomModalProps) {
+  const gameTheme = useMemo(() => resolveGameTheme(game || title), [game, title]);
   const [status, setStatus] = useState<ConnStatus>('connecting');
   const [controlMode, setControlMode] = useState<ReviewControlMode>(initialControlMode);
   const [selfId, setSelfId] = useState<string>(() => `local-${makeId()}`);
@@ -877,15 +883,15 @@ export default function SquadReviewRoomModal({
   };
 
   // ---------- Tags ----------
-  const addTag = () => {
-    const label = tagInput.trim();
+  const addTag = (preset?: string) => {
+    const label = (preset ?? tagInput).trim();
     if (!label || status === 'ended') return;
     const t = readTime();
     const tag: ReviewTag = { id: makeId(), authorId: selfIdRef.current, authorName: displayName, label, timeSec: t };
     setTags((prev) => [...prev, tag].sort((a, b) => a.timeSec - b.timeSec));
     pendingTagIdsRef.current.push(tag.id);
     send('rv.tag', { tag: { id: tag.id, label, timeSec: t, authorName: displayName }, id: tag.id, label, timeSec: t, mediaSec: t });
-    setTagInput('');
+    if (preset === undefined) setTagInput('');
   };
 
   // ---------- Top bar actions ----------
@@ -1329,6 +1335,37 @@ export default function SquadReviewRoomModal({
             }}
           >
             <strong style={{ fontSize: 13 }}>Coach Tags ({tags.length})</strong>
+            <div role="group" aria-label={`${gameTheme.name} coach tag presets`} style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
+              <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5, fontSize: 10.5, color: 'var(--ink-muted)' }}>
+                <GameEmblem game={gameTheme.id} size={16} />
+                {gameTheme.name} presets · 1-click @ {formatClock(currentSec)}
+              </span>
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4 }}>
+                {gameTheme.coachTagPresets.map((preset) => (
+                  <button
+                    key={preset}
+                    type="button"
+                    onClick={() => addTag(preset)}
+                    disabled={ended}
+                    title={`Drop "${preset}" tag at ${formatClock(currentSec)}`}
+                    style={{
+                      fontSize: 11,
+                      fontWeight: 650,
+                      padding: '3px 8px',
+                      borderRadius: 999,
+                      background: gameTheme.accentSoft,
+                      border: `1px solid ${gameTheme.accent}66`,
+                      color: gameTheme.accent,
+                      cursor: ended ? 'default' : 'pointer',
+                      opacity: ended ? 0.5 : 1,
+                      whiteSpace: 'nowrap',
+                    }}
+                  >
+                    + {preset}
+                  </button>
+                ))}
+              </div>
+            </div>
             <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
               <input
                 type="text"
@@ -1353,7 +1390,7 @@ export default function SquadReviewRoomModal({
                   fontSize: 12,
                 }}
               />
-              <button type="button" className="zf-btn" onClick={addTag} disabled={ended || !tagInput.trim()}>
+              <button type="button" className="zf-btn" onClick={() => addTag()} disabled={ended || !tagInput.trim()}>
                 + Add Tag @ {formatClock(currentSec)}
               </button>
             </div>

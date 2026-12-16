@@ -4,15 +4,38 @@ import os from 'node:os';
 import type { ZeroFrameDB } from '../db.js';
 import type { ClipRecord, GameId, MarkerKind, MarkerSource } from '../types.js';
 import { resolveFfmpegBinary } from './binaryResolver.js';
+import {
+  classifyGameEventText,
+  isGameSpecificMarkerKind,
+  GAME_EVENT_WEIGHTS,
+  type GameSpecificMarkerKind,
+} from '../games/gameEventTaxonomy.js';
 
 export const NODE_EVENT_SCANNER_VERSION = 'node_event_v2';
 
 export interface RawEventCandidate {
   timestampSec: number;
-  kind: 'kill' | 'death' | 'clutch' | 'objective_banner';
+  kind: 'kill' | 'death' | 'clutch' | 'objective_banner' | GameSpecificMarkerKind;
   confidence: number;
   label: string;
   signalMargin?: number;
+  metadata?: Record<string, unknown>;
+}
+
+/**
+ * Converts OCR'd HUD text for one frame into typed game-specific candidates using the SHARED taxonomy
+ * (`classifyGameEventText`) — the exact same classifier the offline Match Indexer (`vodTailScanner`) uses.
+ * THE FINALS: Cashout Steal (self OR team) -> `cashout_steal`, Cashout Complete -> `cashout_complete`,
+ * Team Wipe -> `team_wipe`. OW2: Ultimate ready/used -> `ultimate`. Valorant: Spike Defused -> `spike_defuse`.
+ */
+export function eventCandidatesFromOcrText(game: GameId, timestampSec: number, text: string): RawEventCandidate[] {
+  return classifyGameEventText(game, text).map((gev) => ({
+    timestampSec,
+    kind: gev.kind,
+    confidence: gev.confidence,
+    label: gev.label,
+    metadata: gev.metadata,
+  }));
 }
 
 export interface DedupedEventMarker {
@@ -57,6 +80,7 @@ export function deduplicateEventCandidates(
   const keptDeaths: RawEventCandidate[] = [];
   const keptClutches: RawEventCandidate[] = [];
   const keptBanners: RawEventCandidate[] = [];
+  const keptGameEvents = new Map<GameSpecificMarkerKind, RawEventCandidate[]>();
 
   const pushNms = (bucket: RawEventCandidate[], cand: RawEventCandidate, minGapSec: number) => {
     const prev = bucket[bucket.length - 1];
@@ -68,7 +92,11 @@ export function deduplicateEventCandidates(
   };
 
   for (const c of sorted) {
-    if (c.kind === 'kill') {
+    if (isGameSpecificMarkerKind(c.kind)) {
+      const bucket = keptGameEvents.get(c.kind) ?? [];
+      pushNms(bucket, c, c.kind === 'ultimate' ? 20 : clutchCooldownSec);
+      keptGameEvents.set(c.kind, bucket);
+    } else if (c.kind === 'kill') {
       pushNms(keptKills, c, 2.0);
     } else if (c.kind === 'death') {
       pushNms(keptDeaths, c, deathCooldownSec);
@@ -209,6 +237,25 @@ export function deduplicateEventCandidates(
     });
   }
 
+  // Game-specific highlights (shared taxonomy; real highlight weight, never collapsed into clutch/multikill)
+  for (const [kind, bucket] of keptGameEvents) {
+    for (const gev of bucket) {
+      const ts = Number(gev.timestampSec.toFixed(2));
+      out.push({
+        timestampSec: ts,
+        kind,
+        label: gev.label,
+        confidence: Number(gev.confidence.toFixed(2)),
+        dedupeKey: `node_ev:${kind}:${Math.round(ts / 5)}`,
+        metadata: {
+          ...(gev.metadata ?? {}),
+          highlightWeight: GAME_EVENT_WEIGHTS[kind],
+          engine: NODE_EVENT_SCANNER_VERSION,
+        },
+      });
+    }
+  }
+
   out.sort((a, b) => a.timestampSec - b.timestampSec);
   return out;
 }
@@ -308,7 +355,10 @@ function marginConfidence(margin: number, base = 0.56, scale = 2.6, cap = 0.94):
 /**
  * Pure frame-level rising-edge detector for OW2 / Valorant / THE FINALS on RGB24 frames.
  * - Requires personal center-bottom elimination banner for kills (prevents teammate killfeed inflation).
- * - Demotes THE FINALS Cashout/Team Wipe banner to `objective_banner` (zero reel weight).
+ * - An UNCLASSIFIED THE FINALS gold/red top banner stays `objective_banner` (zero reel weight). When OCR text for
+ *   the frame is supplied (`ocrHintText`), it is typed via the shared taxonomy into `cashout_steal` (self OR team),
+ *   `cashout_complete`, or `team_wipe` — the same kinds `vodTailScanner` emits. OW2 `ultimate` and Valorant
+ *   `spike_defuse` are likewise emitted from OCR hint text.
  * - Resolves same-frame kill/death flash collisions symmetrically.
  * - Scales confidence continuously by signal margin (no flat constants).
  */
@@ -319,13 +369,15 @@ export function analyzeRgbFrameForGame(
   height: number,
   timestampSec: number,
   state: FrameSignalState,
+  ocrHintText?: string,
 ): RawEventCandidate[] {
   const out: RawEventCandidate[] = [];
+  const typedEvents = ocrHintText ? eventCandidatesFromOcrText(game, timestampSec, ocrHintText) : [];
 
   const center = measureRoiRgb24(buf, width, height, 0.25, 0.25, 0.75, 0.75);
   if (center.meanLuma < 14) {
     state.prevLuma = center.meanLuma;
-    return out;
+    return typedEvents;
   }
 
   let killHit: RawEventCandidate | null = null;
@@ -432,7 +484,7 @@ export function analyzeRgbFrameForGame(
       };
     }
 
-    // Demoted from `clutch` -> `objective_banner` (zero reel weight; Cashout/Team Wipe is not a personal clutch!)
+    // Unclassified banner -> `objective_banner` (zero reel weight). Typed via OCR hint below when available.
     const bannerScore = topBanner.goldRatio * 2.2 + topBanner.redRatio * 1.5;
     const bannerDelta = bannerScore - state.prevBannerScore;
     if (bannerScore >= 0.185 && bannerDelta >= 0.09) {
@@ -474,7 +526,16 @@ export function analyzeRgbFrameForGame(
     if (killHit) out.push(killHit);
     if (deathHit) out.push(deathHit);
   }
-  if (bannerHit && !killHit && !deathHit) {
+  if (typedEvents.length > 0) {
+    // OCR-typed game events supersede the generic banner (same taxonomy as vodTailScanner)
+    for (const te of typedEvents) {
+      if (bannerHit && te.kind !== 'ultimate' && te.kind !== 'spike_defuse') {
+        te.signalMargin = bannerHit.signalMargin;
+        te.confidence = Math.max(te.confidence, bannerHit.confidence);
+      }
+      out.push(te);
+    }
+  } else if (bannerHit && !killHit && !deathHit) {
     out.push(bannerHit);
   }
 

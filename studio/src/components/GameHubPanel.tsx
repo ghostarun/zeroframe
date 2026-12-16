@@ -19,6 +19,8 @@ import type {
   GameProfilePolicy,
   PerfLogSummary,
 } from '../types';
+import { GAME_THEMES } from '../games/gameThemes';
+import { GameEmblem } from './GameEmblem';
 
 interface GameHubPanelProps {
   activeGame: GameId;
@@ -40,76 +42,56 @@ interface GameMeta {
   name: string;
   tagline: string;
   accent: string;
+  accentSoft: string;
   bgGrad: string;
   capturePolicy: string;
-  antiCheat: string;
+  /** Honest capture-path badge (shared with every Studio surface via gameThemes.ts). */
+  captureBadge: string;
+  /** Whether the capture path injects into the game process (OBS Game Capture does: graphics hook). */
+  injectsHook: boolean;
   hudProfile: string;
   processHint: string;
 }
 
+function metaFor(
+  id: 'overwatch2' | 'valorant' | 'the_finals',
+  rest: Pick<GameMeta, 'tagline' | 'capturePolicy' | 'injectsHook' | 'hudProfile' | 'processHint'>,
+): GameMeta {
+  const t = GAME_THEMES[id];
+  return {
+    id,
+    name: t.name,
+    accent: t.accent,
+    accentSoft: t.accentSoft,
+    bgGrad: t.gradient,
+    captureBadge: t.captureBadge,
+    ...rest,
+  };
+}
+
 const GAMES: GameMeta[] = [
-  {
-    id: 'overwatch2',
-    name: 'Overwatch 2',
+  metaFor('overwatch2', {
     tagline: 'Hero Shooter · Stock OBS Game Capture + 6-Row Killfeed & HP HUD',
-    accent: '#f99e1a',
-    bgGrad: 'linear-gradient(135deg, rgba(249,158,26,0.22) 0%, rgba(16,18,24,0.96) 62%)',
     capturePolicy: 'OBS Game Capture (Limit Capture FPS ON)',
-    antiCheat: 'Standard OBS Source · No Custom Hook',
+    injectsHook: true,
     hudProfile: 'Shorts 9:16 +HUD · Tail Victory/Defeat & Map OCR · AFK Countdown',
     processHint: 'Overwatch.exe',
-  },
-  {
-    id: 'valorant',
-    name: 'Valorant',
+  }),
+  metaFor('valorant', {
     tagline: 'Tactical FPS · Windows Graphics Capture (WGC) + Ace/Clutch Detection',
-    accent: '#ff4655',
-    bgGrad: 'linear-gradient(135deg, rgba(255,70,85,0.24) 0%, rgba(16,18,24,0.96) 62%)',
     capturePolicy: 'Windows Graphics Capture (WGC-Only)',
-    antiCheat: 'WGC Capture · Zero Process Injection',
+    injectsHook: false,
     hudProfile: 'Shorts 9:16 +HUD · ACE / 5K Multikill Chaining · Map Catalog',
     processHint: 'VALORANT-Win64-Shipping.exe',
-  },
-  {
-    id: 'the_finals',
-    name: 'THE FINALS',
+  }),
+  metaFor('the_finals', {
     tagline: 'Arena Destruction · WGC-Only + Elimination & Cashout Event Separation',
-    accent: '#d21f3c',
-    bgGrad: 'linear-gradient(135deg, rgba(210,31,60,0.24) 0%, rgba(250,204,21,0.10) 42%, rgba(16,18,24,0.96) 76%)',
     capturePolicy: 'Windows Graphics Capture (WGC-Only · Auto-Scale QHD/4K)',
-    antiCheat: 'WGC Capture · Zero Overlay Injection',
+    injectsHook: false,
     hudProfile: 'Shorts 9:16 +HUD · Kill/Death Co-Fire Filter · Squad HUD Crop',
     processHint: 'Discovery.exe',
-  },
+  }),
 ];
-
-/** Bespoke stylized geometric crest SVGs for each supported game (original vector artwork, crisp at any DPI). */
-function GameCrestSvg({ game, color }: { game: GameId; color: string }) {
-  if (game === 'overwatch2') {
-    return (
-      <svg width="42" height="42" viewBox="0 0 48 48" fill="none" aria-hidden="true">
-        <circle cx="24" cy="24" r="20" stroke={color} strokeWidth="3.5" strokeDasharray="34 8 34 8" />
-        <path d="M13 33 L24 14 L35 33" stroke="#f8fafc" strokeWidth="3.4" strokeLinecap="round" strokeLinejoin="round" />
-        <path d="M18.5 29 L24 20 L29.5 29" stroke={color} strokeWidth="2.6" strokeLinecap="round" strokeLinejoin="round" />
-      </svg>
-    );
-  }
-  if (game === 'valorant') {
-    return (
-      <svg width="42" height="42" viewBox="0 0 48 48" fill="none" aria-hidden="true">
-        <path d="M8 12 L22 36 H14 L6 22 Z" fill={color} />
-        <path d="M40 12 L29 31 H21 L34 12 Z" fill="#f8fafc" />
-        <circle cx="24" cy="24" r="21" stroke={color} strokeOpacity="0.35" strokeWidth="1.5" />
-      </svg>
-    );
-  }
-  return (
-    <svg width="42" height="42" viewBox="0 0 48 48" fill="none" aria-hidden="true">
-      <polygon points="24,6 41,16 37,37 11,37 7,16" stroke="#facc15" strokeWidth="2.4" fill={`${color}33`} />
-      <path d="M15 31 L18 19 L24 25 L30 19 L33 31 Z" fill={color} stroke="#facc15" strokeWidth="1.8" strokeLinejoin="round" />
-    </svg>
-  );
-}
 
 function normalizeGameFromSession(s: FpsSessionRecord): GameId | 'other' {
   const raw = `${s.game ?? ''} ${s.source ?? ''}`.toLowerCase();
@@ -190,15 +172,18 @@ export function GameHubPanel(props: GameHubPanelProps) {
                   borderRadius: 11,
                   background: isSel ? g.bgGrad : 'var(--bg-card)',
                   border: `1.5px solid ${isSel ? g.accent : 'var(--border)'}`,
+                  borderLeft: `3px solid ${isSel ? g.accent : `${g.accent}55`}`,
+                  boxShadow: isSel ? `0 0 0 1px ${g.accent}33, 0 6px 22px ${g.accent}2e` : 'none',
                   display: 'flex',
                   alignItems: 'center',
                   gap: 12,
                   cursor: 'pointer',
                   color: 'var(--ink)',
+                  transition: 'box-shadow 160ms ease, border-color 160ms ease',
                 }}
               >
-                <div style={{ flex: 'none' }}>
-                  <GameCrestSvg game={g.id} color={g.accent} />
+                <div style={{ flex: 'none', display: 'flex' }}>
+                  <GameEmblem game={g.id} size={42} glow={isSel} label={`${g.name} emblem`} />
                 </div>
                 <div style={{ minWidth: 0, flex: 1 }}>
                   <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
@@ -235,22 +220,42 @@ export function GameHubPanel(props: GameHubPanelProps) {
             borderRadius: 10,
             background: meta.bgGrad,
             border: `1px solid ${meta.accent}44`,
+            boxShadow: `inset 0 1px 0 ${meta.accent}22, 0 0 28px ${meta.accent}14`,
             display: 'flex',
             flexDirection: 'column',
             gap: 10,
           }}
         >
           <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
-            <div>
-              <div style={{ fontWeight: 750, fontSize: 14, color: 'var(--ink)' }}>{meta.name} Profile</div>
-              <div style={{ fontSize: 12, color: 'var(--ink-muted)' }}>{meta.tagline}</div>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+              <GameEmblem game={meta.id} size={36} glow />
+              <div>
+                <div style={{ fontWeight: 750, fontSize: 14, color: 'var(--ink)' }}>{meta.name} Profile</div>
+                <div style={{ fontSize: 12, color: 'var(--ink-muted)' }}>{meta.tagline}</div>
+              </div>
             </div>
             <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
               <span className="mono" style={{ fontSize: 11, padding: '3px 8px', borderRadius: 6, background: 'rgba(0,0,0,0.45)', border: '1px solid var(--border)' }}>
                 {meta.capturePolicy}
               </span>
-              <span className="mono" style={{ fontSize: 11, padding: '3px 8px', borderRadius: 6, background: 'rgba(52,211,153,0.14)', border: '1px solid rgba(52,211,153,0.35)', color: '#6ee7b7' }}>
-                {meta.antiCheat}
+              <span
+                className="mono"
+                title={
+                  meta.injectsHook
+                    ? 'Stock OBS Game Capture loads the OBS graphics hook into the game process.'
+                    : 'Windows Graphics Capture reads the composited window — nothing is injected into the game.'
+                }
+                style={{
+                  fontSize: 11,
+                  padding: '3px 8px',
+                  borderRadius: 6,
+                  background: meta.accentSoft,
+                  border: `1px solid ${meta.accent}66`,
+                  color: meta.accent,
+                  fontWeight: 650,
+                }}
+              >
+                {meta.captureBadge}
               </span>
             </div>
           </div>

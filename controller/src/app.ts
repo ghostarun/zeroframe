@@ -17,6 +17,7 @@ import { createWarCrosshairLabRouter } from './lab/routesWarCrosshair.js';
 import { createCoachMapReviewLabRouter } from './lab/routesCoachMapReview.js';
 import { createFactorySquadLabRouter } from './lab/routesFactorySquad.js';
 import { createSquadRouter } from './squad/squadRoutes.js';
+import { listGameSpecs } from './games/gameRegistry.js';
 import {
   isAllowedLoopbackHostHeader,
   isAllowedLoopbackOrigin,
@@ -111,6 +112,10 @@ export function createApp(ctx: ControllerContext): Express {
   app.use('/api/squad', createSquadRouter(ctx.squad));
   // Wayfinder Spotlight (loopback-only; external LLM / curated tours drive glowing UI highlights over SSE)
   app.use('/api/wayfinder', createWayfinderRouter(new WayfinderStore(ctx.sse)));
+  // Shared Game Registry (loopback-only via the ZF-01 Host guard above; read-only)
+  app.get('/api/games/registry', (_req, res) => {
+    res.json({ games: listGameSpecs() });
+  });
   // Graduated v7.6 features (core native studio surfaces)
   app.get('/api/lab/manifest', (_req, res) => {
     res.json({
