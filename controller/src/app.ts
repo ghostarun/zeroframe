@@ -8,6 +8,10 @@ import { createExportsRouter } from './routes/exports.js';
 import { createMediaRouter } from './routes/media.js';
 import { createSystemRouter } from './routes/system.js';
 import { WayfinderStore, createWayfinderRouter } from './routes/wayfinder.js';
+import {
+  createUniversalCaptureManager,
+  createUniversalCaptureRouter,
+} from './routes/universalCapture.js';
 import { createAudioDeathLabRouter } from './lab/routesAudioDeath.js';
 import { createWarCrosshairLabRouter } from './lab/routesWarCrosshair.js';
 import { createCoachMapReviewLabRouter } from './lab/routesCoachMapReview.js';
@@ -98,6 +102,8 @@ export function createApp(ctx: ControllerContext): Express {
 
   app.use(express.json({ limit: '2mb' }));
 
+  // Universal Capture (manual recording for any app / fullscreen or borderless game; WGC, loopback-only)
+  app.use('/api/capture/universal', createUniversalCaptureRouter(createUniversalCaptureManager(ctx)));
   app.use('/api/capture', createCaptureRouter(ctx));
   app.use('/api/exports', createExportsRouter(ctx));
   app.use('/api/stream', ctx.streamExtension.router);

@@ -56,6 +56,7 @@ const WeeklyRecapModal = lazy(() =>
 );
 const SquadHubView = lazy(() => import('./components/SquadHubView'));
 const WayfinderSpotlightOverlay = lazy(() => import('./components/WayfinderSpotlightOverlay'));
+const UniversalCaptureCard = lazy(() => import('./components/UniversalCaptureCard'));
 const WAYFINDER_TABS: readonly StudioTab[] = ['sessions', 'reels', 'capture', 'stream', 'squad', 'settings'];
 import type {
   ActiveInactivityCountdown,
@@ -2881,6 +2882,17 @@ export function App() {
         <ErrorBoundary name="Squad Hub">
           <Suspense fallback={<div style={{ padding: 32, color: 'var(--ink-muted)' }}>Loading Squad Hub…</div>}>
             <SquadHubView onToast={(message, tone) => notify(message, tone === 'error' ? 'accent' : 'mint')} />
+          </Suspense>
+        </ErrorBoundary>
+      )}
+
+      {/* UNIVERSAL CAPTURE (Capture tab only; lazy chunk keeps App.js lean) */}
+      {tab === 'capture' && (
+        <ErrorBoundary name="Universal Capture">
+          <Suspense fallback={<div style={{ padding: 16, color: 'var(--ink-muted)' }}>Loading Universal Capture…</div>}>
+            <div style={{ padding: '16px 24px 0' }}>
+              <UniversalCaptureCard onToast={(message, tone) => notify(message, tone === 'accent' ? 'accent' : 'mint')} />
+            </div>
           </Suspense>
         </ErrorBoundary>
       )}

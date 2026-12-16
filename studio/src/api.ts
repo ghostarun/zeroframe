@@ -999,6 +999,110 @@ export const api = {
     ),
 };
 
+// ─── Universal Capture (manual recording for any app / fullscreen game) ─────────
+
+export type UniversalCaptureMode = 'focused_window' | 'specific_window' | 'display_fullscreen';
+export type UniversalCaptureMethod = 'wgc' | 'display';
+
+export interface CapturableWindow {
+  hwnd: string;
+  title: string;
+  processName: string;
+  pid?: number;
+  isFullscreen?: boolean;
+  isBorderless?: boolean;
+  isFocused?: boolean;
+  monitorIndex?: number;
+  width?: number;
+  height?: number;
+}
+
+export interface CustomGameProfile {
+  processName: string;
+  displayName: string;
+  captureMethod: UniversalCaptureMethod;
+  mode?: UniversalCaptureMode;
+  autoStopOnExit?: boolean;
+  createdAt?: string;
+  lastUsedAt?: string;
+}
+
+export interface UniversalBookmark {
+  id: string;
+  label: string;
+  offsetSec: number;
+  createdAt: string;
+}
+
+export interface UniversalSessionStatus {
+  active: boolean;
+  sessionId?: string | null;
+  label?: string | null;
+  mode?: UniversalCaptureMode | null;
+  method?: UniversalCaptureMethod | null;
+  target?: CapturableWindow | null;
+  startedAt?: string | null;
+  elapsedSec?: number;
+  autoStopOnExit?: boolean;
+  bookmarks?: UniversalBookmark[];
+  customProfiles?: CustomGameProfile[];
+  outputPath?: string | null;
+  lastError?: string | null;
+}
+
+export interface StartUniversalCaptureOptions {
+  mode: UniversalCaptureMode;
+  method: UniversalCaptureMethod;
+  hwnd?: string;
+  processName?: string;
+  label?: string;
+  autoStopOnExit?: boolean;
+}
+
+const UNIVERSAL_BASE = '/api/capture/universal';
+
+export function listUniversalWindows() {
+  return request<{ windows: CapturableWindow[] }>(`${UNIVERSAL_BASE}/windows`);
+}
+
+export function getUniversalCaptureStatus() {
+  return request<UniversalSessionStatus>(`${UNIVERSAL_BASE}/status`);
+}
+
+export function startUniversalCapture(opts: StartUniversalCaptureOptions) {
+  return request<UniversalSessionStatus>(`${UNIVERSAL_BASE}/start`, {
+    method: 'POST',
+    body: JSON.stringify(opts),
+  });
+}
+
+export function stopUniversalCapture() {
+  return request<UniversalSessionStatus & { savedPath?: string | null }>(`${UNIVERSAL_BASE}/stop`, {
+    method: 'POST',
+  });
+}
+
+export function addUniversalBookmark(label?: string) {
+  return request<{ bookmark: UniversalBookmark }>(`${UNIVERSAL_BASE}/bookmark`, {
+    method: 'POST',
+    body: JSON.stringify(label ? { label } : {}),
+  });
+}
+
+export function saveCustomGameProfile(profile: CustomGameProfile) {
+  return request<{ profiles: CustomGameProfile[] }>(`${UNIVERSAL_BASE}/profiles`, {
+    method: 'POST',
+    body: JSON.stringify(profile),
+  });
+}
+
+export function deleteCustomGameProfile(processName: string) {
+  return request<{ profiles: CustomGameProfile[] }>(
+    `${UNIVERSAL_BASE}/profiles/${encodeURIComponent(processName)}`,
+    { method: 'DELETE' },
+  );
+}
+
 export const SSE_EVENT_TYPES = [
   'connected',
   'status.changed',
