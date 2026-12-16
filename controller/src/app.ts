@@ -11,6 +11,7 @@ import { createAudioDeathLabRouter } from './lab/routesAudioDeath.js';
 import { createWarCrosshairLabRouter } from './lab/routesWarCrosshair.js';
 import { createCoachMapReviewLabRouter } from './lab/routesCoachMapReview.js';
 import { createFactorySquadLabRouter } from './lab/routesFactorySquad.js';
+import { createSquadRouter } from './squad/squadRoutes.js';
 import {
   isAllowedLoopbackHostHeader,
   isAllowedLoopbackOrigin,
@@ -21,6 +22,22 @@ export function createApp(ctx: ControllerContext): Express {
   const app = express();
 
   app.disable('x-powered-by');
+
+  // ZF-SQ-01: Core :4410 must never serve Cloudflare-tunneled traffic (defense in depth behind ZF-01 Host guard).
+  app.use((req, res, next) => {
+    if (
+      req.headers['cf-connecting-ip'] !== undefined ||
+      req.headers['cf-ray'] !== undefined ||
+      req.headers['cf-visitor'] !== undefined
+    ) {
+      res.status(403).json({
+        error:
+          'Core controller refuses tunneled Cloudflare traffic. Only the isolated Squad Hub (:4440) accepts tunnel traffic.',
+      });
+      return;
+    }
+    next();
+  });
 
   // ZF-01: Block DNS-rebinding Host headers & untrusted cross-origin mutating requests
   app.use((req, res, next) => {
@@ -83,6 +100,8 @@ export function createApp(ctx: ControllerContext): Express {
   app.use('/api/capture', createCaptureRouter(ctx));
   app.use('/api/exports', createExportsRouter(ctx));
   app.use('/api/stream', ctx.streamExtension.router);
+  // Squad Hub local control plane (loopback-only; the hub itself runs in a supervised child on :4440)
+  app.use('/api/squad', createSquadRouter(ctx.squad));
   // Graduated v7.6 features (core native studio surfaces)
   app.get('/api/lab/manifest', (_req, res) => {
     res.json({

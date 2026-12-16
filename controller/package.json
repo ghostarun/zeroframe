@@ -9,19 +9,21 @@
     "start": "node dist/src/index.js",
     "dev": "tsx watch src/index.ts",
     "eval:detectors": "npm run build && node dist/src/tools/evalDetectors.js",
-    "test": "npm run build && node --test dist/test/controller.test.js dist/test/lab-sonar-deathcourt.test.js dist/test/lab-war-crosshair.test.js dist/test/lab-coach-map-review.test.js dist/test/lab-factory-squad.test.js dist/test/lab-hardening.test.js dist/test/canary-inculcation.test.js dist/test/dual-audio-match-reels.test.js"
+    "test": "npm run build && node --test dist/test/controller.test.js dist/test/lab-sonar-deathcourt.test.js dist/test/lab-war-crosshair.test.js dist/test/lab-coach-map-review.test.js dist/test/lab-factory-squad.test.js dist/test/lab-hardening.test.js dist/test/canary-inculcation.test.js dist/test/dual-audio-match-reels.test.js dist/test/squad-hub-db-vault.test.js dist/test/squad-hub-server.test.js dist/test/squad-cloudflared.test.js dist/test/squad-client.test.js dist/test/squad-integration.test.js"
   },
   "dependencies": {
     "cors": "^2.8.5",
     "express": "^5.1.0",
     "obs-websocket-js": "^5.0.6",
-    "qrcode": "^1.5.4"
+    "qrcode": "^1.5.4",
+    "ws": "^8.23.3"
   },
   "devDependencies": {
     "@types/cors": "^2.8.17",
     "@types/express": "^5.0.1",
     "@types/node": "^22.15.0",
     "@types/qrcode": "^1.5.6",
+    "@types/ws": "^8.18.2",
     "tsx": "^4.19.3",
     "typescript": "^5.8.2"
   }

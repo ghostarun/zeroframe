@@ -23,6 +23,7 @@ import { StreamExtensionManager } from './services/streamExtensionManager.js';
 import { StreamKitBridgeService } from './services/streamKitBridge.js';
 import { ThumbnailerService, type ThumbnailerOptions } from './services/thumbnailer.js';
 import type { CaptureMode, ClipRecord, GameId, SessionRecord } from './types.js';
+import { SquadService, defaultSquadStateDir, type SquadServiceOptions } from './squad/squadService.js';
 
 export interface ControllerContextOptions {
   db: ZeroFrameDB;
@@ -40,6 +41,8 @@ export interface ControllerContextOptions {
   thumbnailerOptions?: Partial<Omit<ThumbnailerOptions, 'db' | 'sse' | 'isGameActive'>>;
   presentMonOptions?: Partial<Omit<PresentMonSidecarOptions, 'sse'>>;
   alertFetchFn?: AlertFetchFn;
+  /** Squad Hub overrides (tests: stateDir, hubPort, supervisor/tunnel factories). */
+  squadOptions?: Partial<SquadServiceOptions>;
 }
 
 export class ControllerContext {
@@ -62,6 +65,7 @@ export class ControllerContext {
   public readonly streamExtension: StreamExtensionManager;
   public readonly matchDetector: MatchDetectorService;
   public readonly fpsGuard: FpsGuardService;
+  public readonly squad: SquadService;
   public readonly benchDir?: string;
   public readonly studioDistDir?: string;
   public requestShutdown?: () => Promise<void>;
@@ -107,6 +111,18 @@ export class ControllerContext {
     this.quota = new StorageQuotaService(this.db, this.sse);
     this.exporter = new ExportService(this.db, this.sse);
     this.montage = new MontageService(this.db, this.sse, this.exporter);
+    this.squad = new SquadService({
+      stateDir: () => defaultSquadStateDir(this.db.dbPath),
+      corePort: Number(process.env.ZEROFRAME_PORT || 4410),
+      sse: this.sse,
+      isGameActive: () => this.gameWatcher?.isGameActive() ?? false,
+      resolveClip: (clipId) => {
+        const clip = this.db.getClip(clipId, false);
+        return clip ? { filePath: clip.file_path, title: clip.title } : null;
+      },
+      log: (m) => console.warn(m),
+      ...opts.squadOptions,
+    });
 
     this.gameWatcher = new GameWatcherService({
       sse: this.sse,
@@ -120,6 +136,7 @@ export class ControllerContext {
       onIdleStateChanged: (idleSafe) => {
         this.analysisScheduler?.onGameActiveChanged(!idleSafe);
         this.exporter?.onGameActiveChanged(!idleSafe);
+        this.squad?.notifyIdleChange(idleSafe);
       },
       onGameStarted: async ({ game, forcedCaptureMethod }) => {
         const settings = this.db.getSettings();
@@ -1181,6 +1198,7 @@ export class ControllerContext {
     this.presentMon.dispose();
     this.hype.dispose();
     void this.streamExtension.dispose();
+    void this.squad.dispose();
     this.sse.closeAll();
   }
 }

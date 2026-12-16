@@ -53,6 +53,7 @@ const SetupWayfinderModal = lazy(() =>
 const WeeklyRecapModal = lazy(() =>
   import('./components/WeeklyRecapModal').then((m) => ({ default: m.WeeklyRecapModal })),
 );
+const SquadHubView = lazy(() => import('./components/SquadHubView'));
 import type {
   ActiveInactivityCountdown,
   AudioMixConfig,
@@ -1659,6 +1660,16 @@ export function App() {
         onSelect: () => setTab('stream'),
       },
       {
+        id: 'squad-hub',
+        group: 'Alerts & Stream',
+        title: 'Squad Hub & Locker Room (Host or Join Friends)',
+        description: 'Host a private Squad Hub via Cloudflare Tunnel, invite friends, share clips to the Locker Room, and create browser share links.',
+        location: 'Top Nav › Squad',
+        keywords: 'squad hub friends locker room invite join share clip link tunnel cloudflare team',
+        icon: 'discord',
+        onSelect: () => setTab('squad'),
+      },
+      {
         id: 'pc-fps-optimizer',
         group: 'Performance',
         title: '1-Click PC FPS Optimizer & Game INI Audit',
@@ -1785,6 +1796,13 @@ export function App() {
             >
               {settings?.streamExtensionEnabled ? 'ON' : 'OFF'}
             </span>
+          </button>
+          <button
+            type="button"
+            className={`zf-nav-btn ${tab === 'squad' ? 'active' : ''}`}
+            onClick={() => setTab('squad')}
+          >
+            Squad
           </button>
           <button
             type="button"
@@ -2812,6 +2830,15 @@ export function App() {
             </Suspense>
           </ErrorBoundary>
         </div>
+      )}
+
+      {/* SQUAD HUB (lazy-loaded; host / join / Locker Room) */}
+      {tab === 'squad' && (
+        <ErrorBoundary name="Squad Hub">
+          <Suspense fallback={<div style={{ padding: 32, color: 'var(--ink-muted)' }}>Loading Squad Hub…</div>}>
+            <SquadHubView onToast={(message, tone) => notify(message, tone === 'error' ? 'accent' : 'mint')} />
+          </Suspense>
+        </ErrorBoundary>
       )}
 
       {/* TAB 3 / 4 / 5: CAPTURE · STREAM · SETTINGS (Lazy-loaded Dedicated Workspaces) */}

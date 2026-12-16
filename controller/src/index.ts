@@ -145,6 +145,7 @@ async function main(): Promise<void> {
   });
 
   await ctx.streamExtension.initIfEnabled();
+  ctx.squad.resumePersisted();
 
   const app = createApp(ctx);
   const host = process.env.ZEROFRAME_HOST || '127.0.0.1';
@@ -165,6 +166,12 @@ async function main(): Promise<void> {
     console.log('[ZeroFrame] Shutting down cleanly...');
     try {
       await ctx.streamExtension.dispose();
+    } catch {
+      // ignore
+    }
+    try {
+      // Graceful Squad Hub child + cloudflared shutdown before the core exits.
+      await ctx.squad.dispose();
     } catch {
       // ignore
     }

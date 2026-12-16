@@ -1,0 +1,313 @@
+// ZeroFrame Studio — Squad Hub client for the local :4410 `/api/squad/*` routes.
+// Kept separate from api.ts on purpose (no merge conflicts). Types mirror the frozen
+// controller contracts in controller/src/squad/contracts.ts (protocol v1). The studio is a
+// separate package, so the shapes it needs are copied here, not imported.
+// No DTO here ever carries member tokens, tunnel tokens, signing keys or host private keys.
+
+// ---------------------------------------------------------------------------------------
+// Mirrored contract types
+// ---------------------------------------------------------------------------------------
+export type TunnelMode = 'off' | 'quick' | 'named';
+export type MemberRole = 'host' | 'member';
+export type MemberStatus = 'active' | 'revoked';
+export type AssetKind = 'pov_clip' | 'shared_clip' | 'multipov_export' | 'review_source';
+export type ShareExpiry = '24h' | '7d' | 'never';
+export type ReactionEmoji = 'fire' | 'skull' | 'laugh' | 'trophy';
+export type HubState = 'off' | 'starting' | 'ready' | 'backoff' | 'failed' | 'stopping';
+export type TunnelState = 'stopped' | 'installing' | 'starting' | 'probing' | 'online' | 'restarting' | 'error';
+export type ClientState = 'disconnected' | 'connecting' | 'online' | 'offline_retrying' | 'revoked';
+
+export const DEFAULT_VAULT_MAX_BYTES = 10 * 1024 * 1024 * 1024;
+
+export interface HubMember {
+  id: string;
+  displayName: string;
+  colorHex: string;
+  role: MemberRole;
+  status: MemberStatus;
+  authVersion: number;
+  lastSeenAt: string | null;
+  createdAt: string;
+}
+export type PublicMember = Pick<HubMember, 'id' | 'displayName' | 'colorHex' | 'role'>;
+
+export interface SquadAsset {
+  id: string;
+  kind: AssetKind;
+  uploaderId: string;
+  title: string;
+  momentId: string | null;
+  squadMatchId: string | null;
+  fileRelPath: string;
+  thumbRelPath: string | null;
+  sizeBytes: number;
+  durationSec: number | null;
+  inputSha256: string;
+  sha256: string;
+  syncOffsetMs: number;
+  includesDiscordAudio: boolean;
+  pinned: boolean;
+  createdAt: string;
+}
+
+export interface ShareLink {
+  id: string;
+  assetId: string;
+  title: string;
+  createdBy: string;
+  expiresAt: string | null;
+  revoked: boolean;
+  viewsCount: number;
+  createdAt: string;
+}
+
+export interface FeedItem {
+  id: string;
+  type: 'shared_clip' | 'member_joined' | 'multipov_moment';
+  createdAt: string;
+  actor: PublicMember;
+  asset: SquadAsset | null;
+  reactions: Record<ReactionEmoji, number>;
+  myReactions: ReactionEmoji[];
+}
+export interface FeedResponse {
+  items: FeedItem[];
+  nextBefore: string | null;
+}
+
+export interface TunnelStatus {
+  state: TunnelState;
+  mode: TunnelMode;
+  publicUrl: string | null;
+  pid: number | null;
+  restarts: number;
+  lastError: string | null;
+  binaryPath: string | null;
+  binaryVersion: string | null;
+}
+
+export interface UploadJobStatus {
+  jobId: string;
+  localClipId: string | null;
+  title: string;
+  state: 'queued' | 'deferred_game_active' | 'preparing' | 'uploading' | 'finalizing' | 'done' | 'failed';
+  sentBytes: number;
+  totalBytes: number;
+  assetId: string | null;
+  error: string | null;
+}
+
+export interface SquadStatusDto {
+  host: {
+    enabled: boolean;
+    hubState: HubState;
+    port: number | null;
+    tunnel: TunnelStatus;
+    memberCount: number;
+    vaultUsedBytes: number;
+    vaultMaxBytes: number;
+    hubName: string | null;
+  };
+  client: {
+    state: ClientState;
+    hubUrl: string | null;
+    hubName: string | null;
+    memberId: string | null;
+    displayName: string | null;
+    jobs: UploadJobStatus[];
+  };
+}
+
+// ---------------------------------------------------------------------------------------
+// Request bodies / responses (local :4410 API)
+// ---------------------------------------------------------------------------------------
+export interface StartHostInput {
+  tunnelMode: 'quick' | 'named';
+  displayName: string;
+  hubName?: string;
+  /** Named Tunnel (Pro) only. Sent once to the local controller; never echoed back. */
+  namedToken?: string;
+  namedPublicUrl?: string;
+}
+
+export interface CreateInviteInput {
+  maxUses?: number; // 1..20
+  expiresInHours?: number; // 1..168
+}
+export interface InviteResult {
+  /** `ZF-XXXX-XXXX` */
+  code: string;
+  hubUrl: string;
+  inviteText: string;
+  squadLink: string;
+}
+
+export interface JoinHubInput {
+  hubUrl: string;
+  inviteCode: string;
+  displayName: string;
+}
+
+export interface ShareClipInput {
+  clipId: string;
+  title?: string;
+  includeDiscordAudio?: boolean;
+}
+
+export interface CreateShareLinkResult {
+  /** Absolute browser URL: `<hub>/s/clip/<token>` */
+  url: string;
+  /** Present when the controller returns the share record (needed to revoke). */
+  share?: ShareLink;
+}
+
+// ---------------------------------------------------------------------------------------
+// Request helper (matches api.ts style; also unwraps squad `{error:{code,message}}` bodies)
+// ---------------------------------------------------------------------------------------
+export class SquadApiError extends Error {
+  constructor(
+    message: string,
+    public readonly status: number,
+    public readonly code: string | null,
+  ) {
+    super(message);
+    this.name = 'SquadApiError';
+  }
+}
+
+async function request<T>(url: string, init?: RequestInit): Promise<T> {
+  const res = await fetch(url, {
+    ...init,
+    headers: {
+      'Content-Type': 'application/json',
+      ...(init?.headers ?? {}),
+    },
+  });
+
+  const text = await res.text();
+  let parsed: unknown = null;
+  if (text) {
+    try {
+      parsed = JSON.parse(text);
+    } catch {
+      parsed = { error: text };
+    }
+  }
+
+  if (!res.ok) {
+    const body = parsed as { error?: unknown; detail?: string; message?: string } | null;
+    let message = `HTTP ${res.status}`;
+    let code: string | null = null;
+    if (body?.error && typeof body.error === 'object') {
+      const e = body.error as { code?: string; message?: string };
+      code = e.code ?? null;
+      message = e.message || code || message;
+    } else if (typeof body?.error === 'string') {
+      message = body.error;
+    } else if (body?.detail) {
+      message = body.detail;
+    } else if (body?.message) {
+      message = body.message;
+    }
+    throw new SquadApiError(message, res.status, code);
+  }
+
+  return parsed as T;
+}
+
+function post<T>(url: string, body?: unknown): Promise<T> {
+  return request<T>(url, { method: 'POST', body: JSON.stringify(body ?? {}) });
+}
+
+// ---------------------------------------------------------------------------------------
+// API
+// ---------------------------------------------------------------------------------------
+export const squadApi = {
+  getStatus: () => request<SquadStatusDto>('/api/squad/status'),
+
+  // Host
+  startHost: (input: StartHostInput) => post<SquadStatusDto>('/api/squad/host/enable', input),
+  stopHost: () => post<SquadStatusDto>('/api/squad/host/disable'),
+  installCloudflared: () => post<TunnelStatus>('/api/squad/host/cloudflared/install'),
+  createInvite: (input?: CreateInviteInput) => post<InviteResult>('/api/squad/host/invite', input),
+  listMembers: () => request<HubMember[]>('/api/squad/host/members'),
+  revokeMember: (memberId: string) =>
+    post<HubMember>(`/api/squad/host/members/${encodeURIComponent(memberId)}/revoke`),
+
+  // Friend / client
+  joinHub: (input: JoinHubInput) => post<SquadStatusDto>('/api/squad/client/connect', input),
+  rebindHub: (hubUrl: string) => post<SquadStatusDto>('/api/squad/client/rebind', { hubUrl }),
+  disconnectHub: (opts?: { forget?: boolean }) =>
+    post<SquadStatusDto>('/api/squad/client/disconnect', opts ?? {}),
+
+  // Locker room
+  getFeed: (before?: string | null) =>
+    request<FeedResponse>(
+      `/api/squad/client/feed${before ? `?before=${encodeURIComponent(before)}` : ''}`,
+    ),
+  shareClip: (input: ShareClipInput) => post<UploadJobStatus>('/api/squad/client/share-clip', input),
+  createShareLink: (assetId: string, expiresIn: ShareExpiry) =>
+    post<CreateShareLinkResult>('/api/squad/client/shares', { assetId, expiresIn }),
+  /** Revokes a browser share link (creator or host). */
+  revokeShareLink: (shareId: string) =>
+    request<{ ok: boolean }>(`/api/squad/client/shares/${encodeURIComponent(shareId)}`, {
+      method: 'DELETE',
+    }),
+};
+
+// ---------------------------------------------------------------------------------------
+// Live updates: core SSE emits 'squad.status' | 'squad.feed' | 'squad.job'.
+// ---------------------------------------------------------------------------------------
+export type SquadSseEvent = 'squad.status' | 'squad.feed' | 'squad.job';
+const SQUAD_SSE_EVENTS: readonly SquadSseEvent[] = ['squad.status', 'squad.feed', 'squad.job'];
+
+export function subscribeSquadEvents(onEvent: (name: SquadSseEvent, payload: unknown) => void): () => void {
+  if (typeof EventSource === 'undefined') return () => {};
+  const es = new EventSource('/api/events');
+  for (const name of SQUAD_SSE_EVENTS) {
+    es.addEventListener(name, (ev: MessageEvent) => {
+      let data: unknown = null;
+      try {
+        data = ev.data ? JSON.parse(ev.data) : null;
+      } catch {
+        data = ev.data;
+      }
+      onEvent(name, data);
+    });
+  }
+  return () => es.close();
+}
+
+// ---------------------------------------------------------------------------------------
+// Helpers
+// ---------------------------------------------------------------------------------------
+/**
+ * Normalizes whatever a friend pastes (bare host, full URL, rebind link, `?hub=` link)
+ * to the hub origin, e.g. `https://abc.trycloudflare.com`. Returns null if unparseable.
+ */
+export function parseHubUrl(input: string): string | null {
+  const raw = input.trim();
+  if (!raw) return null;
+  const withScheme = /^[a-z][a-z0-9+.-]*:\/\//i.test(raw) ? raw : `https://${raw}`;
+  try {
+    const url = new URL(withScheme);
+    const nested = url.searchParams.get('hub');
+    if (nested) return parseHubUrl(nested);
+    if (url.protocol !== 'https:' && url.protocol !== 'http:') return null;
+    return url.origin;
+  } catch {
+    return null;
+  }
+}
+
+/** Rebind link a host sends after a restart: the hub origin with a `zf=rebind` marker. */
+export function buildRebindLink(publicUrl: string): string {
+  const origin = parseHubUrl(publicUrl) ?? publicUrl;
+  return `${origin}/?zf=rebind`;
+}
+
+export const INVITE_CODE_PATTERN = /^ZF-[A-Z0-9]{4}-[A-Z0-9]{4}$/;
+
+export function normalizeInviteCode(input: string): string {
+  return input.trim().toUpperCase().replace(/\s+/g, '');
+}

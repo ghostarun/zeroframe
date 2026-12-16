@@ -101,7 +101,7 @@ export type ExportStatus = 'queued' | 'running' | 'completed' | 'failed' | 'ffmp
 
 export type StreamTarget = 'twitch' | 'youtube' | 'lan_srt';
 
-export type StudioTab = 'sessions' | 'reels' | 'capture' | 'stream' | 'settings';
+export type StudioTab = 'sessions' | 'reels' | 'capture' | 'stream' | 'squad' | 'settings';
 
 export interface AudioTrackMeta {
   track: 1 | 2 | 3 | 4;
