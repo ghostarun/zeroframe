@@ -7,6 +7,7 @@ import { promisify } from 'node:util';
 import { Router, type Request, type Response } from 'express';
 
 const execFileAsync = promisify(execFile);
+import { getOutputRoot, isCanaryChannel, isLibraryReadOnly } from '../paths.js';
 import type { ControllerContext } from '../context.js';
 import { loadBenchmarkVerdicts } from '../services/benchmarks.js';
 import { detectPythonRuntime, resolveFfmpegTool } from '../services/binaryResolver.js';
@@ -47,6 +48,8 @@ export function createSystemRouter(ctx: ControllerContext): Router {
       ok: true,
       service: 'zeroframe-controller',
       version: getAppVersion(),
+      channel: isCanaryChannel() ? 'canary' : 'stable',
+      libraryReadOnly: isLibraryReadOnly(),
       uptimeSec: Number(process.uptime().toFixed(2)),
       memoryRssMb: rssMb,
       timestamp: new Date().toISOString(),
@@ -1687,7 +1690,7 @@ export function createSystemRouter(ctx: ControllerContext): Router {
       const clipsDir = ctx.db.getSettings().clipsDir;
       const now = new Date();
       const stamp = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}_${String(now.getHours()).padStart(2, '0')}-${String(now.getMinutes()).padStart(2, '0')}-${String(now.getSeconds()).padStart(2, '0')}`;
-      const destPath = path.join(clipsDir, 'Backups', 'Manual', `ZeroFrame-Library-${stamp}.sqlite`);
+      const destPath = path.join(getOutputRoot(clipsDir), 'Backups', 'Manual', `ZeroFrame-Library-${stamp}.sqlite`);
       const backup = await ctx.db.createOnlineBackup(destPath, getAppVersion());
       res.status(201).json({ backup });
     } catch (err) {

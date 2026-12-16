@@ -6,18 +6,10 @@ import {
   createCoachAnnotation,
   createCoachTag,
   deleteCoachAnnotation,
+  deleteCoachTag,
   listCoachAnnotations,
   queryTagPlaylist,
 } from './coachDesk.js';
-import {
-  addMapPoint,
-  buildMapHeatmap,
-  buildStratboardSummary,
-  listMapPoints,
-  listStratboards,
-  MAP_ZONE_CATALOG,
-  saveStratboard,
-} from './mapRoom.js';
 import {
   appendRoomStroke,
   buildTunnelInstructions,
@@ -44,10 +36,11 @@ function tokenFrom(req: Request): string | undefined {
   return str(req.query.token) ?? str(req.header('x-review-token')) ?? str((req.body as Record<string, unknown> | undefined)?.token);
 }
 
+/** Coach Telestrator & Tags (graduated native player feature); Review Room gated behind ZEROFRAME_EXPERIMENTAL_PREVIEW=1. */
 export function createCoachMapReviewLabRouter(ctx: ControllerContext): Router {
   const router = Router();
 
-  // ---- Coach Desk ----
+  // ---- Native Player Telestrator & Coach Tags ----
   router.get('/coach/annotations', (req, res) => {
     const clipId = str(req.query.clip_id);
     if (!clipId) return fail(res, 'clip_id is required');
@@ -91,6 +84,11 @@ export function createCoachMapReviewLabRouter(ctx: ControllerContext): Router {
     }
   });
 
+  router.delete('/coach/tags/:id', (req, res) => {
+    if (!deleteCoachTag(ctx.db, req.params.id)) return fail(res, 'Tag not found', 404);
+    res.json({ ok: true });
+  });
+
   router.get('/coach/playlists', (req, res) => {
     const playlist = queryTagPlaylist(ctx.db, {
       tag: str(req.query.tag),
@@ -101,48 +99,15 @@ export function createCoachMapReviewLabRouter(ctx: ControllerContext): Router {
     res.json({ count: playlist.length, playlist });
   });
 
-  // ---- Map Room ----
-  router.get('/map-room/catalog', (_req, res) => {
-    res.json({ maps: MAP_ZONE_CATALOG });
-  });
-
-  router.get('/map-room/points', (req, res) => {
-    const game = str(req.query.game);
-    const mapName = str(req.query.map_name);
-    if (!game || !mapName) return fail(res, 'game and map_name are required');
-    res.json({ points: listMapPoints(ctx.db, { game, mapName, side: str(req.query.side), kind: str(req.query.kind) }) });
-  });
-
-  router.post('/map-room/points', (req, res) => {
-    try {
-      res.status(201).json({ point: addMapPoint(ctx.db, req.body ?? {}) });
-    } catch (err) {
-      fail(res, err);
+  // ---- Review Room (quarantined behind ZEROFRAME_EXPERIMENTAL_PREVIEW=1 until remote viewer listener exists) ----
+  router.use('/review-room', (_req, res, next) => {
+    if (process.env.ZEROFRAME_EXPERIMENTAL_PREVIEW !== '1') {
+      res.status(404).json({ error: 'Review Room is quarantined until isolated remote viewer listener ships.' });
+      return;
     }
+    next();
   });
 
-  router.get('/map-room/heatmap', (req, res) => {
-    const game = str(req.query.game);
-    const mapName = str(req.query.map_name);
-    if (!game || !mapName) return fail(res, 'game and map_name are required');
-    res.json({ heatmap: buildMapHeatmap(ctx.db, { game, mapName, side: str(req.query.side), kind: str(req.query.kind) }) });
-  });
-
-  router.get('/map-room/stratboards', (req, res) => {
-    const boards = listStratboards(ctx.db, { game: str(req.query.game), mapName: str(req.query.map_name) });
-    res.json({ stratboards: boards.map((b) => ({ ...b, summary: buildStratboardSummary(b) })) });
-  });
-
-  router.post('/map-room/stratboards', (req, res) => {
-    try {
-      const board = saveStratboard(ctx.db, req.body ?? {});
-      res.status(201).json({ stratboard: board, summary: buildStratboardSummary(board) });
-    } catch (err) {
-      fail(res, err);
-    }
-  });
-
-  // ---- Review Room ----
   router.get('/review-room/rooms', (req, res) => {
     const defaultPort = Number(process.env.ZEROFRAME_PORT || 4410);
     const addr = str(req.query.port) ? Number(req.query.port) : defaultPort;

@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import type { ZeroFrameDB } from '../db.js';
+import { getCacheRoot, isLibraryReadOnly } from '../paths.js';
 import type { PurgeResult, StorageQuotaStatus } from '../types.js';
 import { isPathInsideRoot } from './security.js';
 import type { SseHub } from './sse.js';
@@ -13,8 +14,8 @@ export const DEFAULT_REMUX_CACHE_CAP_BYTES = 2 * BYTES_PER_GB;
  * (remux MP4 copies, preview proxies, filmstrips, thumbnails) so storage reporting is 100% honest (B11).
  */
 export function measureZeroFrameCacheBytes(clipsDir: string): number {
-  const cacheRoot = path.join(clipsDir, '.zeroframe-cache');
-  if (!clipsDir || !fs.existsSync(cacheRoot)) return 0;
+  const cacheRoot = getCacheRoot(clipsDir);
+  if (!cacheRoot || !fs.existsSync(cacheRoot)) return 0;
   let total = 0;
   const walk = (dir: string) => {
     let entries: fs.Dirent[];
@@ -48,8 +49,8 @@ export function pruneRemuxCache(
   maxBytes = DEFAULT_REMUX_CACHE_CAP_BYTES,
   keepFilePath?: string,
 ): { removedCount: number; freedBytes: number } {
-  const remuxDir = path.join(clipsDir, '.zeroframe-cache', 'remux');
-  if (!clipsDir || !fs.existsSync(remuxDir)) return { removedCount: 0, freedBytes: 0 };
+  const remuxDir = path.join(getCacheRoot(clipsDir), 'remux');
+  if (!fs.existsSync(remuxDir)) return { removedCount: 0, freedBytes: 0 };
   const keepNorm = keepFilePath ? path.resolve(keepFilePath).toLowerCase() : '';
   const files: Array<{ full: string; size: number; mtimeMs: number }> = [];
   let total = 0;
@@ -94,9 +95,8 @@ export function cleanupClipDerivedArtifacts(
   clipsDir: string,
   clip: { id: string; file_path?: string | null },
 ): number {
-  if (!clipsDir) return 0;
-  const cacheRoot = path.join(clipsDir, '.zeroframe-cache');
-  if (!fs.existsSync(cacheRoot)) return 0;
+  const cacheRoot = getCacheRoot(clipsDir);
+  if (!cacheRoot || !fs.existsSync(cacheRoot)) return 0;
   let removed = 0;
 
   // 1. Delete matching MKV remux copy in .zeroframe-cache/remux
@@ -277,6 +277,11 @@ export class StorageQuotaService {
     const settings = this.db.getSettings();
     const maxBytes = Math.max(0, Math.floor(settings.maxStorageGb * BYTES_PER_GB));
     let { usedBytes } = this.db.getTotalClipBytes();
+
+    // P0 Canary Isolation Guard: NEVER purge physical VOD files from a read-only library!
+    if (isLibraryReadOnly()) {
+      return { purgedIds: [], freedBytes: 0, remainingBytes: usedBytes };
+    }
 
     const purgedIds: string[] = [];
     let freedBytes = 0;

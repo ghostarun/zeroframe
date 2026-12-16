@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { getOutputRoot } from '../paths.js';
 import type { ZeroFrameDB } from '../db.js';
 import type {
   AudioMixConfig,
@@ -507,7 +508,7 @@ export class MontageService {
 
     const { resolved } = this.resolveSegments(req.segments, false);
     const settings = this.db.getSettings();
-    const exportsDir = path.join(settings.clipsDir, 'exports');
+    const exportsDir = path.join(getOutputRoot(settings.clipsDir), 'exports');
     const safeTitle = (req.title?.trim() || 'Highlight_Montage').replace(/[^a-zA-Z0-9_-]/g, '_');
     const outputPath = path.join(exportsDir, `Montage_${safeTitle}_${req.preset}.mp4`);
     const dims = this.deriveMaxSourceDims(resolved);
@@ -557,7 +558,7 @@ export class MontageService {
 
     const { resolved, clips } = this.resolveSegments(req.segments, true);
     const settings = this.db.getSettings();
-    const exportsDir = path.join(settings.clipsDir, 'exports');
+    const exportsDir = path.join(getOutputRoot(settings.clipsDir), 'exports');
     const safeTitle = (req.title?.trim() || 'Highlight_Montage').replace(/[^a-zA-Z0-9_-]/g, '_');
     const outputPath = path.join(exportsDir, `Montage_${safeTitle}_${req.preset}_${Date.now()}.mp4`);
     const dims = this.deriveMaxSourceDims(resolved);

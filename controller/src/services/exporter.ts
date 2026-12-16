@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
+import { getOutputRoot } from '../paths.js';
 import type { ZeroFrameDB } from '../db.js';
 import type {
   AudioMixConfig,
@@ -156,6 +157,8 @@ export interface BuildFfmpegExportOptions {
   useNvenc?: boolean;
   hwEncoder?: HardwareVideoEncoder;
   killfeedZoom?: boolean;
+  hudRemix?: boolean;
+  game?: string;
   watermarkText?: string;
 }
 
@@ -225,22 +228,40 @@ export function buildFfmpegExportArgs(opts: BuildFfmpegExportOptions): string[] 
 
   // ---- Video filter graph ----
   if (opts.preset === 'shorts_9x16') {
-    const baseChain = [
-      '[0:v:0]split=2[fg_src][bg_src]',
-      '[bg_src]scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,boxblur=24:6[bg]',
-      '[fg_src]scale=1080:-2[fg]',
-      '[bg][fg]overlay=(W-w)/2:(H-h)/2[main916]',
-    ];
-    if (opts.killfeedZoom) {
-      // Optional top-right OW2 killfeed zoom overlay pinned near the top of the 9:16 canvas
-      baseChain.push(
-        '[0:v:0]crop=iw*0.31:ih*0.29:iw*0.68:ih*0.05,scale=720:-2[kf]',
-        `[main916][kf]overlay=(W-w)/2:110${videoFinalOrPre}`,
+    if (opts.hudRemix) {
+      // Full-height 9:16 gameplay center crop + pinned top-right killfeed + per-game bottom HUD overlay
+      const hudCrop =
+        opts.game === 'overwatch2'
+          ? 'crop=iw*0.34:ih*0.16:iw*0.64:ih*0.81,scale=720:-2'
+          : opts.game === 'the_finals'
+            ? 'crop=iw*0.28:ih*0.18:iw*0.02:ih*0.76,scale=640:-2'
+            : 'crop=iw*0.42:ih*0.16:iw*0.29:ih*0.82,scale=760:-2';
+      filterChains.push(
+        '[0:v:0]split=3[main_src][kf_src][hud_src]',
+        '[main_src]crop=ih*9/16:ih:(iw-ih*9/16)/2:0,scale=1080:1920:flags=lanczos,setsar=1[main916]',
+        '[kf_src]crop=iw*0.28:ih*0.22:iw*0.72:0,scale=540:-2:flags=lanczos[kf]',
+        `[hud_src]${hudCrop}[hud]`,
+        '[main916][kf]overlay=W-w-16:28[with_kf]',
+        `[with_kf][hud]overlay=(W-w)/2:H-h-36${videoFinalOrPre}`,
       );
     } else {
-      baseChain[baseChain.length - 1] = `[bg][fg]overlay=(W-w)/2:(H-h)/2${videoFinalOrPre}`;
+      const baseChain = [
+        '[0:v:0]split=2[fg_src][bg_src]',
+        '[bg_src]scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,boxblur=24:6[bg]',
+        '[fg_src]scale=1080:-2[fg]',
+        '[bg][fg]overlay=(W-w)/2:(H-h)/2[main916]',
+      ];
+      if (opts.killfeedZoom) {
+        // Optional top-right OW2 killfeed zoom overlay pinned near the top of the 9:16 canvas
+        baseChain.push(
+          '[0:v:0]crop=iw*0.31:ih*0.29:iw*0.68:ih*0.05,scale=720:-2[kf]',
+          `[main916][kf]overlay=(W-w)/2:110${videoFinalOrPre}`,
+        );
+      } else {
+        baseChain[baseChain.length - 1] = `[bg][fg]overlay=(W-w)/2:(H-h)/2${videoFinalOrPre}`;
+      }
+      filterChains.push(...baseChain);
     }
-    filterChains.push(...baseChain);
     videoMap = videoFinalOrPre;
   } else if (opts.smartPlan) {
     filterChains.push(
@@ -379,6 +400,7 @@ export interface CreateExportRequest {
   targetMb?: number;
   audioMix?: AudioMixConfig;
   killfeedZoom?: boolean;
+  hudRemix?: boolean;
   watermarkText?: string;
   dryRun?: boolean;
 }
@@ -486,7 +508,7 @@ export class ExportService {
     req: CreateExportRequest,
   ): Promise<{ exportRecord: ExportRecord; plan: SmartDiscordPlan | null; ffmpegAvailable: boolean }> {
     const settings = this.db.getSettings();
-    const exportsDir = path.join(settings.clipsDir, 'exports');
+    const exportsDir = path.join(getOutputRoot(settings.clipsDir), 'exports');
 
     const startSec = Math.max(0, req.startSec ?? 0);
     const endSec =
@@ -527,6 +549,8 @@ export class ExportService {
       useNvenc: ffmpegEnv.nvenc,
       hwEncoder: ffmpegEnv.hwEncoder,
       killfeedZoom: Boolean(req.killfeedZoom),
+      hudRemix: Boolean(req.hudRemix),
+      game: clip.game,
       watermarkText: req.watermarkText,
     };
     const ffmpegArgs = buildFfmpegExportArgs(baseBuildOpts);
@@ -594,7 +618,7 @@ export class ExportService {
     req: Omit<CreateExportRequest, 'clipId' | 'dryRun'>,
   ): Promise<{ ffmpegArgs: string[]; ffmpegCommand: string; plan: SmartDiscordPlan | null }> {
     const settings = this.db.getSettings();
-    const exportsDir = path.join(settings.clipsDir, 'exports');
+    const exportsDir = path.join(getOutputRoot(settings.clipsDir), 'exports');
     const startSec = Math.max(0, req.startSec ?? 0);
     const endSec =
       req.endSec !== undefined && req.endSec > startSec
@@ -631,6 +655,8 @@ export class ExportService {
       smartPlan: plan,
       useNvenc: ffmpegEnv.nvenc,
       killfeedZoom: Boolean(req.killfeedZoom),
+      hudRemix: Boolean(req.hudRemix),
+      game: clip.game,
       watermarkText: req.watermarkText,
     });
 

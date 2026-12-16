@@ -2,9 +2,9 @@ import { spawn, type ChildProcess } from 'node:child_process';
 import os from 'node:os';
 import type { ControllerContext } from '../context.js';
 
-export type LabJobKind = 'sonar' | 'death_court' | 'comms_transcribe' | 'crosshair_truth' | 'clip_factory';
+export type LabJobKind = 'sonar' | 'death_court' | 'comms_transcribe';
 
-export type LabJobStatus = 'running' | 'completed' | 'aborted_game_active' | 'failed';
+export type LabJobStatus = 'running' | 'completed' | 'aborted_game_active' | 'cancelled' | 'failed';
 
 export interface LabJobSnapshot {
   id: string;
@@ -58,6 +58,28 @@ export function getLabJob(id: string): LabJobSnapshot | null {
 
 export function isLabJobBusy(kind: LabJobKind): boolean {
   return activeByKind.has(kind);
+}
+
+/** Explicitly cancels an active Lab job by ID and kills any spawned child processes immediately. */
+export function cancelLabJob(id: string): boolean {
+  for (const slot of activeByKind.values()) {
+    if (slot.job.id === id) {
+      slot.job.status = 'cancelled';
+      slot.job.error = 'Cancelled by user';
+      if (!slot.controller.signal.aborted) {
+        slot.controller.abort();
+      }
+      for (const ch of slot.children) {
+        try {
+          ch.kill('SIGKILL');
+        } catch {
+          /* ignore */
+        }
+      }
+      return true;
+    }
+  }
+  return false;
 }
 
 /**

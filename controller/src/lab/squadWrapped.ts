@@ -262,13 +262,15 @@ export function computeSundaySquadWrapped(
   const markers = raw
     .prepare(
       `SELECT m.id, m.clip_id, m.kind, m.label, m.confidence, m.source, m.review_state,
+              COALESCE(m.timestamp_sec, 0) AS timestamp_sec,
               COALESCE(m.match_id, c.match_id) AS match_id
          FROM markers m LEFT JOIN clips c ON c.id = m.clip_id
         WHERE COALESCE(m.dismissed, 0) = 0
           AND COALESCE(m.review_state, 'accepted') != 'rejected'
           AND (COALESCE(m.source, 'manual') NOT IN ('hype_audio', 'lab_sonar') OR m.review_state = 'accepted')
           AND COALESCE(m.occurred_at, m.created_at) >= ?
-          AND COALESCE(m.occurred_at, m.created_at) <= ?`,
+          AND COALESCE(m.occurred_at, m.created_at) <= ?
+        ORDER BY m.clip_id ASC, COALESCE(m.timestamp_sec, 0) ASC`,
     )
     .all(startIso, endIso) as Array<{
     id: string;
@@ -278,15 +280,54 @@ export function computeSundaySquadWrapped(
     confidence: number;
     source: string | null;
     review_state: string | null;
+    timestamp_sec: number;
     match_id: string | null;
   }>;
+
+  const parseMultiKillCount = (label: string, kind: string): number => {
+    const numMatch = /\b([2-6])\s*[kK]\b/.exec(label);
+    if (numMatch) return Number(numMatch[1]);
+    if (/\bace\b|5x|penta/i.test(label) || kind === 'ace') return 5;
+    if (/\bquad|4x/i.test(label)) return 4;
+    if (/\btriple|3x/i.test(label)) return 3;
+    if (/\bdouble|2x/i.test(label)) return 2;
+    return 1;
+  };
 
   const kills = new Map<string, number>();
   const deaths = new Map<string, number>();
   let loudest: SundaySquadWrapped['loudestPeak'] = null;
+  // Track active 4s kill cluster per clip so overlapping kill + multikill markers never double-count
+  const lastKillByClip = new Map<string, { t: number; clusterCount: number; hasMulti: boolean }>();
   for (const mk of markers) {
     const mid = mk.match_id ?? '';
-    if (mk.kind === 'kill' || mk.kind === 'multikill') kills.set(mid, (kills.get(mid) ?? 0) + 1);
+    if (mk.kind === 'kill' || mk.kind === 'multikill' || mk.kind === 'ace') {
+      const n = mk.kind === 'kill' ? 1 : parseMultiKillCount(mk.label, mk.kind);
+      const isMulti = mk.kind !== 'kill';
+      const ck = mk.clip_id ?? mid;
+      const prev = lastKillByClip.get(ck);
+      if (prev && Math.abs(mk.timestamp_sec - prev.t) <= 4) {
+        if (isMulti) {
+          const delta = Math.max(0, n - prev.clusterCount);
+          if (delta > 0) kills.set(mid, (kills.get(mid) ?? 0) + delta);
+          lastKillByClip.set(ck, {
+            t: mk.timestamp_sec,
+            clusterCount: Math.max(prev.clusterCount, n),
+            hasMulti: true,
+          });
+        } else if (!prev.hasMulti) {
+          kills.set(mid, (kills.get(mid) ?? 0) + 1);
+          lastKillByClip.set(ck, {
+            t: mk.timestamp_sec,
+            clusterCount: prev.clusterCount + 1,
+            hasMulti: false,
+          });
+        }
+      } else {
+        kills.set(mid, (kills.get(mid) ?? 0) + n);
+        lastKillByClip.set(ck, { t: mk.timestamp_sec, clusterCount: n, hasMulti: isMulti });
+      }
+    }
     if (mk.kind === 'death') deaths.set(mid, (deaths.get(mid) ?? 0) + 1);
     if (mk.kind === 'hype' || mk.kind === 'laugh' || mk.kind === 'rage') {
       // Only use real measured +dB deltas from the label; never fabricate dB from confidence (P2-9)

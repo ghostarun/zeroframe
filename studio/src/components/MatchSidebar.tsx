@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react';
 import {
   ArrowLeft,
+  BarChart3,
   Check,
   CheckSquare,
   ChevronLeft,
@@ -11,6 +12,7 @@ import {
   Pin,
   RefreshCw,
   Search,
+  Skull,
   Sparkles,
   Star,
   Trash2,
@@ -72,6 +74,8 @@ interface MatchSidebarProps {
   ) => Promise<void>;
   onSaveMatchNotes?: (matchId: string, notes: string) => Promise<void>;
   onBuildMatchReel: (match: MatchSummary) => void;
+  onOpenDeathReel?: (match: MatchSummary) => void;
+  onOpenWeeklyRecap?: () => void;
   onAnalyzeMatch?: (match: MatchSummary) => void;
   onLabelLibrary?: () => void;
   labelingLibrary?: boolean;
@@ -523,6 +527,19 @@ export function MatchSidebar(props: MatchSidebarProps) {
                 <Film size={12} />
                 Build Reel
               </button>
+              {props.onOpenDeathReel && (
+                <button
+                  type="button"
+                  className="zf-btn"
+                  style={{ flex: 1, padding: '5px 8px', fontSize: 11.5 }}
+                  onClick={() => props.onOpenDeathReel?.(focusedMatch)}
+                  title="Pick deaths from this match and render a slow-mo Death Reel"
+                >
+                  <Skull size={12} />
+                  Death Reel
+                  {focusedMatch.marker_counts.death > 0 ? ` (${focusedMatch.marker_counts.death})` : ''}
+                </button>
+              )}
             </div>
 
             {props.onSaveMatchNotes && (
@@ -970,6 +987,18 @@ export function MatchSidebar(props: MatchSidebarProps) {
                 style={{ color: '#22d3ee' }}
               >
                 <Sparkles size={13} />
+              </button>
+            )}
+            {props.onOpenWeeklyRecap && (
+              <button
+                type="button"
+                className="zf-btn zf-btn-ghost"
+                title="View 7-day / 30-day local session recap"
+                onClick={props.onOpenWeeklyRecap}
+                style={{ fontSize: 11, padding: '2px 6px' }}
+              >
+                <BarChart3 size={12} />
+                Recap
               </button>
             )}
             <button

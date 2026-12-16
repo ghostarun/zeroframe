@@ -17,6 +17,7 @@ import {
   cleanupClipDerivedArtifacts,
   pruneRemuxCache,
 } from '../services/quota.js';
+import { getCacheRoot, isLibraryReadOnly } from '../paths.js';
 import { isPathInsideRoot } from '../services/security.js';
 import { deleteLabRowsForClip } from '../lab/labDb.js';
 import { detectLongVodChapters } from '../services/vodTailScanner.js';
@@ -35,7 +36,7 @@ async function ensureSingleFrameThumb(
   if (!clipFilePath || !fs.existsSync(clipFilePath)) return null;
   const clampedW = Math.min(640, Math.max(120, Math.round(width / 2) * 2));
   const clampedSec = Math.max(0, Number(sec.toFixed(1)));
-  const cacheDir = path.join(clipsDir, '.zeroframe-cache', 'thumbs');
+  const cacheDir = path.join(getCacheRoot(clipsDir), 'thumbs');
   fs.mkdirSync(cacheDir, { recursive: true });
   const safeId = clipId.replace(/[^a-zA-Z0-9_-]/g, '_');
   const outJpg = path.join(cacheDir, `${safeId}_t${Math.round(clampedSec * 10)}_w${clampedW}.jpg`);
@@ -103,7 +104,7 @@ async function ensureFaststartMp4ForMkv(
   if (!fs.existsSync(mkvPath)) return null;
 
   const stat = fs.statSync(mkvPath);
-  const cacheDir = path.join(clipsDir, '.zeroframe-cache', 'remux');
+  const cacheDir = path.join(getCacheRoot(clipsDir), 'remux');
   fs.mkdirSync(cacheDir, { recursive: true });
   const stem = path.basename(mkvPath, '.mkv').replace(/[^a-zA-Z0-9._-]/g, '_');
   const outMp4 = path.join(cacheDir, `${stem}_${stat.size}.mp4`);
@@ -367,7 +368,7 @@ export function createMediaRouter(ctx: ControllerContext): Router {
       res.status(400).json({ error: 'matchIds must be a non-empty array.' });
       return;
     }
-    const deleteFiles = req.body?.deleteFiles !== false;
+    const deleteFiles = req.body?.deleteFiles !== false && !isLibraryReadOnly();
     const clipsDir = path.resolve(ctx.db.getSettings().clipsDir);
     let matchesDeleted = 0;
     let clipsDeleted = 0;
@@ -377,7 +378,7 @@ export function createMediaRouter(ctx: ControllerContext): Router {
     for (const id of matchIds) {
       const match = ctx.db.getMatchSummary(id);
       if (!match) continue;
-      if (deleteFiles) {
+      if (deleteFiles && !isLibraryReadOnly()) {
         for (const clip of match.clips) {
           if (!clip.file_path) continue;
           try {
@@ -416,7 +417,7 @@ export function createMediaRouter(ctx: ControllerContext): Router {
       res.status(400).json({ error: 'clipIds must be a non-empty array.' });
       return;
     }
-    const deleteFiles = req.body?.deleteFiles !== false;
+    const deleteFiles = req.body?.deleteFiles !== false && !isLibraryReadOnly();
     const clipsDir = path.resolve(ctx.db.getSettings().clipsDir);
     let clipsDeleted = 0;
     let filesDeleted = 0;
@@ -618,7 +619,7 @@ export function createMediaRouter(ctx: ControllerContext): Router {
       return;
     }
     const deleteFiles =
-      String(req.query.deleteFiles ?? req.query.deleteFile ?? '') === 'true';
+      String(req.query.deleteFiles ?? req.query.deleteFile ?? '') === 'true' && !isLibraryReadOnly();
     const clipPathById = new Map(match.clips.map((c) => [c.id, c.file_path]));
     const result = ctx.db.deleteMatch(match.id);
 
@@ -1492,7 +1493,7 @@ export function createMediaRouter(ctx: ControllerContext): Router {
       res.status(404).json({ error: `Clip not found: ${req.params.id}` });
       return;
     }
-    if (String(req.query.deleteFile) === 'true' && clip.file_path) {
+    if (String(req.query.deleteFile) === 'true' && clip.file_path && !isLibraryReadOnly()) {
       try {
         const clipsDir = path.resolve(ctx.db.getSettings().clipsDir);
         const resolved = path.resolve(clip.file_path);

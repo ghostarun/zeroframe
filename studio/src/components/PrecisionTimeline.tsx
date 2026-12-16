@@ -43,6 +43,7 @@ interface PrecisionTimelineProps {
   onFavoriteMoment?: (startSec: number, endSec: number) => void;
   onDeleteFavorite?: (favoriteId: string) => void;
   onQuickTrim?: () => void;
+  onTrimComedyMoment?: (marker: MarkerRecord) => void;
   onSplitMatchHere?: (sec: number) => void;
   onScanAudio: () => void;
   onScanKills: () => void;
@@ -67,7 +68,7 @@ const PIN_META: Record<MarkerKind, { glyph: string; short: string; color: string
 };
 
 function isLegacyAudioSpam(m: MarkerRecord): boolean {
-  return m.source === 'hype_audio' && m.review_state !== 'accepted';
+  return (m.source === 'hype_audio' || m.source === 'lab_sonar') && m.review_state !== 'accepted';
 }
 
 function pickTileLevel(zoomFactor: number): 2 | 4 | 8 | 16 {
@@ -108,6 +109,7 @@ export function PrecisionTimeline({
   onFavoriteMoment,
   onDeleteFavorite,
   onQuickTrim,
+  onTrimComedyMoment,
   onSplitMatchHere,
   onScanAudio,
   onScanKills,
@@ -439,6 +441,24 @@ export function PrecisionTimeline({
               <span style={{ color: 'var(--ink-muted)', fontSize: 12 }}>
                 {activeMarkerIdx + 1}/{visibleMarkers.length}
               </span>
+              {onTrimComedyMoment &&
+                (activeMarker.kind === 'laugh' || activeMarker.kind === 'rage') && (
+                  <button
+                    type="button"
+                    className="zf-btn"
+                    style={{
+                      padding: '2px 7px',
+                      fontSize: 11,
+                      borderColor: 'rgba(250, 204, 21, 0.45)',
+                      color: '#fde047',
+                    }}
+                    title="Trim around this laugh/rage moment and switch preset to Discord <10 MB"
+                    onClick={() => onTrimComedyMoment(activeMarker)}
+                  >
+                    <Scissors size={11} />
+                    Trim &lt;10 MB
+                  </button>
+                )}
             </>
           ) : (
             <span style={{ color: 'var(--ink-muted)', fontSize: 11.5, marginLeft: 4 }}>

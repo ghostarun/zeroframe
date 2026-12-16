@@ -20,12 +20,8 @@ import {
 } from '../src/lab/commsBrain.js';
 import { ensureLabSchema } from '../src/lab/labDb.js';
 import { createCommsLedgerLabRouter } from '../src/lab/routesCommsLedger.js';
-import {
-  buildLocalLlmNarrationPrompt,
-  segmentMatchTeamfights,
-} from '../src/lab/teamfightLedger.js';
 
-describe('Comms Brain + Teamfight Ledger lab', () => {
+describe('Comms Brain lab (quarantined behind ZEROFRAME_EXPERIMENTAL_PREVIEW=1)', () => {
   let tmpDir: string;
   let db: ZeroFrameDB;
   let backend: MockCaptureBackend;
@@ -41,7 +37,14 @@ describe('Comms Brain + Teamfight Ledger lab', () => {
       headers: { 'Content-Type': 'application/json' },
       body: body === undefined ? undefined : JSON.stringify(body),
     });
-    return { status: res.status, json: await res.json() };
+    const text = await res.text();
+    let json: any = {};
+    try {
+      json = text ? JSON.parse(text) : {};
+    } catch {
+      json = {};
+    }
+    return { status: res.status, json };
   }
 
   before(async () => {
@@ -211,124 +214,74 @@ describe('Comms Brain + Teamfight Ledger lab', () => {
     assert.equal(buildAutoBleepFfmpegArgs({ inputPath: 'a', outputPath: 'b', bleepWindows: [], audioTrackCount: 4 }).ok, false);
   });
 
-  it('segments teamfights deterministically with 14s window', () => {
-    const input = {
-      game: 'overwatch2',
-      matchDurationSec: 600,
-      markers: [
-        { kind: 'kill', timestamp_sec: 460 },
-        { kind: 'death', timestamp_sec: 465 },
-        { kind: 'death', timestamp_sec: 470 },
-        { kind: 'kill', timestamp_sec: 500 },
-        { kind: 'kill', timestamp_sec: 520 },
-        { kind: 'multikill', timestamp_sec: 524, count: 3 },
-        { kind: 'bookmark', timestamp_sec: 10 },
-      ],
-      sonarEvents: [
-        { timestamp_sec: 458, kind: 'ultimate', label: 'Ally Ult' },
-        { timestamp_sec: 459, kind: 'ultimate', label: 'Ally Ult 2' },
-        { timestamp_sec: 466, kind: 'ultimate', label: 'Enemy ult', side: 'enemy' as const },
-      ],
-      transcripts: [{ start_sec: 458, end_sec: 461 }],
-    };
-    const a = segmentMatchTeamfights(input);
-    const b = segmentMatchTeamfights(input);
-    assert.deepEqual(a, b);
-    assert.equal(a.length, 3);
-    assert.equal(a[0].outcome, 'lost');
-    assert.equal(a[0].first_pick, 'ally');
-    assert.equal(a[0].ally_ults.length, 2);
-    assert.equal(a[0].enemy_ults.length, 1);
-    assert.match(a[0].summary, /^Lost at 7:36 \(personal 1K\/2D\): you got first pick; ally ults 2 vs enemy 1; comms silent 12s$/);
-    assert.equal(a[1].outcome, 'won'); // single kill at 500
-    assert.equal(a[2].outcome, 'won'); // 1 + 3 kills
-    assert.equal(a[2].ally_kills, 4);
-    assert.deepEqual(segmentMatchTeamfights({ ...input, markers: [{ kind: 'death', timestamp_sec: 5 }, { kind: 'kill', timestamp_sec: 6 }], sonarEvents: [], transcripts: [] }).map((f) => [f.outcome, f.first_pick]), [['traded', 'enemy']]);
-  });
+  it('HTTP: Comms routes are 404 by default and work when ZEROFRAME_EXPERIMENTAL_PREVIEW=1; Teamfight Ledger is removed', async () => {
+    delete process.env.ZEROFRAME_EXPERIMENTAL_PREVIEW;
+    assert.equal((await call('GET', '/comms/status')).status, 404);
+    assert.equal((await call('GET', `/teamfights?matchId=${matchId}`)).status, 404);
 
-  it('LLM prompt is grounded in computed facts only', () => {
-    const fights = segmentMatchTeamfights({ game: 'overwatch2', matchDurationSec: 100, markers: [{ kind: 'kill', timestamp_sec: 10 }] });
-    const p = buildLocalLlmNarrationPrompt(fights, 'overwatch2');
-    assert.match(p, /ONLY the facts/);
-    assert.match(p, /FACTS_JSON/);
-    assert.match(p, /"allyKills": 1/);
-  });
+    process.env.ZEROFRAME_EXPERIMENTAL_PREVIEW = '1';
+    try {
+      const status = await call('GET', '/comms/status');
+      assert.equal(status.status, 200);
+      assert.equal(status.json.privacy.discordRequiresConsent, true);
+      assert.equal(status.json.privacy.autoPostsExternally, false);
+      assert.equal(typeof status.json.runtime.available, 'boolean');
 
-  it('HTTP: status, ingest, search, karaoke, bleep, teamfights', async () => {
-    const status = await call('GET', '/comms/status');
-    assert.equal(status.status, 200);
-    assert.equal(status.json.privacy.discordRequiresConsent, true);
-    assert.equal(status.json.privacy.autoPostsExternally, false);
-    assert.equal(typeof status.json.runtime.available, 'boolean');
+      const bad = await call('POST', '/comms/ingest', { clipId, trackKind: 'discord', segments: [{ start_sec: 0, end_sec: 1, text: 'x' }] });
+      assert.equal(bad.status, 403);
+      assert.equal(bad.json.code, 'discord_consent_required');
+      assert.equal((await call('POST', '/comms/ingest', { clipId: 'nope', segments: [] })).status, 404);
+      assert.equal((await call('POST', '/comms/ingest', { segments: [] })).status, 400);
 
-    const bad = await call('POST', '/comms/ingest', { clipId, trackKind: 'discord', segments: [{ start_sec: 0, end_sec: 1, text: 'x' }] });
-    assert.equal(bad.status, 403);
-    assert.equal(bad.json.code, 'discord_consent_required');
-    assert.equal((await call('POST', '/comms/ingest', { clipId: 'nope', segments: [] })).status, 404);
-    assert.equal((await call('POST', '/comms/ingest', { segments: [] })).status, 400);
+      const ing = await call('POST', '/comms/ingest', {
+        clipId,
+        segments: [
+          { start_sec: 40, end_sec: 42, text: 'holy shit that flank', words: [{ word: 'holy', start: 40, end: 40.5 }, { word: 'shit', start: 40.5, end: 41 }, { word: 'that', start: 41, end: 41.5 }, { word: 'flank', start: 41.5, end: 42 }] },
+        ],
+      });
+      assert.equal(ing.status, 200);
+      assert.equal(ing.json.trackKind, 'mic');
 
-    const ing = await call('POST', '/comms/ingest', {
-      clipId,
-      segments: [
-        { start_sec: 40, end_sec: 42, text: 'holy shit that flank', words: [{ word: 'holy', start: 40, end: 40.5 }, { word: 'shit', start: 40.5, end: 41 }, { word: 'that', start: 41, end: 41.5 }, { word: 'flank', start: 41.5, end: 42 }] },
-      ],
-    });
-    assert.equal(ing.status, 200);
-    assert.equal(ing.json.trackKind, 'mic');
+      const search = await call('GET', '/comms/search?q=flank&speaker=You');
+      assert.equal(search.json.count, 1);
+      assert.equal(search.json.hits[0].clipId, clipId);
+      assert.equal((await call('GET', '/comms/search')).status, 400);
 
-    const search = await call('GET', '/comms/search?q=flank&speaker=You');
-    assert.equal(search.json.count, 1);
-    assert.equal(search.json.hits[0].clipId, clipId);
-    assert.equal((await call('GET', '/comms/search')).status, 400);
+      const ass = await call('POST', '/comms/karaoke-ass', { clipId });
+      assert.match(ass.json.ass, /\[V4\+ Styles\]/);
+      assert.equal((await call('POST', '/comms/karaoke-ass', { clipId, startSec: 5000 })).status, 404);
 
-    const ass = await call('POST', '/comms/karaoke-ass', { clipId });
-    assert.match(ass.json.ass, /\[V4\+ Styles\]/);
-    assert.equal((await call('POST', '/comms/karaoke-ass', { clipId, startSec: 5000 })).status, 404);
-
-    const plan = await call('POST', '/comms/auto-bleep-plan', { clipId });
-    assert.equal(plan.status, 200);
-    assert.equal(plan.json.executed, false);
-    assert.ok(plan.json.windowCount >= 1);
-    assert.ok(plan.json.windows.every((w: { trackKind: string }) => w.trackKind === 'mic'));
-    assert.equal(plan.json.plan.ok, true);
-    assert.deepEqual(plan.json.plan.processedTracks, [0, 3]);
-    assert.equal((await call('POST', '/comms/auto-bleep-plan', { clipId: 'nope' })).status, 404);
-
-    const empty = await call('GET', `/teamfights?matchId=${matchId}`);
-    assert.equal(empty.json.fights.length, 0);
-    assert.equal((await call('GET', '/teamfights')).status, 400);
-    assert.equal((await call('POST', '/teamfights/analyze', { matchId: 'nope' })).status, 404);
-
-    const an = await call('POST', '/teamfights/analyze', { matchId });
-    assert.equal(an.status, 200);
-    assert.equal(an.json.fights.length, 2);
-    assert.equal(an.json.fights[0].outcome, 'won');
-    assert.equal(an.json.fights[0].first_pick, 'ally');
-    assert.equal(an.json.fights[1].outcome, 'lost');
-    assert.equal(an.json.fights[1].first_pick, 'enemy');
-    assert.match(an.json.llmPrompt, /FACTS_JSON/);
-
-    const persisted = await call('GET', `/teamfights?matchId=${matchId}`);
-    assert.equal(persisted.json.fights.length, 2);
-    // re-analysis is idempotent
-    await call('POST', '/teamfights/analyze', { matchId });
-    assert.equal((await call('GET', `/teamfights?matchId=${matchId}`)).json.fights.length, 2);
+      const plan = await call('POST', '/comms/auto-bleep-plan', { clipId });
+      assert.equal(plan.status, 200);
+      assert.equal(plan.json.executed, false);
+      assert.ok(plan.json.windowCount >= 1);
+      assert.ok(plan.json.windows.every((w: { trackKind: string }) => w.trackKind === 'mic'));
+      assert.equal(plan.json.plan.ok, true);
+      assert.deepEqual(plan.json.plan.processedTracks, [0, 3]);
+      assert.equal((await call('POST', '/comms/auto-bleep-plan', { clipId: 'nope' })).status, 404);
+    } finally {
+      delete process.env.ZEROFRAME_EXPERIMENTAL_PREVIEW;
+    }
   });
 
   it('HTTP: transcribe is idle-gated, validated, and honest when Whisper is missing', async () => {
-    assert.equal((await call('POST', '/comms/transcribe', {})).status, 400);
-    const original = ctx.gameWatcher.isGameActive;
-    ctx.gameWatcher.isGameActive = () => true;
+    process.env.ZEROFRAME_EXPERIMENTAL_PREVIEW = '1';
     try {
-      const busy = await call('POST', '/comms/transcribe', { clipId });
-      assert.equal(busy.status, 409);
+      assert.equal((await call('POST', '/comms/transcribe', {})).status, 400);
+      const original = ctx.gameWatcher.isGameActive;
+      ctx.gameWatcher.isGameActive = () => true;
+      try {
+        const busy = await call('POST', '/comms/transcribe', { clipId });
+        assert.equal(busy.status, 409);
+      } finally {
+        ctx.gameWatcher.isGameActive = original;
+      }
+      assert.equal((await call('POST', '/comms/transcribe', { clipId: 'nope' })).status, 404);
+      const r = await call('POST', '/comms/transcribe', { clipId });
+      assert.ok([503, 500].includes(r.status));
+      assert.ok(typeof r.json.error === 'string');
     } finally {
-      ctx.gameWatcher.isGameActive = original;
+      delete process.env.ZEROFRAME_EXPERIMENTAL_PREVIEW;
     }
-    assert.equal((await call('POST', '/comms/transcribe', { clipId: 'nope' })).status, 404);
-    const r = await call('POST', '/comms/transcribe', { clipId });
-    // Either a real runtime exists on this machine (then the fake clip file fails -> 500) or we get honest 503.
-    assert.ok([503, 500].includes(r.status));
-    assert.ok(typeof r.json.error === 'string');
   });
 });

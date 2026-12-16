@@ -2,6 +2,7 @@ import { execFile } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { promisify } from 'node:util';
+import { getCacheRoot } from '../paths.js';
 import type { ZeroFrameDB } from '../db.js';
 import type { ClipRecord } from '../types.js';
 import { resolveFfmpegBinary, resolveFfprobeBinary } from './binaryResolver.js';
@@ -292,7 +293,7 @@ export class ThumbnailerService {
 
   getCacheDirForClip(clipId: string): string {
     const clipsDir = this.db.getSettings().clipsDir;
-    return path.join(clipsDir, '.zeroframe-cache', sanitizeCacheClipId(clipId));
+    return path.join(getCacheRoot(clipsDir), sanitizeCacheClipId(clipId));
   }
 
   getDeferredCount(): number {

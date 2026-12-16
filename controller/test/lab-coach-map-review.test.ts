@@ -11,19 +11,10 @@ import {
   createCoachAnnotation,
   createCoachTag,
   deleteCoachAnnotation,
+  deleteCoachTag,
   listCoachAnnotations,
   queryTagPlaylist,
 } from '../src/lab/coachDesk.js';
-import {
-  addMapPoint,
-  buildMapHeatmap,
-  buildStratboardSummary,
-  getMapLayout,
-  interpolateStratboard,
-  MAP_ZONE_CATALOG,
-  saveStratboard,
-  zoneAt,
-} from '../src/lab/mapRoom.js';
 import {
   appendRoomStroke,
   buildHlsRemuxFfmpegArgs,
@@ -36,7 +27,7 @@ import {
 } from '../src/lab/reviewRoom.js';
 import { createCoachMapReviewLabRouter } from '../src/lab/routesCoachMapReview.js';
 
-describe('Hallucination Lab — Coach Desk / Map Room / Review Room', () => {
+describe('Hallucination Lab — Coach Desk & Review Room', () => {
   let db: ZeroFrameDB;
   let sse: SseHub;
   let server: http.Server;
@@ -127,67 +118,9 @@ describe('Hallucination Lab — Coach Desk / Map Room / Review Room', () => {
       assert.equal(queryTagPlaylist(db, { tag: 'Overpeek', game: 'valorant', mapName: 'ascent' }).length, 1);
       assert.equal(queryTagPlaylist(db, { heroOrAgent: 'tracer' }).length, 1);
       assert.throws(() => createCoachTag(db, { clip_id: 'v1', game: 'valorant', tag: '  ' }), /tag is required/);
-    });
-  });
-
-  describe('Map Room', () => {
-    it('catalog covers all 16 maps across 3 games', () => {
-      assert.equal(MAP_ZONE_CATALOG.length, 16);
-      for (const m of ['Ascent', 'Bind', 'Haven', 'Split', 'Lotus', 'Sunset']) assert.ok(getMapLayout('valorant', m), m);
-      for (const m of ["King's Row", 'Rialto', 'Watchpoint: Gibraltar', 'Lijiang Tower', 'Ilios']) assert.ok(getMapLayout('overwatch2', m), m);
-      for (const m of ['Seoul', 'Monaco', 'Skyway Stadium', 'Fortune Stadium', 'Kyoto']) assert.ok(getMapLayout('the_finals', m), m);
-      for (const l of MAP_ZONE_CATALOG)
-        for (const z of l.zones) {
-          assert.ok(z.x >= 0 && z.y >= 0 && z.x + z.w <= 1.0001 && z.y + z.h <= 1.0001, `${l.map_name}/${z.label} out of bounds`);
-        }
-      assert.equal(zoneAt(getMapLayout('valorant', 'Ascent'), 0.15, 0.45), 'A Main');
-    });
-
-    it('computes 16x16 heatmap and top hotspot summary', () => {
-      // 5 of 8 attack deaths in A Main (62.5% -> 63%), 3 in Mid
-      for (let i = 0; i < 5; i++) addMapPoint(db, { game: 'valorant', map_name: 'Ascent', side: 'attack', kind: 'death', x_norm: 0.15 + i * 0.001, y_norm: 0.45 });
-      for (let i = 0; i < 3; i++) addMapPoint(db, { game: 'valorant', map_name: 'Ascent', side: 'attack', kind: 'death', x_norm: 0.5, y_norm: 0.5 });
-      addMapPoint(db, { game: 'valorant', map_name: 'Ascent', side: 'defense', kind: 'death', x_norm: 0.8, y_norm: 0.6 });
-      const hm = buildMapHeatmap(db, { game: 'valorant', mapName: 'Ascent', side: 'attack', kind: 'death' });
-      assert.equal(hm.grid, 16);
-      assert.equal(hm.total, 8);
-      assert.equal(hm.max_count, 5);
-      assert.equal(hm.cells[0].count, 5);
-      assert.equal(hm.cells[0].density, 1);
-      assert.equal(hm.cells[0].col, Math.floor(0.15 * 16));
-      assert.equal(hm.cells[0].row, Math.floor(0.45 * 16));
-      assert.equal(hm.hotspot?.label, 'A Main');
-      assert.equal(hm.summary, '63% of your Ascent attack deaths are in A Main');
-      const empty = buildMapHeatmap(db, { game: 'valorant', mapName: 'Sunset' });
-      assert.equal(empty.total, 0);
-      assert.match(empty.summary, /No Sunset deaths plotted yet/);
-      // x=1.0 clamps into last cell
-      const edge = addMapPoint(db, { game: 'the_finals', map_name: 'Seoul', x_norm: 1, y_norm: 1 });
-      assert.equal(edge.x_norm, 1);
-      const hm2 = buildMapHeatmap(db, { game: 'the_finals', mapName: 'Seoul' });
-      assert.deepEqual([hm2.cells[0].col, hm2.cells[0].row], [15, 15]);
-    });
-
-    it('stores stratboards and summarizes/interpolates keyframes', () => {
-      const board = saveStratboard(db, {
-        title: 'A Execute',
-        game: 'valorant',
-        map_name: 'Ascent',
-        frames: [
-          { t_sec: 4, phase: 'Hit', actors: [{ id: 'jett', label: 'Jett', x: 0.3, y: 0.3 }], arrows: [] },
-          { t_sec: 0, phase: 'Default', actors: [{ id: 'jett', label: 'Jett', x: 0.1, y: 0.3 }], arrows: [{ from: { x: 0.1, y: 0.3 }, to: { x: 0.3, y: 0.3 } }] },
-        ],
-      });
-      assert.equal(board.frames[0].phase, 'Default'); // sorted by time
-      const summary = buildStratboardSummary(board);
-      assert.equal(summary.frame_count, 2);
-      assert.equal(summary.duration_sec, 4);
-      assert.equal(summary.actors[0].path_length, 0.2);
-      const mid = interpolateStratboard(board, 2);
-      assert.ok(Math.abs(mid[0].x - 0.2) < 1e-9);
-      const updated = saveStratboard(db, { id: board.id, title: 'A Execute v2', game: 'valorant', map_name: 'Ascent', frames: [] });
-      assert.equal(updated.id, board.id);
-      assert.equal(updated.title, 'A Execute v2');
+      const tmpTag = createCoachTag(db, { clip_id: 'v1', game: 'valorant', tag: 'Delete me', timestamp_sec: 1 });
+      assert.equal(deleteCoachTag(db, tmpTag.id), true);
+      assert.equal(deleteCoachTag(db, tmpTag.id), false);
     });
   });
 
@@ -264,31 +197,20 @@ describe('Hallucination Lab — Coach Desk / Map Room / Review Room', () => {
       assert.equal(tags.body.presets.length, 6);
       const pl = await call('GET', '/api/lab/coach/playlists?tag=Comms%20miss&game=valorant&map_name=Haven');
       assert.equal(pl.body.count, 1);
+      const delTag = await call('DELETE', `/api/lab/coach/tags/${tag.body.tag.id}`);
+      assert.equal(delTag.status, 200);
     });
 
-    it('Map Room routes: catalog, points, heatmap, stratboards', async () => {
-      const cat = await call('GET', '/api/lab/map-room/catalog');
-      assert.equal(cat.body.maps.length, 16);
-      const pt = await call('POST', '/api/lab/map-room/points', { game: 'overwatch2', map_name: "King's Row", side: 'defense', x_norm: 0.15, y_norm: 0.5 });
-      assert.equal(pt.status, 201);
-      assert.equal(pt.body.point.zone_label, 'First Point');
-      assert.equal((await call('POST', '/api/lab/map-room/points', { game: 'valorant' })).status, 400);
-      const pts = await call('GET', "/api/lab/map-room/points?game=overwatch2&map_name=King's%20Row");
-      assert.equal(pts.body.points.length, 1);
-      assert.equal((await call('GET', '/api/lab/map-room/points?game=overwatch2')).status, 400);
-      const hm = await call('GET', "/api/lab/map-room/heatmap?game=overwatch2&map_name=King's%20Row&side=defense");
-      assert.equal(hm.body.heatmap.hotspot.label, 'First Point');
-      assert.match(hm.body.heatmap.summary, /100% of your King's Row defense deaths are in First Point/);
-      const sb = await call('POST', '/api/lab/map-room/stratboards', { title: 'Push', game: 'overwatch2', map_name: "King's Row", frames: [{ t_sec: 0, actors: [{ id: 'a', x: 0.1, y: 0.1 }] }] });
-      assert.equal(sb.status, 201);
-      assert.equal(sb.body.summary.frame_count, 1);
-      const sbl = await call('GET', "/api/lab/map-room/stratboards?game=overwatch2&map_name=King's%20Row");
-      assert.equal(sbl.body.stratboards.length, 1);
-      assert.equal((await call('POST', '/api/lab/map-room/stratboards', {})).status, 400);
+    it('Map Room routes are removed (404) and Review Room is gated behind ZEROFRAME_EXPERIMENTAL_PREVIEW=1', async () => {
+      assert.equal((await call('GET', '/api/lab/map-room/catalog')).status, 404);
+      delete process.env.ZEROFRAME_EXPERIMENTAL_PREVIEW;
+      assert.equal((await call('GET', '/api/lab/review-room/rooms')).status, 404);
     });
 
-    it('Review Room routes: token auth, redacted listing, sync, stroke, authenticated revoke, watch party HTML', async () => {
-      events.length = 0;
+    it('Review Room routes (when ZEROFRAME_EXPERIMENTAL_PREVIEW=1): token auth, redacted listing, sync, stroke, revoke', async () => {
+      process.env.ZEROFRAME_EXPERIMENTAL_PREVIEW = '1';
+      try {
+        events.length = 0;
       const created = await call('POST', '/api/lab/review-room/rooms', { clip_id: clipId, title: 'Friday Review' });
       assert.equal(created.status, 201);
       const { id } = created.body.room;
@@ -337,6 +259,9 @@ describe('Hallucination Lab — Coach Desk / Map Room / Review Room', () => {
       assert.equal(revoked.status, 200);
       assert.notEqual(revoked.body.access_token, access_token);
       assert.equal((await call('GET', `/api/lab/review-room/${id}/watch?token=${access_token}`)).status, 401);
+      } finally {
+        delete process.env.ZEROFRAME_EXPERIMENTAL_PREVIEW;
+      }
     });
   });
 });

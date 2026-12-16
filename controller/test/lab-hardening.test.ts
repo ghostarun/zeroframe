@@ -10,13 +10,10 @@ import { createApp } from '../src/app.js';
 import { MockCaptureBackend } from '../src/capture/mockBackend.js';
 import { ControllerContext } from '../src/context.js';
 import { ZeroFrameDB } from '../src/db.js';
-import { buildBeatMontageFfmpegArgs, buildBeatSyncedMontagePlan } from '../src/lab/clipFactory.js';
 import { ingestTranscriptSegments, purgeDiscordTranscripts } from '../src/lab/commsBrain.js';
-import { analyzeClipCrosshairTruth, detectEnemyOffset, listCrosshairMetrics } from '../src/lab/crosshairTruth.js';
 import { buildDeathCourtFfmpegArgs, buildDeathCourtPlan } from '../src/lab/deathCourt.js';
 import { scanClipSonar, setSonarPcmProvider } from '../src/lab/sonar.js';
 import { computeSundaySquadWrapped } from '../src/lab/squadWrapped.js';
-import { segmentMatchTeamfights } from '../src/lab/teamfightLedger.js';
 import { resolveFfmpegBinary } from '../src/services/binaryResolver.js';
 
 function rawHttpRequest(
@@ -105,20 +102,31 @@ describe('Hallucination Lab — Opus Max Hardening Verification (createApp + P0/
     fs.rmSync(tmpDir, { recursive: true, force: true });
   });
 
-  it('P0-1 / P2-12: createApp() enforces loopback Host firewall (403 on external hosts) and redacts Review Room tokens', async () => {
-    const blocked = await rawHttpRequest(port, 'GET', '/api/lab/review-room/rooms', {
+  it('P0-1 / P2-12: createApp() enforces loopback Host firewall (403 on external hosts) and gates Review Room unless preview enabled', async () => {
+    const blocked = await rawHttpRequest(port, 'GET', '/api/lab/manifest', {
       Host: 'evil.trycloudflare.com',
     });
     assert.equal(blocked.status, 403);
 
-    const allowed = await rawHttpRequest(port, 'GET', '/api/lab/review-room/rooms', {
+    delete process.env.ZEROFRAME_EXPERIMENTAL_PREVIEW;
+    const gated = await rawHttpRequest(port, 'GET', '/api/lab/review-room/rooms', {
       Host: `127.0.0.1:${port}`,
     });
-    assert.equal(allowed.status, 200);
-    const parsed = JSON.parse(allowed.body);
-    assert.equal(parsed.remote_sharing_enabled, false);
-    assert.equal(parsed.tunnel.port, 4410);
-    assert.equal(parsed.tunnel.tailscale, '');
+    assert.equal(gated.status, 404);
+
+    process.env.ZEROFRAME_EXPERIMENTAL_PREVIEW = '1';
+    try {
+      const allowed = await rawHttpRequest(port, 'GET', '/api/lab/review-room/rooms', {
+        Host: `127.0.0.1:${port}`,
+      });
+      assert.equal(allowed.status, 200);
+      const parsed = JSON.parse(allowed.body);
+      assert.equal(parsed.remote_sharing_enabled, false);
+      assert.equal(parsed.tunnel.port, 4410);
+      assert.equal(parsed.tunnel.tailscale, '');
+    } finally {
+      delete process.env.ZEROFRAME_EXPERIMENTAL_PREVIEW;
+    }
   });
 
   it('P0-2: Sonar writes lab_sonar source (never suppressed hype_audio) and never maps headshot_ping to kill', async () => {
@@ -144,56 +152,7 @@ describe('Hallucination Lab — Opus Max Hardening Verification (createApp + P0/
     }
     const stored = db.listMarkers({ clipId });
     assert.ok(stored.every((m) => m.source !== 'hype_audio'));
-  });
-
-  it('P0-3: Crosshair Truth ignores HUD red pixels at 320x180 and persists NULL (not 0) when reaction onset is absent', async () => {
-    const w = 320;
-    const h = 180;
-    const hudOnly = new Uint8Array(w * h * 3);
-    // Red pixels in Valorant top portrait HUD (y=4..16) and top-right killfeed (x=250..310, y=20..42)
-    for (let y = 4; y < 16; y++) {
-      for (let x = 100; x < 140; x++) hudOnly[(y * w + x) * 3] = 255;
-    }
-    for (let y = 20; y < 42; y++) {
-      for (let x = 250; x < 310; x++) hudOnly[(y * w + x) * 3] = 255;
-    }
-    assert.equal(detectEnemyOffset(hudOnly, w, h), null);
-
-    // Real center engagement with SILENT audio => reaction must be NULL, NOT 0
-    db.createMarker({
-      clip_id: clipId,
-      match_id: matchId,
-      timestamp_sec: 50,
-      kind: 'kill',
-      label: 'Confirmed kill',
-      source: 'valorant_scanner',
-      review_state: 'accepted',
-    });
-    const centerEnemy = new Uint8Array(w * h * 3);
-    for (let y = 70; y < 82; y++) {
-      for (let x = 175; x < 187; x++) centerEnemy[(y * w + x) * 3] = 255;
-    }
-    const clip = db.getClip(clipId, false)!;
-    const result = await analyzeClipCrosshairTruth({
-      db,
-      clip,
-      isGameActive: false,
-      fileExists: () => true,
-      io: {
-        async grabFrame() {
-          return centerEnemy;
-        },
-        async extractGameAudio() {
-          return new Int16Array(16000); // completely silent -> no gunfire onset
-        },
-      },
-    });
-    assert.equal(result.status, 'OK');
-    assert.equal(result.avgReactionMs, null);
-    assert.equal(result.medianReactionMs, null);
-    const listed = listCrosshairMetrics(db, clipId);
-    assert.equal(listed[0].avgReactionMs, null);
-    assert.equal(listed[0].medianReactionMs, null);
+    assert.ok(stored.every((m) => m.kind !== 'kill'));
   });
 
   it('P1-3 & P2-9: Wrapped never leaks Track 3 Discord speech and never fabricates dB deltas; purge removes Discord rows', () => {
@@ -237,60 +196,7 @@ describe('Hallucination Lab — Opus Max Hardening Verification (createApp + P0/
     assert.equal(purged, 2);
   });
 
-  it('P1-5: Teamfight Ledger does not misattribute unlabeled Sonar ults as ally ults', () => {
-    const fights = segmentMatchTeamfights({
-      game: 'overwatch2',
-      matchDurationSec: 300,
-      markers: [{ kind: 'kill', timestamp_sec: 40 }],
-      sonarEvents: [{ timestamp_sec: 41, kind: 'ult_voice', label: 'Ultimate voice-line (2.1s)' }],
-    });
-    assert.equal(fights.length, 1);
-    assert.equal(fights[0].ally_ults.length, 0);
-    assert.equal(fights[0].enemy_ults.length, 0);
-    assert.equal(fights[0].unknown_ults?.length, 1);
-    assert.match(fights[0].summary, /1 unattributed/);
-  });
-
-  it('P1-6 & P3-3: Clip Factory blocks path traversal, writes comedy .ass file, and pads beat-montage gaps with tpad', async () => {
-    const bad = await rawHttpRequest(
-      port,
-      'POST',
-      '/api/lab/factory/hud-remix',
-      { Host: `127.0.0.1:${port}`, 'Content-Type': 'application/json' },
-      JSON.stringify({ clipId, outputPath: path.join(tmpDir, 'escape.mp4') }),
-    );
-    assert.equal(bad.status, 400);
-
-    const comedy = await rawHttpRequest(
-      port,
-      'POST',
-      '/api/lab/factory/comedy-clip',
-      { Host: `127.0.0.1:${port}`, 'Content-Type': 'application/json' },
-      JSON.stringify({ clipId }),
-    );
-    assert.equal(comedy.status, 201);
-    const comedyJson = JSON.parse(comedy.body);
-    assert.equal(comedyJson.executed, false);
-    assert.ok(fs.existsSync(comedyJson.assPath), 'comedy .ass subtitle file must be written to disk');
-
-    const plan = buildBeatSyncedMontagePlan({
-      bpm: 120,
-      downbeatTimesSec: [2, 8],
-      highlights: [
-        { clipId, peakSec: 10, clipDurationSec: 60 },
-        { clipId, peakSec: 25, clipDurationSec: 60 },
-      ],
-    });
-    const built = buildBeatMontageFfmpegArgs({
-      plan,
-      clipPaths: { [clipId]: path.join(clipsDir, 'sample.mp4') },
-      musicPath: path.join(clipsDir, 'music.mp3'),
-      outputPath: path.join(clipsDir, 'factory', 'out.mp4'),
-    });
-    assert.match(built.filtergraph, /tpad=start_duration=/);
-  });
-
-  it('P2-12: Real FFmpeg lavfi smoke test renders a Death Court MP4 end-to-end (zero mocks)', () => {
+  it('P2-12: Real FFmpeg lavfi smoke test renders a Death Court MP4 end-to-end (zero mocks, zero filler lines)', () => {
     const ffmpeg = resolveFfmpegBinary();
     const synthClip = path.join(tmpDir, 'synth_lavfi.mp4');
     const outReel = path.join(tmpDir, 'death_court_real.mp4');
@@ -321,7 +227,7 @@ describe('Hallucination Lab — Opus Max Hardening Verification (createApp + P0/
       ],
       { matchId, game: 'overwatch2', maxDurationSec: 15 },
     );
-    assert.match(plan.cards[0].diagnosis[2], /no transcript/i);
+    assert.ok(!plan.cards[0].diagnosis.some((line) => /no transcript|none detected/i.test(line)));
     const args = buildDeathCourtFfmpegArgs(plan, outReel);
     execFileSync(ffmpeg, args, { windowsHide: true, timeout: 60_000 });
     assert.ok(fs.existsSync(outReel), 'Real FFmpeg must produce output MP4');

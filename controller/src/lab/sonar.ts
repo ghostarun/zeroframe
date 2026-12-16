@@ -599,10 +599,10 @@ export function listSonarEvents(
 }
 
 const MARKER_KIND_BY_SONAR: Record<SonarKind, MarkerKind> = {
-  kill_chime: 'kill',
+  kill_chime: 'bookmark',
   headshot_ping: 'bookmark',
-  elim_ping: 'kill',
-  elim_chime: 'kill',
+  elim_ping: 'bookmark',
+  elim_chime: 'bookmark',
   spike_pulse: 'spike_plant',
   ult_voice: 'hype',
   cashout_siren: 'bookmark',

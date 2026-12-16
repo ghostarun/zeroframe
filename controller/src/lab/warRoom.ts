@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import type { ControllerContext } from '../context.js';
+import { getCacheRoot } from '../paths.js';
 import { resolveFfmpegBinary } from '../services/binaryResolver.js';
 import { sanitizeCacheClipId } from '../services/thumbnailer.js';
 import type { GameId, MatchSummary } from '../types.js';
@@ -294,7 +295,7 @@ export function buildDeathStripPlan(input: {
   const tsKey = String(Math.round(input.deathTimestampSec * 1000));
   const safeClip = sanitizeCacheClipId(input.clipId);
   const dirName = `${safeClip}_${tsKey}`;
-  const dir = path.join(input.clipsDir, '.zeroframe-cache', 'death-strips', dirName);
+  const dir = path.join(getCacheRoot(input.clipsDir), 'death-strips', dirName);
   const stamps = buildDeathStripTimestamps(input.deathTimestampSec);
   return {
     clipId: input.clipId,
@@ -320,8 +321,7 @@ export function resolveDeathStripFile(
   const m = /^(\d{1,12})_frame_([0-5])\.jpg$/.exec(fileName);
   if (!m) return null;
   return path.join(
-    clipsDir,
-    '.zeroframe-cache',
+    getCacheRoot(clipsDir),
     'death-strips',
     `${sanitizeCacheClipId(clipId)}_${m[1]}`,
     `frame_${m[2]}.jpg`,

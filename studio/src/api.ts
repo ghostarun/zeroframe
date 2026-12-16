@@ -9,6 +9,12 @@ import type {
   CaptureStatus,
   ClipRecord,
   ClipSourceType,
+  CoachAnnotationRecord,
+  CoachNormPoint,
+  CoachTagRecord,
+  DeathReelCandidate,
+  DeathReelPlan,
+  DeathReelRecord,
   DiagnosticsExportResult,
   ExportPreset,
   ExportRecord,
@@ -24,6 +30,7 @@ import type {
   GameProfilePolicy,
   GameWatcherStatus,
   HealthResponse,
+  LabAsyncJob,
   MarkerKind,
   MarkerRecord,
   MarkerReviewState,
@@ -63,6 +70,8 @@ import type {
   SystemStatusResponse,
   UpdateDownloadResult,
   ValorantMapEntry,
+  WarRoomTiltResponse,
+  WeeklyRecapData,
   WidgetPrefs,
   ZeroFrameSettings,
 } from './types';
@@ -707,6 +716,7 @@ export const api = {
     endSec?: number;
     targetMb?: number;
     killfeedZoom?: boolean;
+    hudRemix?: boolean;
     watermarkText?: string;
     audioMix?: AudioMixConfig;
   }) =>
@@ -729,6 +739,7 @@ export const api = {
     endSec?: number;
     targetMb?: number;
     killfeedZoom?: boolean;
+    hudRemix?: boolean;
     watermarkText?: string;
     audioMix?: AudioMixConfig;
   }) =>
@@ -849,6 +860,103 @@ export const api = {
     request<{ update: ReleaseUpdateInfo }>(`/api/system/updates${refresh ? '?refresh=1' : ''}`),
   downloadUpdate: () =>
     request<UpdateDownloadResult>('/api/system/updates/download', { method: 'POST', body: '{}' }),
+
+  // Native Graduated Features: Death Reel, Tilt Stop-Loss, Player Telestrator & Coach Tags, Weekly Recap
+  planDeathReel: (body: {
+    matchId: string;
+    selectedMarkerIds?: string[];
+    maxDurationSec?: number;
+    allowLonger?: boolean;
+  }) =>
+    request<{
+      reel: DeathReelRecord;
+      plan: DeathReelPlan;
+      candidates: DeathReelCandidate[];
+      filteredOutCount: number;
+    }>('/api/lab/death-court/plan', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+  listDeathReels: (matchId: string) =>
+    request<{ reels: DeathReelRecord[] }>(
+      `/api/lab/death-court/reels?matchId=${encodeURIComponent(matchId)}`,
+    ),
+  renderDeathReelAsync: (body: { matchId: string; reelId?: string }) =>
+    request<{ accepted: boolean; job: LabAsyncJob; reel: DeathReelRecord }>(
+      '/api/lab/death-court/render?async=1',
+      {
+        method: 'POST',
+        body: JSON.stringify({ ...body, async: true }),
+      },
+    ),
+  copyDeathReelToClipboard: (reelId: string) =>
+    request<{ copied: boolean; outputPath?: string; error?: string }>(
+      `/api/lab/death-court/${encodeURIComponent(reelId)}/copy-clipboard`,
+      { method: 'POST' },
+    ),
+  getLabJob: (jobId: string) =>
+    request<{ job: LabAsyncJob }>(`/api/lab/jobs/${encodeURIComponent(jobId)}`),
+  cancelLabJob: (jobId: string) =>
+    request<{ ok: boolean; id: string }>(`/api/lab/jobs/${encodeURIComponent(jobId)}/cancel`, {
+      method: 'POST',
+    }),
+  getTiltSummary: (game?: GameId) =>
+    request<WarRoomTiltResponse>(
+      `/api/lab/war-room/summary${game ? `?game=${encodeURIComponent(game)}` : ''}`,
+    ),
+  listCoachAnnotations: (clipId: string) =>
+    request<{ annotations: CoachAnnotationRecord[] }>(
+      `/api/lab/coach/annotations?clip_id=${encodeURIComponent(clipId)}`,
+    ),
+  createCoachAnnotation: (body: {
+    clip_id: string;
+    match_id?: string | null;
+    timestamp_sec: number;
+    duration_sec?: number;
+    kind: 'stroke' | 'arrow' | 'circle' | 'box' | 'text';
+    color: string;
+    label?: string;
+    points: CoachNormPoint[];
+  }) =>
+    request<{ annotation: CoachAnnotationRecord }>('/api/lab/coach/annotations', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+  deleteCoachAnnotation: (id: string) =>
+    request<{ ok: boolean }>(`/api/lab/coach/annotations/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+    }),
+  listCoachTags: (clipId: string) =>
+    request<{ presets: string[]; tags: CoachTagRecord[] }>(
+      `/api/lab/coach/tags?clip_id=${encodeURIComponent(clipId)}`,
+    ),
+  createCoachTag: (body: {
+    clip_id: string;
+    match_id?: string | null;
+    game: string;
+    map_name?: string | null;
+    timestamp_sec: number;
+    tag: string;
+    note?: string;
+  }) =>
+    request<{ tag: CoachTagRecord }>('/api/lab/coach/tags', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+  deleteCoachTag: (id: string) =>
+    request<{ ok: boolean }>(`/api/lab/coach/tags/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+    }),
+  getWeeklyRecap: (days = 7) =>
+    request<{ wrapped: WeeklyRecapData }>(`/api/lab/squad-wrapped/weekly?days=${days}`),
+  postWeeklyRecapDiscord: (body: { webhookUrl: string; days?: number }) =>
+    request<{ ok: boolean; status: number; wrapped: WeeklyRecapData }>(
+      '/api/lab/squad-wrapped/post-discord',
+      {
+        method: 'POST',
+        body: JSON.stringify(body),
+      },
+    ),
 };
 
 export const SSE_EVENT_TYPES = [

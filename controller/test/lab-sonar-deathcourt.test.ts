@@ -330,38 +330,56 @@ describe('Sonar + Death Court HTTP routes', () => {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   });
 
-  it('validates sonar params', async () => {
-    assert.equal((await call('GET', '/api/lab/sonar/events')).status, 400);
-    assert.equal((await call('POST', '/api/lab/sonar/scan', {})).status, 400);
-    assert.equal((await call('POST', '/api/lab/sonar/scan', { clipId: 'nope' })).status, 404);
+  it('validates sonar params (gated behind ZEROFRAME_EXPERIMENTAL_PREVIEW=1)', async () => {
+    delete process.env.ZEROFRAME_EXPERIMENTAL_PREVIEW;
+    assert.equal((await call('GET', `/api/lab/sonar/events?clipId=${clipId}`)).status, 404);
+    process.env.ZEROFRAME_EXPERIMENTAL_PREVIEW = '1';
+    try {
+      assert.equal((await call('GET', '/api/lab/sonar/events')).status, 400);
+      assert.equal((await call('POST', '/api/lab/sonar/scan', {})).status, 400);
+      assert.equal((await call('POST', '/api/lab/sonar/scan', { clipId: 'nope' })).status, 404);
+    } finally {
+      delete process.env.ZEROFRAME_EXPERIMENTAL_PREVIEW;
+    }
   });
 
   it('refuses sonar scan with 409 DEFERRED while a game is active', async () => {
-    gameActive = true;
-    const r = await call('POST', '/api/lab/sonar/scan', { clipId });
-    gameActive = false;
-    assert.equal(r.status, 409);
-    assert.equal(r.body.status, 'DEFERRED');
+    process.env.ZEROFRAME_EXPERIMENTAL_PREVIEW = '1';
+    try {
+      gameActive = true;
+      const r = await call('POST', '/api/lab/sonar/scan', { clipId });
+      gameActive = false;
+      assert.equal(r.status, 409);
+      assert.equal(r.body.status, 'DEFERRED');
+    } finally {
+      delete process.env.ZEROFRAME_EXPERIMENTAL_PREVIEW;
+    }
   });
 
-  it('scans, persists, lists and mirrors sonar events into markers idempotently', async () => {
-    const r = await call('POST', '/api/lab/sonar/scan', { clipId, syncMarkers: true });
-    assert.equal(r.status, 200, JSON.stringify(r.body));
-    assert.equal(r.body.trackIndex, 2);
-    assert.equal(r.body.events.length, 2);
-    assert.equal(r.body.events[0].kind, 'kill_chime');
-    assert.equal(r.body.markersCreated, 2);
-    const again = await call('POST', '/api/lab/sonar/scan', { clipId, syncMarkers: true });
-    assert.equal(again.body.events.length, 2);
-    const sonarMarkers = db.listMarkers({ clipId }).filter((m) => m.dedupe_key?.startsWith('sonar:'));
-    assert.equal(sonarMarkers.length, 2);
-    const byClip = await call('GET', `/api/lab/sonar/events?clipId=${clipId}`);
-    assert.equal(byClip.body.events.length, 2);
-    const byMatch = await call('GET', `/api/lab/sonar/events?matchId=${matchId}`);
-    assert.equal(byMatch.body.events.length, 2);
+  it('scans, persists, lists and mirrors sonar events into bookmark markers (never kill)', async () => {
+    process.env.ZEROFRAME_EXPERIMENTAL_PREVIEW = '1';
+    try {
+      const r = await call('POST', '/api/lab/sonar/scan', { clipId, syncMarkers: true });
+      assert.equal(r.status, 200, JSON.stringify(r.body));
+      assert.equal(r.body.trackIndex, 2);
+      assert.equal(r.body.events.length, 2);
+      assert.equal(r.body.events[0].kind, 'kill_chime');
+      assert.equal(r.body.markersCreated, 2);
+      const again = await call('POST', '/api/lab/sonar/scan', { clipId, syncMarkers: true });
+      assert.equal(again.body.events.length, 2);
+      const sonarMarkers = db.listMarkers({ clipId }).filter((m) => m.dedupe_key?.startsWith('sonar:'));
+      assert.equal(sonarMarkers.length, 2);
+      assert.ok(sonarMarkers.every((m) => m.kind === 'bookmark'));
+      const byClip = await call('GET', `/api/lab/sonar/events?clipId=${clipId}`);
+      assert.equal(byClip.body.events.length, 2);
+      const byMatch = await call('GET', `/api/lab/sonar/events?matchId=${matchId}`);
+      assert.equal(byMatch.body.events.length, 2);
+    } finally {
+      delete process.env.ZEROFRAME_EXPERIMENTAL_PREVIEW;
+    }
   });
 
-  it('plans a Death Court reel (deduping near-duplicate deaths) and lists it', async () => {
+  it('plans a Death Court reel (deduping near-duplicate deaths, zero filler lines) and lists it', async () => {
     assert.equal((await call('POST', '/api/lab/death-court/plan', {})).status, 400);
     assert.equal((await call('POST', '/api/lab/death-court/plan', { matchId: 'nope' })).status, 404);
     assert.equal((await call('POST', '/api/lab/death-court/plan', { matchId: emptyMatchId })).status, 422);
@@ -372,7 +390,7 @@ describe('Sonar + Death Court HTTP routes', () => {
     assert.equal(r.body.reel.status, 'planned');
     assert.equal(r.body.plan.cards[1].sinceLastDeathSec, 25);
     assert.equal(r.body.plan.cards[0].commsSilent, false);
-    assert.match(r.body.plan.cards[0].diagnosis[2], /no transcript/i);
+    assert.ok(!r.body.plan.cards[0].diagnosis.some((l: string) => /no transcript|none detected/i.test(l)));
     assert.equal(r.body.plan.cards[0].enemyHint, null);
     const list = await call('GET', `/api/lab/death-court/reels?matchId=${matchId}`);
     assert.equal(list.body.reels.length, 1);

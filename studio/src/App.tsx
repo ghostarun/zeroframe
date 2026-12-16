@@ -1,4 +1,4 @@
-import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import './styles/studio.css';
 import {
   Check,
@@ -8,9 +8,11 @@ import {
   Compass,
   Edit3,
   ExternalLink,
+  Eye,
   Film,
   FolderOpen,
   Pause,
+  Pencil,
   Pin,
   Play,
   SkipBack,
@@ -25,12 +27,16 @@ import {
 import { api, subscribeEvents } from './api';
 import { AudioRack } from './components/AudioRack';
 import { CaptureGuardView } from './components/CaptureGuardView';
+import { DeathReelModal } from './components/DeathReelModal';
+import { ErrorBoundary } from './components/ErrorBoundary';
+import { PlayerTelestrator } from './components/PlayerTelestrator';
 import { SessionAlertsPrompt } from './components/SessionAlertsPrompt';
 import { SetupWayfinderModal } from './components/SetupWayfinderModal';
 import { MatchSidebar } from './components/MatchSidebar';
 import { PrecisionTimeline } from './components/PrecisionTimeline';
 import { ReelBuilderView } from './components/ReelBuilderView';
-const HallucinationLabWorkspace = lazy(() => import('./lab/HallucinationLabWorkspace'));
+import { TiltChip } from './components/TiltChip';
+import { WeeklyRecapModal } from './components/WeeklyRecapModal';
 import { applyMediaVolumeBoost, resumeAudioBooster } from './utils/audioBoost';
 import type {
   ActiveInactivityCountdown,
@@ -38,11 +44,13 @@ import type {
   CaptureMode,
   ClipRecord,
   ExportPreset,
+  ExportRecord,
   FpsGuardReport,
   FpsOptimizerReport,
   FpsSessionRecord,
   GameConfigAuditResponse,
   GameId,
+  HealthResponse,
   MarkerRecord,
   MatchDetectorStatus,
   MatchFilterKey,
@@ -191,6 +199,7 @@ export function App() {
   const [reelMenuOpen, setReelMenuOpen] = useState(false);
 
   const [status, setStatus] = useState<SystemStatusResponse | null>(null);
+  const [health, setHealth] = useState<HealthResponse | null>(null);
   const [settings, setSettings] = useState<ZeroFrameSettings | null>(null);
   const [setup, setSetup] = useState<SetupCheckResponse | null>(null);
   const [preflight, setPreflight] = useState<PreflightReport | null>(null);
@@ -227,9 +236,18 @@ export function App() {
   // Audio Rack & Export state
   const [audioMix, setAudioMix] = useState<AudioMixConfig>(DEFAULT_AUDIO_MIX);
   const [exportPreset, setExportPreset] = useState<ExportPreset>('discord_10mb');
+  const [hudRemix, setHudRemix] = useState(true);
   const [exportPlan, setExportPlan] = useState<SmartDiscordPlan | null>(null);
   const [exporting, setExporting] = useState(false);
   const [exportDoneCopied, setExportDoneCopied] = useState(false);
+  const [lastCompletedExport, setLastCompletedExport] = useState<ExportRecord | null>(null);
+  const [previewExportOpen, setPreviewExportOpen] = useState(false);
+
+  // Native Graduated Surface state (Telestrator, Death Reel, Weekly Recap, Tilt)
+  const [drawMode, setDrawMode] = useState(false);
+  const [deathReelMatch, setDeathReelMatch] = useState<MatchSummary | null>(null);
+  const [weeklyRecapOpen, setWeeklyRecapOpen] = useState(false);
+  const [tiltRefreshKey, setTiltRefreshKey] = useState(0);
 
   // Busy flags & toast
   const [scanningFolder, setScanningFolder] = useState(false);
@@ -288,6 +306,7 @@ export function App() {
         limit: 150,
       });
       setMatches(res.matches);
+      setTiltRefreshKey((k) => k + 1);
       if (res.matches.length > 0) {
         setSelectedMatchId((prev) => {
           if (prev && res.matches.some((m) => m.id === prev)) return prev;
@@ -309,7 +328,7 @@ export function App() {
 
   const refreshSystem = useCallback(async () => {
     try {
-      const [st, cfg, chk, fpsSess, perf, pf, opt] = await Promise.all([
+      const [st, cfg, chk, fpsSess, perf, pf, opt, hlth] = await Promise.all([
         api.getStatus(),
         api.getSettings(),
         api.getSetupCheck(),
@@ -317,8 +336,10 @@ export function App() {
         api.getPerfLogs().catch(() => null),
         api.getPreflight().catch(() => null),
         api.getFpsOptimizer().catch(() => null),
+        api.getHealth().catch(() => null),
       ]);
       setStatus(st);
+      if (hlth) setHealth(hlth);
       setSettings(cfg.settings);
       setSetup(chk);
       if (st.matchDetector) setMatchDetector(st.matchDetector);
@@ -736,6 +757,11 @@ export function App() {
       } else if (e.key === ']') {
         e.preventDefault();
         setPlaybackSpeedIdx((i) => Math.min(PLAYBACK_SPEEDS.length - 1, i + 1));
+      } else if (e.key === 'd' || e.key === 'D') {
+        if (selectedClip) {
+          e.preventDefault();
+          setDrawMode((v) => !v);
+        }
       } else if (e.key === 'r' || e.key === 'R') {
         e.preventDefault();
         setLoopSelection((v) => !v);
@@ -971,6 +997,7 @@ export function App() {
         startSec: trimStart,
         endSec: trimEnd,
         targetMb: exportPreset === 'discord_10mb' ? 10 : exportPreset === 'discord_25mb' ? 25 : undefined,
+        hudRemix: exportPreset === 'shorts_9x16' ? hudRemix : undefined,
         audioMix,
       });
 
@@ -987,6 +1014,7 @@ export function App() {
       }
 
       if (record.status === 'completed') {
+        setLastCompletedExport(record);
         const copied = await api.copyExportToClipboard(record.id);
         if (copied.copied) {
           setExportDoneCopied(true);
@@ -1384,15 +1412,6 @@ export function App() {
           </button>
           <button
             type="button"
-            className={`zf-nav-btn ${tab === 'lab' ? 'active' : ''}`}
-            onClick={() => setTab('lab')}
-            title="Experimental Hallucination Lab — 12 Opus flagship features"
-          >
-            Lab
-            <span className="zf-nav-count" style={{ color: 'var(--accent)' }}>12</span>
-          </button>
-          <button
-            type="button"
             className={`zf-nav-btn ${tab === 'settings' ? 'active' : ''}`}
             onClick={() => setTab('settings')}
           >
@@ -1401,6 +1420,32 @@ export function App() {
         </nav>
 
         <div className="zf-header-right">
+          {health?.libraryReadOnly && (
+            <span
+              className="mono"
+              style={{
+                fontSize: 10.5,
+                fontWeight: 650,
+                padding: '3px 8px',
+                borderRadius: 999,
+                background: 'rgba(34, 211, 238, 0.14)',
+                border: '1px solid rgba(34, 211, 238, 0.45)',
+                color: '#67e8f9',
+              }}
+              title="Canary channel: reads your stable VOD library without modifying or deleting any VODs"
+            >
+              Canary · Read-Only
+            </span>
+          )}
+          <ErrorBoundary name="Tilt indicator">
+            <TiltChip
+              refreshKey={tiltRefreshKey}
+              onSelectGameFilter={(g) => {
+                setGameFilter(g);
+                setTab('sessions');
+              }}
+            />
+          </ErrorBoundary>
           {inactivityCountdown?.active && inactivityCountdown.kickEpoch > inactivityNowSec && (
             <span
               className="mono"
@@ -1554,6 +1599,8 @@ export function App() {
                 sources: ['favorites', 'suggested', 'custom'],
               });
             }}
+            onOpenDeathReel={(match) => setDeathReelMatch(match)}
+            onOpenWeeklyRecap={() => setWeeklyRecapOpen(true)}
             onAnalyzeMatch={(match) => void handleAnalyzeMatch(match.id)}
             onLabelLibrary={() => {
               void api
@@ -1798,6 +1845,20 @@ export function App() {
                           }
                         }}
                       />
+                      <ErrorBoundary name="Player Telestrator">
+                        <PlayerTelestrator
+                          clipId={selectedClip.id}
+                          matchId={selectedMatch?.id ?? null}
+                          game={selectedClip.game}
+                          mapName={selectedMatch?.map_name ?? null}
+                          playheadSec={playheadSec}
+                          drawMode={drawMode}
+                          onExitDrawMode={() => setDrawMode(false)}
+                          videoRef={videoRef}
+                          onSeek={seekTo}
+                          onNotify={notify}
+                        />
+                      </ErrorBoundary>
                       {preparingProxyClipId === selectedClip.id && (
                         <div
                           style={{
@@ -1882,6 +1943,24 @@ export function App() {
                   </div>
 
                   <div className="zf-transport-right">
+                    <button
+                      type="button"
+                      className={`zf-filter-chip ${drawMode ? 'active' : ''}`}
+                      style={{
+                        padding: '2px 8px',
+                        fontSize: 10.5,
+                        whiteSpace: 'nowrap',
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        gap: 4,
+                      }}
+                      title="Draw telestrator strokes & add coach tags on this frame (D)"
+                      disabled={!selectedClip}
+                      onClick={() => setDrawMode((v) => !v)}
+                    >
+                      <Pencil size={11} />
+                      Draw
+                    </button>
                     <button
                       type="button"
                       className={`zf-filter-chip ${loopSelection ? 'active' : ''}`}
@@ -2002,6 +2081,17 @@ export function App() {
               onFavoriteMoment={(s, e) => void handleFavoriteMoment(s, e)}
               onDeleteFavorite={(id) => void handleDeleteFavorite(id)}
               onQuickTrim={handleQuickTrim}
+              onTrimComedyMoment={(marker) => {
+                const dur = Math.max(1, videoDuration);
+                const s = Math.max(0, Number((marker.timestamp_sec - 6).toFixed(1)));
+                const e = Math.min(dur, Number((marker.timestamp_sec + 4).toFixed(1)));
+                setTrimStart(s);
+                setTrimEnd(Math.max(s + 1, e));
+                setExportPreset('discord_10mb');
+                setExportDoneCopied(false);
+                seekTo(s);
+                notify(`Trimmed 10s around "${marker.label || marker.kind}" for Discord <10 MB`, 'mint');
+              }}
               onSplitMatchHere={(sec) => void handleSplitMatchHere(sec)}
               onScanAudio={() => void handleScanAudio()}
               onScanKills={() => void handleScanKills()}
@@ -2118,6 +2208,18 @@ export function App() {
                 <option value="shorts_9x16">Shorts 9:16</option>
               </select>
 
+              {exportPreset === 'shorts_9x16' && (
+                <button
+                  type="button"
+                  className={`zf-filter-chip ${hudRemix ? 'active' : ''}`}
+                  style={{ padding: '4px 9px', fontSize: 11, fontWeight: 600, whiteSpace: 'nowrap' }}
+                  title="Overlay pinned killfeed + bottom HUD crop onto the 1080×1920 vertical canvas"
+                  onClick={() => setHudRemix((v) => !v)}
+                >
+                  +HUD {hudRemix ? 'ON' : 'OFF'}
+                </button>
+              )}
+
               <span className="zf-footer-meta mono">{footerMeta}</span>
 
               {sessionsMode === 'simple' && (
@@ -2133,6 +2235,19 @@ export function App() {
               )}
 
               <span className="zf-footer-hint">Then Ctrl + V in Discord</span>
+
+              {lastCompletedExport && lastCompletedExport.clip_id === selectedClip?.id && (
+                <button
+                  type="button"
+                  className="zf-btn"
+                  style={{ fontSize: 11.5 }}
+                  title="Watch the rendered export inline"
+                  onClick={() => setPreviewExportOpen(true)}
+                >
+                  <Eye size={13} />
+                  Preview
+                </button>
+              )}
 
               <button
                 type="button"
@@ -2150,43 +2265,28 @@ export function App() {
 
       {/* TAB 2: REEL BUILDER (kept mounted across tab switches so curated reel state is never lost!) */}
       <div style={{ display: tab === 'reels' ? 'contents' : 'none' }}>
-        <ReelBuilderView
-          active={tab === 'reels'}
-          matches={matches}
-          initialMatchId={reelScopeMatchId ?? selectedMatch?.id ?? null}
-          initialScope={reelScope}
-          explicitScopeNonce={reelScopeNonce}
-          audioMix={audioMix}
-          volumePct={volumePct}
-          muted={muted}
-          onDraftCountChange={setReelDraftCount}
-          onBackToSessions={() => setTab('sessions')}
-          onNotify={notify}
-          onRevealFile={handleRevealFile}
-        />
-      </div>
-
-      {/* TAB: HALLUCINATION LAB (Lazy-loaded 12-feature experimental suite — 0 KB overhead until opened!) */}
-      {tab === 'lab' && (
-        <Suspense
-          fallback={
-            <div style={{ padding: 32, color: 'var(--ink-muted)', fontSize: 13 }}>
-              Loading Hallucination Lab…
-            </div>
-          }
-        >
-          <HallucinationLabWorkspace
+        <ErrorBoundary name="Reel Builder">
+          <ReelBuilderView
+            active={tab === 'reels'}
             matches={matches}
-            clips={matches.flatMap((m) => m.clips)}
-            selectedMatchId={selectedMatch?.id ?? null}
-            selectedClipId={selectedClip?.id ?? null}
+            initialMatchId={reelScopeMatchId ?? selectedMatch?.id ?? null}
+            initialScope={reelScope}
+            explicitScopeNonce={reelScopeNonce}
+            audioMix={audioMix}
+            volumePct={volumePct}
+            muted={muted}
+            onDraftCountChange={setReelDraftCount}
+            onBackToSessions={() => setTab('sessions')}
+            onNotify={notify}
+            onRevealFile={handleRevealFile}
           />
-        </Suspense>
-      )}
+        </ErrorBoundary>
+      </div>
 
       {/* TAB 3 / 4 / 5: CAPTURE · STREAM · SETTINGS (Clean Dedicated Workspaces) */}
       {(tab === 'capture' || tab === 'stream' || tab === 'settings') && (
-        <CaptureGuardView
+        <ErrorBoundary name="Workspace">
+          <CaptureGuardView
           workspace={tab}
           initialSettingsTab={settingsInitialTab}
           onOpenWayfinder={() => setWayfinderOpen(true)}
@@ -2569,6 +2669,7 @@ export function App() {
             }
           }}
         />
+        </ErrorBoundary>
       )}
 
       <SetupWayfinderModal
@@ -2782,11 +2883,136 @@ export function App() {
               <span className="mono" style={{ color: 'var(--accent)' }}>[ / ]</span><span>Slower / faster (0.25× – 2×)</span>
               <span className="mono" style={{ color: 'var(--accent)' }}>I / O</span><span>Set trim In / Out point</span>
               <span className="mono" style={{ color: 'var(--accent)' }}>R</span><span>Toggle I→O selection loop</span>
+              <span className="mono" style={{ color: 'var(--accent)' }}>D</span><span>Toggle Telestrator Draw mode</span>
               <span className="mono" style={{ color: 'var(--accent)' }}>F</span><span>Toggle ★ Favorite clip</span>
               <span className="mono" style={{ color: 'var(--accent)' }}>↑ / ↓</span><span>Previous / next match</span>
               <span className="mono" style={{ color: 'var(--accent)' }}>M</span><span>Mute / Unmute</span>
               <span className="mono" style={{ color: 'var(--accent)' }}>?</span><span>Toggle this overlay</span>
             </div>
+          </div>
+        </div>
+      )}
+
+      {deathReelMatch && (
+        <ErrorBoundary name="Death Reel">
+          <DeathReelModal
+            match={deathReelMatch}
+            onClose={() => setDeathReelMatch(null)}
+            onJumpToClip={(clipId, ts) => {
+              const owner = matches.find((m) => m.clips.some((c) => c.id === clipId));
+              if (owner) setSelectedMatchId(owner.id);
+              setSelectedClipId(clipId);
+              pendingLabSeekRef.current = { clipId, timestampSec: ts };
+              if (selectedClip?.id === clipId) {
+                seekTo(ts);
+                pendingLabSeekRef.current = null;
+              }
+            }}
+            onNotify={notify}
+            onRevealFile={handleRevealFile}
+          />
+        </ErrorBoundary>
+      )}
+
+      {weeklyRecapOpen && (
+        <ErrorBoundary name="Weekly Recap">
+          <WeeklyRecapModal
+            defaultDiscordWebhook={settings?.queueAlertDiscordWebhookUrl}
+            onClose={() => setWeeklyRecapOpen(false)}
+            onJumpToMatch={(matchId) => {
+              const m = matches.find((x) => x.id === matchId);
+              if (m) {
+                setSelectedMatchId(m.id);
+                setSelectedClipId(m.clips[0]?.id ?? null);
+                setTab('sessions');
+              }
+            }}
+            onNotify={notify}
+          />
+        </ErrorBoundary>
+      )}
+
+      {previewExportOpen && lastCompletedExport && (
+        <div
+          className="zf-modal-backdrop"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Export Preview"
+          onClick={() => setPreviewExportOpen(false)}
+          style={{
+            position: 'fixed',
+            inset: 0,
+            zIndex: 85,
+            background: 'rgba(5, 7, 11, 0.8)',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            padding: 20,
+          }}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            style={{
+              width: 'min(760px, 94vw)',
+              background: 'var(--surface-1)',
+              border: '1px solid var(--border)',
+              borderRadius: 12,
+              padding: 14,
+              display: 'flex',
+              flexDirection: 'column',
+              gap: 10,
+            }}
+          >
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+              <span style={{ fontSize: 13.5, fontWeight: 650 }}>
+                Export Preview ({lastCompletedExport.preset} · {lastCompletedExport.actual_mb?.toFixed(1) ?? '?'} MB)
+              </span>
+              <div style={{ display: 'flex', gap: 6 }}>
+                <button
+                  type="button"
+                  className="zf-btn"
+                  style={{ fontSize: 11.5 }}
+                  onClick={() =>
+                    void api.copyExportToClipboard(lastCompletedExport.id).then((r) => {
+                      notify(r.copied ? 'Copied to clipboard — Ctrl+V in Discord!' : r.error || 'Copy failed', r.copied ? 'mint' : 'accent');
+                    })
+                  }
+                >
+                  <Clipboard size={12} />
+                  Copy file
+                </button>
+                {lastCompletedExport.output_path && (
+                  <button
+                    type="button"
+                    className="zf-btn zf-btn-ghost"
+                    style={{ fontSize: 11.5 }}
+                    onClick={() => handleRevealFile(lastCompletedExport.output_path)}
+                  >
+                    <ExternalLink size={12} />
+                    Reveal
+                  </button>
+                )}
+                <button
+                  type="button"
+                  className="zf-btn zf-btn-ghost"
+                  onClick={() => setPreviewExportOpen(false)}
+                >
+                  <X size={14} />
+                </button>
+              </div>
+            </div>
+            <video
+              key={lastCompletedExport.id}
+              src={`/api/exports/${encodeURIComponent(lastCompletedExport.id)}/stream`}
+              controls
+              autoPlay
+              style={{
+                width: '100%',
+                maxHeight: '70vh',
+                borderRadius: 8,
+                background: '#000',
+              }}
+            />
           </div>
         </div>
       )}

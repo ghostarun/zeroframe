@@ -16,18 +16,7 @@ import {
   type TranscriptSegmentInput,
   type TranscriptTrackKind,
 } from './commsBrain.js';
-import { ensureLabSchema } from './labDb.js';
 import { LabJobError, runIdleLabJob } from './labJobRunner.js';
-import {
-  buildGroundedFacts,
-  buildLocalLlmNarrationPrompt,
-  listTeamfights,
-  persistTeamfights,
-  segmentMatchTeamfights,
-  type LedgerMarker,
-  type LedgerSonarEvent,
-  type LedgerTranscript,
-} from './teamfightLedger.js';
 
 function str(v: unknown): string | undefined {
   return typeof v === 'string' && v.trim() ? v.trim() : undefined;
@@ -39,8 +28,17 @@ function num(v: unknown): number | undefined {
   return Number.isFinite(n) ? n : undefined;
 }
 
+/** Comms Brain (gated behind ZEROFRAME_EXPERIMENTAL_PREVIEW=1 until 1-click Whisper model download ships). */
 export function createCommsLedgerLabRouter(ctx: ControllerContext): Router {
   const router = Router();
+
+  router.use('/comms', (_req, res, next) => {
+    if (process.env.ZEROFRAME_EXPERIMENTAL_PREVIEW !== '1') {
+      res.status(404).json({ error: 'Comms Brain is quarantined until Whisper model download ships (set ZEROFRAME_EXPERIMENTAL_PREVIEW=1 to preview).' });
+      return;
+    }
+    next();
+  });
 
   router.get('/comms/status', async (_req, res) => {
     try {
@@ -191,83 +189,6 @@ export function createCommsLedgerLabRouter(ctx: ControllerContext): Router {
         includeDiscordConsent: consent,
       });
       res.json({ ok: true, windowCount: windows.length, windows, plan, executed: false });
-    } catch (err) {
-      res.status(500).json({ error: err instanceof Error ? err.message : String(err) });
-    }
-  });
-
-  router.get('/teamfights', (req, res) => {
-    try {
-      const matchId = str(req.query.matchId);
-      if (!matchId) return res.status(400).json({ error: 'matchId is required' });
-      const fights = listTeamfights(ctx.db, matchId);
-      const game = ctx.db.getMatch(matchId)?.game ?? 'unknown';
-      res.json({
-        matchId,
-        fights,
-        facts: buildGroundedFacts(game, fights),
-        llmPrompt: buildLocalLlmNarrationPrompt(fights, game),
-      });
-    } catch (err) {
-      res.status(500).json({ error: err instanceof Error ? err.message : String(err) });
-    }
-  });
-
-  router.post('/teamfights/analyze', (req, res) => {
-    try {
-      const matchId = str(req.body?.matchId);
-      if (!matchId) return res.status(400).json({ error: 'matchId is required' });
-      const summary = ctx.db.getMatchSummary(matchId);
-      if (!summary) return res.status(404).json({ error: 'Match not found' });
-      const raw = ensureLabSchema(ctx.db);
-
-      const markers: LedgerMarker[] = [];
-      const transcripts: LedgerTranscript[] = [];
-      let maxEnd = summary.duration_sec ?? 0;
-      for (const clip of summary.clips) {
-        const offset = clip.match_offset_sec ?? 0;
-        maxEnd = Math.max(maxEnd, offset + (clip.duration_sec ?? 0));
-        for (const m of ctx.db.listMarkers({ clipId: clip.id })) {
-          if (m.dismissed || m.review_state === 'rejected') continue;
-          // Exclude unaccepted audio/sonar suggestions so fake gunshots never inflate engagement stats (P0-2/P1-5)
-          if ((m.source === 'hype_audio' || m.source === 'lab_sonar') && m.review_state !== 'accepted') continue;
-          const count = typeof m.metadata?.count === 'number' ? m.metadata.count : undefined;
-          markers.push({ kind: m.kind, timestamp_sec: offset + m.timestamp_sec, label: m.label, count });
-        }
-        for (const t of listClipTranscripts(ctx.db, clip.id)) {
-          transcripts.push({ start_sec: offset + t.start_sec, end_sec: offset + t.end_sec, text: t.text });
-        }
-      }
-      const sonarRows = raw
-        .prepare('SELECT * FROM lab_sonar_events WHERE match_id = ? ORDER BY timestamp_sec ASC')
-        .all(matchId) as Array<Record<string, unknown>>;
-      const sonarEvents: LedgerSonarEvent[] = sonarRows.map((r) => {
-        let side: 'ally' | 'enemy' | undefined;
-        try {
-          const meta = JSON.parse(String(r.metadata_json || '{}')) as { side?: string };
-          if (meta.side === 'ally' || meta.side === 'enemy') side = meta.side;
-        } catch {
-          // ignore
-        }
-        return { timestamp_sec: Number(r.timestamp_sec), kind: String(r.kind), label: String(r.label), side };
-      });
-
-      const fights = segmentMatchTeamfights({
-        game: summary.game,
-        matchDurationSec: maxEnd,
-        markers,
-        sonarEvents,
-        transcripts,
-      });
-      persistTeamfights(ctx.db, matchId, summary.game, fights);
-      res.json({
-        ok: true,
-        matchId,
-        fights,
-        facts: buildGroundedFacts(summary.game, fights),
-        llmPrompt: buildLocalLlmNarrationPrompt(fights, summary.game),
-        inputs: { markers: markers.length, sonarEvents: sonarEvents.length, transcripts: transcripts.length },
-      });
     } catch (err) {
       res.status(500).json({ error: err instanceof Error ? err.message : String(err) });
     }

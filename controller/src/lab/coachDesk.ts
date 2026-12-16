@@ -155,6 +155,12 @@ export function deleteCoachAnnotation(db: ZeroFrameDB, id: string): boolean {
   return Number(res.changes) > 0;
 }
 
+export function deleteCoachTag(db: ZeroFrameDB, id: string): boolean {
+  const raw = ensureLabSchema(db);
+  const res = raw.prepare(`DELETE FROM lab_coach_tags WHERE id = ?`).run(id);
+  return Number(res.changes) > 0;
+}
+
 /** Annotations visible at a playback time (timestamp <= t < timestamp + duration). */
 export function annotationsActiveAt(annotations: CoachAnnotation[], tSec: number): CoachAnnotation[] {
   return annotations.filter((a) => tSec >= a.timestamp_sec && tSec < a.timestamp_sec + a.duration_sec);

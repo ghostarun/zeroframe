@@ -61,6 +61,7 @@ export function createExportsRouter(ctx: ControllerContext): Router {
         targetMb?: number;
         audioMix?: AudioMixConfig;
         killfeedZoom?: boolean;
+        hudRemix?: boolean;
         watermarkText?: string;
       };
       if (!body.clipId) {
@@ -86,6 +87,7 @@ export function createExportsRouter(ctx: ControllerContext): Router {
         targetMb: body.targetMb,
         audioMix: body.audioMix,
         killfeedZoom: body.killfeedZoom,
+        hudRemix: body.hudRemix,
         watermarkText: typeof body.watermarkText === 'string' ? body.watermarkText : undefined,
       });
       res.json(preview);
@@ -277,6 +279,7 @@ export function createExportsRouter(ctx: ControllerContext): Router {
         targetMb?: number;
         audioMix?: AudioMixConfig;
         killfeedZoom?: boolean;
+        hudRemix?: boolean;
         watermarkText?: string;
         dryRun?: boolean;
       };
@@ -307,6 +310,7 @@ export function createExportsRouter(ctx: ControllerContext): Router {
         targetMb: body.targetMb,
         audioMix: body.audioMix,
         killfeedZoom: body.killfeedZoom,
+        hudRemix: body.hudRemix,
         watermarkText: typeof body.watermarkText === 'string' ? body.watermarkText : undefined,
         dryRun: body.dryRun,
       });

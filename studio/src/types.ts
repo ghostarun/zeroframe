@@ -99,7 +99,7 @@ export type ExportStatus = 'queued' | 'running' | 'completed' | 'failed' | 'ffmp
 
 export type StreamTarget = 'twitch' | 'youtube' | 'lan_srt';
 
-export type StudioTab = 'sessions' | 'reels' | 'capture' | 'stream' | 'lab' | 'settings';
+export type StudioTab = 'sessions' | 'reels' | 'capture' | 'stream' | 'settings';
 
 export interface AudioTrackMeta {
   track: 1 | 2 | 3 | 4;
@@ -320,6 +320,8 @@ export interface HealthResponse {
   ok: boolean;
   service: string;
   version: string;
+  channel?: 'canary' | 'stable';
+  libraryReadOnly?: boolean;
   uptimeSec: number;
   memoryRssMb: number;
   timestamp: string;
@@ -1191,4 +1193,141 @@ export interface ToastItem {
   kind: 'info' | 'success' | 'warning' | 'error';
   title: string;
   detail?: string;
+}
+
+// ── Native Graduated Features (Death Reel, Player Telestrator, Tilt Chip, Weekly Recap) ──
+
+export interface DeathReelCandidate {
+  markerId: string;
+  clipId: string;
+  clipSec: number;
+  matchSec: number;
+  killerName: string | null;
+  enemyHint: string | null;
+  verified: boolean;
+  filterReason: string | null;
+}
+
+export interface DeathReelCard {
+  index: number;
+  markerId: string;
+  clipId: string;
+  matchSec: number;
+  clipSec: number;
+  preSec: number;
+  slowOutSec: number;
+  freezeSec: number;
+  totalSec: number;
+  sinceLastDeathSec: number | null;
+  enemyHint: string | null;
+  killerName?: string | null;
+  headline: string;
+  diagnosis: string[];
+}
+
+export interface DeathReelPlan {
+  game: GameId | null;
+  matchId: string;
+  maxDurationSec: number;
+  deathCount: number;
+  includedCount: number;
+  truncated: number;
+  omittedMarkerIds?: string[];
+  totalSec: number;
+  cards: DeathReelCard[];
+}
+
+export interface DeathReelRecord {
+  id: string;
+  match_id: string;
+  status: 'planned' | 'rendering' | 'completed' | 'failed';
+  death_count: number;
+  duration_sec: number;
+  output_path: string | null;
+  error: string | null;
+  created_at: string;
+}
+
+export interface LabAsyncJob {
+  id: string;
+  kind: string;
+  targetId: string;
+  status: 'queued' | 'running' | 'completed' | 'failed' | 'cancelled';
+  error: string | null;
+  createdAt: string;
+  finishedAt: string | null;
+}
+
+export interface TiltStopLossSummary {
+  verdict: 'CALM' | 'CAUTION' | 'STOP_QUEUEING';
+  lossStreak: number;
+  afterLossStreakWrPct: number | null;
+  afterLossStreakSamples: number;
+  rageCountLast45Min: number;
+  recommendation: string;
+  matchesConsidered: number;
+}
+
+export interface WarRoomTiltResponse {
+  game: GameId | null;
+  tilt: TiltStopLossSummary;
+  byGame: Partial<Record<GameId, TiltStopLossSummary>>;
+  gameActive: boolean;
+}
+
+export interface CoachNormPoint {
+  x: number;
+  y: number;
+}
+
+export interface CoachAnnotationRecord {
+  id: string;
+  clip_id: string;
+  match_id: string | null;
+  timestamp_sec: number;
+  duration_sec: number;
+  kind: 'stroke' | 'arrow' | 'circle' | 'box' | 'text';
+  color: string;
+  label: string;
+  points: CoachNormPoint[];
+  created_at: string;
+}
+
+export interface CoachTagRecord {
+  id: string;
+  clip_id: string;
+  match_id: string | null;
+  game: string;
+  map_name: string | null;
+  hero_or_agent: string | null;
+  timestamp_sec: number;
+  tag: string;
+  note: string;
+  created_at: string;
+}
+
+export interface WeeklyRecapMatchAward {
+  matchId: string;
+  game: string;
+  mapName: string | null;
+  count: number;
+}
+
+export interface WeeklyRecapData {
+  periodStart: string;
+  periodEnd: string;
+  days: number;
+  squadId: string;
+  totalMatches: number;
+  wins: number;
+  losses: number;
+  record: string;
+  clipCount: number;
+  topGame: { game: string; matches: number } | null;
+  mostKills: WeeklyRecapMatchAward | null;
+  mostDeaths: WeeklyRecapMatchAward | null;
+  loudestPeak: { kind: string; label: string; deltaDb: number; clipId: string | null } | null;
+  topCatchphrase: { phrase: string; count: number } | null;
+  feedPosts: number;
+  topPoster: { sender: string; posts: number } | null;
 }
