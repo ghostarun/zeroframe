@@ -1249,22 +1249,30 @@ function ReviewRoomsCard({
   const [loading, setLoading] = useState(false);
   const [armed, setArmed] = useState<string | null>(null);
 
-  const load = useCallback(async () => {
+  const load = useCallback(async (allowRetry = true) => {
     setLoading(true);
     try {
       const res = await squadApi.listSquadReviews();
       setRooms(res.rooms.filter((r) => !r.revokedAt));
       setLoadError(null);
     } catch (err) {
-      setLoadError(errorText(err));
+      const msg = errorText(err);
+      if (allowRetry && /not connected/i.test(msg)) {
+        window.setTimeout(() => { void load(false); }, 1200);
+        return;
+      }
+      setLoadError(msg);
     } finally {
       setLoading(false);
     }
   }, []);
 
   useEffect(() => {
-    if (online) void load();
-    else setRooms([]);
+    if (online) void load(true);
+    else {
+      setRooms([]);
+      setLoadError(null);
+    }
   }, [online, refreshNonce, load]);
 
   const copyLink = async (roomId: string) => {
