@@ -1,58 +1,128 @@
 # ZeroFrame — Low-Overhead Gaming Clipper, VOD Studio & Optional Broadcast Suite
 
-**ZeroFrame (`v7.5.0`)** is a local-first Windows 11 capture companion, clip studio, and optional broadcast extension built for **Overwatch 2**, **Valorant**, and **THE FINALS** — engineered for **low in-game overhead**, **Vanguard-safe WGC capture for Valorant & THE FINALS** (and stock OBS Game Capture for OW2), **4-track isolated audio**, and **instant Discord exports**.
+**ZeroFrame (`v7.5.0-stable` · `v7.6.0-canary.3`)** is a local-first Windows 11 capture companion, VOD review studio, and optional broadcast suite built for **Overwatch 2**, **Valorant**, and **THE FINALS** — engineered for **0 MB UI footprint while gaming**, **Vanguard-safe WGC capture**, **4-track isolated audio**, **instant Discord & vertical Shorts exports**, and a **Spatial Wayfinder (`Ctrl+K`)** so every feature lives where you expect it.
 
-> **Friends Beta Players:** Read [**FRIENDS-BETA-SETUP.md**](./FRIENDS-BETA-SETUP.md) — zero terminal commands, zero Node/Python/`.NET` installs needed!
+> **New here or setting up for friends?**
+> - **Interactive Visual Tour:** Open [**docs/ZEROFRAME-README-DECK.html**](./docs/ZEROFRAME-README-DECK.html)
+> - **Step-by-Step Checklist & Spatial Wayfinder Guide:** Read [**docs/USER-CHECKLIST-AND-WAYFINDER-GUIDE.md**](./docs/USER-CHECKLIST-AND-WAYFINDER-GUIDE.md)
+> - **Zero-Dev-Tools Friends Beta Install Guide:** Read [**FRIENDS-BETA-SETUP.md**](./FRIENDS-BETA-SETUP.md)
 
----
-
-## Highlights
-
-- **Zero-Dependency Windows Installer & Portable ZIP:** Self-contained `.NET 11` desktop app + bundled portable `node.exe` + bundled `ffmpeg.exe` / `ffprobe.exe` + multi-GPU OBS scene profiles (`NVIDIA NVENC` / `AMD AMF` / `Intel QuickSync`). Run **`ZeroFrame-Setup-v7.5.0.exe`** or unzip **`ZeroFrame-Portable-v7.5.0-win-x64.zip`**.
-- **Sessions `Simple | Detailed` Dual Modes, Automatic Match Indexer & Exclusive `★ Favorites`:** Clean `Simple` default with automatic idle-only map/result OCR labeling (`Label Library`), large OLED video player with up to **300% Web Audio boost** + VOD review shortcuts (`?` overlay: `J`/`K`/`L`, `,`/`.` frame-step, `[`/`]` speed, `R` `I→O` loop), Match Notes, zoom-aware multi-resolution video filmstrip (`1×`–`16×`), `Quick Trim 15s`, and gold `★` stars reserved exclusively for user-favorited clips & moments (protected from storage caps and rescans).
-- **Connected Scoped Reel Builder & Persistent Drafts:** Launch directly from Sessions for **This Match**, **This Game**, **This Day**, or **★ Favorites Only**, with SQLite-persisted drafts and 1-click `<10 MB` / `<25 MB` Discord clipboard exports (`Ctrl+V`).
-- **0 MB UI Footprint While Gaming & Honest Capture Methods:** Closing/minimizing Studio disposes WebView2 completely; uses stock **OBS Studio** (`obs-websocket` v5) with **WGC-only** capture for Valorant & THE FINALS and stock OBS Game Capture for Overwatch 2 (ZeroFrame itself never reads game memory; `GameBoost` & `ZeroFrame Stream` default **OFF**).
-- **4-Track Isolated Audio (48 kHz):** `Track 1` Full Mix · `Track 2` Game · `Track 3` Discord *(mute comms in 1 click!)* · `Track 4` Mic.
-- **Read-Only Match Found & AFK Countdown Alerts:** Local Windows chime + independent per-session **`ntfy.sh`** phone push & **Discord Webhook** pings with live ticking `<t:epoch:R>` OW2 inactivity kickout countdowns.
-- **Smart Storage Safety & 1-Click Online SQLite Backups:** Preview-only quota by default (never auto-deletes on settings changes), protected tiers for `★ Favorites`/Pins/Replays/Drafts, non-destructive offline folder scan, and online WAL-safe SQLite snapshots.
-- **Opt-In `ZeroFrame Stream` First-Party Extension (Default OFF · 0% Overhead):** Lazy-loaded transparent `1920×1080` OBS Browser Source overlay (`rgba(0,0,0,0)`), atomic declarative macros, bounded backpressure SSE hub, 140ms Web Audio cue deduplication, and opt-in QR-paired LAN Phone Macro Deck (`390×844`) with revocable macro-only tokens.
+![ZeroFrame Sessions Workspace](./docs/screenshots/01-sessions-overview.png)
 
 ---
 
-## Quick Start for Players (3 Minutes)
+## Spatial Wayfinder — Where Everything Lives (Nothing Hidden)
 
-1. Download and run **`ZeroFrame-Setup-v7.5.0.exe`** (click *More info → Run anyway* if SmartScreen prompts on this unsigned Friends Beta build).
+Press **`Ctrl+K`** (or click **`Find feature…`** in the top header) from anywhere in ZeroFrame to jump directly to any workspace or control:
+
+![Wayfinder Feature Palette (Ctrl+K)](./docs/screenshots/02-wayfinder-palette.png)
+
+| Workspace / Zone | Features Inside | Quick Trigger |
+|---|---|---|
+| **Top Header** | **Wayfinder Palette**, **Tilt Stop-Loss** streak guard, **Alerts** pill, OLED theme swatches, **Guided Setup Wizard**, live **OBS Status** | `Ctrl+K` · Click Streak Pill · `Setup Guide` |
+| **`Sessions`** | `Simple \| Detailed` match list, OLED player (`300%` Web Audio boost), **`Draw` Telestrator + Coach Tags**, Focused Match **`Death Reel`** & **`Analyze`**, Precision Filmstrip Timeline, **`★ Favorite Moment`**, **`Quick Trim 15s`**, **`Recap`**, **`Discord <10 MB`** & **`Shorts 9:16 +HUD`** exports | `D` · `I / O` · `R` · `, / .` · `?` |
+| **`Reel Builder`** | Scoped multi-clip montage builder (**This Match**, **This Game**, **This Day**, **★ Favorites Only**) with SQLite drafts, crossfades, and isolated audio mix | `Build Reel ▾` or Top Nav |
+| **`Capture`** | Game profiles (`OW2` / `Valorant` / `THE FINALS`), capture modes (`Full Match` / `Replay` / `Dual` / `Smart Events`), 4-track live audio meters, per-session phone/Discord alerts, 2nd-monitor widget | Top Nav · Global `F8` / `F9` / `F10` |
+| **`Stream`** *(Opt-in, OFF)* | Lazy-loaded `1920×1080` transparent OBS Browser Source (`rgba(0,0,0,0)`), scene switcher, atomic macros, and revocable QR-paired LAN Phone Deck | Top Nav *(opt-in)* |
+| **`Settings`** | 4-step Guided OBS & RTSS Wizard, Preflight Diagnostics, `ntfy.sh` + Discord Alerts, opt-in **PC Optimizer**, Preview-first Storage Quota & 1-click Online SQLite Backups | Top Nav |
+
+---
+
+## Feature Showcase
+
+### 1. VOD Telestrator & 1-Tap Coach Tags (`D`)
+Press **`D`** right inside the Sessions video player to sketch aspect-correct **Arrows**, **Circles**, **Freehand**, or **Text** directly on gameplay frames and stamp 1-tap Coach Tags (`+ Overpeek`, `+ Good Entry`, `+ Bad Timing`, `+ Missed Trade`, `+ Utility`, `+ Comms`). The floating toolbar sits cleanly at bottom-center without covering your top game HUD.
+
+![VOD Telestrator Draw Mode](./docs/screenshots/03-telestrator-draw-mode.png)
+
+---
+
+### 2. Match Death Reel Picker (Auto-Curated VOD Review)
+Click any match to enter **Focused Match** view and open **`Death Reel`** to inspect every death with real thumbnails, automatic 15-second kill-cam echo & same-second kill/death overlap filtering, a collapsible `Show N filtered` lobby drawer, and an explicit `90s` default cap. Renders `8s pre-death + 0.5× slow-mo impact + freeze card` via idle-only FFmpeg (`0%` FPS impact while gaming) with inline preview and clipboard copy.
+
+![Match Death Reel Picker](./docs/screenshots/04-death-reel-picker.png)
+
+---
+
+### 3. Instant Discord `<10 MB` & Vertical `Shorts 9:16 +HUD`
+Trim with **`I` / `O`** or **`Quick Trim 15s`**, mute Discord comms in 1 click using 4-track isolated audio (`Track 1` Mix · `Track 2` Game · `Track 3` Discord · `Track 4` Mic), and export either:
+- **`Discord <10 MB`** — sized to upload without Nitro and copied straight to your clipboard (`Ctrl+V` in Discord).
+- **`Shorts 9:16` + `+HUD ON`** — composites a clean `1080×1920` vertical Short with centered crosshair, unobstructed top banner, top-right killfeed (RTSS strip excluded), and bottom-left hero/HP strip, with an inline **Preview** player.
+
+![Shorts 9:16 +HUD Export Footer](./docs/screenshots/05-shorts-9x16-hud-footer.png)
+
+*Sample real `1080×1920` Overwatch 2 `+HUD` render:*
+
+<img src="./docs/screenshots/05b-shorts-9x16-hud-ow2-output.png" alt="Rendered 1080x1920 Overwatch 2 Shorts +HUD Output" width="300" />
+
+---
+
+### 4. Tilt Stop-Loss & Honest Local Weekly Recap
+- **Tilt Stop-Loss:** Tracks consecutive losses per game right in the top header (`Calm` / `Tilt Caution` / `Stop Queueing`) so you know when to step away.
+- **Weekly Session Recap:** Local-only match summary showing verified W-L record, labeled match coverage, and most-played game — never inventing unverified stats — with an opt-in Discord share card.
+
+| Tilt Stop-Loss Popover | Weekly Session Recap |
+|---|---|
+| ![Tilt Stop-Loss Popover](./docs/screenshots/06-tilt-popover.png) | ![Weekly Session Recap](./docs/screenshots/07-weekly-recap.png) |
+
+---
+
+### 5. Scoped Multi-Clip Reel Builder
+Launch directly from any match, game, day, or **`★ Favorites Only`** to stitch multiple moments into one reel with smooth `0.4s` crossfades, per-track audio mix, and SQLite-persisted drafts.
+
+![Scoped Multi-Clip Reel Builder](./docs/screenshots/08-reel-builder.png)
+
+---
+
+### 6. Capture Console, Opt-In `ZeroFrame Stream` & Guided Setup
+- **Capture Console:** Switch game profiles (`Overwatch 2` stock OBS Game Capture · `Valorant` & `THE FINALS` Vanguard-safe WGC), pick capture style, monitor 4-track audio levels, and toggle per-session `ntfy.sh` phone push / Discord webhook Match Found & OW2 AFK countdown alerts.
+- **`ZeroFrame Stream` *(Opt-In · Default OFF)*:** Lazy-loaded `1920×1080` transparent OBS Browser Source overlay, scene switcher, macros, and optional QR-paired LAN Phone Deck.
+- **Guided Setup & PC Optimizer *(Opt-In · Default OFF)*:** 4-step OBS WebSocket & resolution-matched profile wizard, Preflight diagnostics, preview-first storage quota, and 1-click WAL-safe SQLite backups.
+
+| Capture Console | Optional `ZeroFrame Stream` | Settings & Guided Setup |
+|---|---|---|
+| ![Capture Console](./docs/screenshots/09-capture-console.png) | ![ZeroFrame Stream](./docs/screenshots/10-stream-workspace.png) | ![Settings & Setup Wizard](./docs/screenshots/11-settings-workspace.png) |
+
+---
+
+## Quick Start for Players (2 Minutes)
+
+1. Run **`ZeroFrame-Setup.exe`** (or extract **`ZeroFrame-Portable-win-x64.zip`**) — bundles self-contained `.NET 11`, portable `node.exe`, `ffmpeg.exe`/`ffprobe.exe`, and multi-GPU OBS profiles.
 2. In **OBS Studio**, open **Tools → WebSocket Server Settings** and enable the WebSocket server (port `4455`).
-3. Open **ZeroFrame → Capture** and click **`Install ZeroFrame OBS Scenes`**.
-4. Minimize ZeroFrame to the tray, play OW2 / Valorant / THE FINALS, and press **`F8`** anytime!
+3. Open **ZeroFrame → `Setup Guide`** (top header) and click **`Install ZeroFrame OBS Scenes`**.
+4. Close/minimize ZeroFrame to the system tray (`0 MB` WebView2 footprint while gaming), launch OW2 / Valorant / THE FINALS, and press **`F8`** anytime!
 
-Full walkthrough, optional alerts/stream setup, diagnostics, and uninstall steps: [**FRIENDS-BETA-SETUP.md**](./FRIENDS-BETA-SETUP.md).
+Full player checklists & shortcut reference: [**docs/USER-CHECKLIST-AND-WAYFINDER-GUIDE.md**](./docs/USER-CHECKLIST-AND-WAYFINDER-GUIDE.md) · Friends setup & troubleshooting: [**FRIENDS-BETA-SETUP.md**](./FRIENDS-BETA-SETUP.md).
 
 ---
 
 ## For Developers & Contributors
 
 ### Architecture
-- **Native Windows Tray, Hotkeys, Widget & PerfLogger:** `../desktop-apps/ZeroFrameDesktop/` (C# `.NET 11` WinForms + WebView2)
-- **Local Capture Controller Daemon (`127.0.0.1:4410`):** `controller/` (TypeScript / Express 5 / built-in `node:sqlite`)
+- **Native Windows Tray, Hotkeys, Widget & PerfLogger:** `../desktop-apps/ZeroFrameDesktop/` (C# `.NET 11` WinForms + WebView2; Canary runs isolated & hotkey-disabled)
+- **Local Capture Controller Daemon (`127.0.0.1:4410`, Canary `127.0.0.1:4412`):** `controller/` (TypeScript / Express 5 / built-in `node:sqlite`)
+- **Native VOD Coaching & Export Modules:** `controller/src/lab/` (Telestrator, Coach Tags, Death Reel, Tilt Guard, Weekly Recap, Vertical `+HUD` Shorts)
 - **Opt-In Lazy `ZeroFrame Stream` Extension:** `controller/src/stream/` + `studio/src/stream/` (dynamically loaded only when enabled)
-- **On-Demand Clip Studio UI:** `studio/` (React + Vite + OLED Pitch Black console)
-- **Built-in Windows OCR Worker:** `scripts/ow2-ocr-worker.ps1` (WinRT `OcrEngine`, idle/cropped)
+- **On-Demand Clip Studio UI:** `studio/` (React + Vite + OLED Pitch Black console + `Ctrl+K` Wayfinder)
+- **Built-in Windows OCR Worker:** `scripts/ow2-ocr-worker.ps1` (WinRT `OcrEngine`, idle-only & cropped)
 - **OBS Profiles & Scenes:** `profiles/` (`ZeroFrame-Competitive`, `ZeroFrame-OW2.json`, `ZeroFrame-Valorant.json`, `ZeroFrame-TheFinals.json`, `ZeroFrame-Master.json`)
 
 ### Local Build & Test (Windows PowerShell 5.1)
 ```powershell
-# Build & test controller (64 unit tests)
+# Build & test controller (128 unit tests)
 Set-Location .\controller; npm test
 
 # Build Studio UI
 Set-Location ..\studio; npm run build
 
 # Build full Zero-Dependency Friends Beta Installer + Portable ZIP + SHA256SUMS.txt
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\build-friends-beta.ps1 -Version 7.1.1
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\build-friends-beta.ps1 -Version 7.5.0
 ```
 
-### Changelog & Release Governance
-- Release notes: [**CHANGELOG.md**](./CHANGELOG.md)
-- Detailed engineering patch logs: [**docs/patches/README.md**](./docs/patches/README.md)
-- HTTP + SSE contract: [**API_SPEC.md**](./API_SPEC.md)
+### Release Governance & Docs
+- **Player Checklist & Wayfinder Guide:** [**docs/USER-CHECKLIST-AND-WAYFINDER-GUIDE.md**](./docs/USER-CHECKLIST-AND-WAYFINDER-GUIDE.md)
+- **Interactive Visual README Deck:** [**docs/ZEROFRAME-README-DECK.html**](./docs/ZEROFRAME-README-DECK.html)
+- **Friends Beta Setup Guide:** [**FRIENDS-BETA-SETUP.md**](./FRIENDS-BETA-SETUP.md)
+- **Release Notes:** [**CHANGELOG.md**](./CHANGELOG.md)
+- **Detailed Patch Logs:** [**docs/patches/README.md**](./docs/patches/README.md)
+- **HTTP + SSE Contract:** [**API_SPEC.md**](./API_SPEC.md)

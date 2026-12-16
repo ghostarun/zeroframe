@@ -1,0 +1,421 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>ZeroFrame — Visual README Deck &amp; Spatial Wayfinder</title>
+<style>
+  :root {
+    --bg: #08090c;
+    --surface: #111319;
+    --surface-2: #171a22;
+    --border: rgba(255,255,255,0.10);
+    --ink: #f4f6fb;
+    --muted: #98a2b3;
+    --accent: #ff5a3c;
+    --accent-soft: rgba(255,90,60,0.14);
+    --cyan: #22d3ee;
+    --gold: #facc15;
+    --green: #34d399;
+    --radius: 14px;
+    --font: "Inter", "Segoe UI", system-ui, -apple-system, sans-serif;
+    --mono: "JetBrains Mono", "Cascadia Code", Consolas, monospace;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    background: radial-gradient(circle at top right, rgba(255,90,60,0.10), transparent 36%), var(--bg);
+    color: var(--ink);
+    font-family: var(--font);
+    line-height: 1.5;
+  }
+  .wrap { max-width: 1180px; margin: 0 auto; padding: 32px 24px 72px; }
+  header.hero {
+    display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between;
+    gap: 18px; padding-bottom: 24px; border-bottom: 1px solid var(--border);
+  }
+  .badge-row { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 10px; }
+  .pill {
+    display: inline-flex; align-items: center; gap: 6px;
+    padding: 4px 10px; border-radius: 999px; font-size: 12px; font-weight: 600;
+    background: var(--surface-2); border: 1px solid var(--border); color: var(--muted);
+  }
+  .pill.accent { background: var(--accent-soft); border-color: rgba(255,90,60,0.4); color: #ff8e78; }
+  .pill.green { background: rgba(52,211,153,0.12); border-color: rgba(52,211,153,0.35); color: var(--green); }
+  h1 { margin: 0; font-size: 32px; letter-spacing: -0.02em; }
+  .lead { margin: 8px 0 0; color: var(--muted); max-width: 680px; font-size: 15px; }
+  nav.tabs {
+    display: flex; flex-wrap: wrap; gap: 8px; margin: 24px 0 28px;
+  }
+  .tab-btn {
+    border: 1px solid var(--border); background: var(--surface); color: var(--muted);
+    padding: 9px 16px; border-radius: 10px; font-size: 13.5px; font-weight: 600;
+    cursor: pointer; transition: all 0.15s ease;
+  }
+  .tab-btn:hover { color: var(--ink); border-color: rgba(255,255,255,0.22); }
+  .tab-btn.active { background: var(--accent); border-color: var(--accent); color: #fff; }
+  section.panel { display: none; }
+  section.panel.active { display: block; }
+  .slide-grid { display: grid; grid-template-columns: 1fr; gap: 24px; }
+  .slide {
+    background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius);
+    overflow: hidden;
+  }
+  .slide-head {
+    display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px;
+    padding: 18px 20px; border-bottom: 1px solid var(--border); background: rgba(255,255,255,0.015);
+  }
+  .slide-title { margin: 0; font-size: 18px; display: flex; align-items: center; gap: 10px; }
+  .home-tag {
+    font-family: var(--mono); font-size: 11.5px; padding: 4px 9px; border-radius: 7px;
+    background: rgba(34,211,238,0.11); border: 1px solid rgba(34,211,238,0.32); color: #7ce8f8;
+  }
+  .kbd {
+    font-family: var(--mono); font-size: 11.5px; padding: 2px 7px; border-radius: 6px;
+    background: #1f2430; border: 1px solid rgba(255,255,255,0.18); color: #fff;
+  }
+  .slide-body { padding: 18px 20px 22px; }
+  .slide-desc { margin: 0 0 14px; color: var(--muted); font-size: 14px; }
+  .shot-wrap {
+    position: relative; border-radius: 10px; overflow: hidden;
+    border: 1px solid rgba(255,255,255,0.12); background: #000;
+  }
+  .shot-wrap img { display: block; width: 100%; height: auto; }
+  .callouts {
+    display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px;
+  }
+  .callout {
+    font-size: 12.5px; padding: 6px 10px; border-radius: 8px;
+    background: var(--surface-2); border: 1px solid var(--border); color: var(--ink);
+  }
+  .callout b { color: var(--accent); margin-right: 4px; }
+  .two-col { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 16px; }
+  .shorts-split { display: grid; grid-template-columns: 1.8fr 0.72fr; gap: 16px; align-items: start; }
+  @media (max-width: 820px) { .shorts-split { grid-template-columns: 1fr; } }
+  .search-bar {
+    width: 100%; padding: 11px 14px; border-radius: 10px; margin-bottom: 14px;
+    background: var(--surface-2); border: 1px solid var(--border); color: var(--ink);
+    font-size: 14px; font-family: var(--font);
+  }
+  .table-wrap { overflow-x: auto; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); }
+  table { width: 100%; border-collapse: collapse; font-size: 13.5px; }
+  th, td { text-align: left; padding: 11px 14px; border-bottom: 1px solid var(--border); }
+  th { font-size: 11.5px; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); background: var(--surface-2); }
+  tr:last-child td { border-bottom: none; }
+  .check-group {
+    background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius);
+    padding: 18px 20px; margin-bottom: 16px;
+  }
+  .check-group h3 { margin: 0 0 12px; font-size: 16px; display: flex; justify-content: space-between; align-items: center; }
+  .check-item {
+    display: flex; align-items: flex-start; gap: 10px; padding: 8px 0;
+    border-top: 1px solid rgba(255,255,255,0.06); font-size: 13.5px; cursor: pointer;
+  }
+  .check-item input { margin-top: 3px; accent-color: var(--accent); width: 16px; height: 16px; flex: none; }
+  .check-item.done span { text-decoration: line-through; color: var(--muted); }
+  .progress-pill { font-family: var(--mono); font-size: 12px; color: var(--green); }
+  .reset-btn {
+    background: transparent; border: 1px solid var(--border); color: var(--muted);
+    padding: 6px 12px; border-radius: 8px; cursor: pointer; font-size: 12px;
+  }
+  .reset-btn:hover { color: var(--ink); border-color: rgba(255,255,255,0.25); }
+  footer { margin-top: 36px; padding-top: 18px; border-top: 1px solid var(--border); color: var(--muted); font-size: 12.5px; display: flex; justify-content: space-between; flex-wrap: wrap; gap: 10px; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header class="hero">
+    <div>
+      <div class="badge-row">
+        <span class="pill accent">ZeroFrame v7.5.0-stable · v7.6.0-canary.3</span>
+        <span class="pill green">0 MB UI Footprint While Gaming</span>
+        <span class="pill">OW2 · Valorant · THE FINALS</span>
+      </div>
+      <h1>ZeroFrame Visual README Deck &amp; Spatial Wayfinder</h1>
+      <p class="lead">Every feature lives inside its natural workspace — nothing hidden. Press <span class="kbd">Ctrl+K</span> anywhere in Studio to jump straight to any tool, or use the interactive checklists below.</p>
+    </div>
+    <button class="reset-btn" id="resetChecks" type="button">Reset Checklist Progress</button>
+  </header>
+
+  <nav class="tabs" role="tablist">
+    <button class="tab-btn active" data-tab="tour" type="button">1. Feature Deck (Live Screenshots)</button>
+    <button class="tab-btn" data-tab="wayfinder" type="button">2. Spatial Wayfinder Map</button>
+    <button class="tab-btn" data-tab="checklist" type="button">3. Interactive Player Checklists</button>
+    <button class="tab-btn" data-tab="shortcuts" type="button">4. Hotkeys &amp; Shortcuts</button>
+  </nav>
+
+  <!-- TAB 1: FEATURE DECK -->
+  <section class="panel active" id="panel-tour">
+    <div class="slide-grid">
+      <article class="slide">
+        <div class="slide-head">
+          <h2 class="slide-title">01 · Sessions Workspace &amp; Header Wayfinder</h2>
+          <span class="home-tag">Default Workspace · Ctrl+K</span>
+        </div>
+        <div class="slide-body">
+          <p class="slide-desc">Your home base after every match: clean <b>Simple | Detailed</b> match list, OLED player with 300% Web Audio boost, Precision Filmstrip Timeline with kill/death/clutch pins, and 1-click export footer.</p>
+          <div class="shot-wrap"><img src="./screenshots/01-sessions-overview.png" alt="ZeroFrame Sessions Workspace" /></div>
+          <div class="callouts">
+            <span class="callout"><b>Top Header</b> Find feature… (<span class="kbd">Ctrl+K</span>) · Tilt Stop-Loss · Setup Guide</span>
+            <span class="callout"><b>Left Rail</b> Simple/Detailed toggle · Label Library (✦) · Weekly Recap</span>
+            <span class="callout"><b>Timeline</b> ★ Favorite Moment · Quick Trim 15s · Filmstrip &amp; Waveform</span>
+          </div>
+        </div>
+      </article>
+
+      <article class="slide">
+        <div class="slide-head">
+          <h2 class="slide-title">02 · Wayfinder Feature Palette — Nothing Hidden</h2>
+          <span class="home-tag">Top Header › Find feature… · Ctrl+K</span>
+        </div>
+        <div class="slide-body">
+          <p class="slide-desc">Forgot where a button lives? Press <span class="kbd">Ctrl+K</span> to search every feature across Sessions, Reel Builder, Capture, Stream, and Settings — click any row to jump directly there.</p>
+          <div class="shot-wrap"><img src="./screenshots/02-wayfinder-palette.png" alt="Wayfinder Feature Palette" /></div>
+          <div class="callouts">
+            <span class="callout"><b>Grouped Directory</b> Review &amp; Clip · Export &amp; Share · Record &amp; OBS · Stream &amp; Setup</span>
+            <span class="callout"><b>Spatial Tags</b> Shows exact location + keyboard shortcut for every entry</span>
+          </div>
+        </div>
+      </article>
+
+      <article class="slide">
+        <div class="slide-head">
+          <h2 class="slide-title">03 · VOD Telestrator &amp; 1-Tap Coach Tags</h2>
+          <span class="home-tag">Sessions › Player Bar · D</span>
+        </div>
+        <div class="slide-body">
+          <p class="slide-desc">Press <span class="kbd">D</span> on any frame to sketch aspect-correct arrows, circles, freehand, or text and stamp timestamped coaching tags without covering the top game HUD.</p>
+          <div class="shot-wrap"><img src="./screenshots/03-telestrator-draw-mode.png" alt="VOD Telestrator Draw Mode" /></div>
+          <div class="callouts">
+            <span class="callout"><b>Floating Bottom Bar</b> Arrow · Circle · Freehand · Text · 5 Colors · Undo/Clear</span>
+            <span class="callout"><b>1-Tap Tags</b> + Overpeek · + Good Entry · + Bad Timing · + Missed Trade · + Utility · + Comms</span>
+          </div>
+        </div>
+      </article>
+
+      <article class="slide">
+        <div class="slide-head">
+          <h2 class="slide-title">04 · Match Death Reel Picker (Curated VOD Review)</h2>
+          <span class="home-tag">Sessions › Focused Match › Death Reel</span>
+        </div>
+        <div class="slide-body">
+          <p class="slide-desc">Click any match to enter Focused Match view and open <b>Death Reel</b>. Kill-cam echoes (within 15s) and same-second kill/death overlaps are filtered automatically; inspect thumbnails before rendering an idle-only slow-mo Death Reel.</p>
+          <div class="shot-wrap"><img src="./screenshots/04-death-reel-picker.png" alt="Match Death Reel Picker" /></div>
+          <div class="callouts">
+            <span class="callout"><b>Honest Filtering</b> Auto-detected candidates labeled clearly + Show N filtered drawer</span>
+            <span class="callout"><b>90s Default Cap</b> Renders latest deaths cleanly (opt-in Allow &gt;90s reel) + inline Watch Preview</span>
+          </div>
+        </div>
+      </article>
+
+      <article class="slide">
+        <div class="slide-head">
+          <h2 class="slide-title">05 · Discord &lt;10 MB &amp; Vertical Shorts 9:16 +HUD</h2>
+          <span class="home-tag">Sessions › Export Footer</span>
+        </div>
+        <div class="slide-body">
+          <p class="slide-desc">Switch between instant clipboard <b>Discord &lt;10 MB</b> (<span class="kbd">Ctrl+V</span>) and <b>Shorts 9:16 +HUD</b> — compositing centered crosshair action, unobstructed top banner, top-right killfeed (RTSS strip excluded), and bottom-left hero/HP strip.</p>
+          <div class="shorts-split">
+            <div class="shot-wrap"><img src="./screenshots/05-shorts-9x16-hud-footer.png" alt="Shorts 9:16 +HUD Footer" /></div>
+            <div class="shot-wrap"><img src="./screenshots/05b-shorts-9x16-hud-ow2-output.png" alt="Real 1080x1920 OW2 +HUD Short" /></div>
+          </div>
+          <div class="callouts">
+            <span class="callout"><b>4-Track Audio</b> Mute Discord comms (Track 3) without re-recording</span>
+            <span class="callout"><b>Inline Preview</b> Verify vertical HUD framing right inside Studio before posting</span>
+          </div>
+        </div>
+      </article>
+
+      <article class="slide">
+        <div class="slide-head">
+          <h2 class="slide-title">06 · Tilt Stop-Loss &amp; Honest Weekly Recap</h2>
+          <span class="home-tag">Top Header Pill · Sessions › Recap</span>
+        </div>
+        <div class="slide-body">
+          <p class="slide-desc">Stay sharp during ranked sessions with per-game consecutive-loss alerts and a 100% local Weekly Recap that only displays verified labeled matches.</p>
+          <div class="two-col">
+            <div class="shot-wrap"><img src="./screenshots/06-tilt-popover.png" alt="Tilt Stop-Loss Popover" /></div>
+            <div class="shot-wrap"><img src="./screenshots/07-weekly-recap.png" alt="Weekly Session Recap" /></div>
+          </div>
+        </div>
+      </article>
+
+      <article class="slide">
+        <div class="slide-head">
+          <h2 class="slide-title">07 · Scoped Multi-Clip Reel Builder</h2>
+          <span class="home-tag">Top Nav › Reel Builder · Build Reel ▾</span>
+        </div>
+        <div class="slide-body">
+          <p class="slide-desc">Launch scoped to <b>This Match</b>, <b>This Game</b>, <b>This Day</b>, or <b>★ Favorites Only</b> — stitch clips with 0.4s crossfades, isolated audio mix, and SQLite-saved drafts.</p>
+          <div class="shot-wrap"><img src="./screenshots/08-reel-builder.png" alt="Scoped Reel Builder" /></div>
+        </div>
+      </article>
+
+      <article class="slide">
+        <div class="slide-head">
+          <h2 class="slide-title">08 · Capture Console, Optional Stream Suite &amp; Guided Setup</h2>
+          <span class="home-tag">Top Nav › Capture · Stream (OFF) · Settings</span>
+        </div>
+        <div class="slide-body">
+          <p class="slide-desc">Switch game profiles (Vanguard-safe WGC for Valorant &amp; THE FINALS, stock OBS Game Capture for OW2), enable phone/Discord Match Found &amp; AFK alerts, optionally run the transparent <b>ZeroFrame Stream</b> overlay + QR Phone Deck, and complete OBS/RTSS setup in 4 guided steps.</p>
+          <div class="two-col">
+            <div class="shot-wrap"><img src="./screenshots/09-capture-console.png" alt="Capture Console" /></div>
+            <div class="shot-wrap"><img src="./screenshots/10-stream-workspace.png" alt="ZeroFrame Stream Workspace" /></div>
+          </div>
+          <div class="shot-wrap" style="margin-top:16px;"><img src="./screenshots/11-settings-workspace.png" alt="Settings &amp; Guided Setup Wizard" /></div>
+        </div>
+      </article>
+    </div>
+  </section>
+
+  <!-- TAB 2: WAYFINDER MAP -->
+  <section class="panel" id="panel-wayfinder">
+    <input class="search-bar" id="wfSearch" type="search" placeholder="Filter features, workspaces, or shortcuts (e.g. shorts, death, obs, F8, stream)..." />
+    <div class="table-wrap">
+      <table id="wfTable">
+        <thead>
+          <tr><th>Feature</th><th>Spatial Home</th><th>Shortcut / Trigger</th><th>What It Does</th></tr>
+        </thead>
+        <tbody>
+          <tr><td><b>Wayfinder Palette</b></td><td>Top Header (<code>Find feature…</code>)</td><td><span class="kbd">Ctrl+K</span></td><td>Searchable map of every ZeroFrame feature; jumps straight to its control.</td></tr>
+          <tr><td><b>VOD Telestrator</b></td><td>Sessions › Player Bar</td><td><span class="kbd">D</span></td><td>Draw aspect-correct Arrows, Circles, Freehand &amp; Text over any frame.</td></tr>
+          <tr><td><b>1-Tap Coach Tags</b></td><td>Sessions › Player Bar (Draw)</td><td><span class="kbd">D</span> → Pill</td><td>Stamps timestamped tags (Overpeek, Good Entry, Bad Timing, Comms, etc.).</td></tr>
+          <tr><td><b>Match Death Reel</b></td><td>Sessions › Focused Match</td><td>Click Match → <code>Death Reel</code></td><td>Curated thumbnail picker + idle-only slow-mo death compilation (90s default cap).</td></tr>
+          <tr><td><b>Quick Trim 15s</b></td><td>Sessions › Timeline Bar</td><td><code>Quick Trim 15s</code></td><td>Sets I/O handles to a 15-second highlight window around playhead.</td></tr>
+          <tr><td><b>★ Favorite Moment</b></td><td>Sessions › Timeline / Player</td><td><code>★ Favorite Moment</code></td><td>Gold star protection against storage caps and library rescans.</td></tr>
+          <tr><td><b>Discord &lt;10 MB Export</b></td><td>Sessions › Export Footer</td><td><code>Export &amp; copy &lt;10 MB</code></td><td>Bitrate-sized MP4 placed straight onto clipboard for instant Ctrl+V.</td></tr>
+          <tr><td><b>Shorts 9:16 +HUD</b></td><td>Sessions › Export Footer</td><td>Preset <code>Shorts 9:16</code> + <code>+HUD ON</code></td><td>1080×1920 vertical composite with killfeed &amp; hero/HP HUD + inline Preview.</td></tr>
+          <tr><td><b>Scoped Reel Builder</b></td><td>Top Nav › Reel Builder</td><td><code>Build Reel ▾</code></td><td>Multi-clip montage by Match, Game, Day, or ★ Favorites with saved drafts.</td></tr>
+          <tr><td><b>Tilt Stop-Loss</b></td><td>Top Header Streak Pill</td><td>Click Pill</td><td>Tracks per-game consecutive losses (Calm / Caution / Stop Queueing).</td></tr>
+          <tr><td><b>Weekly Session Recap</b></td><td>Sessions › Sidebar Header</td><td><code>Recap</code></td><td>Local-only verified W-L rollup with opt-in Discord share card.</td></tr>
+          <tr><td><b>4-Track Isolated Audio</b></td><td>Capture &amp; Export Footer</td><td>Mix Selector</td><td>Separates Full Mix, Game, Discord Comms, and Mic (mute comms in 1 click).</td></tr>
+          <tr><td><b>Match Found &amp; AFK Alerts</b></td><td>Capture &amp; Settings › Alerts</td><td>Session Toggles</td><td>Local chime + ntfy.sh phone push + Discord webhook with OW2 AFK timer.</td></tr>
+          <tr><td><b>2nd-Monitor Widget</b></td><td>Capture › Companion Widget</td><td>Toggle in Capture</td><td>Always-on-top status pill on secondary display (zero game injection).</td></tr>
+          <tr><td><b>Guided OBS/RTSS Setup</b></td><td>Top Header &amp; Settings</td><td><code>Setup Guide</code></td><td>4-step OBS WebSocket v5, GPU encoder, resolution scaling &amp; RTSS wizard.</td></tr>
+          <tr><td><b>PC Optimizer (Opt-in)</b></td><td>Settings › PC Optimizer</td><td>Default OFF</td><td>Preview-first Windows Game Mode, power plan &amp; HAGS audit.</td></tr>
+          <tr><td><b>ZeroFrame Stream (Opt-in)</b></td><td>Top Nav › Stream</td><td>Default OFF</td><td>Transparent 1080p OBS Browser Source overlay, macros &amp; QR LAN Phone Deck.</td></tr>
+          <tr><td><b>Storage Quota &amp; Backups</b></td><td>Sidebar Footer &amp; Settings</td><td>Storage Bar</td><td>Preview-first quota cap, protected tiers &amp; 1-click online SQLite backup.</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <!-- TAB 3: CHECKLISTS -->
+  <section class="panel" id="panel-checklist">
+    <div class="check-group" data-group="first">
+      <h3>A · First-Time Setup (2 Minutes) <span class="progress-pill"></span></h3>
+      <label class="check-item"><input type="checkbox" data-id="a1" /><span>Install <b>ZeroFrame-Setup.exe</b> (or extract Portable ZIP) — zero Node/Python/.NET required.</span></label>
+      <label class="check-item"><input type="checkbox" data-id="a2" /><span>In <b>OBS Studio → Tools → WebSocket Server Settings</b>, enable WebSocket v5 on port <code>4455</code>.</span></label>
+      <label class="check-item"><input type="checkbox" data-id="a3" /><span>Click <b>Setup Guide</b> in ZeroFrame top header and run <b>Install ZeroFrame OBS Scenes</b> (auto GPU + monitor resolution).</span></label>
+      <label class="check-item"><input type="checkbox" data-id="a4" /><span>Confirm 4-track audio meters in <b>Capture</b> (Game, Discord Comms, Mic isolated cleanly).</span></label>
+      <label class="check-item"><input type="checkbox" data-id="a5" /><span><i>Optional:</i> Add your <code>ntfy.sh</code> topic or Discord Webhook in <b>Settings → Alerts</b> and send a test ping.</span></label>
+    </div>
+
+    <div class="check-group" data-group="session">
+      <h3>B · Before Every Gaming Session (15 Seconds) <span class="progress-pill"></span></h3>
+      <label class="check-item"><input type="checkbox" data-id="b1" /><span>Pick capture mode in <b>Capture</b> (Full Match Session, Replay Buffer, or Dual).</span></label>
+      <label class="check-item"><input type="checkbox" data-id="b2" /><span>Toggle per-session <b>Phone Push / Discord</b> Match Found &amp; AFK alerts if desired.</span></label>
+      <label class="check-item"><input type="checkbox" data-id="b3" /><span>Close/minimize ZeroFrame to tray (<b>0 MB</b> WebView2 footprint while gaming).</span></label>
+      <label class="check-item"><input type="checkbox" data-id="b4" /><span>Use <span class="kbd">F8</span> to clip/mark plays, <span class="kbd">F9</span> for funny comms, <span class="kbd">F10</span> for manual record toggle.</span></label>
+    </div>
+
+    <div class="check-group" data-group="review">
+      <h3>C · Post-Match VOD Review &amp; Sharing <span class="progress-pill"></span></h3>
+      <label class="check-item"><input type="checkbox" data-id="c1" /><span>Open <b>Sessions</b>, click <b>✦</b> (Label Library) or click a match row to enter Focused Match.</span></label>
+      <label class="check-item"><input type="checkbox" data-id="c2" /><span>Star keepers with <b>★ Favorite Moment</b> so they are protected from quota caps.</span></label>
+      <label class="check-item"><input type="checkbox" data-id="c3" /><span>Press <span class="kbd">D</span> to sketch mistakes with <b>Draw</b> Telestrator and stamp 1-tap Coach Tags.</span></label>
+      <label class="check-item"><input type="checkbox" data-id="c4" /><span>Open <b>Death Reel</b> inside Focused Match to review all deaths in one idle-rendered clip.</span></label>
+      <label class="check-item"><input type="checkbox" data-id="c5" /><span>Export via <b>Discord &lt;10 MB</b> (Ctrl+V paste) or <b>Shorts 9:16 +HUD</b> (+ inline Preview).</span></label>
+    </div>
+  </section>
+
+  <!-- TAB 4: SHORTCUTS -->
+  <section class="panel" id="panel-shortcuts">
+    <div class="two-col">
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th colspan="2">Global In-Game Hotkeys (Work in Tray)</th></tr></thead>
+          <tbody>
+            <tr><td><span class="kbd">F8</span></td><td>Save Replay Buffer / Drop Highlight Marker</td></tr>
+            <tr><td><span class="kbd">F9</span></td><td>Mark Laugh / Hype / Comms Moment</td></tr>
+            <tr><td><span class="kbd">F10</span></td><td>Manual Start / Stop Recording Toggle</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th colspan="2">Studio VOD &amp; Timeline Shortcuts (Press ? in-app)</th></tr></thead>
+          <tbody>
+            <tr><td><span class="kbd">Ctrl+K</span></td><td>Open Wayfinder Feature Palette</td></tr>
+            <tr><td><span class="kbd">D</span></td><td>Toggle Telestrator Draw Mode &amp; Coach Tags</td></tr>
+            <tr><td><span class="kbd">Space</span> / <span class="kbd">K</span></td><td>Play / Pause</td></tr>
+            <tr><td><span class="kbd">J</span> / <span class="kbd">L</span></td><td>Jump backward / forward 5 seconds</td></tr>
+            <tr><td><span class="kbd">,</span> / <span class="kbd">.</span></td><td>Frame-step backward / forward (paused)</td></tr>
+            <tr><td><span class="kbd">[</span> / <span class="kbd">]</span></td><td>Slow down / speed up playback (0.25× – 2×)</td></tr>
+            <tr><td><span class="kbd">I</span> / <span class="kbd">O</span></td><td>Set Trim In / Out handle at playhead</td></tr>
+            <tr><td><span class="kbd">R</span></td><td>Toggle Loop I→O</td></tr>
+            <tr><td><span class="kbd">F</span> / <span class="kbd">M</span> / <span class="kbd">?</span></td><td>Fullscreen · Mute · Shortcuts Overlay</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </section>
+
+  <footer>
+    <span>ZeroFrame Local-First Gaming Studio · All screenshots captured live from ZeroFrame-Canary v7.6.0-canary.3</span>
+    <span>Docs: USER-CHECKLIST-AND-WAYFINDER-GUIDE.md · FRIENDS-BETA-SETUP.md</span>
+  </footer>
+</div>
+<script>
+  const tabs = document.querySelectorAll('.tab-btn');
+  const panels = document.querySelectorAll('.panel');
+  tabs.forEach((btn) => {
+    btn.addEventListener('click', () => {
+      tabs.forEach((b) => b.classList.remove('active'));
+      panels.forEach((p) => p.classList.remove('active'));
+      btn.classList.add('active');
+      document.getElementById('panel-' + btn.dataset.tab)?.classList.add('active');
+    });
+  });
+
+  const wfSearch = document.getElementById('wfSearch');
+  wfSearch?.addEventListener('input', () => {
+    const q = wfSearch.value.trim().toLowerCase();
+    document.querySelectorAll('#wfTable tbody tr').forEach((tr) => {
+      tr.style.display = !q || tr.textContent.toLowerCase().includes(q) ? '' : 'none';
+    });
+  });
+
+  const STORAGE_KEY = 'zf_readme_deck_checks_v1';
+  const saved = (() => { try { return JSON.parse(localStorage.getItem(STORAGE_KEY) || '{}'); } catch { return {}; } })();
+  const checkboxes = document.querySelectorAll('.check-item input[type="checkbox"]');
+  function refreshProgress() {
+    document.querySelectorAll('.check-group').forEach((grp) => {
+      const boxes = grp.querySelectorAll('input[type="checkbox"]');
+      const done = Array.from(boxes).filter((b) => b.checked).length;
+      const pill = grp.querySelector('.progress-pill');
+      if (pill) pill.textContent = done + '/' + boxes.length + ' done';
+    });
+  }
+  checkboxes.forEach((cb) => {
+    const id = cb.dataset.id;
+    if (id && saved[id]) { cb.checked = true; cb.closest('.check-item')?.classList.add('done'); }
+    cb.addEventListener('change', () => {
+      cb.closest('.check-item')?.classList.toggle('done', cb.checked);
+      if (id) {
+        saved[id] = cb.checked;
+        try { localStorage.setItem(STORAGE_KEY, JSON.stringify(saved)); } catch {}
+      }
+      refreshProgress();
+    });
+  });
+  refreshProgress();
+
+  document.getElementById('resetChecks')?.addEventListener('click', () => {
+    checkboxes.forEach((cb) => { cb.checked = false; cb.closest('.check-item')?.classList.remove('done'); });
+    try { localStorage.removeItem(STORAGE_KEY); } catch {}
+    refreshProgress();
+  });
+</script>
+</body>
+</html>
