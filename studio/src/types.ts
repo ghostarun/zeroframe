@@ -1319,10 +1319,14 @@ export interface WeeklyRecapData {
   days: number;
   squadId: string;
   totalMatches: number;
+  labeledMatches?: number;
+  unlabeledMatches?: number;
   wins: number;
   losses: number;
   record: string;
   clipCount: number;
+  oldestMatchAt?: string | null;
+  countsVerified?: boolean;
   topGame: { game: string; matches: number } | null;
   mostKills: WeeklyRecapMatchAward | null;
   mostDeaths: WeeklyRecapMatchAward | null;

@@ -723,6 +723,10 @@ export function createSystemRouter(ctx: ControllerContext): Router {
 
   // One-click Zero-FPS-Loss optimizer: disables OBS preview in user.ini/basic.ini, enforces vendor-safe encoder settings, and stops dual-output overlap
   router.post('/system/fps-guard/optimize', async (_req, res) => {
+    if (isLibraryReadOnly()) {
+      res.status(403).json({ ok: false, error: 'Canary is read-only — OBS profile writes are disabled.', code: 'canary_read_only' });
+      return;
+    }
     const actions: string[] = [];
     try {
       const liveSt = await ctx.backend.getStatus();
@@ -807,6 +811,10 @@ export function createSystemRouter(ctx: ControllerContext): Router {
 
   // One-click writer for real zero-FPS-loss OBS hardware profile (auto-detects NVIDIA NVENC / AMD AMF / Intel QSV!)
   router.post('/system/install-obs-profile', async (_req, res) => {
+    if (isLibraryReadOnly()) {
+      res.status(403).json({ ok: false, error: 'Canary is read-only — OBS profile installation is disabled.', code: 'canary_read_only' });
+      return;
+    }
     try {
       const appData = process.env.APPDATA;
       if (!appData) {
@@ -988,6 +996,10 @@ export function createSystemRouter(ctx: ControllerContext): Router {
 
   // ---- Guided 1-Click Launchers & Installer for OBS Studio & RTSS (strictly allowlisted) ----
   router.post('/system/launch-obs', (req, res) => {
+    if (isLibraryReadOnly()) {
+      res.status(403).json({ ok: false, error: 'Canary is read-only — launching OBS is disabled in Canary.', code: 'canary_read_only' });
+      return;
+    }
     const obsPath = findObsExecutablePath();
     if (!obsPath) {
       res.status(404).json({ ok: false, error: 'OBS Studio was not found on this PC. Click Install OBS Studio first.' });
@@ -1179,6 +1191,10 @@ export function createSystemRouter(ctx: ControllerContext): Router {
   });
 
   router.post('/system/fps-optimizer/apply', async (req, res) => {
+    if (isLibraryReadOnly()) {
+      res.status(403).json({ ok: false, error: 'Canary is read-only — PC/game config writes are disabled.', code: 'canary_read_only' });
+      return;
+    }
     try {
       const body = (req.body ?? {}) as { ids?: string[]; includeGameInis?: boolean };
       const ids = Array.isArray(body.ids) ? body.ids.map(String) : undefined;
@@ -1194,6 +1210,10 @@ export function createSystemRouter(ctx: ControllerContext): Router {
   });
 
   router.post('/system/fps-optimizer/rollback', async (_req, res) => {
+    if (isLibraryReadOnly()) {
+      res.status(403).json({ ok: false, error: 'Canary is read-only — PC/game config rollback is disabled.', code: 'canary_read_only' });
+      return;
+    }
     try {
       const result = await rollbackFpsOptimizations(ctx);
       res.json(result);

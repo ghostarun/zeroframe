@@ -10,6 +10,7 @@ import { ObsWebsocketBackend } from './capture/obsBackend.js';
 import { ResilientBackendProxy } from './capture/resilientBackend.js';
 import { ControllerContext } from './context.js';
 import { ZeroFrameDB } from './db.js';
+import { isLibraryReadOnly } from './paths.js';
 import { findObsExecutablePath } from './services/diagnostics.js';
 import { MediaProbeService } from './services/mediaProbe.js';
 import { getAppVersion } from './version.js';
@@ -82,8 +83,8 @@ async function main(): Promise<void> {
     const initialStatus = await backend.getStatus();
     if (initialStatus.connected) {
       console.log(`[ZeroFrame] Capture backend: Connected to OBS WebSocket at ${settings.obsWsUrl}`);
-      // Ensure full_match mode starts in true 0%-GPU idle standby (stops leftover Replay Buffer!)
-      if (settings.mode === 'full_match' && (initialStatus.replayBufferActive || initialStatus.recordingActive)) {
+      // Ensure full_match mode starts in true 0%-GPU idle standby (NEVER touch live OBS outputs in Canary read-only mode!)
+      if (!isLibraryReadOnly() && settings.mode === 'full_match' && (initialStatus.replayBufferActive || initialStatus.recordingActive)) {
         await obsBackend.enterIdleStandby().catch(() => {});
         console.log('[ZeroFrame] Cleared leftover OBS Replay Buffer / Recording into 0%-GPU idle standby.');
       }
@@ -91,7 +92,7 @@ async function main(): Promise<void> {
       console.log(
         `[ZeroFrame] OBS WebSocket not running yet at ${settings.obsWsUrl}. ResilientBackendProxy armed (auto-reconnecting on 2s->10s backoff as soon as OBS launches).`,
       );
-      if (settings.autoStartObs && process.platform === 'win32') {
+      if (!isLibraryReadOnly() && settings.autoStartObs && process.platform === 'win32') {
         const obsPath = findObsExecutablePath();
         if (obsPath) {
           void (async () => {

@@ -11,6 +11,7 @@ import {
   lookupCanonicalOw2Map,
   resolveClipStartMs,
 } from './services/matchLibrary.js';
+import { isTrustedMarker } from './services/markerTrust.js';
 import type {
   AnalysisJobKind,
   AnalysisJobRecord,
@@ -53,7 +54,7 @@ import type {
 export function isLegacyUnreviewedAudioMarker(
   marker: Pick<MarkerRecord, 'source' | 'review_state'>,
 ): boolean {
-  return marker.source === 'hype_audio' && marker.review_state !== 'accepted';
+  return !isTrustedMarker({ source: marker.source, review_state: marker.review_state });
 }
 
 export function makeId(prefix: string): string {
@@ -1865,9 +1866,7 @@ export class ZeroFrameDB {
         favoriteCount += clip.favorites?.length ?? 0;
 
         for (const m of clip.markers ?? []) {
-          if (m.dismissed || m.review_state === 'rejected') continue;
-          // Suppress unreviewed legacy heuristic audio spam from suggested highlight counts!
-          if (isLegacyUnreviewedAudioMarker(m)) continue;
+          if (!isTrustedMarker(m)) continue;
           if (m.kind in counts) {
             counts[m.kind] += 1;
           }

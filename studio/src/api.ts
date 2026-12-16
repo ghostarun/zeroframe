@@ -867,6 +867,7 @@ export const api = {
     selectedMarkerIds?: string[];
     maxDurationSec?: number;
     allowLonger?: boolean;
+    previewOnly?: boolean;
   }) =>
     request<{
       reel: DeathReelRecord;

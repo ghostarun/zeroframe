@@ -1,5 +1,6 @@
 import { Router } from 'express';
 import type { ControllerContext } from '../context.js';
+import { isLibraryReadOnly } from '../paths.js';
 import { validateSrtHost } from '../services/security.js';
 import type { CaptureMethod, CaptureMode, GameId, StreamTarget } from '../types.js';
 
@@ -8,6 +9,18 @@ const VALID_GAMES = new Set<GameId>(['overwatch2', 'valorant', 'the_finals', 'ma
 
 export function createCaptureRouter(ctx: ControllerContext): Router {
   const router = Router();
+
+  // Canary read-only lockdown: never let Canary capture, save/trim replays, or send OBS output commands (P0-3 / P2-7)
+  router.use((req, res, next) => {
+    if (isLibraryReadOnly() && req.method !== 'GET' && req.method !== 'HEAD') {
+      res.status(403).json({
+        error: 'Canary is read-only — use stable ZeroFrame to capture, save replays, or control OBS.',
+        code: 'canary_read_only',
+      });
+      return;
+    }
+    next();
+  });
 
   router.post('/mode', async (req, res) => {
     try {

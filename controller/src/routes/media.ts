@@ -25,6 +25,28 @@ import { detectLongVodChapters } from '../services/vodTailScanner.js';
 const execFileAsync = promisify(execFile);
 const remuxInFlight = new Map<string, Promise<string | null>>();
 const thumbInFlight = new Map<string, Promise<string | null>>();
+const MAX_CONCURRENT_THUMBS = 3;
+let activeThumbJobs = 0;
+const thumbWaitQueue: Array<() => void> = [];
+
+function acquireThumbSlot(): Promise<void> {
+  if (activeThumbJobs < MAX_CONCURRENT_THUMBS) {
+    activeThumbJobs += 1;
+    return Promise.resolve();
+  }
+  return new Promise((resolve) => {
+    thumbWaitQueue.push(() => {
+      activeThumbJobs += 1;
+      resolve();
+    });
+  });
+}
+
+function releaseThumbSlot(): void {
+  activeThumbJobs = Math.max(0, activeThumbJobs - 1);
+  const next = thumbWaitQueue.shift();
+  if (next) next();
+}
 
 async function ensureSingleFrameThumb(
   clipsDir: string,
@@ -49,14 +71,18 @@ async function ensureSingleFrameThumb(
   if (existing) return existing;
 
   const work = (async () => {
-    const tmpOut = `${outJpg}.tmp.jpg`;
+    const tmpOut = `${outJpg}.${Date.now()}.tmp.jpg`;
+    await acquireThumbSlot();
     try {
+      const ffmpegBin = resolveFfmpegBinary();
       await execFileAsync(
-        'ffmpeg',
+        ffmpegBin,
         [
           '-y',
           '-v',
           'error',
+          '-skip_frame',
+          'nokey',
           '-ss',
           clampedSec.toFixed(2),
           '-i',
@@ -66,22 +92,24 @@ async function ensureSingleFrameThumb(
           '-vf',
           `scale=${clampedW}:-2:flags=fast_bilinear`,
           '-q:v',
-          '4',
+          '5',
           tmpOut,
         ],
-        { windowsHide: true, timeout: 10_000 },
+        { windowsHide: true, timeout: 15_000 },
       );
       if (fs.existsSync(tmpOut) && fs.statSync(tmpOut).size > 512) {
         fs.renameSync(tmpOut, outJpg);
         return outJpg;
       }
     } catch {
+      // swallow thumbnail errors and clean up in finally
+    } finally {
+      releaseThumbSlot();
       try {
         if (fs.existsSync(tmpOut)) fs.unlinkSync(tmpOut);
       } catch {
         // ignore
       }
-    } finally {
       thumbInFlight.delete(key);
     }
     return null;
@@ -1386,6 +1414,13 @@ export function createMediaRouter(ctx: ControllerContext): Router {
 
   // Import a real local video file from disk into clipsDir
   router.post('/clips/import-path', async (req, res) => {
+    if (isLibraryReadOnly()) {
+      res.status(403).json({
+        error: 'Canary is read-only — importing files into the shared VOD library is disabled.',
+        code: 'canary_read_only',
+      });
+      return;
+    }
     try {
       const rawPath = typeof req.body?.filePath === 'string' ? req.body.filePath.trim() : '';
       if (!rawPath) {

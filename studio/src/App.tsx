@@ -15,6 +15,7 @@ import {
   Pencil,
   Pin,
   Play,
+  Search,
   SkipBack,
   SkipForward,
   Star,
@@ -36,6 +37,7 @@ import { MatchSidebar } from './components/MatchSidebar';
 import { PrecisionTimeline } from './components/PrecisionTimeline';
 import { ReelBuilderView } from './components/ReelBuilderView';
 import { TiltChip } from './components/TiltChip';
+import { WayfinderPalette, type WayfinderAction } from './components/WayfinderPalette';
 import { WeeklyRecapModal } from './components/WeeklyRecapModal';
 import { applyMediaVolumeBoost, resumeAudioBooster } from './utils/audioBoost';
 import type {
@@ -243,10 +245,11 @@ export function App() {
   const [lastCompletedExport, setLastCompletedExport] = useState<ExportRecord | null>(null);
   const [previewExportOpen, setPreviewExportOpen] = useState(false);
 
-  // Native Graduated Surface state (Telestrator, Death Reel, Weekly Recap, Tilt)
+  // Native Graduated Surface state (Telestrator, Death Reel, Weekly Recap, Tilt, Wayfinder)
   const [drawMode, setDrawMode] = useState(false);
   const [deathReelMatch, setDeathReelMatch] = useState<MatchSummary | null>(null);
   const [weeklyRecapOpen, setWeeklyRecapOpen] = useState(false);
+  const [paletteOpen, setPaletteOpen] = useState(false);
   const [tiltRefreshKey, setTiltRefreshKey] = useState(0);
 
   // Busy flags & toast
@@ -805,6 +808,18 @@ export function App() {
     return () => window.removeEventListener('keydown', onKey);
   }, [tab, togglePlay, playheadSec, trimStart, trimEnd, videoDuration, seekTo, shortcutsOpen, selectedClip, matches, selectedMatch]);
 
+  // Global Ctrl+K Feature Wayfinder shortcut (works from any tab)
+  useEffect(() => {
+    const onGlobalKey = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        setPaletteOpen((v) => !v);
+      }
+    };
+    window.addEventListener('keydown', onGlobalKey);
+    return () => window.removeEventListener('keydown', onGlobalKey);
+  }, []);
+
   const stopStemAudition = useCallback(() => {
     const refs = stemAudioRefs.current;
     for (const k of ['game', 'discord', 'mic'] as const) {
@@ -1058,7 +1073,10 @@ export function App() {
   const handleDeleteClip = async (targetClip?: ClipRecord) => {
     const clipToDelete = targetClip ?? selectedClip;
     if (!clipToDelete) return;
-    if (!window.confirm(`Delete "${clipToDelete.title}" from library and disk?`)) return;
+    const msg = health?.libraryReadOnly
+      ? `Remove "${clipToDelete.title}" from Canary's library view? (Your real VOD file on disk will NOT be touched.)`
+      : `Delete "${clipToDelete.title}" from library and disk?`;
+    if (!window.confirm(msg)) return;
     try {
       await api.deleteClip(clipToDelete.id, true);
       if (selectedClip?.id === clipToDelete.id) {
@@ -1074,8 +1092,9 @@ export function App() {
 
   const handleDeleteMatch = async (match: MatchSummary) => {
     const label = match.map_name || (match.clip_count <= 1 ? match.clips[0]?.title || 'this clip' : `${match.clip_count} clips`);
-    const prompt =
-      match.clip_count <= 1
+    const prompt = health?.libraryReadOnly
+      ? `Remove "${label}" from Canary's library view? (Your real VOD files on disk will NOT be touched.)`
+      : match.clip_count <= 1
         ? `Delete "${label}" from library and disk?`
         : `Delete "${label}" and all ${match.clip_count} child clips from library and disk?`;
     if (!window.confirm(prompt)) return;
@@ -1315,18 +1334,192 @@ export function App() {
   const exportCtaLabel = exporting
     ? 'Encoding…'
     : exportDoneCopied
-      ? 'Copied · Ctrl+V in Discord'
+      ? exportPreset === 'shorts_9x16'
+        ? 'Copied · Ready to Upload'
+        : 'Copied · Ctrl+V in Discord'
       : exportPreset === 'discord_10mb'
         ? 'Export & copy <10 MB'
         : exportPreset === 'discord_25mb'
           ? 'Export & copy <25 MB'
           : exportPreset === 'shorts_9x16'
-            ? 'Export & copy 9:16'
+            ? hudRemix
+              ? 'Export 9:16 +HUD'
+              : 'Export 9:16 Short'
             : 'Export & copy lossless';
 
-  const footerMeta = exportPlan
-    ? `${exportPlan.recommendedHeight}p${exportPlan.recommendedFps}  ·  est. ${exportPlan.estimatedFinalMb.toFixed(1)} MB`
-    : `${selectedClip?.height ?? 1080}p${Math.round(selectedClip?.fps ?? 60)}  ·  ${Math.max(0, trimEnd - trimStart).toFixed(1)} s selection`;
+  const footerMeta =
+    exportPreset === 'shorts_9x16'
+      ? `1080×1920 · 9:16 Vertical${hudRemix ? ' (+HUD)' : ''}  ·  ${Math.max(0, trimEnd - trimStart).toFixed(1)} s`
+      : exportPlan
+        ? `${exportPlan.recommendedHeight}p${exportPlan.recommendedFps}  ·  est. ${exportPlan.estimatedFinalMb.toFixed(1)} MB`
+        : `${selectedClip?.height ?? 1080}p${Math.round(selectedClip?.fps ?? 60)}  ·  ${Math.max(0, trimEnd - trimStart).toFixed(1)} s selection`;
+
+  const footerHint =
+    exportPreset === 'shorts_9x16'
+      ? 'Ready for YouTube Shorts, TikTok & Reels'
+      : exportPreset === 'fast_trim'
+        ? 'Instant lossless stream copy'
+        : 'Then Ctrl + V in Discord';
+
+  const wayfinderActions: WayfinderAction[] = useMemo(
+    () => [
+      {
+        id: 'draw-telestrator',
+        group: 'Review & Clip',
+        title: 'Draw on VOD & Add Coach Tags',
+        description: 'Sketch arrows, circles, or freehand notes directly on the video and save timestamped coach tags.',
+        location: 'Sessions › Player Bar',
+        shortcut: 'D',
+        keywords: 'telestrator draw annotate coach tag arrow circle',
+        icon: 'draw',
+        disabled: !selectedClip,
+        onSelect: () => {
+          setTab('sessions');
+          setDrawMode(true);
+        },
+      },
+      {
+        id: 'death-reel',
+        group: 'Review & Clip',
+        title: 'Match Death Reel Picker',
+        description: 'Pick deaths from the current match and render a slow-mo review reel with freeze cards.',
+        location: 'Sessions › Focused Match',
+        keywords: 'death reel court review slow motion deaths',
+        icon: 'death',
+        disabled: !selectedMatch,
+        onSelect: () => {
+          setTab('sessions');
+          if (selectedMatch) setDeathReelMatch(selectedMatch);
+        },
+      },
+      {
+        id: 'weekly-recap',
+        group: 'Review & Clip',
+        title: 'Weekly Session Recap',
+        description: 'See your 7-day or 30-day match record, top game, and optional Discord summary.',
+        location: 'Sessions › Sidebar Header',
+        keywords: 'recap wrapped weekly stats record wins losses',
+        icon: 'recap',
+        onSelect: () => {
+          setTab('sessions');
+          setWeeklyRecapOpen(true);
+        },
+      },
+      {
+        id: 'quick-trim',
+        group: 'Review & Clip',
+        title: 'Quick Trim 15s Around Playhead',
+        description: 'Set a clean 15-second In/Out selection around where you are watching.',
+        location: 'Sessions › Timeline Bar',
+        shortcut: 'I / O',
+        keywords: 'trim cut clip selection 15s',
+        icon: 'trim',
+        disabled: !selectedClip,
+        onSelect: () => {
+          setTab('sessions');
+          handleQuickTrim();
+        },
+      },
+      {
+        id: 'export-shorts-hud',
+        group: 'Export & Share',
+        title: 'Export Vertical Short (9:16 +HUD)',
+        description: 'Switch the Export Footer to 1080×1920 vertical with pinned killfeed & health HUD.',
+        location: 'Sessions › Export Footer',
+        keywords: 'shorts tiktok reels vertical 9:16 hud remix',
+        icon: 'shorts',
+        disabled: !selectedClip,
+        onSelect: () => {
+          setTab('sessions');
+          setExportPreset('shorts_9x16');
+          setHudRemix(true);
+          notify('Export Footer switched to Shorts 9:16 +HUD — click Export 9:16 +HUD at bottom-right', 'mint');
+        },
+      },
+      {
+        id: 'export-discord',
+        group: 'Export & Share',
+        title: 'Export for Discord (<10 MB Auto-Copy)',
+        description: 'Encode under 10 MB and copy the file straight to your clipboard for Ctrl+V in Discord.',
+        location: 'Sessions › Export Footer',
+        keywords: 'discord 10mb share clipboard paste',
+        icon: 'discord',
+        disabled: !selectedClip,
+        onSelect: () => {
+          setTab('sessions');
+          setExportPreset('discord_10mb');
+          notify('Export Footer switched to Discord <10 MB', 'mint');
+        },
+      },
+      {
+        id: 'reel-builder',
+        group: 'Export & Share',
+        title: 'Multi-Clip Highlight Reel Builder',
+        description: 'Combine favorites and best moments across matches into one smooth montage.',
+        location: 'Top Nav › Reel Builder',
+        keywords: 'montage reel builder highlights favorites combine',
+        icon: 'reel',
+        onSelect: () => setTab('reels'),
+      },
+      {
+        id: 'capture-console',
+        group: 'Record & OBS',
+        title: 'Capture Mode & Live Recording Console',
+        description: 'Check OBS connection, active game profile, and recording/replay mode.',
+        location: 'Top Nav › Capture',
+        keywords: 'obs record capture mode full match replay buffer',
+        icon: 'capture',
+        onSelect: () => setTab('capture'),
+      },
+      {
+        id: 'setup-wayfinder',
+        group: 'Record & OBS',
+        title: '2-Minute First-Time Setup Guide',
+        description: 'Step-by-step checklist for OBS WebSocket, game profiles, FPS fix, and alerts.',
+        location: 'Header › Setup Guide',
+        keywords: 'setup onboarding install obs profile first time guide',
+        icon: 'wayfinder',
+        onSelect: () => setWayfinderOpen(true),
+      },
+      {
+        id: 'phone-alerts',
+        group: 'Alerts & Stream',
+        title: 'Match Found Phone Push (ntfy) & Discord Alerts',
+        description: 'Get pinged on your phone or Discord when queue pops or inactivity countdown triggers.',
+        location: 'Settings › Alerts',
+        keywords: 'ntfy phone push discord webhook queue alert afk',
+        icon: 'alerts',
+        onSelect: () => {
+          setSettingsInitialTab('alerts');
+          setTab('settings');
+        },
+      },
+      {
+        id: 'stream-extension',
+        group: 'Alerts & Stream',
+        title: 'ZeroFrame Stream Overlay & Phone Deck',
+        description: 'Opt-in OBS Browser Source overlay and QR-paired LAN phone remote.',
+        location: 'Top Nav › Stream',
+        keywords: 'stream twitch overlay browser source phone deck qr',
+        icon: 'stream',
+        onSelect: () => setTab('stream'),
+      },
+      {
+        id: 'pc-fps-optimizer',
+        group: 'Performance',
+        title: '1-Click PC FPS Optimizer & Game INI Audit',
+        description: 'Audit Windows capture settings, OBS encoder, and OW2/Valorant config files.',
+        location: 'Settings › PC Optimizer',
+        keywords: 'fps optimizer lag stutter performance ini settings',
+        icon: 'fps',
+        onSelect: () => {
+          setSettingsInitialTab('optimizer');
+          setTab('settings');
+        },
+      },
+    ],
+    [selectedClip, selectedMatch, notify],
+  );
 
   return (
     <div className="zf-shell">
@@ -1420,6 +1613,27 @@ export function App() {
         </nav>
 
         <div className="zf-header-right">
+          <button
+            type="button"
+            className="zf-btn zf-btn-ghost"
+            onClick={() => setPaletteOpen(true)}
+            title="Find any ZeroFrame feature and jump directly to it (Ctrl+K)"
+            style={{
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: 6,
+              padding: '3px 9px',
+              fontSize: 11.5,
+              border: '1px solid var(--border)',
+              borderRadius: 999,
+              background: 'var(--surface-2)',
+              color: 'var(--ink-muted)',
+            }}
+          >
+            <Search size={12} style={{ color: 'var(--accent)' }} />
+            <span>Find feature…</span>
+            <kbd className="mono" style={{ fontSize: 10, opacity: 0.75 }}>Ctrl+K</kbd>
+          </button>
           {health?.libraryReadOnly && (
             <span
               className="mono"
@@ -1558,6 +1772,7 @@ export function App() {
             search={search}
             storage={status?.storage ?? null}
             scanningFolder={scanningFolder}
+            libraryReadOnly={Boolean(health?.libraryReadOnly)}
             analyzingMatchId={analyzingMatchId}
             onSortChange={setSort}
             onFilterChange={setFilter}
@@ -2234,7 +2449,7 @@ export function App() {
                 </button>
               )}
 
-              <span className="zf-footer-hint">Then Ctrl + V in Discord</span>
+              <span className="zf-footer-hint">{footerHint}</span>
 
               {lastCompletedExport && lastCompletedExport.clip_id === selectedClip?.id && (
                 <button
@@ -2887,11 +3102,18 @@ export function App() {
               <span className="mono" style={{ color: 'var(--accent)' }}>F</span><span>Toggle ★ Favorite clip</span>
               <span className="mono" style={{ color: 'var(--accent)' }}>↑ / ↓</span><span>Previous / next match</span>
               <span className="mono" style={{ color: 'var(--accent)' }}>M</span><span>Mute / Unmute</span>
+              <span className="mono" style={{ color: 'var(--accent)' }}>Ctrl + K</span><span>Open Feature Wayfinder (jump anywhere)</span>
               <span className="mono" style={{ color: 'var(--accent)' }}>?</span><span>Toggle this overlay</span>
             </div>
           </div>
         </div>
       )}
+
+      <WayfinderPalette
+        open={paletteOpen}
+        actions={wayfinderActions}
+        onClose={() => setPaletteOpen(false)}
+      />
 
       {deathReelMatch && (
         <ErrorBoundary name="Death Reel">

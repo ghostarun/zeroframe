@@ -91,6 +91,7 @@ export function createAudioDeathLabRouter(ctx: ControllerContext): Router {
         maxDurationSec?: unknown;
         selectedMarkerIds?: unknown;
         allowLonger?: unknown;
+        previewOnly?: unknown;
       };
       const matchId = str(body.matchId);
       if (!matchId) {
@@ -102,7 +103,8 @@ export function createAudioDeathLabRouter(ctx: ControllerContext): Router {
         ? body.selectedMarkerIds.map(String).filter(Boolean)
         : undefined;
       const allowLonger = body.allowLonger === true;
-      res.json(planDeathCourt(ctx, matchId, { maxDurationSec: max, selectedMarkerIds, allowLonger }));
+      const previewOnly = body.previewOnly === true;
+      res.json(planDeathCourt(ctx, matchId, { maxDurationSec: max, selectedMarkerIds, allowLonger, previewOnly }));
     } catch (e) {
       fail(res, e);
     }

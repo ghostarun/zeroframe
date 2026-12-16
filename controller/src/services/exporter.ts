@@ -229,20 +229,26 @@ export function buildFfmpegExportArgs(opts: BuildFfmpegExportOptions): string[] 
   // ---- Video filter graph ----
   if (opts.preset === 'shorts_9x16') {
     if (opts.hudRemix) {
-      // Full-height 9:16 gameplay center crop + pinned top-right killfeed + per-game bottom HUD overlay
-      const hudCrop =
+      // Full-height 9:16 gameplay center crop + measured per-game killfeed & HUD overlays (below RTSS strip, framed)
+      const kfSpec =
         opts.game === 'overwatch2'
-          ? 'crop=iw*0.34:ih*0.16:iw*0.64:ih*0.81,scale=720:-2'
+          ? { crop: 'crop=iw*0.27:ih*0.24:iw*0.72:ih*0.068,scale=540:-2:flags=lanczos,pad=iw+6:ih+6:3:3:0x0a0c10', pos: 'W-w-18:190' }
           : opts.game === 'the_finals'
-            ? 'crop=iw*0.28:ih*0.18:iw*0.02:ih*0.76,scale=640:-2'
-            : 'crop=iw*0.42:ih*0.16:iw*0.29:ih*0.82,scale=760:-2';
+            ? { crop: 'crop=iw*0.245:ih*0.12:iw*0.74:ih*0.038,scale=520:-2:flags=lanczos,pad=iw+6:ih+6:3:3:0x0a0c10', pos: 'W-w-18:150' }
+            : { crop: 'crop=iw*0.26:ih*0.21:iw*0.73:ih*0.055,scale=520:-2:flags=lanczos,pad=iw+6:ih+6:3:3:0x0a0c10', pos: 'W-w-18:160' };
+      const hudSpec =
+        opts.game === 'overwatch2'
+          ? { crop: 'crop=iw*0.22:ih*0.165:iw*0.015:ih*0.785,scale=480:-2:flags=lanczos,pad=iw+6:ih+6:3:3:0x0a0c10', pos: '24:H-h-40' }
+          : opts.game === 'the_finals'
+            ? { crop: 'crop=iw*0.225:ih*0.215:iw*0.02:ih*0.75,scale=460:-2:flags=lanczos,pad=iw+6:ih+6:3:3:0x0a0c10', pos: '24:H-h-30' }
+            : { crop: 'crop=iw*0.40:ih*0.14:iw*0.30:ih*0.85,scale=680:-2:flags=lanczos,pad=iw+6:ih+6:3:3:0x0a0c10', pos: '(W-w)/2:H-h-36' };
       filterChains.push(
         '[0:v:0]split=3[main_src][kf_src][hud_src]',
         '[main_src]crop=ih*9/16:ih:(iw-ih*9/16)/2:0,scale=1080:1920:flags=lanczos,setsar=1[main916]',
-        '[kf_src]crop=iw*0.28:ih*0.22:iw*0.72:0,scale=540:-2:flags=lanczos[kf]',
-        `[hud_src]${hudCrop}[hud]`,
-        '[main916][kf]overlay=W-w-16:28[with_kf]',
-        `[with_kf][hud]overlay=(W-w)/2:H-h-36${videoFinalOrPre}`,
+        `[kf_src]${kfSpec.crop}[kf]`,
+        `[hud_src]${hudSpec.crop}[hud]`,
+        `[main916][kf]overlay=${kfSpec.pos}[with_kf]`,
+        `[with_kf][hud]overlay=${hudSpec.pos}${videoFinalOrPre}`,
       );
     } else {
       const baseChain = [

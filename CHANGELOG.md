@@ -13,6 +13,33 @@ This project follows [Semantic Versioning](https://semver.org/) (`MAJOR.MINOR.PA
 
 ---
 
+## [7.6.0-canary.3] — 2026-12-16 *(Canary Branch `exp/hallucination` — Opus High Critic Fix Wave + Wayfinder Implicit UI Architecture)*
+
+**Audit basis:** Opus High `$critic` live audit (`CRITIC-REVIEW-OPUS-HIGH-CANARY-NATIVE-V760.md`) · **Matching desktop host:** `desktop-apps` `exp/hallucination` (`ZeroFrameDesktop 7.6.0-canary.3`)
+
+### Fixed & Added (P0/P1 Critic Lockdown, Data Honesty, Measured HUD Crops & Wayfinder Architecture)
+- **Complete Canary Read-Only Lockdown (`index.ts`, `mediaProbe.ts`, `routes/capture.ts`, `routes/media.ts`, `routes/system.ts`):**
+  - Canary no longer auto-starts OBS or modifies live OBS outputs on startup (`!isLibraryReadOnly()`).
+  - Blocked all mutating capture, replay save, import, OBS profile, launch-OBS, and PC/game config optimizer routes with HTTP `403` (`canary_read_only`), and guarded `trimReplayStreamCopy()` so Canary can never trim or unlink source files in any VOD root (including `C:\Users\...\Videos\ZeroFrame` outside `clipsDir`).
+- **Opaque Theme Surfaces & Implicit Wayfinder UI Architecture (`studio.css`, `WayfinderPalette.tsx`, `App.tsx`, `MatchSidebar.tsx`):**
+  - Defined `--surface-1`, `--surface-2`, `--border`, and `--amber` across all 4 OLED/Astra themes so Tilt popover, Death Reel modal, Weekly Recap modal, and Export Preview render opaque and crisp over video.
+  - Added the always-accessible **`Find feature… (Ctrl+K)`** Wayfinder directory in the top bar: plain-English grouped feature map showing every capability's exact spatial home (`Sessions › Player Bar`, `Sessions › Export Footer`, `Settings › Alerts`, etc.) with 1-click navigation so nothing is hidden.
+  - Made Export Footer metadata/hints preset-accurate (`1080×1920 · 9:16 Vertical (+HUD)` / `Ready for YouTube Shorts, TikTok & Reels` for Shorts) and updated Canary delete prompts to honestly clarify that real VOD files on disk are untouched.
+- **Death Reel Accuracy, Bounded Thumbnails & Read-Only Preview (`deathCourt.ts`, `routesAudioDeath.ts`, `routes/media.ts`, `DeathReelModal.tsx`):**
+  - Added a 3-slot bounded concurrency thumbnail queue using bundled `resolveFfmpegBinary()`, `-skip_frame nokey` fast seek, and guaranteed `.tmp.jpg` cleanup.
+  - Added `previewOnly: true` on modal open (0 orphan `planned` DB rows), 15s automated kill-cam/respawn echo deduplication, same-second THE FINALS kill/death OCR ambiguity filtering, true full-match death numbering & `sinceLastDeathSec` computed before subset truncation, exact render-count button text, collapsible existing-reel player, and an honest unverified-candidates notice.
+- **Weekly Recap Honesty & Shared `isTrustedMarker` (`squadWrapped.ts`, `WeeklyRecapModal.tsx`, `db.ts`, `labDb.ts`):**
+  - Wired `isTrustedMarker` into `db.ts` summary counts, `deathCourt.ts`, and `squadWrapped.ts`, and added an idempotent `labDb.ts` migration demoting legacy `lab_sonar` `kind='kill'` rows to `bookmark`.
+  - Stopped summing inflated multikill `N` counts, excluded short replay-only fragments from match counts, surfaced `labeledMatches` of `totalMatches`, and hid unverified per-match kill/death leaderboard cards (`countsVerified: false`) until scoreboard-backed.
+- **Pixel-Measured `Shorts 9:16 +HUD` Crops (`exporter.ts`):**
+  - Re-measured OW2 & THE FINALS killfeed + HUD crop rects directly from real VOD frames (excluding the top-right RTSS FPS strip, capturing all 6 OW2 killfeed rows + hero portrait/HP bar, capturing full THE FINALS squad HUD without slicing subtitles, and adding crisp 3px dark framing).
+- **Telestrator Polish (`PlayerTelestrator.tsx`):**
+  - Added instant optimistic stroke rendering (`<16ms`), aspect-correct SVG viewBox (`1000 × 563` with `non-scaling-stroke` so circles are true circles and arrows never skew), and HUD-safe positioning (Draw toolbar at bottom-center, Coach Tag chips at top-left).
+- **Real-Library Golden Tests (`controller/test/canary-inculcation.test.ts`):**
+  - Replaced invented-label fixtures with real `THE FINALS Eliminated` / `OW2` markers, 15s kill-cam merge, 8× `403` lockdown routes, external VOD root `trimReplayStreamCopy` refusal, and `isTrustedMarker` sidebar exclusion (**128/128** tests passing).
+
+---
+
 ## [7.6.0-canary.2] — 2026-12-16 *(Canary Branch `exp/hallucination` — Native Inculcation & Read-Only Library Isolation)*
 
 **Audit & plan basis:** Live Opus Max `$critic` audit + 2-Model Council (`Neon Medium` + `Opus Medium`) Native Canary Inculcation Plan · **Matching desktop host:** `desktop-apps` `exp/hallucination` (`ZeroFrameDesktop 7.6.0-canary.2`)

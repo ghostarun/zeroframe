@@ -268,6 +268,13 @@ export function ensureLabSchema(zeroframeDb: ZeroFrameDB): DatabaseSync {
     /* migration best-effort */
   }
 
+  // One-time idempotent migration (P1-5): demote any legacy lab_sonar kill markers to bookmark
+  try {
+    raw.exec(`UPDATE markers SET kind = 'bookmark' WHERE source = 'lab_sonar' AND kind = 'kill';`);
+  } catch {
+    /* ignore */
+  }
+
   initializedDbs.add(raw);
   return raw;
 }

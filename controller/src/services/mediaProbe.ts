@@ -4,6 +4,7 @@ import path from 'node:path';
 import { promisify } from 'node:util';
 import { DEFAULT_FOUR_TRACK_AUDIO } from '../capture/backend.js';
 import type { AudioTrackMeta, ProbedMediaInfo } from '../types.js';
+import { isLibraryReadOnly } from '../paths.js';
 import { resolveFfmpegBinary, resolveFfprobeBinary } from './binaryResolver.js';
 
 const execFileAsync = promisify(execFile);
@@ -277,6 +278,17 @@ export class MediaProbeService {
       } catch {
         existingSize = 0;
       }
+    }
+
+    if (isLibraryReadOnly()) {
+      return {
+        filePath,
+        trimmed: false,
+        durationSec: sourceDurationSec,
+        sizeBytes: existingSize,
+        ffmpegArgs: [],
+        error: 'Canary read-only mode refuses to trim or unlink source replay files.',
+      };
     }
 
     if (cleanTrim >= sourceDurationSec) {

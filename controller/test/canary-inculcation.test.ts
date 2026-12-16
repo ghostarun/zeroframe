@@ -179,6 +179,48 @@ describe('Canary Native Inculcation (W0 Read-Only Library + W1/W2/W4 Contracts)'
     assert.equal(delRes.status, 200);
     assert.equal(fs.existsSync(delClipPath), true, 'Canary DELETE must never unlink files from clipsDir');
 
+    // 8. P0-3 Lockdown: ALL mutating capture, import, OBS profile, launch-obs, and PC optimizer routes MUST return 403 in Canary
+    const must403: Array<[string, Record<string, unknown>]> = [
+      ['/api/capture/mode', { mode: 'full_match' }],
+      ['/api/capture/save-replay', { reason: 'hotkey' }],
+      ['/api/clips/import-path', { filePath: delClipPath }],
+      ['/api/system/install-obs-profile', {}],
+      ['/api/system/launch-obs', {}],
+      ['/api/system/fps-guard/optimize', {}],
+      ['/api/system/fps-optimizer/apply', { ids: [] }],
+      ['/api/system/fps-optimizer/rollback', {}],
+    ];
+    for (const [route, payload] of must403) {
+      const r = await fetch(`${base}${route}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+      assert.equal(r.status, 403, `Expected 403 canary_read_only for ${route}, got ${r.status}`);
+    }
+
+    // 9. P0-3 External VOD root protection: trimReplayStreamCopy MUST refuse to trim/unlink files even OUTSIDE clipsDir!
+    const externalVodDir = path.join(tmpDir, 'Videos-ZeroFrame');
+    fs.mkdirSync(externalVodDir, { recursive: true });
+    const externalVod = path.join(externalVodDir, 'real_external_vod.mp4');
+    fs.writeFileSync(externalVod, Buffer.alloc(4096, 5));
+    const trimRes = await ctx.mediaProbe.trimReplayStreamCopy(externalVod, 30, 120);
+    assert.equal(trimRes.trimmed, false);
+    assert.equal(fs.existsSync(externalVod), true, 'External VOD must NEVER be unlinked in Canary');
+
+    // 10. P1-5 Shared isTrustedMarker: unaccepted lab_sonar kills must NOT inflate sidebar marker_counts
+    db.createMarker({
+      clip_id: clipId,
+      match_id: matchId,
+      timestamp_sec: 80,
+      kind: 'kill',
+      label: 'Sonar Gunshot',
+      source: 'lab_sonar',
+      review_state: 'suggested',
+    });
+    const summaryAfterSonar = db.getMatchSummary(matchId);
+    assert.equal(summaryAfterSonar?.marker_counts.kill ?? 0, 0, 'Unaccepted lab_sonar kill must not count in sidebar');
+
     const afterSnap = snapshotDir(clipsDir);
     assert.deepEqual(afterSnap, snapWithSecond, 'clipsDir must be byte-identical (0 writes, 0 deletes)');
     assert.equal(beforeSnap.length + 1, afterSnap.length);
@@ -220,60 +262,76 @@ describe('Canary Native Inculcation (W0 Read-Only Library + W1/W2/W4 Contracts)'
     assert.ok(!stdFg.includes('split=3[main_src][kf_src][hud_src]'), 'standard shorts_9x16 must not include HUD remix split');
   });
 
-  it('W2: Death Reel filters non-gameplay deaths, parses killer names, honors selection & omits filler text', () => {
-    const m = db.createMatch({ game: 'overwatch2', map_name: 'Ilios' });
+  it('W2: Death Reel real-library fixtures — 15s kill-cam merge, kill/death OCR overlap filter, full-match numbering, previewOnly writes 0 DB rows', () => {
+    const m = db.createMatch({ game: 'the_finals', map_name: 'Kyoto' });
     const c = db.createClip({
       match_id: m.id,
-      title: 'Ilios VOD',
-      game: 'overwatch2',
+      title: 'Kyoto Tournament VOD',
+      game: 'the_finals',
       source_type: 'segment',
-      file_path: path.join(clipsDir, 'ilios_vod_w2.mkv'),
-      duration_sec: 900,
+      file_path: path.join(clipsDir, 'kyoto_vod_w2.mp4'),
+      duration_sec: 1200,
       size_bytes: 1000,
     });
-    db.createMarker({ clip_id: c.id, match_id: m.id, timestamp_sec: 30, kind: 'death', label: 'Practice range warmup death', source: 'ow2_scanner' });
-    db.createMarker({ clip_id: c.id, match_id: m.id, timestamp_sec: 60, kind: 'round_start', label: 'Round 1 start', source: 'ow2_scanner' });
-    const k1 = db.createMarker({ clip_id: c.id, match_id: m.id, timestamp_sec: 150, kind: 'death', label: 'Eliminated by Genji', source: 'ow2_scanner' });
-    const k2 = db.createMarker({ clip_id: c.id, match_id: m.id, timestamp_sec: 320, kind: 'death', label: 'Killed by Widowmaker', source: 'ow2_scanner' });
+    // Real-library labels ("THE FINALS Eliminated"): 300s real death + 312s kill-cam echo => MUST merge into 1!
+    const d1 = db.createMarker({ clip_id: c.id, match_id: m.id, timestamp_sec: 300, kind: 'death', label: 'THE FINALS Eliminated', source: 'ow2_scanner' });
+    db.createMarker({ clip_id: c.id, match_id: m.id, timestamp_sec: 312, kind: 'death', label: 'THE FINALS Eliminated', source: 'ow2_scanner' });
+    // Same-second kill + death OCR confusion at 608s => MUST be filtered (verified=false)
+    db.createMarker({ clip_id: c.id, match_id: m.id, timestamp_sec: 608, kind: 'kill', label: 'THE FINALS Elimination', source: 'ow2_scanner' });
+    db.createMarker({ clip_id: c.id, match_id: m.id, timestamp_sec: 608, kind: 'death', label: 'THE FINALS Eliminated', source: 'ow2_scanner' });
+    // Second real death at 750s
+    const d2 = db.createMarker({ clip_id: c.id, match_id: m.id, timestamp_sec: 750, kind: 'death', label: 'THE FINALS Eliminated', source: 'ow2_scanner' });
 
-    const planned = planDeathCourt(ctx, m.id);
-    assert.equal(planned.filteredOutCount, 1);
-    assert.equal(planned.candidates.length, 3);
-    assert.equal(planned.candidates[0].verified, false);
-    assert.equal(planned.plan.includedCount, 2);
-    assert.equal(planned.plan.cards[0].killerName, 'Genji');
-    assert.equal(planned.plan.cards[1].killerName, 'Widowmaker');
-    for (const card of planned.plan.cards) {
-      assert.ok(!card.diagnosis.some((line) => /none detected|no transcript/i.test(line)));
-    }
+    const beforeRows = (db.getRawDatabase().prepare('SELECT COUNT(*) AS n FROM lab_death_reels WHERE match_id = ?').get(m.id) as { n: number }).n;
+    const preview = planDeathCourt(ctx, m.id, { previewOnly: true });
+    const afterPreviewRows = (db.getRawDatabase().prepare('SELECT COUNT(*) AS n FROM lab_death_reels WHERE match_id = ?').get(m.id) as { n: number }).n;
+    assert.equal(afterPreviewRows, beforeRows, 'previewOnly must NOT insert orphan planned rows');
+    assert.equal(preview.candidates.length, 3, '300s + 312s kill-cam must merge to 1 (total 3 candidates: 300, 608, 750)');
+    assert.equal(preview.filteredOutCount, 1, '608s same-second kill/death overlap must be filtered');
+    assert.equal(preview.plan.includedCount, 2);
 
-    // Explicit selection of only k2
-    const picked = planDeathCourt(ctx, m.id, { selectedMarkerIds: [k2.id] });
+    // Selecting only d2 must still preserve true full-match ordinal & gap (NEVER "first death of the match"!)
+    const picked = planDeathCourt(ctx, m.id, { selectedMarkerIds: [d2.id], previewOnly: true });
     assert.equal(picked.plan.includedCount, 1);
-    assert.equal(picked.plan.cards[0].markerId, k2.id);
-    void k1;
+    assert.equal(picked.plan.cards[0].index, 3);
+    assert.equal(picked.plan.cards[0].sinceLastDeathSec, 142);
+    assert.ok(!picked.plan.cards[0].diagnosis[0].includes('first death'));
+    void d1;
   });
 
-  it('W4: Weekly Recap deduplicates overlapping kill + multikill markers within 4s', () => {
-    const m = db.createMatch({ game: 'valorant', map_name: 'Split', result: 'victory' });
+  it('W4: Weekly Recap never inflates multikill N, marks countsVerified=false, and excludes short replay fragments', () => {
+    const m = db.createMatch({ game: 'overwatch2', map_name: 'Rialto', result: 'victory', duration_sec: 960 });
     const c = db.createClip({
       match_id: m.id,
-      title: 'Split Match',
-      game: 'valorant',
+      title: 'Rialto Match',
+      game: 'overwatch2',
       source_type: 'segment',
-      file_path: path.join(clipsDir, 'split_vod_w4.mkv'),
-      duration_sec: 300,
+      file_path: path.join(clipsDir, 'rialto_vod_w4.mp4'),
+      duration_sec: 960,
       size_bytes: 1000,
     });
-    // 2 kills at t=100, t=102 + overlapping "Double Kill" multikill at t=103 => should count as 2 (NOT 4!)
-    db.createMarker({ clip_id: c.id, match_id: m.id, timestamp_sec: 100, kind: 'kill', label: 'Kill', source: 'valorant_scanner' });
-    db.createMarker({ clip_id: c.id, match_id: m.id, timestamp_sec: 102, kind: 'kill', label: 'Kill', source: 'valorant_scanner' });
-    db.createMarker({ clip_id: c.id, match_id: m.id, timestamp_sec: 103, kind: 'multikill', label: 'Double Kill', source: 'valorant_scanner' });
-    // Separate standalone Triple Kill at t=200 => +3 => total 5
-    db.createMarker({ clip_id: c.id, match_id: m.id, timestamp_sec: 200, kind: 'multikill', label: 'Triple Kill', source: 'valorant_scanner' });
+    // 2 kills at 100s/102s + overlapping "3K Multikill" at 103s => counted as 1 cluster (NOT 1+1+3=5!)
+    db.createMarker({ clip_id: c.id, match_id: m.id, timestamp_sec: 100, kind: 'kill', label: 'OW2 Elim', source: 'ow2_scanner' });
+    db.createMarker({ clip_id: c.id, match_id: m.id, timestamp_sec: 102, kind: 'kill', label: 'OW2 Elim', source: 'ow2_scanner' });
+    db.createMarker({ clip_id: c.id, match_id: m.id, timestamp_sec: 103, kind: 'multikill', label: '3K Multikill', source: 'ow2_scanner' });
+    // Separate standalone multikill at 200s => +1 => total 2 clusters
+    db.createMarker({ clip_id: c.id, match_id: m.id, timestamp_sec: 200, kind: 'multikill', label: '4K Multikill', source: 'ow2_scanner' });
+
+    // Short 2-second unlabeled replay-only fragment must NOT inflate totalMatches
+    const frag = db.createMatch({ game: 'overwatch2', duration_sec: 2 });
+    db.createClip({
+      match_id: frag.id,
+      title: 'Quick Replay',
+      game: 'overwatch2',
+      source_type: 'replay',
+      file_path: path.join(clipsDir, 'quick_frag.mp4'),
+      duration_sec: 2,
+      size_bytes: 500,
+    });
 
     const wrapped = computeSundaySquadWrapped(db, { days: 7 });
+    assert.equal(wrapped.countsVerified, false);
     assert.equal(wrapped.mostKills?.matchId, m.id);
-    assert.equal(wrapped.mostKills?.count, 5);
+    assert.equal(wrapped.mostKills?.count, 2);
   });
 });

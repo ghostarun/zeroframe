@@ -202,18 +202,35 @@ export function PlayerTelestrator({
     draftRef.current = [];
     setDraftPoints([]);
     if (pts.length < 2) return;
+    const optimisticId = `opt_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+    const ts = Number(playheadSec.toFixed(2));
+    const optimistic: CoachAnnotationRecord = {
+      id: optimisticId,
+      clip_id: clipId,
+      match_id: matchId,
+      timestamp_sec: ts,
+      duration_sec: 3.0,
+      kind: tool,
+      color,
+      label: '',
+      points: pts,
+      created_at: new Date().toISOString(),
+    };
+    // Optimistic render: visible immediately (<16ms) with zero blink while POST completes (P2-1)
+    setAnnotations((prev) => [...prev, optimistic]);
     try {
       const res = await api.createCoachAnnotation({
         clip_id: clipId,
         match_id: matchId,
-        timestamp_sec: Number(playheadSec.toFixed(2)),
+        timestamp_sec: ts,
         duration_sec: 3.0,
         kind: tool,
         color,
         points: pts,
       });
-      setAnnotations((prev) => [...prev, res.annotation]);
+      setAnnotations((prev) => prev.map((a) => (a.id === optimisticId ? res.annotation : a)));
     } catch (err) {
+      setAnnotations((prev) => prev.filter((a) => a.id !== optimisticId));
       onNotify(err instanceof Error ? err.message : 'Failed to save drawing');
     }
   };
@@ -273,6 +290,10 @@ export function PlayerTelestrator({
     );
   }, [annotations, playheadSec]);
 
+  // Aspect-correct viewBox so circles are true circles and arrows never skew on 16:9 / 21:9 frames (P2-2)
+  const vbW = 1000;
+  const vbH = fitted && fitted.width > 0 ? Math.max(100, Math.round(1000 * (fitted.height / fitted.width))) : 563;
+
   const renderShape = (
     key: string,
     kind: CoachAnnotationRecord['kind'],
@@ -281,14 +302,15 @@ export function PlayerTelestrator({
   ) => {
     if (pts.length < 2) return null;
     if (kind === 'stroke') {
-      const d = pts.map((p, i) => `${i === 0 ? 'M' : 'L'} ${p.x * 1000} ${p.y * 1000}`).join(' ');
+      const d = pts.map((p, i) => `${i === 0 ? 'M' : 'L'} ${p.x * vbW} ${p.y * vbH}`).join(' ');
       return (
         <path
           key={key}
           d={d}
           fill="none"
           stroke={strokeColor}
-          strokeWidth={5}
+          strokeWidth={4}
+          vectorEffect="non-scaling-stroke"
           strokeLinecap="round"
           strokeLinejoin="round"
         />
@@ -297,29 +319,35 @@ export function PlayerTelestrator({
     if (kind === 'arrow') {
       const p0 = pts[0]!;
       const p1 = pts[pts.length - 1]!;
-      const x1 = p0.x * 1000;
-      const y1 = p0.y * 1000;
-      const x2 = p1.x * 1000;
-      const y2 = p1.y * 1000;
+      const x1 = p0.x * vbW;
+      const y1 = p0.y * vbH;
+      const x2 = p1.x * vbW;
+      const y2 = p1.y * vbH;
       const angle = Math.atan2(y2 - y1, x2 - x1);
-      const head = 22;
+      const head = 18;
       const ax = x2 - head * Math.cos(angle - Math.PI / 6);
       const ay = y2 - head * Math.sin(angle - Math.PI / 6);
       const bx = x2 - head * Math.cos(angle + Math.PI / 6);
       const by = y2 - head * Math.sin(angle + Math.PI / 6);
       return (
-        <g key={key} stroke={strokeColor} strokeWidth={5} strokeLinecap="round" strokeLinejoin="round">
-          <line x1={x1} y1={y1} x2={x2} y2={y2} />
-          <polyline points={`${ax},${ay} ${x2},${y2} ${bx},${by}`} fill="none" />
+        <g
+          key={key}
+          stroke={strokeColor}
+          strokeWidth={4}
+          strokeLinecap="round"
+          strokeLinejoin="round"
+        >
+          <line x1={x1} y1={y1} x2={x2} y2={y2} vectorEffect="non-scaling-stroke" />
+          <polyline points={`${ax},${ay} ${x2},${y2} ${bx},${by}`} fill="none" vectorEffect="non-scaling-stroke" />
         </g>
       );
     }
     if (kind === 'circle') {
       const p0 = pts[0]!;
       const p1 = pts[pts.length - 1]!;
-      const cx = p0.x * 1000;
-      const cy = p0.y * 1000;
-      const r = Math.hypot((p1.x - p0.x) * 1000, (p1.y - p0.y) * 1000);
+      const cx = p0.x * vbW;
+      const cy = p0.y * vbH;
+      const r = Math.hypot((p1.x - p0.x) * vbW, (p1.y - p0.y) * vbH);
       return (
         <circle
           key={key}
@@ -328,7 +356,8 @@ export function PlayerTelestrator({
           r={r}
           fill="none"
           stroke={strokeColor}
-          strokeWidth={5}
+          strokeWidth={4}
+          vectorEffect="non-scaling-stroke"
         />
       );
     }
@@ -349,8 +378,8 @@ export function PlayerTelestrator({
       {fitted && fitted.width > 0 && fitted.height > 0 && (
         <svg
           ref={svgRef}
-          viewBox="0 0 1000 1000"
-          preserveAspectRatio="none"
+          viewBox={`0 0 ${vbW} ${vbH}`}
+          preserveAspectRatio="xMidYMid meet"
           aria-label="Telestrator canvas"
           data-testid="player-telestrator-svg"
           onPointerDown={handlePointerDown}
@@ -377,13 +406,13 @@ export function PlayerTelestrator({
         </svg>
       )}
 
-      {/* Floating Telestrator + Coach Tag Pill Bar (ONLY shown while Draw mode is active) */}
+      {/* Floating Telestrator + Coach Tag Pill Bar tucked at bottom-center (never blocks top objective HUD — P3-6) */}
       {drawMode && (
         <div
           onClick={(e) => e.stopPropagation()}
           style={{
             position: 'absolute',
-            top: 10,
+            bottom: 12,
             left: '50%',
             transform: 'translateX(-50%)',
             pointerEvents: 'auto',
@@ -518,19 +547,19 @@ export function PlayerTelestrator({
         </div>
       )}
 
-      {/* Saved Coach Tag chips pinned cleanly at bottom-left when tags exist */}
+      {/* Saved Coach Tag chips pinned cleanly at top-left (never covering bottom-left HP/squad HUD — P3-3) */}
       {tags.length > 0 && (
         <div
           onClick={(e) => e.stopPropagation()}
           style={{
             position: 'absolute',
             left: 10,
-            bottom: 10,
+            top: 10,
             pointerEvents: 'auto',
             display: 'flex',
             gap: 5,
             flexWrap: 'wrap',
-            maxWidth: '75%',
+            maxWidth: '58%',
           }}
         >
           {tags.slice(0, 8).map((t) => (

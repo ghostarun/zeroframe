@@ -34,6 +34,14 @@ function fmtTime(sec: number): string {
   return `${m}:${String(r).padStart(2, '0')}`;
 }
 
+function formatGameDisplay(g: string): string {
+  if (g === 'overwatch2') return 'Overwatch 2';
+  if (g === 'valorant') return 'Valorant';
+  if (g === 'the_finals') return 'THE FINALS';
+  if (g === 'marvel_rivals') return 'Marvel Rivals';
+  return 'Match';
+}
+
 export function DeathReelModal({
   match,
   onClose,
@@ -51,6 +59,7 @@ export function DeathReelModal({
   const [plan, setPlan] = useState<DeathReelPlan | null>(null);
   const [activeReel, setActiveReel] = useState<DeathReelRecord | null>(null);
   const [existingReels, setExistingReels] = useState<DeathReelRecord[]>([]);
+  const [showExistingPlayer, setShowExistingPlayer] = useState(false);
   const [job, setJob] = useState<LabAsyncJob | null>(null);
   const [rendering, setRendering] = useState(false);
   const [copiedId, setCopiedId] = useState<string | null>(null);
@@ -70,7 +79,7 @@ export function DeathReelModal({
     setLoading(true);
     setError(null);
     Promise.all([
-      api.planDeathReel({ matchId: match.id }),
+      api.planDeathReel({ matchId: match.id, previewOnly: true }),
       api.listDeathReels(match.id).catch(() => ({ reels: [] as DeathReelRecord[] })),
     ])
       .then(([planned, listed]) => {
@@ -78,7 +87,7 @@ export function DeathReelModal({
         setCandidates(planned.candidates ?? []);
         setFilteredOutCount(planned.filteredOutCount ?? 0);
         setPlan(planned.plan);
-        setActiveReel(planned.reel);
+        setActiveReel(null);
         const verifiedIds = (planned.candidates ?? [])
           .filter((c) => c.verified)
           .map((c) => c.markerId);
@@ -113,11 +122,17 @@ export function DeathReelModal({
   );
 
   const selectedCount = selectedIds.size;
-  const estDurationSec = useMemo(() => {
+  // Exact 90s budget cap: at minimum card duration (~6.4s), <=14 cards fit in 90s unless Allow >90s is checked (P1-2)
+  const effectiveRenderCount = useMemo(() => {
     if (selectedCount === 0) return 0;
-    const raw = selectedCount * 13.5;
-    return allowLonger ? Math.round(raw) : Math.min(90, Math.round(raw));
+    if (allowLonger) return Math.min(selectedCount, 45);
+    return Math.min(selectedCount, 14);
   }, [selectedCount, allowLonger]);
+  const estDurationSec = useMemo(() => {
+    if (effectiveRenderCount === 0) return 0;
+    const raw = effectiveRenderCount * 13.5;
+    return allowLonger ? Math.round(raw) : Math.min(90, Math.round(raw));
+  }, [effectiveRenderCount, allowLonger]);
 
   const toggleId = (id: string) => {
     setSelectedIds((prev) => {
@@ -160,7 +175,10 @@ export function DeathReelModal({
               if (latest.status === 'completed') {
                 const listed = await api.listDeathReels(match.id);
                 const matched = listed.reels.find((r) => r.id === planned.reel.id) ?? listed.reels[0] ?? null;
-                if (matched) setActiveReel(matched);
+                if (matched) {
+                  setActiveReel(matched);
+                  setShowExistingPlayer(true);
+                }
                 setExistingReels(listed.reels.filter((r) => r.status === 'completed' && r.output_path));
                 onNotify('Death Reel rendered!', 'mint');
               } else if (latest.status === 'cancelled') {
@@ -212,7 +230,7 @@ export function DeathReelModal({
       ? activeReel
       : existingReels[0] ?? null;
 
-  const matchTitle = match.map_name?.trim() || `${match.game.replace('_', ' ')} match`;
+  const matchTitle = match.map_name?.trim() || `${formatGameDisplay(match.game)} Match`;
 
   return (
     <div
@@ -322,6 +340,20 @@ export function DeathReelModal({
 
           {!loading && candidates.length > 0 && (
             <>
+              <div
+                style={{
+                  padding: '7px 10px',
+                  borderRadius: 8,
+                  background: 'var(--surface-2)',
+                  border: '1px solid var(--border)',
+                  fontSize: 11.5,
+                  color: 'var(--ink-muted)',
+                }}
+              >
+                <b style={{ color: 'var(--ink)' }}>Auto-detected candidates (unverified):</b>{' '}
+                Kill-cam echoes (within 15s) and same-second kill/death OCR overlaps are filtered automatically. Check thumbnails and uncheck any menu or non-death hits before rendering.
+              </div>
+
               {/* Selection Controls */}
               <div
                 style={{
@@ -466,7 +498,7 @@ export function DeathReelModal({
                             ? `Eliminated by ${c.killerName}`
                             : c.filterReason
                               ? `Filtered: ${c.filterReason}`
-                              : 'Gameplay death'}
+                              : 'Auto-detected death'}
                         </div>
                       </div>
                       <button
@@ -489,13 +521,13 @@ export function DeathReelModal({
             </>
           )}
 
-          {/* Inline Video Player when a completed Death Reel exists */}
+          {/* Inline Video Player when a completed Death Reel exists (collapsible so picker stays roomy — P3-4) */}
           {completedReel && !rendering && (
             <div
               style={{
                 borderRadius: 10,
                 border: '1px solid var(--border)',
-                background: '#07090d',
+                background: 'var(--surface-2)',
                 padding: 10,
                 display: 'flex',
                 flexDirection: 'column',
@@ -507,6 +539,15 @@ export function DeathReelModal({
                   Rendered Death Reel ({completedReel.death_count} deaths · {Math.round(completedReel.duration_sec)}s)
                 </span>
                 <div style={{ display: 'flex', gap: 6 }}>
+                  <button
+                    type="button"
+                    className="zf-btn zf-btn-ghost"
+                    style={{ fontSize: 11.5 }}
+                    onClick={() => setShowExistingPlayer((v) => !v)}
+                  >
+                    <Play size={11} />
+                    {showExistingPlayer ? 'Hide Preview' : 'Watch Preview'}
+                  </button>
                   <button
                     type="button"
                     className="zf-btn"
@@ -529,17 +570,19 @@ export function DeathReelModal({
                   )}
                 </div>
               </div>
-              <video
-                key={completedReel.id}
-                src={`/api/lab/death-court/${encodeURIComponent(completedReel.id)}/video`}
-                controls
-                style={{
-                  width: '100%',
-                  maxHeight: 280,
-                  borderRadius: 6,
-                  background: '#000',
-                }}
-              />
+              {showExistingPlayer && (
+                <video
+                  key={completedReel.id}
+                  src={`/api/lab/death-court/${encodeURIComponent(completedReel.id)}/video`}
+                  controls
+                  style={{
+                    width: '100%',
+                    maxHeight: 200,
+                    borderRadius: 6,
+                    background: '#000',
+                  }}
+                />
+              )}
             </div>
           )}
         </div>
@@ -579,7 +622,9 @@ export function DeathReelModal({
                   onClick={() => void handleRender()}
                 >
                   <Film size={13} />
-                  Render Death Reel ({selectedCount})
+                  {effectiveRenderCount < selectedCount
+                    ? `Render Latest ${effectiveRenderCount} of ${selectedCount} (90s cap)`
+                    : `Render Death Reel (${effectiveRenderCount})`}
                 </button>
               </>
             )}

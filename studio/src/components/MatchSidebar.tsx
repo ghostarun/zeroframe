@@ -47,6 +47,7 @@ interface MatchSidebarProps {
   search: string;
   storage: StorageQuotaStatus | null;
   scanningFolder: boolean;
+  libraryReadOnly?: boolean;
   analyzingMatchId?: string | null;
   onSortChange: (sort: MatchSortKey) => void;
   onFilterChange: (filter: MatchFilterKey) => void;
@@ -398,9 +399,11 @@ export function MatchSidebar(props: MatchSidebarProps) {
                     type="button"
                     className="zf-clip-icon-btn danger"
                     title={
-                      focusedMatch.clip_count <= 1
-                        ? 'Delete clip from library and disk'
-                        : `Delete match and all ${focusedMatch.clip_count} clips from library and disk`
+                      props.libraryReadOnly
+                        ? 'Remove from Canary library (real VOD file on disk is untouched)'
+                        : focusedMatch.clip_count <= 1
+                          ? 'Delete clip from library and disk'
+                          : `Delete match and all ${focusedMatch.clip_count} clips from library and disk`
                     }
                     onClick={() =>
                       void props.onDeleteMatch?.(focusedMatch).then(() => setFocusedMatchId(null))
@@ -858,7 +861,11 @@ export function MatchSidebar(props: MatchSidebarProps) {
                       <button
                         type="button"
                         className="zf-clip-icon-btn danger"
-                        title="Delete clip from library and disk"
+                        title={
+                          props.libraryReadOnly
+                            ? 'Remove from Canary library (real VOD file on disk is untouched)'
+                            : 'Delete clip from library and disk'
+                        }
                         onClick={() => void props.onDeleteClip?.(clip)}
                       >
                         <Trash2 size={11} />

@@ -117,7 +117,7 @@ export function WeeklyRecapModal({
             <div>
               <div style={{ fontSize: 14, fontWeight: 650 }}>Session Recap</div>
               <div style={{ fontSize: 11, color: 'var(--ink-muted)' }}>
-                Computed locally from your matches &amp; mic markers
+                Computed locally from your recorded matches
               </div>
             </div>
           </div>
@@ -168,7 +168,9 @@ export function WeeklyRecapModal({
                     {wrapped.record}
                   </div>
                   <div style={{ fontSize: 11, color: 'var(--ink-dim)' }}>
-                    {wrapped.totalMatches} match{wrapped.totalMatches === 1 ? '' : 'es'} · {wrapped.clipCount} clip{wrapped.clipCount === 1 ? '' : 's'}
+                    {wrapped.labeledMatches !== undefined && wrapped.labeledMatches < wrapped.totalMatches
+                      ? `${wrapped.labeledMatches} labeled of ${wrapped.totalMatches} matches · ${wrapped.clipCount} clips`
+                      : `${wrapped.totalMatches} match${wrapped.totalMatches === 1 ? '' : 'es'} · ${wrapped.clipCount} clip${wrapped.clipCount === 1 ? '' : 's'}`}
                   </div>
                 </div>
 
@@ -184,7 +186,7 @@ export function WeeklyRecapModal({
                   </div>
                 )}
 
-                {wrapped.mostKills && (
+                {wrapped.countsVerified === true && wrapped.mostKills && (
                   <div style={{ padding: 12, borderRadius: 8, background: 'var(--surface-2)', border: '1px solid var(--border)' }}>
                     <div style={{ fontSize: 11, color: 'var(--ink-muted)' }}>Top Frag Game</div>
                     <div className="mono" style={{ fontSize: 18, fontWeight: 700, marginTop: 2, color: 'var(--mint)' }}>
@@ -211,7 +213,7 @@ export function WeeklyRecapModal({
                   </div>
                 )}
 
-                {wrapped.mostDeaths && (
+                {wrapped.countsVerified === true && wrapped.mostDeaths && (
                   <div style={{ padding: 12, borderRadius: 8, background: 'var(--surface-2)', border: '1px solid var(--border)' }}>
                     <div style={{ fontSize: 11, color: 'var(--ink-muted)' }}>Toughest Match</div>
                     <div className="mono" style={{ fontSize: 18, fontWeight: 700, marginTop: 2, color: '#ff8a94' }}>
@@ -250,6 +252,15 @@ export function WeeklyRecapModal({
                   </div>
                 )}
               </div>
+
+              {wrapped.oldestMatchAt && (
+                <div style={{ fontSize: 11, color: 'var(--ink-dim)' }}>
+                  Library history starts {new Date(wrapped.oldestMatchAt).toLocaleDateString()}.
+                  {wrapped.countsVerified !== true
+                    ? ' Per-match kill/death leaderboards are hidden until scoreboard-verified.'
+                    : ''}
+                </div>
+              )}
 
               {/* Opt-in Discord Share */}
               <div style={{ borderTop: '1px solid var(--border)', paddingTop: 10 }}>

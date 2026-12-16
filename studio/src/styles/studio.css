@@ -15,6 +15,8 @@
   --bg-live: #070709;
   --bg-card: #0c0d10;
   --bg-card-hover: #14151a;
+  --surface-1: #0e1015;
+  --surface-2: #161820;
   --bg-selected: #17181f;
   --bg-hover: #14151a;
   --bg-btn: #14151a;
@@ -29,12 +31,14 @@
   --ink-on-accent: #1b110d;
 
   --line: #20222a;
+  --border: #2a2d38;
   --line-btn: #2c2f3a;
   --line-sep: #14151a;
   --line-muted-pill: #874736;
 
   --accent: #ff8c5a;
   --accent-rec: #ff5e4d;
+  --amber: #facc15;
   --mint: #7ad9a4;
   --mint-bg: #132820;
   --muted-pill-ink: #ffb290;
@@ -69,6 +73,8 @@
   --bg-live: #070709;
   --bg-card: #0c0d11;
   --bg-card-hover: #14151b;
+  --surface-1: #0f1016;
+  --surface-2: #171822;
   --bg-selected: #1a1518;
   --bg-hover: #15161c;
   --bg-btn: #14151a;
@@ -83,12 +89,14 @@
   --ink-on-accent: #ffffff;
 
   --line: #21222a;
+  --border: #2c2e3a;
   --line-btn: #2e303b;
   --line-sep: #14151b;
   --line-muted-pill: #8f3541;
 
   --accent: #ff4655;
   --accent-rec: #ff3b4b;
+  --amber: #facc15;
   --mint: #6fe3b5;
   --mint-bg: #112821;
   --muted-pill-ink: #ff9ba4;
@@ -104,6 +112,8 @@
   --bg-live: #070708;
   --bg-card: #0d0d10;
   --bg-card-hover: #16161a;
+  --surface-1: #111115;
+  --surface-2: #19191f;
   --bg-selected: #1c1913;
   --bg-hover: #16161b;
   --bg-btn: #151519;
@@ -118,12 +128,14 @@
   --ink-on-accent: #1a1306;
 
   --line: #222227;
+  --border: #2e2e36;
   --line-btn: #303038;
   --line-sep: #151518;
   --line-muted-pill: #8c6b2d;
 
   --accent: #f2b84b;
   --accent-rec: #ff6b52;
+  --amber: #facc15;
   --mint: #7cd4a6;
   --mint-bg: #13261f;
   --muted-pill-ink: #f6d590;
@@ -139,6 +151,8 @@
   --bg-live: #191a1c;
   --bg-card: #1f2024;
   --bg-card-hover: #27292f;
+  --surface-1: #202227;
+  --surface-2: #2a2c33;
   --bg-selected: #333438;
   --bg-hover: #2c2e33;
   --bg-btn: #343539;
@@ -153,12 +167,14 @@
   --ink-on-accent: #261b17;
 
   --line: #3a3c40;
+  --border: #44474f;
   --line-btn: #47494e;
   --line-sep: #101113;
   --line-muted-pill: #925342;
 
   --accent: #ff9261;
   --accent-rec: #ff755a;
+  --amber: #facc15;
   --mint: #89cfaa;
   --mint-bg: #253831;
   --muted-pill-ink: #ffb290;

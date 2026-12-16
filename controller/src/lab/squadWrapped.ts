@@ -1,5 +1,6 @@
 import crypto from 'node:crypto';
 import type { ZeroFrameDB } from '../db.js';
+import { isTrustedMarker } from '../services/markerTrust.js';
 import { ensureLabSchema } from './labDb.js';
 
 /**
@@ -173,10 +174,15 @@ export interface SundaySquadWrapped {
   days: number;
   squadId: string;
   totalMatches: number;
+  labeledMatches: number;
+  unlabeledMatches: number;
   wins: number;
   losses: number;
   record: string;
   clipCount: number;
+  oldestMatchAt: string | null;
+  /** False when kill/death totals come from unverified heuristic markers rather than scoreboard OCR (P0-2). */
+  countsVerified: boolean;
   topGame: { game: string; matches: number } | null;
   mostKills: WrappedMatchAward | null;
   mostDeaths: WrappedMatchAward | null;
@@ -232,19 +238,43 @@ export function computeSundaySquadWrapped(
   const endIso = end.toISOString();
   const squadId = opts.squadId || 'default';
 
-  const matches = raw
-    .prepare('SELECT id, game, map_name, result FROM matches WHERE started_at >= ? AND started_at <= ?')
-    .all(startIso, endIso) as Array<{ id: string; game: string; map_name: string | null; result: string | null }>;
+  const rawMatches = raw
+    .prepare(
+      `SELECT m.id, m.game, m.map_name, m.result, m.started_at, m.duration_sec,
+              EXISTS(SELECT 1 FROM clips c WHERE c.match_id = m.id AND c.source_type = 'segment') AS has_segment,
+              (SELECT COUNT(*) FROM clips c WHERE c.match_id = m.id) AS clip_cnt
+         FROM matches m
+        WHERE m.started_at >= ? AND m.started_at <= ?`,
+    )
+    .all(startIso, endIso) as Array<{
+    id: string;
+    game: string;
+    map_name: string | null;
+    result: string | null;
+    started_at: string;
+    duration_sec: number;
+    has_segment: number;
+    clip_cnt: number;
+  }>;
+
+  // Exclude short replay-only fragments (<90s without a full-match segment) from match counts (P2-6)
+  const matches = rawMatches.filter(
+    (m) => m.has_segment === 1 || m.clip_cnt === 0 || (m.duration_sec ?? 0) >= 90 || Boolean(m.result),
+  );
 
   let wins = 0;
   let losses = 0;
+  let oldestMatchAt: string | null = null;
   const gameCounts = new Map<string, number>();
   for (const m of matches) {
     gameCounts.set(m.game, (gameCounts.get(m.game) ?? 0) + 1);
     const r = (m.result ?? '').toLowerCase();
     if (/(victory|win)/.test(r)) wins++;
     else if (/(defeat|loss|lose|lost)/.test(r)) losses++;
+    if (!oldestMatchAt || m.started_at < oldestMatchAt) oldestMatchAt = m.started_at;
   }
+  const labeledMatches = wins + losses;
+  const unlabeledMatches = Math.max(0, matches.length - labeledMatches);
   let topGame: SundaySquadWrapped['topGame'] = null;
   for (const [game, n] of gameCounts) {
     if (!topGame || n > topGame.matches) topGame = { game, matches: n };
@@ -262,6 +292,7 @@ export function computeSundaySquadWrapped(
   const markers = raw
     .prepare(
       `SELECT m.id, m.clip_id, m.kind, m.label, m.confidence, m.source, m.review_state,
+              COALESCE(m.dismissed, 0) AS dismissed,
               COALESCE(m.timestamp_sec, 0) AS timestamp_sec,
               COALESCE(m.match_id, c.match_id) AS match_id
          FROM markers m LEFT JOIN clips c ON c.id = m.clip_id
@@ -280,55 +311,36 @@ export function computeSundaySquadWrapped(
     confidence: number;
     source: string | null;
     review_state: string | null;
+    dismissed: number;
     timestamp_sec: number;
     match_id: string | null;
   }>;
 
-  const parseMultiKillCount = (label: string, kind: string): number => {
-    const numMatch = /\b([2-6])\s*[kK]\b/.exec(label);
-    if (numMatch) return Number(numMatch[1]);
-    if (/\bace\b|5x|penta/i.test(label) || kind === 'ace') return 5;
-    if (/\bquad|4x/i.test(label)) return 4;
-    if (/\btriple|3x/i.test(label)) return 3;
-    if (/\bdouble|2x/i.test(label)) return 2;
-    return 1;
-  };
-
   const kills = new Map<string, number>();
   const deaths = new Map<string, number>();
   let loudest: SundaySquadWrapped['loudestPeak'] = null;
-  // Track active 4s kill cluster per clip so overlapping kill + multikill markers never double-count
-  const lastKillByClip = new Map<string, { t: number; clusterCount: number; hasMulti: boolean }>();
+  // Deduplicate kill clusters within 4s and NEVER sum inflated scanner multikill N (P0-2)
+  const lastKillByClip = new Map<string, number>();
+  const lastDeathByClip = new Map<string, number>();
   for (const mk of markers) {
+    if (!isTrustedMarker(mk)) continue;
     const mid = mk.match_id ?? '';
+    const ck = mk.clip_id ?? mid;
     if (mk.kind === 'kill' || mk.kind === 'multikill' || mk.kind === 'ace') {
-      const n = mk.kind === 'kill' ? 1 : parseMultiKillCount(mk.label, mk.kind);
-      const isMulti = mk.kind !== 'kill';
-      const ck = mk.clip_id ?? mid;
-      const prev = lastKillByClip.get(ck);
-      if (prev && Math.abs(mk.timestamp_sec - prev.t) <= 4) {
-        if (isMulti) {
-          const delta = Math.max(0, n - prev.clusterCount);
-          if (delta > 0) kills.set(mid, (kills.get(mid) ?? 0) + delta);
-          lastKillByClip.set(ck, {
-            t: mk.timestamp_sec,
-            clusterCount: Math.max(prev.clusterCount, n),
-            hasMulti: true,
-          });
-        } else if (!prev.hasMulti) {
-          kills.set(mid, (kills.get(mid) ?? 0) + 1);
-          lastKillByClip.set(ck, {
-            t: mk.timestamp_sec,
-            clusterCount: prev.clusterCount + 1,
-            hasMulti: false,
-          });
-        }
-      } else {
-        kills.set(mid, (kills.get(mid) ?? 0) + n);
-        lastKillByClip.set(ck, { t: mk.timestamp_sec, clusterCount: n, hasMulti: isMulti });
+      const prevT = lastKillByClip.get(ck);
+      if (prevT === undefined || Math.abs(mk.timestamp_sec - prevT) > 4) {
+        kills.set(mid, (kills.get(mid) ?? 0) + 1);
+        lastKillByClip.set(ck, mk.timestamp_sec);
       }
     }
-    if (mk.kind === 'death') deaths.set(mid, (deaths.get(mid) ?? 0) + 1);
+    if (mk.kind === 'death') {
+      const prevD = lastDeathByClip.get(ck);
+      const deathGap = mk.source === 'manual' ? 0 : 15;
+      if (prevD === undefined || deathGap === 0 || Math.abs(mk.timestamp_sec - prevD) >= deathGap) {
+        deaths.set(mid, (deaths.get(mid) ?? 0) + 1);
+        lastDeathByClip.set(ck, mk.timestamp_sec);
+      }
+    }
     if (mk.kind === 'hype' || mk.kind === 'laugh' || mk.kind === 'rage') {
       // Only use real measured +dB deltas from the label; never fabricate dB from confidence (P2-9)
       const m = /([+-]?\d+(?:\.\d+)?)\s*dB(?!FS)/i.exec(mk.label);
@@ -374,10 +386,14 @@ export function computeSundaySquadWrapped(
     days,
     squadId,
     totalMatches: matches.length,
+    labeledMatches,
+    unlabeledMatches,
     wins,
     losses,
     record: `${wins}W-${losses}L`,
     clipCount,
+    oldestMatchAt,
+    countsVerified: false,
     topGame,
     mostKills: award(kills),
     mostDeaths: award(deaths),
