@@ -313,6 +313,17 @@ export function App() {
   const [wayfinderOpen, setWayfinderOpen] = useState(false);
   const wayfinderAutoCheckedRef = useRef(false);
   const [settingsInitialTab, setSettingsInitialTab] = useState<'obs' | 'alerts' | 'optimizer' | 'system'>('obs');
+  const [settingsTabNonce, setSettingsTabNonce] = useState(0);
+  const [widgetTroubleshootFeedback, setWidgetTroubleshootFeedback] = useState<{
+    ok: boolean;
+    message: string;
+    ts: number;
+  } | null>(null);
+  const openSettingsSection = useCallback((section: 'obs' | 'alerts' | 'optimizer' | 'system') => {
+    setSettingsInitialTab(section);
+    setSettingsTabNonce((n) => n + 1);
+    setTab('settings');
+  }, []);
   const [optimizingFps, setOptimizingFps] = useState(false);
   const [playbackSpeedIdx, setPlaybackSpeedIdx] = useState(3);
   const [loopSelection, setLoopSelection] = useState(false);
@@ -380,49 +391,98 @@ export function App() {
   const refreshMatchesRef = useRef(refreshMatches);
   refreshMatchesRef.current = refreshMatches;
 
-  const refreshSystem = useCallback(async () => {
-    try {
-      const [st, cfg, chk, fpsSess, perf, pf, opt, hlth] = await Promise.all([
-        api.getStatus(),
-        api.getSettings(),
-        api.getSetupCheck(),
-        api.getFpsSessions(20),
-        api.getPerfLogs().catch(() => null),
-        api.getPreflight().catch(() => null),
-        api.getFpsOptimizer().catch(() => null),
-        api.getHealth().catch(() => null),
-      ]);
-      setStatus(st);
-      if (hlth) setHealth(hlth);
-      setSettings(cfg.settings);
-      setSetup(chk);
-      if (st.matchDetector) setMatchDetector(st.matchDetector);
-      if (st.fpsGuard) setFpsGuard(st.fpsGuard);
-      setFpsSessions(fpsSess.sessions);
-      if (perf?.summary) setPerfLogs(perf.summary);
-      if (pf?.preflight) {
-        setPreflight(pf.preflight);
-        if (!wayfinderAutoCheckedRef.current) {
-          wayfinderAutoCheckedRef.current = true;
-          try {
-            const done = window.localStorage.getItem('zeroframe_wayfinder_done_v1') === '1';
-            if (!done && !pf.preflight.overallReady) {
-              setWayfinderOpen(true);
+  const lastExpensiveRefreshAtRef = useRef<number>(0);
+  const systemInFlightRef = useRef<Promise<void> | null>(null);
+  const sseDebounceTimerRef = useRef<number | null>(null);
+  const ssePendingKindRef = useRef<'status' | 'matches_and_status' | null>(null);
+  const lastPlayheadUiRef = useRef<number>(0);
+
+  const refreshSystem = useCallback(async (opts?: { includeExpensive?: boolean }) => {
+    if (systemInFlightRef.current) return systemInFlightRef.current;
+    const now = Date.now();
+    const runExpensive =
+      opts?.includeExpensive === true ||
+      lastExpensiveRefreshAtRef.current === 0 ||
+      now - lastExpensiveRefreshAtRef.current > 60_000;
+
+    const job = (async () => {
+      try {
+        if (!runExpensive) {
+          // Fast path (SSE bursts): ONLY 2 cheap in-memory calls (zero sync fs probes, zero OBS preflight roundtrips)
+          const [st, cfg] = await Promise.all([api.getStatus(), api.getSettings()]);
+          setStatus(st);
+          setSettings(cfg.settings);
+          if (st.matchDetector) setMatchDetector(st.matchDetector);
+          if (st.fpsGuard) setFpsGuard(st.fpsGuard);
+          setInactivityCountdown(st.inactivityCountdown ?? null);
+          return;
+        }
+
+        lastExpensiveRefreshAtRef.current = now;
+        const [st, cfg, chk, fpsSess, perf, pf, opt, hlth] = await Promise.all([
+          api.getStatus(),
+          api.getSettings(),
+          api.getSetupCheck(),
+          api.getFpsSessions(60),
+          api.getPerfLogs().catch(() => null),
+          api.getPreflight().catch(() => null),
+          api.getFpsOptimizer().catch(() => null),
+          api.getHealth().catch(() => null),
+        ]);
+        setStatus(st);
+        if (hlth) setHealth(hlth);
+        setSettings(cfg.settings);
+        setSetup(chk);
+        if (st.matchDetector) setMatchDetector(st.matchDetector);
+        if (st.fpsGuard) setFpsGuard(st.fpsGuard);
+        setFpsSessions(fpsSess.sessions);
+        if (perf?.summary) setPerfLogs(perf.summary);
+        if (pf?.preflight) {
+          setPreflight(pf.preflight);
+          if (!wayfinderAutoCheckedRef.current) {
+            wayfinderAutoCheckedRef.current = true;
+            try {
+              const done = window.localStorage.getItem('zeroframe_wayfinder_done_v1') === '1';
+              if (!done && !pf.preflight.overallReady) {
+                setWayfinderOpen(true);
+              }
+            } catch {
+              // ignore storage restrictions
             }
-          } catch {
-            // ignore storage restrictions
           }
         }
+        if (opt?.optimizer) setOptimizer(opt.optimizer);
+        setInactivityCountdown(st.inactivityCountdown ?? null);
+      } catch {
+        // ignore transient network glitches
+      } finally {
+        systemInFlightRef.current = null;
       }
-      if (opt?.optimizer) setOptimizer(opt.optimizer);
-      setInactivityCountdown(st.inactivityCountdown ?? null);
-    } catch {
-      // ignore
-    }
+    })();
+
+    systemInFlightRef.current = job;
+    return job;
   }, []);
 
   const refreshSystemRef = useRef(refreshSystem);
   refreshSystemRef.current = refreshSystem;
+
+  // Coalesce bursty SSE events (750ms trailing debounce, single-flight) so 10 events = 1 fast refresh instead of 80 requests
+  const scheduleSseRefresh = useCallback((kind: 'status' | 'matches_and_status') => {
+    if (ssePendingKindRef.current !== 'matches_and_status') {
+      ssePendingKindRef.current = kind;
+    }
+    if (sseDebounceTimerRef.current !== null) return;
+    sseDebounceTimerRef.current = window.setTimeout(() => {
+      const pending = ssePendingKindRef.current;
+      ssePendingKindRef.current = null;
+      sseDebounceTimerRef.current = null;
+      if (pending === 'matches_and_status') {
+        void refreshMatchesRef.current();
+      }
+      void refreshSystemRef.current({ includeExpensive: false });
+    }, 750);
+  }, []);
 
   // Live 1s ticking timer ONLY while an OW2 inactivity kickout countdown is active (0 timers when idle)
   useEffect(() => {
@@ -489,30 +549,46 @@ export function App() {
       .catch(() => {});
   }, [refreshSystem]);
 
-  // Listen to native WebView2 folder picker response
+  // Listen to native WebView2 responses (folder picker + verified widget troubleshooter ack)
   useEffect(() => {
     const w = window as unknown as {
       chrome?: { webview?: { addEventListener?: (ev: string, fn: (e: { data: unknown }) => void) => void; removeEventListener?: (ev: string, fn: (e: { data: unknown }) => void) => void } };
     };
     const handler = (e: { data: unknown }) => {
-      const data = e.data as { type?: string; path?: string } | null;
+      const data = e.data as {
+        type?: string;
+        path?: string;
+        ok?: boolean;
+        message?: string;
+        prefsChanged?: boolean;
+      } | null;
       if (data?.type === 'folderPicked' && data.path) {
         void api
           .updateSettings({ clipsDir: data.path })
           .then(async () => {
             await api.scanFolder();
             await refreshMatches();
-            await refreshSystem();
+            await refreshSystem({ includeExpensive: true });
             notify(`Clips folder updated to ${data.path}`, 'mint');
           })
           .catch((err) => notify(err instanceof Error ? err.message : 'Folder update failed'));
+      } else if (data?.type === 'widgetTroubleshootResult' && data.message) {
+        const ok = Boolean(data.ok);
+        setWidgetTroubleshootFeedback({ ok, message: data.message, ts: Date.now() });
+        notify(data.message, ok ? 'mint' : 'accent');
+        if (data.prefsChanged) {
+          void api
+            .getWidgetPrefs()
+            .then((r) => setWidgetPrefs(r.prefs))
+            .catch(() => {});
+        }
       }
     };
     w.chrome?.webview?.addEventListener?.('message', handler);
     return () => w.chrome?.webview?.removeEventListener?.('message', handler);
   }, [notify, refreshMatches, refreshSystem]);
 
-  // Real-time SSE subscription — mounted ONCE for app lifetime (zero teardown churn! Claude P1-10)
+  // Real-time SSE subscription — mounted ONCE for app lifetime (coalesced refresh; zero request storms)
   useEffect(() => {
     const unsubscribe = subscribeEvents(
       (eventName, payload) => {
@@ -524,8 +600,7 @@ export function App() {
           setFpsGuard(payload as FpsGuardReport);
         } else if (eventName === 'analysis.completed') {
           setAnalyzingMatchId(null);
-          void refreshMatchesRef.current();
-          void refreshSystemRef.current();
+          scheduleSseRefresh('matches_and_status');
           const job = (payload as { job?: { markers_added?: number } } | null)?.job;
           const added = job?.markers_added ?? 0;
           notify(
@@ -551,8 +626,7 @@ export function App() {
           eventName === 'clips.scanned' ||
           eventName === 'scanner.completed'
         ) {
-          void refreshMatchesRef.current();
-          void refreshSystemRef.current();
+          scheduleSseRefresh('matches_and_status');
         } else if (eventName === 'queue.alert' && payload) {
           const ev = payload as { kind?: string; title?: string; game?: GameId; kickEpoch?: number | null; kickAtIso?: string | null; remainingSec?: number | null };
           if (ev.kind === 'inactivity_warning' && typeof ev.kickEpoch === 'number') {
@@ -573,15 +647,21 @@ export function App() {
         } else if (eventName === 'capture.error' && payload) {
           const ce = payload as { action?: string; message?: string };
           notify(`Capture error${ce.action ? ` (${ce.action})` : ''}: ${ce.message || 'Check OBS recording settings'}`);
-          void refreshSystemRef.current();
+          scheduleSseRefresh('status');
         } else if (eventName === 'status.changed') {
-          void refreshSystemRef.current();
+          scheduleSseRefresh('status');
         }
       },
       () => {},
     );
-    return unsubscribe;
-  }, []);
+    return () => {
+      unsubscribe();
+      if (sseDebounceTimerRef.current !== null) {
+        window.clearTimeout(sseDebounceTimerRef.current);
+        sseDebounceTimerRef.current = null;
+      }
+    };
+  }, [scheduleSseRefresh, notify]);
 
   // When selectedClip changes: load duration, default trim range, waveform, and idle filmstrip
   useEffect(() => {
@@ -1566,10 +1646,7 @@ export function App() {
         location: 'Settings › Alerts',
         keywords: 'ntfy phone push discord webhook queue alert afk',
         icon: 'alerts',
-        onSelect: () => {
-          setSettingsInitialTab('alerts');
-          setTab('settings');
-        },
+        onSelect: () => openSettingsSection('alerts'),
       },
       {
         id: 'stream-extension',
@@ -1589,10 +1666,7 @@ export function App() {
         location: 'Settings › PC Optimizer',
         keywords: 'fps optimizer lag stutter performance ini settings',
         icon: 'fps',
-        onSelect: () => {
-          setSettingsInitialTab('optimizer');
-          setTab('settings');
-        },
+        onSelect: () => openSettingsSection('optimizer'),
       },
       {
         id: 'game-hubs-fps',
@@ -1656,10 +1730,7 @@ export function App() {
                 border: `1px solid ${updateInfo?.updateAvailable ? 'rgba(255, 146, 97, 0.5)' : 'var(--border)'}`,
                 color: updateInfo?.updateAvailable ? 'var(--accent)' : 'var(--ink-muted)',
               }}
-              onClick={() => {
-                setSettingsInitialTab('obs');
-                setTab('settings');
-              }}
+              onClick={() => openSettingsSection('obs')}
             >
               v{preflight?.version || updateInfo?.currentVersion}
               {updateInfo?.updateAvailable ? ' ↑' : ''}
@@ -1923,12 +1994,12 @@ export function App() {
                 </div>
 
                 <div>
-                  <div style={{ fontSize: 11, color: 'var(--ink-muted)', marginBottom: 5 }}>Surface Transparency</div>
+                  <div style={{ fontSize: 11, color: 'var(--ink-muted)', marginBottom: 5 }}>Card Surface Contrast</div>
                   <div style={{ display: 'flex', gap: 5 }}>
                     {([
-                      { id: 'solid', label: 'Solid' },
-                      { id: 'subtle', label: 'Subtle' },
-                      { id: 'glass', label: 'Glass' },
+                      { id: 'solid', label: 'Flat' },
+                      { id: 'subtle', label: 'Tinted' },
+                      { id: 'glass', label: 'Elevated' },
                     ] as const).map((s) => (
                       <button
                         key={s.id}
@@ -2277,15 +2348,24 @@ export function App() {
                         }}
                         onTimeUpdate={(e) => {
                           const cur = e.currentTarget.currentTime;
-                          setPlayheadSec(cur);
                           if (loopSelection && trimEnd > trimStart + 0.5 && cur >= trimEnd) {
                             e.currentTarget.currentTime = trimStart;
+                            lastPlayheadUiRef.current = trimStart;
+                            setPlayheadSec(trimStart);
                             return;
                           }
                           if (auditioning && cur >= trimEnd) {
                             e.currentTarget.pause();
                             stopStemAudition();
                             setAuditioning(false);
+                            lastPlayheadUiRef.current = cur;
+                            setPlayheadSec(cur);
+                            return;
+                          }
+                          // Throttle React tree commits during playback to <= 5 Hz (200 ms) while keeping loop/audition exact
+                          if (Math.abs(cur - lastPlayheadUiRef.current) >= 0.2) {
+                            lastPlayheadUiRef.current = cur;
+                            setPlayheadSec(cur);
                           }
                         }}
                       />
@@ -2740,12 +2820,12 @@ export function App() {
           <Suspense fallback={<div style={{ padding: 32, color: 'var(--ink-muted)' }}>Loading workspace…</div>}>
             <CaptureGuardView
           workspace={tab}
+          channel={health?.channel ?? 'stable'}
           initialSettingsTab={settingsInitialTab}
+          initialSettingsTabNonce={settingsTabNonce}
+          widgetTroubleshootFeedback={widgetTroubleshootFeedback}
           onOpenWayfinder={() => setWayfinderOpen(true)}
-          onNavigateSettings={(section) => {
-            setSettingsInitialTab(section);
-            setTab('settings');
-          }}
+          onNavigateSettings={(section) => openSettingsSection(section)}
           status={status}
           settings={settings}
           onToggleAlertChannels={async (patch) => {
@@ -3122,15 +3202,9 @@ export function App() {
           }}
           onWidgetTroubleshoot={(action) => {
             if (!postNativeMessage({ type: 'widgetTroubleshoot', action })) {
-              notify('Widget Troubleshooter requires the ZeroFrame desktop app window.');
-            } else {
-              const labels: Record<typeof action, string> = {
-                test_spawn: 'Widget forced visible (TopMost, zero focus steal)',
-                snap_secondary: 'Widget snapped to 2nd monitor top-right',
-                snap_primary: 'Widget snapped to primary monitor top-right',
-                reset_defaults: 'Widget position & defaults reset',
-              };
-              notify(labels[action], 'mint');
+              const msg = 'Widget Troubleshooter requires the ZeroFrame desktop app window.';
+              setWidgetTroubleshootFeedback({ ok: false, message: msg, ts: Date.now() });
+              notify(msg);
             }
           }}
         />
@@ -3335,10 +3409,7 @@ export function App() {
               'mint',
             );
           }}
-          onOpenSetup={() => {
-            setSettingsInitialTab('alerts');
-            setTab('settings');
-          }}
+          onOpenSetup={() => openSettingsSection('alerts')}
           onDismiss={() => setSessionAlertsOpen(false)}
         />
       )}

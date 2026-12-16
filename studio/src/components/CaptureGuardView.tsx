@@ -60,7 +60,7 @@ interface CaptureGuardViewProps {
   onVideoChange: (width: number, height: number, fps: number, quality: 'compact' | 'balanced' | 'high') => void;
   onSaveReplay: () => void;
   onMinimizeToTray: () => void;
-  onSampleFps: () => void;
+  onSampleFps: () => Promise<void> | void;
   onOptimizeFps: () => void;
   onReconnectObs: () => void;
   onInstallObsProfile: () => void;
@@ -84,6 +84,8 @@ interface CaptureGuardViewProps {
   optimizer?: FpsOptimizerReport | null;
   updateInfo?: ReleaseUpdateInfo | null;
   workspace?: 'capture' | 'stream' | 'settings';
+  channel?: 'canary' | 'stable';
+  widgetTroubleshootFeedback?: { ok: boolean; message: string; ts: number } | null;
   onInstallObs?: () => Promise<void>;
   onLaunchObs?: () => Promise<void>;
   onToggleAutoStartObs?: (enabled: boolean) => Promise<void>;
@@ -101,6 +103,7 @@ interface CaptureGuardViewProps {
   onOpenWayfinder?: () => void;
   onNavigateSettings?: (section: 'obs' | 'alerts' | 'optimizer' | 'system') => void;
   initialSettingsTab?: 'obs' | 'alerts' | 'optimizer' | 'system';
+  initialSettingsTabNonce?: number;
   onToggleAlertChannels?: (patch: {
     enabled?: boolean;
     ntfyEnabled?: boolean;
@@ -156,6 +159,7 @@ export function CaptureGuardView(props: CaptureGuardViewProps) {
     Boolean(props.settings?.streamExtensionEnabled),
   );
   const [streamExtBusy, setStreamExtBusy] = useState(false);
+  const [streamExtError, setStreamExtError] = useState<string | null>(null);
   useEffect(() => {
     setAutoAudioOn(Boolean(props.settings?.autoAudioHighlightsEnabled));
     setAutoQuotaOn(Boolean(props.settings?.autoQuotaDeleteEnabled));
@@ -170,7 +174,7 @@ export function CaptureGuardView(props: CaptureGuardViewProps) {
     if (props.initialSettingsTab) {
       setSettingsTab(props.initialSettingsTab);
     }
-  }, [props.initialSettingsTab]);
+  }, [props.initialSettingsTab, props.initialSettingsTabNonce]);
   const [ntfyUrlDraft, setNtfyUrlDraft] = useState('');
   const [ntfyTokenDraft, setNtfyTokenDraft] = useState('');
   const [discordWebhookDraft, setDiscordWebhookDraft] = useState('');
@@ -391,6 +395,7 @@ export function CaptureGuardView(props: CaptureGuardViewProps) {
                 onClick={async () => {
                   const next = !streamExtEnabled;
                   setStreamExtBusy(true);
+                  setStreamExtError(null);
                   try {
                     const res = await fetch('/api/stream/extension/toggle', {
                       method: 'POST',
@@ -399,13 +404,24 @@ export function CaptureGuardView(props: CaptureGuardViewProps) {
                     });
                     if (res.ok) {
                       setStreamExtEnabled(next);
+                    } else {
+                      const errData = await res.json().catch(() => ({}));
+                      setStreamExtError((errData as { error?: string }).error || `Failed to toggle Stream module (HTTP ${res.status})`);
                     }
+                  } catch (err) {
+                    setStreamExtError(err instanceof Error ? err.message : 'Failed to reach controller');
                   } finally {
                     setStreamExtBusy(false);
                   }
                 }}
               />
             </div>
+
+            {streamExtError && (
+              <div style={{ fontSize: 11.5, color: '#fca5a5', padding: '6px 9px', borderRadius: 6, background: 'rgba(255,70,85,0.12)', border: '1px solid rgba(255,70,85,0.35)' }}>
+                {streamExtError}
+              </div>
+            )}
 
             {streamExtEnabled && (
               <Suspense
@@ -444,7 +460,13 @@ export function CaptureGuardView(props: CaptureGuardViewProps) {
               </strong>
               <span className="zf-mini-badge ok">
                 <ShieldCheck size={10} style={{ display: 'inline', marginRight: 4, verticalAlign: '-1px' }} />
-                Anti-Cheat Safe · WGC
+                {backend?.captureMethod === 'wgc'
+                  ? 'Capture: WGC (Zero Injection)'
+                  : backend?.captureMethod === 'game_capture'
+                    ? 'Capture: Stock OBS Game Capture'
+                    : backend?.captureMethod === 'desktop_duplication'
+                      ? 'Capture: Display Capture'
+                      : 'Capture: Stock OBS'}
               </span>
             </div>
             <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
@@ -480,13 +502,15 @@ export function CaptureGuardView(props: CaptureGuardViewProps) {
           <div style={{ padding: '0 24px' }}>
             <GameHubPanel
               activeGame={activeGameId}
+              activeCaptureMethod={backend?.captureMethod ?? null}
               activeProcess={props.status?.gameWatcher?.activeProcess ?? null}
               fpsSessions={props.fpsSessions}
               perfLog={props.perfLogs}
               fpsGuard={guard}
+              widgetTroubleshootFeedback={props.widgetTroubleshootFeedback}
               onSelectGame={props.onSwitchGameProfile}
               onRunFpsGuard={async () => {
-                props.onSampleFps();
+                await props.onSampleFps();
               }}
               onWidgetTroubleshoot={(action) => props.onWidgetTroubleshoot?.(action)}
               onOpenExternalUrl={(url) => props.onOpenExternalUrl?.(url)}
@@ -509,17 +533,25 @@ export function CaptureGuardView(props: CaptureGuardViewProps) {
                 <div className="zf-choice" role="group" aria-label="Capture style">
                   <button
                     type="button"
+                    className={mode === 'session_continuous' ? 'active' : ''}
+                    title="Recommended: records continuously from launch to exit and splits matches offline"
+                    onClick={() => props.onModeChange('session_continuous')}
+                  >
+                    Continuous
+                  </button>
+                  <button
+                    type="button"
                     className={mode === 'full_match' ? 'active' : ''}
                     onClick={() => props.onModeChange('full_match')}
                   >
-                    Auto Full Match
+                    Auto Match
                   </button>
                   <button
                     type="button"
                     className={mode === 'competitive_replay' ? 'active' : ''}
                     onClick={() => props.onModeChange('competitive_replay')}
                   >
-                    Instant Replay (F8)
+                    Replay (F8)
                   </button>
                 </div>
               </div>
@@ -762,17 +794,23 @@ export function CaptureGuardView(props: CaptureGuardViewProps) {
               )}
 
               <div style={{ paddingTop: 10, borderTop: '1px solid var(--line)', marginTop: 'auto' }}>
-                <div className="zf-shortcut-strip">
-                  <div className="zf-shortcut-tile">
-                    <kbd>F8</kbd> <span>Save clip</span>
+                {props.channel !== 'canary' ? (
+                  <div className="zf-shortcut-strip">
+                    <div className="zf-shortcut-tile">
+                      <kbd>F8</kbd> <span>Save clip</span>
+                    </div>
+                    <div className="zf-shortcut-tile">
+                      <kbd>F9</kbd> <span>Rec on/off</span>
+                    </div>
+                    <div className="zf-shortcut-tile">
+                      <kbd>F10</kbd> <span>Bookmark</span>
+                    </div>
                   </div>
-                  <div className="zf-shortcut-tile">
-                    <kbd>F9</kbd> <span>Rec on/off</span>
+                ) : (
+                  <div style={{ fontSize: 11, color: 'var(--ink-muted)' }}>
+                    Global hotkeys (F8/F9/F10) are intentionally disabled in Canary so they never conflict with Stable.
                   </div>
-                  <div className="zf-shortcut-tile">
-                    <kbd>F10</kbd> <span>Bookmark</span>
-                  </div>
-                </div>
+                )}
                 <div style={{ display: 'flex', gap: 8, marginTop: 10, flexWrap: 'wrap' }}>
                   <button type="button" className="zf-btn" onClick={props.onPickClipsFolder}>
                     <FolderOpen size={12} />
@@ -1150,30 +1188,8 @@ export function CaptureGuardView(props: CaptureGuardViewProps) {
                   ? 'Ultra-light strip: shows recording status & clips count during game only — pauses RTSS FPS reads and all perf logging.'
                   : props.widgetPrefs.TelemetryMode === 'live_metrics'
                     ? 'Shows recording status, clips count & live FPS on your 2nd monitor without writing perf logs to disk.'
-                    : 'Shows live metrics, recording status & clips count, and records FPS drops & focus-steal events for post-game review.'}
-              </div>
-
-              <div className="zf-setting-row">
-                <span>Enable 2nd-monitor widget</span>
-                <button
-                  type="button"
-                  className={`zf-switch ${props.widgetPrefs.Visible ? '' : 'off'}`}
-                  aria-pressed={props.widgetPrefs.Visible}
-                  onClick={() => props.onUpdateWidgetPrefs?.({ Visible: !props.widgetPrefs!.Visible })}
-                />
-              </div>
-
-              <div className="zf-setting-row">
-                <span>Only run while game is active</span>
-                <button
-                  type="button"
-                  className={`zf-switch ${props.widgetPrefs.OnlyShowInGame ? '' : 'off'}`}
-                  aria-pressed={props.widgetPrefs.OnlyShowInGame}
-                  title="Automatically hides widget on desktop and shows it only when OW2 or Valorant is running"
-                  onClick={() =>
-                    props.onUpdateWidgetPrefs?.({ OnlyShowInGame: !props.widgetPrefs!.OnlyShowInGame })
-                  }
-                />
+                    : 'Shows live metrics, recording status & clips count, and records FPS drops & focus-steal events for post-game review.'}{' '}
+                <span style={{ color: 'var(--ink-dim)' }}>(Enable &amp; Auto-Hide toggles live on the Capture tab.)</span>
               </div>
 
               <div className="zf-setting-row">

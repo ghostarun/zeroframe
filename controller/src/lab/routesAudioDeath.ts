@@ -5,10 +5,6 @@ import express, { Router, type Response } from 'express';
 import type { ControllerContext } from '../context.js';
 import { getOutputRoot } from '../paths.js';
 import { isPathInsideRoot } from '../services/security.js';
-import {
-  inspectAiAudioEngineStatus,
-  removeAiAudioPack,
-} from '../services/aiAudioPack.js';
 import { DeathCourtError, getDeathReel, listDeathReels, planDeathCourt, renderDeathCourt } from './deathCourt.js';
 import { ensureLabSchema } from './labDb.js';
 import { cancelLabJob, getLabJob, LabJobError, listLabJobs, startIdleLabJobAsync } from './labJobRunner.js';
@@ -23,10 +19,9 @@ import {
   planMatchReel,
   renderMatchReel,
 } from './matchReels.js';
-import { listSonarEvents, scanClipSonar, SonarError } from './sonar.js';
 
 function fail(res: Response, e: unknown): void {
-  if (e instanceof SonarError || e instanceof DeathCourtError || e instanceof MatchReelError || e instanceof LabJobError) {
+  if (e instanceof DeathCourtError || e instanceof MatchReelError || e instanceof LabJobError) {
     res.status(e.status).json({
       error: e.message,
       code: e.code,
@@ -40,51 +35,11 @@ function fail(res: Response, e: unknown): void {
 const str = (v: unknown): string | undefined =>
   typeof v === 'string' && v.trim() ? v.trim() : undefined;
 
-const experimentalPreviewEnabled = () => process.env.ZEROFRAME_EXPERIMENTAL_PREVIEW === '1';
-
-/** Death Reel (graduated native feature) + Lab Job Runner; Sonar gated behind ZEROFRAME_EXPERIMENTAL_PREVIEW=1. */
+/** Graduated Death Reel + Unified Match Reels Studio + Async Job Runner. */
 export function createAudioDeathLabRouter(ctx: ControllerContext): Router {
   const router = Router();
   router.use(express.json({ limit: '1mb' }));
   ensureLabSchema(ctx.db);
-
-  // Sonar (quarantined until worker_thread + verified precision)
-  router.get('/sonar/events', (req, res) => {
-    if (!experimentalPreviewEnabled()) {
-      res.status(404).json({ error: 'Sonar is disabled (set ZEROFRAME_EXPERIMENTAL_PREVIEW=1 to preview).' });
-      return;
-    }
-    try {
-      const clipId = str(req.query.clipId);
-      const matchId = str(req.query.matchId);
-      if (!clipId && !matchId) {
-        res.status(400).json({ error: 'clipId or matchId is required' });
-        return;
-      }
-      res.json({ events: listSonarEvents(ctx, { clipId, matchId }) });
-    } catch (e) {
-      fail(res, e);
-    }
-  });
-
-  router.post('/sonar/scan', async (req, res) => {
-    if (!experimentalPreviewEnabled()) {
-      res.status(404).json({ error: 'Sonar is disabled (set ZEROFRAME_EXPERIMENTAL_PREVIEW=1 to preview).' });
-      return;
-    }
-    try {
-      const body = (req.body ?? {}) as { clipId?: unknown; syncMarkers?: unknown };
-      const clipId = str(body.clipId);
-      if (!clipId) {
-        res.status(400).json({ error: 'clipId is required' });
-        return;
-      }
-      const result = await scanClipSonar(ctx, clipId, { syncMarkers: body.syncMarkers === true });
-      res.json(result);
-    } catch (e) {
-      fail(res, e);
-    }
-  });
 
   router.get('/death-court/reels', (req, res) => {
     try {
@@ -358,19 +313,6 @@ export function createAudioDeathLabRouter(ctx: ControllerContext): Router {
         res.json({ copied: true, outputPath: resolved });
       },
     );
-  });
-
-  // ---- Optional Zero-CUDA AI Audio Pack Status & Management ----
-  router.get('/ai-audio/status', (_req, res) => {
-    res.json(inspectAiAudioEngineStatus());
-  });
-
-  router.delete('/ai-audio/pack', (_req, res) => {
-    try {
-      res.json(removeAiAudioPack());
-    } catch (e) {
-      fail(res, e);
-    }
   });
 
   return router;

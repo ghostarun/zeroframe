@@ -997,12 +997,6 @@ export const api = {
       `/api/lab/match-reels/${encodeURIComponent(reelId)}/copy-clipboard`,
       { method: 'POST' },
     ),
-  getAiAudioStatus: () =>
-    request<import('./types').AiAudioEngineStatus>('/api/lab/ai-audio/status'),
-  removeAiAudioPack: () =>
-    request<{ removed: boolean; aiRuntimeDir: string }>('/api/lab/ai-audio/pack', {
-      method: 'DELETE',
-    }),
 };
 
 export const SSE_EVENT_TYPES = [

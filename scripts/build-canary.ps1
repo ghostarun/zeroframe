@@ -6,7 +6,7 @@
   - Isolated loopback port 4412 + Canary mutex/IPC pipe + Desktop & Start Menu shortcuts
 #>
 param(
-    [string]$Version = "7.6.0-canary.1",
+    [string]$Version = "7.6.0-canary.5",
     [switch]$SkipTests
 )
 

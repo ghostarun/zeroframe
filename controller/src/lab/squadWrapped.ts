@@ -365,20 +365,9 @@ export function computeSundaySquadWrapped(
     return best;
   };
 
-  // Strict privacy invariant (P1-3): NEVER include Track 3 Discord transcripts in external Wrapped catchphrases
-  const transcripts = raw
-    .prepare("SELECT text FROM lab_transcripts WHERE track_kind = 'mic' AND created_at >= ? AND created_at <= ?")
-    .all(startIso, endIso) as Array<{ text: string }>;
-
-  const feed = raw
-    .prepare('SELECT sender FROM lab_squad_feed WHERE squad_id = ? AND created_at >= ? AND created_at <= ?')
-    .all(squadId, startIso, endIso) as Array<{ sender: string }>;
-  const posters = new Map<string, number>();
-  for (const f of feed) posters.set(f.sender, (posters.get(f.sender) ?? 0) + 1);
-  let topPoster: SundaySquadWrapped['topPoster'] = null;
-  for (const [sender, posts] of posters) {
-    if (!topPoster || posts > topPoster.posts) topPoster = { sender, posts };
-  }
+  // Ungraduated transcript / squad-feed tables are stripped from stable v7.6
+  const transcripts: Array<{ text: string }> = [];
+  const topPoster: SundaySquadWrapped['topPoster'] = null;
 
   return {
     periodStart: startIso,
@@ -399,7 +388,7 @@ export function computeSundaySquadWrapped(
     mostDeaths: award(deaths),
     loudestPeak: loudest,
     topCatchphrase: topPhrase(transcripts.map((t) => t.text)),
-    feedPosts: feed.length,
+    feedPosts: 0,
     topPoster,
   };
 }

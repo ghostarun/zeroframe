@@ -1422,36 +1422,3 @@ export interface MatchReelsOverview {
   countsByMode: Record<MatchReelMode, { total: number; trusted: number }>;
   availableModes: MatchReelMode[];
 }
-
-export interface AiAudioEngineStatus {
-  engineA: {
-    id: string;
-    mode: string;
-    gpuImpact: string;
-    features: string[];
-  };
-  engineB: {
-    activeTier: 'tier0_dsp_v2' | 'tier1_sherpa_cpu';
-    activeDetectorVersion: string;
-    aiRuntimeDir: string;
-    packInstalled: boolean;
-    runtimePresent: boolean;
-    modelPresent: boolean;
-    verifiedSha256: string | null;
-    hardwareExecution: 'cpu_int8';
-    requiresCuda: false;
-    pack: {
-      id: string;
-      name: string;
-      runtime: string;
-      requiresCuda: false;
-      requiresPython: false;
-      runtimeSizeMb: number;
-      modelSizeMb: number;
-      totalSizeMb: number;
-      license: string;
-      gatingStrategy: string;
-      classes: string[];
-    };
-  };
-}

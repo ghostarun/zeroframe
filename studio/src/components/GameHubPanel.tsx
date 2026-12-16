@@ -1,8 +1,7 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Activity,
   CheckCircle2,
-  Clock,
   ExternalLink,
   Gauge,
   Monitor,
@@ -13,6 +12,7 @@ import {
   Wrench,
 } from 'lucide-react';
 import type {
+  CaptureMethod,
   FpsGuardReport,
   FpsSessionRecord,
   GameId,
@@ -22,19 +22,18 @@ import type {
 
 interface GameHubPanelProps {
   activeGame: GameId;
+  activeCaptureMethod?: CaptureMethod | null;
   activeProcess?: string | null;
   fpsSessions: FpsSessionRecord[];
   perfLog: PerfLogSummary | null;
   fpsGuard: FpsGuardReport | null;
   policy?: GameProfilePolicy | null;
+  widgetTroubleshootFeedback?: { ok: boolean; message: string; ts: number } | null;
   onSelectGame: (game: GameId) => void;
   onRunFpsGuard: () => Promise<void>;
   onWidgetTroubleshoot: (action: 'test_spawn' | 'snap_secondary' | 'snap_primary' | 'reset_defaults') => void;
   onOpenExternalUrl: (url: string) => void;
 }
-
-const FPS_SCHEDULE_KEY = 'zf_fps_guard_schedule_v1';
-type FpsGuardSchedule = 'manual' | 'before_ranked' | 'daily_idle' | 'weekly_idle';
 
 interface GameMeta {
   id: GameId;
@@ -52,22 +51,22 @@ const GAMES: GameMeta[] = [
   {
     id: 'overwatch2',
     name: 'Overwatch 2',
-    tagline: 'Hero Shooter · 60fps OBS Game Capture + 6-Row Killfeed & HP HUD',
+    tagline: 'Hero Shooter · Stock OBS Game Capture + 6-Row Killfeed & HP HUD',
     accent: '#f99e1a',
     bgGrad: 'linear-gradient(135deg, rgba(249,158,26,0.22) 0%, rgba(16,18,24,0.96) 62%)',
-    capturePolicy: 'Stock OBS Game Capture (Limit Capture FPS ON)',
-    antiCheat: 'Defense Matrix Safe · Zero Memory Read',
+    capturePolicy: 'OBS Game Capture (Limit Capture FPS ON)',
+    antiCheat: 'Standard OBS Source · No Custom Hook',
     hudProfile: 'Shorts 9:16 +HUD · Tail Victory/Defeat & Map OCR · AFK Countdown',
     processHint: 'Overwatch.exe',
   },
   {
     id: 'valorant',
     name: 'Valorant',
-    tagline: 'Tactical FPS · Vanguard-Safe WGC + Ace/Clutch & Kill Emblem Detection',
+    tagline: 'Tactical FPS · Windows Graphics Capture (WGC) + Ace/Clutch Detection',
     accent: '#ff4655',
     bgGrad: 'linear-gradient(135deg, rgba(255,70,85,0.24) 0%, rgba(16,18,24,0.96) 62%)',
-    capturePolicy: 'Windows Graphics Capture (WGC-Only · Zero Injection)',
-    antiCheat: 'Riot Vanguard Safe · Zero Hook',
+    capturePolicy: 'Windows Graphics Capture (WGC-Only)',
+    antiCheat: 'WGC Capture · Zero Process Injection',
     hudProfile: 'Shorts 9:16 +HUD · ACE / 5K Multikill Chaining · Map Catalog',
     processHint: 'VALORANT-Win64-Shipping.exe',
   },
@@ -78,7 +77,7 @@ const GAMES: GameMeta[] = [
     accent: '#d21f3c',
     bgGrad: 'linear-gradient(135deg, rgba(210,31,60,0.24) 0%, rgba(250,204,21,0.10) 42%, rgba(16,18,24,0.96) 76%)',
     capturePolicy: 'Windows Graphics Capture (WGC-Only · Auto-Scale QHD/4K)',
-    antiCheat: 'EAC Safe · Zero Overlay Injection',
+    antiCheat: 'WGC Capture · Zero Overlay Injection',
     hudProfile: 'Shorts 9:16 +HUD · Kill/Death Co-Fire Filter · Squad HUD Crop',
     processHint: 'Discovery.exe',
   },
@@ -112,57 +111,49 @@ function GameCrestSvg({ game, color }: { game: GameId; color: string }) {
   );
 }
 
-function normalizeGameFromSession(s: FpsSessionRecord): GameId {
+function normalizeGameFromSession(s: FpsSessionRecord): GameId | 'other' {
   const raw = `${s.game ?? ''} ${s.source ?? ''}`.toLowerCase();
+  if (raw.includes('overwatch') || raw.includes('ow2')) return 'overwatch2';
   if (raw.includes('valorant')) return 'valorant';
   if (raw.includes('finals') || raw.includes('discovery')) return 'the_finals';
-  return 'overwatch2';
+  return 'other';
 }
 
 export function GameHubPanel(props: GameHubPanelProps) {
   const [selectedHub, setSelectedHub] = useState<GameId>(
     GAMES.some((g) => g.id === props.activeGame) ? props.activeGame : 'overwatch2',
   );
+  const userPinnedHubRef = useRef(false);
+  useEffect(() => {
+    if (!userPinnedHubRef.current && GAMES.some((g) => g.id === props.activeGame)) {
+      setSelectedHub(props.activeGame);
+    }
+  }, [props.activeGame]);
   const [fpsBusy, setFpsBusy] = useState(false);
-  const [schedule, setSchedule] = useState<FpsGuardSchedule>(() => {
-    try {
-      const saved = window.localStorage.getItem(FPS_SCHEDULE_KEY) as FpsGuardSchedule | null;
-      if (saved === 'manual' || saved === 'before_ranked' || saved === 'daily_idle' || saved === 'weekly_idle') {
-        return saved;
-      }
-    } catch {}
-    return 'before_ranked';
-  });
-  const [widgetNotice, setWidgetNotice] = useState<string | null>(null);
 
   const meta = GAMES.find((g) => g.id === selectedHub) ?? GAMES[0]!;
   const isLiveNow = Boolean(
     props.activeProcess && props.activeProcess.toLowerCase().includes(meta.processHint.replace('.exe', '').toLowerCase()),
   );
 
-  // Per-Game Match FPS History Logs (NOT just the single last recording!)
+  // Per-Game Match FPS History Logs (strict per-game match — unknown games never pollute OW2!)
   const gameSessions = useMemo(() => {
     return (props.fpsSessions ?? [])
       .filter((s) => normalizeGameFromSession(s) === selectedHub)
-      .slice(0, 8);
+      .slice(0, 12);
   }, [props.fpsSessions, selectedHub]);
 
   const gameAvgFps = useMemo(() => {
-    if (gameSessions.length === 0) return null;
-    return Math.round(gameSessions.reduce((sum, s) => sum + (s.recOnAvgFps || 0), 0) / gameSessions.length);
+    const valid = gameSessions.filter((s) => typeof s.recOnAvgFps === 'number' && Number.isFinite(s.recOnAvgFps) && s.recOnAvgFps > 0);
+    if (valid.length === 0) return null;
+    return Math.round(valid.reduce((sum, s) => sum + s.recOnAvgFps, 0) / valid.length);
   }, [gameSessions]);
 
   const gameAvg1Pct = useMemo(() => {
-    if (gameSessions.length === 0) return null;
-    return Math.round(gameSessions.reduce((sum, s) => sum + (s.low1PctFps || 0), 0) / gameSessions.length);
+    const valid = gameSessions.filter((s) => typeof s.low1PctFps === 'number' && Number.isFinite(s.low1PctFps) && s.low1PctFps > 0);
+    if (valid.length === 0) return null;
+    return Math.round(valid.reduce((sum, s) => sum + s.low1PctFps, 0) / valid.length);
   }, [gameSessions]);
-
-  const updateSchedule = (next: FpsGuardSchedule) => {
-    setSchedule(next);
-    try {
-      window.localStorage.setItem(FPS_SCHEDULE_KEY, next);
-    } catch {}
-  };
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 14, marginBottom: 14 }}>
@@ -174,7 +165,7 @@ export function GameHubPanel(props: GameHubPanelProps) {
             <strong style={{ fontSize: 14 }}>Game Hubs · Auto-Detection &amp; Per-Game FPS History</strong>
           </div>
           <span className="mono" style={{ fontSize: 11, color: isLiveNow ? 'var(--mint)' : 'var(--ink-muted)' }}>
-            {props.activeProcess ? `● Live Detected: ${props.activeProcess}` : '● Auto-Detection Armed (0% GPU)'}
+            {props.activeProcess ? `● Live Detected: ${props.activeProcess}` : '● Auto-Detection Armed (Process Watcher)'}
           </span>
         </div>
 
@@ -189,6 +180,7 @@ export function GameHubPanel(props: GameHubPanelProps) {
                 key={g.id}
                 type="button"
                 onClick={() => {
+                  userPinnedHubRef.current = true;
                   setSelectedHub(g.id);
                   props.onSelectGame(g.id);
                 }}
@@ -340,7 +332,7 @@ export function GameHubPanel(props: GameHubPanelProps) {
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
             <strong style={{ fontSize: 13.5, display: 'inline-flex', alignItems: 'center', gap: 7 }}>
               <Gauge size={15} style={{ color: 'var(--accent)' }} />
-              FPS Guard &amp; Scheduled Maintenance
+              FPS Guard (On-Demand Idle Check)
             </strong>
             <span
               className="mono"
@@ -390,21 +382,9 @@ export function GameHubPanel(props: GameHubPanelProps) {
               {fpsBusy ? 'Checking PC…' : 'Run FPS Guard Now'}
             </button>
 
-            <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 11.5, color: 'var(--ink-muted)' }}>
-              <Clock size={12} />
-              Schedule:
-              <select
-                className="zf-select"
-                style={{ fontSize: 11.5, padding: '3px 7px' }}
-                value={schedule}
-                onChange={(e) => updateSchedule(e.target.value as FpsGuardSchedule)}
-              >
-                <option value="before_ranked">Before Ranked (Idle)</option>
-                <option value="daily_idle">Daily Auto-Check (Idle)</option>
-                <option value="weekly_idle">Weekly Auto-Check (Idle)</option>
-                <option value="manual">Manual Only</option>
-              </select>
-            </label>
+            <span style={{ fontSize: 11, color: 'var(--ink-dim)' }}>
+              On-demand only · zero background polling during gameplay
+            </span>
           </div>
         </div>
 
@@ -422,29 +402,23 @@ export function GameHubPanel(props: GameHubPanelProps) {
           </div>
 
           <div style={{ fontSize: 12, color: 'var(--ink-muted)', lineHeight: 1.45 }}>
-            Widget not showing up on your 2nd monitor? Use these instant self-fixes (uses Win32 TopMost without stealing game focus):
+            Widget not showing up on your 2nd monitor? Test Spawn shows a 10-second preview without changing your Auto-Hide setting:
           </div>
 
           <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
             <button
               type="button"
               className="zf-cta zf-cta-sm"
-              onClick={() => {
-                props.onWidgetTroubleshoot('test_spawn');
-                setWidgetNotice('Forced widget visible + TopMost! Check your 2nd monitor top-right.');
-              }}
+              onClick={() => props.onWidgetTroubleshoot('test_spawn')}
             >
               <CheckCircle2 size={12} />
-              Test Spawn Now
+              Test Spawn (10s)
             </button>
             <button
               type="button"
               className="zf-btn"
               style={{ fontSize: 11.5, padding: '5px 9px' }}
-              onClick={() => {
-                props.onWidgetTroubleshoot('snap_secondary');
-                setWidgetNotice('Snapped widget to 2nd monitor top-right.');
-              }}
+              onClick={() => props.onWidgetTroubleshoot('snap_secondary')}
             >
               Snap to 2nd Monitor
             </button>
@@ -452,21 +426,15 @@ export function GameHubPanel(props: GameHubPanelProps) {
               type="button"
               className="zf-btn"
               style={{ fontSize: 11.5, padding: '5px 9px' }}
-              onClick={() => {
-                props.onWidgetTroubleshoot('snap_primary');
-                setWidgetNotice('Snapped widget to Primary monitor top-right.');
-              }}
+              onClick={() => props.onWidgetTroubleshoot('snap_primary')}
             >
-              Snap to Primary
+              Pin to Primary
             </button>
             <button
               type="button"
               className="zf-btn"
               style={{ fontSize: 11.5, padding: '5px 9px' }}
-              onClick={() => {
-                props.onWidgetTroubleshoot('reset_defaults');
-                setWidgetNotice('Reset widget coordinates, opacity & TopMost defaults.');
-              }}
+              onClick={() => props.onWidgetTroubleshoot('reset_defaults')}
             >
               <RotateCcw size={11} />
               Reset Defaults
@@ -482,9 +450,17 @@ export function GameHubPanel(props: GameHubPanelProps) {
             </button>
           </div>
 
-          {widgetNotice && (
-            <div style={{ fontSize: 11.5, color: '#6ee7b7', display: 'flex', alignItems: 'center', gap: 5 }}>
-              <Wrench size={11} /> {widgetNotice}
+          {props.widgetTroubleshootFeedback && (
+            <div
+              style={{
+                fontSize: 11.5,
+                color: props.widgetTroubleshootFeedback.ok ? '#6ee7b7' : '#fca5a5',
+                display: 'flex',
+                alignItems: 'center',
+                gap: 5,
+              }}
+            >
+              <Wrench size={11} /> {props.widgetTroubleshootFeedback.message}
             </div>
           )}
         </div>

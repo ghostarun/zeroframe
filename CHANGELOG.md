@@ -13,6 +13,28 @@ This project follows [Semantic Versioning](https://semver.org/) (`MAJOR.MINOR.PA
 
 ---
 
+## [7.6.0] — 2026-12-16 *(Release Candidate Branch `release/7.6.0` — Promotion Gate Hardening)*
+
+**Audit basis:** Opus High `$critic` Promotion Gate Audit ([CRITIC-REVIEW-OPUS-HIGH-CANARY-PROMOTION-GATE.md]) · **Matching desktop host:** `desktop-apps` `release/7.6.0` (`ZeroFrameDesktop 7.6.0`)
+
+### Fixed & Hardened (Opus High Promotion Gate P0–P3)
+- **Clean Release Hygiene & Version Sync (`package.json`, `build-friends-beta.ps1`, `README.md`, `app.ts`, `labDb.ts`):**
+  - Cut clean `release/7.6.0` branch synced to **`7.6.0`** across all manifests, installer scripts, and docs (`README.md`, `controller/package.json`, `studio/package.json`, `scripts/build-friends-beta.ps1`).
+  - Stripped all ungraduated experimental modules (`sonar.ts`, `commsBrain.ts`, `routesCommsLedger.ts`, `reviewRoom.ts`) and the stubbed `aiAudioPack.ts` inspection shell (eliminating the sync 20 MB per-GET file hash stall and 9 ungraduated SQLite tables).
+  - Replaced unversioned Lab table init with monotonic `PRAGMA user_version = 760` additive schema creation covering strictly the 5 graduated features (`lab_death_reels`, `lab_match_reels`, `lab_war_room_snapshots`, `lab_coach_annotations`, `lab_coach_tags`), and removed `branch: 'exp/hallucination'` from `/api/lab/manifest`.
+- **Real Runtime Performance Fixes (`App.tsx`):**
+  - Eliminated the 8-request SSE refresh storm by splitting `refreshSystem` into a 2-call fast path (`getStatus` + `getSettings`) for SSE events with single-flight coalescing + 750 ms trailing debounce, reserving heavy preflight/optimizer audits for initial boot, explicit refresh, or >60 s staleness.
+  - Throttled `onTimeUpdate` React state commits during video playback to `≤ 5 Hz` (`200 ms`) while keeping `I→O` loop and audition end-checks frame-accurate.
+- **Honest UX & Bug Fixes (`GameHubPanel.tsx`, `CaptureGuardView.tsx`, `StreamExtensionPanel.tsx`, `GuidedSetupAndOptimizer.tsx`, `studio.css`):**
+  - Removed the fake `localStorage`-only FPS Guard schedule dropdown (now honestly labeled on-demand idle check).
+  - Fixed `GameHubPanel` to isolate unknown games into an `'other'` bucket (never polluting Overwatch 2 FPS averages), sync selected hub with `activeGame`, exclude null/zero FPS from averages, fetch 60 FPS sessions, and display ONLY verified native `widgetTroubleshootResult` feedback from `ZeroFrame.exe`.
+  - Fixed `CaptureGuardView` capture-mode split-brain (all 3 modes — `Continuous`, `Auto Match`, `Replay (F8)` — now visible in Capture), replaced static `"Anti-Cheat Safe · WGC"` badge with the real backend `captureMethod`, removed duplicate 2nd-monitor switches from Settings → Storage, fixed Wayfinder re-opening the same Settings tab via `settingsTabNonce`, surfaced Stream toggle errors, and hid `F8/F9/F10` shortcut hints in Canary.
+  - Hardened `StreamExtensionPanel` with `/api/stream/events` live SSE sync, `try/catch` error banners on all actions, fresh-state score increments, and honest `"Overlay Screen & Score"` labeling.
+  - Fixed Text Size scaling (`zoom` in WebView2 so all labels scale cleanly) and replaced flat-background `backdrop-filter` blur with honest zero-blur `Flat / Tinted / Elevated` card surface contrast.
+- **Studio Smoke & Honesty Test Suite (`studio/scripts/smoke-test.mjs`):** Added 5 Vite SSR component smoke tests (`npm test`) verifying GameHub bucketing, fake-schedule removal, unconfigured alert honesty, 3-mode capture badges, Wayfinder directory tabs, and Stream mount safety.
+
+---
+
 ## [7.6.0-canary.5] — 2026-12-16 *(Canary Branch `exp/hallucination` — Beginner Stream Console, Game Hubs, Studio Performance Budget & UI Overhaul)*
 
 **Matching desktop host:** `desktop-apps` `exp/hallucination` (`ZeroFrameDesktop 7.6.0-canary.5`)

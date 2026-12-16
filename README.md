@@ -1,6 +1,6 @@
 # ZeroFrame — Low-Overhead Gaming Clipper, VOD Studio & Optional Broadcast Suite
 
-**ZeroFrame (`v7.5.0-stable` · `v7.6.0-canary.3`)** is a local-first Windows 11 capture companion, VOD review studio, and optional broadcast suite built for **Overwatch 2**, **Valorant**, and **THE FINALS** — engineered for **0 MB UI footprint while gaming**, **Vanguard-safe WGC capture**, **4-track isolated audio**, **instant Discord & vertical Shorts exports**, and a **Spatial Wayfinder (`Ctrl+K`)** so every feature lives where you expect it.
+**ZeroFrame (`v7.6.0`)** is a local-first Windows 11 capture companion, VOD review studio, and optional broadcast suite built for **Overwatch 2**, **Valorant**, and **THE FINALS** — engineered for **0 MB UI footprint while gaming**, **Vanguard-safe WGC capture**, **4-track isolated audio**, **instant Discord & vertical Shorts exports**, and a **Browseable Feature Directory (`Ctrl+K`)** so every feature lives where you expect it.
 
 > **New here or setting up for friends?**
 > - **Interactive Visual Tour:** Open [**docs/ZEROFRAME-README-DECK.html**](./docs/ZEROFRAME-README-DECK.html)
@@ -21,7 +21,7 @@ Press **`Ctrl+K`** (or click **`Find feature…`** in the top header) from anywh
 |---|---|---|
 | **Top Header** | **Wayfinder Palette**, **Tilt Stop-Loss** streak guard, **Alerts** pill, OLED theme swatches, **Guided Setup Wizard**, live **OBS Status** | `Ctrl+K` · Click Streak Pill · `Setup Guide` |
 | **`Sessions`** | `Simple \| Detailed` match list, OLED player (`300%` Web Audio boost), **`Draw` Telestrator + Coach Tags**, Focused Match **`Death Reel`** & **`Analyze`**, Precision Filmstrip Timeline, **`★ Favorite Moment`**, **`Quick Trim 15s`**, **`Recap`**, **`Discord <10 MB`** & **`Shorts 9:16 +HUD`** exports | `D` · `I / O` · `R` · `, / .` · `?` |
-| **`Reel Builder`** | Scoped multi-clip montage builder (**This Match**, **This Game**, **This Day**, **★ Favorites Only**) with SQLite drafts, crossfades, and isolated audio mix | `Build Reel ▾` or Top Nav |
+| **`Clip Studio`** | Scoped multi-clip montage builder (**This Match**, **This Game**, **This Day**, **★ Favorites Only**) with SQLite drafts, crossfades, and isolated audio mix | `Build Reel ▾` or Top Nav |
 | **`Capture`** | Game profiles (`OW2` / `Valorant` / `THE FINALS`), capture modes (`Full Match` / `Replay` / `Dual` / `Smart Events`), 4-track live audio meters, per-session phone/Discord alerts, 2nd-monitor widget | Top Nav · Global `F8` / `F9` / `F10` |
 | **`Stream`** *(Opt-in, OFF)* | Lazy-loaded `1920×1080` transparent OBS Browser Source (`rgba(0,0,0,0)`), scene switcher, atomic macros, and revocable QR-paired LAN Phone Deck | Top Nav *(opt-in)* |
 | **`Settings`** | 4-step Guided OBS & RTSS Wizard, Preflight Diagnostics, `ntfy.sh` + Discord Alerts, opt-in **PC Optimizer**, Preview-first Storage Quota & 1-click Online SQLite Backups | Top Nav |

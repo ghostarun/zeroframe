@@ -12,7 +12,6 @@ import {
   inspectMatchReelsOverview,
   planMatchReel,
 } from '../src/lab/matchReels.js';
-import { inspectAiAudioEngineStatus } from '../src/services/aiAudioPack.js';
 import {
   analyzePcmForVocalEmotions,
   AUDIO_EMOTION_DETECTOR_VERSION,
@@ -281,11 +280,6 @@ describe('Dual-Engine Audio & Unified Match Reels (Phase 0 + 1 + 2)', () => {
         allowLonger: true,
       });
       assert.equal(discPlan.maxDurationSec, 60);
-
-      // Zero-CUDA AI Pack status honesty check
-      const aiStatus = inspectAiAudioEngineStatus();
-      assert.equal(aiStatus.engineB.requiresCuda, false);
-      assert.equal(aiStatus.engineB.pack.totalSizeMb, aiStatus.engineB.pack.runtimeSizeMb + aiStatus.engineB.pack.modelSizeMb);
     } finally {
       await ctx.dispose();
       try {

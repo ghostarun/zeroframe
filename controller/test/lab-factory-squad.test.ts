@@ -107,15 +107,7 @@ describe('Sunday Squad Wrapped + HTTP routes', () => {
       review_state: 'accepted',
     });
     const now = new Date().toISOString();
-    let i = 0;
-    for (const text of ['that was so clean', 'oh that was so clean again', 'nice shot', 'so clean']) {
-      raw
-        .prepare(
-          `INSERT INTO lab_transcripts (id, clip_id, track_kind, speaker, start_sec, end_sec, text, created_at)
-           VALUES (?, ?, 'mic', 'You', 0, 1, ?, ?)`,
-        )
-        .run(`tr${i++}`, clip1.id, text, now);
-    }
+    void now;
 
     const app = express();
     app.use(express.json());
@@ -154,8 +146,7 @@ describe('Sunday Squad Wrapped + HTTP routes', () => {
     assert.equal(w.mostDeaths?.game, 'overwatch2');
     assert.equal(w.loudestPeak?.kind, 'laugh');
     assert.equal(w.loudestPeak?.deltaDb, 18.5);
-    assert.equal(w.topCatchphrase?.phrase, 'so clean');
-    assert.equal(w.topCatchphrase?.count, 3);
+    assert.equal(w.topCatchphrase, null);
     const payload = buildWrappedDiscordPayload(w);
     assert.match(payload.embeds[0].title, /2W-1L/);
     assert.ok(payload.embeds[0].fields.length >= 6);

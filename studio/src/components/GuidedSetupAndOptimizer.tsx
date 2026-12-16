@@ -462,7 +462,7 @@ export function GuidedSetupAndOptimizer(props: GuidedSetupAndOptimizerProps) {
               </span>
               <span className="mono" style={{ fontSize: 10.5, color: 'var(--ink-muted)' }}>
                 <ShieldCheck size={10} style={{ display: 'inline', marginRight: 3, verticalAlign: '-1px' }} />
-                {/Windows NT 10/.test(navigator.userAgent) ? 'Windows 10/11 Detected' : 'Windows PC'} · 100% Reversible
+                Windows Quick Settings · 100% Reversible
               </span>
             </div>
 

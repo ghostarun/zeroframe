@@ -94,6 +94,27 @@ export default function StreamExtensionPanel() {
 
   useEffect(() => {
     void refresh();
+    let es: EventSource | null = null;
+    try {
+      es = new EventSource('/api/stream/events');
+      const onState = (ev: MessageEvent) => {
+        try {
+          const parsed = JSON.parse(ev.data) as { state?: StreamState } & Partial<StreamState>;
+          const next = parsed?.state ?? (typeof parsed?.wins === 'number' ? (parsed as StreamState) : null);
+          if (next) setState(next);
+        } catch {
+          // ignore malformed SSE frame
+        }
+      };
+      es.addEventListener('stream.state', onState);
+      es.addEventListener('stream.macro', onState);
+      es.addEventListener('state', onState);
+    } catch {
+      // EventSource unavailable in non-browser environment
+    }
+    return () => {
+      es?.close();
+    };
   }, [refresh]);
 
   const post = async (url: string, body?: unknown) => {
@@ -212,7 +233,7 @@ export default function StreamExtensionPanel() {
           >
             2
           </span>
-          <span style={{ color: 'var(--ink)' }}>Pick Scene &amp; Fire Alerts</span>
+          <span style={{ color: 'var(--ink)' }}>Overlay Screen &amp; Score</span>
         </div>
 
         <ArrowRight size={14} style={{ color: 'var(--ink-dim)' }} />
@@ -470,7 +491,7 @@ export default function StreamExtensionPanel() {
               >
                 STEP 2
               </span>
-              <strong style={{ fontSize: 14.5, color: 'var(--ink)' }}>Live Scene, Score &amp; On-Screen Triggers</strong>
+              <strong style={{ fontSize: 14.5, color: 'var(--ink)' }}>Overlay Screen, Score &amp; On-Screen Triggers</strong>
             </div>
 
             {/* Overlay Accent Theme Picker */}
@@ -490,8 +511,15 @@ export default function StreamExtensionPanel() {
                       borderColor: active ? t.color : undefined,
                     }}
                     onClick={async () => {
-                      const res = await post('/api/stream/state', { theme: t.id });
-                      if (res?.state) setState(res.state);
+                      try {
+                        const res = await post('/api/stream/state', { theme: t.id });
+                        if (res?.state) setState(res.state);
+                      } catch (err) {
+                        setStatusMsg({
+                          text: err instanceof Error ? err.message : 'Failed to update overlay style',
+                          tone: 'err',
+                        });
+                      }
                     }}
                   >
                     <span
@@ -510,7 +538,11 @@ export default function StreamExtensionPanel() {
             </div>
           </div>
 
-          {/* 4 Clear Scene Cards */}
+          <div style={{ fontSize: 11.5, color: 'var(--ink-muted)' }}>
+            Changes the transparent ZeroFrame overlay banner shown inside your OBS Browser Source (OBS scene switching stays in OBS).
+          </div>
+
+          {/* 4 Clear Overlay Screen Cards */}
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(175px, 1fr))', gap: 8 }}>
             {SCENE_CARDS.map((sc) => {
               const active = state.activeScene === sc.id;
@@ -519,8 +551,15 @@ export default function StreamExtensionPanel() {
                   key={sc.id}
                   type="button"
                   onClick={async () => {
-                    const res = await post('/api/stream/state', { activeScene: sc.id });
-                    if (res?.state) setState(res.state);
+                    try {
+                      const res = await post('/api/stream/state', { activeScene: sc.id });
+                      if (res?.state) setState(res.state);
+                    } catch (err) {
+                      setStatusMsg({
+                        text: err instanceof Error ? err.message : 'Failed to switch overlay screen',
+                        tone: 'err',
+                      });
+                    }
                   }}
                   style={{
                     textAlign: 'left',
@@ -534,7 +573,7 @@ export default function StreamExtensionPanel() {
                 >
                   <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', fontWeight: 700, fontSize: 13 }}>
                     <span>{sc.label}</span>
-                    {active && <span style={{ fontSize: 10, color: sc.badgeColor }}>LIVE</span>}
+                    {active && <span style={{ fontSize: 10, color: sc.badgeColor }}>ACTIVE</span>}
                   </div>
                   <div style={{ fontSize: 11.5, color: 'var(--ink-muted)', marginTop: 3 }}>{sc.hint}</div>
                 </button>
@@ -565,8 +604,17 @@ export default function StreamExtensionPanel() {
                 className="zf-btn"
                 style={{ padding: '2px 7px', fontSize: 11 }}
                 onClick={async () => {
-                  const res = await post('/api/stream/state', { wins: state.wins + 1 });
-                  if (res?.state) setState(res.state);
+                  try {
+                    const fresh = await fetch('/api/stream/state').then((r) => r.json()).catch(() => null);
+                    const curWins = typeof fresh?.state?.wins === 'number' ? fresh.state.wins : state.wins;
+                    const res = await post('/api/stream/state', { wins: curWins + 1 });
+                    if (res?.state) setState(res.state);
+                  } catch (err) {
+                    setStatusMsg({
+                      text: err instanceof Error ? err.message : 'Failed to update score',
+                      tone: 'err',
+                    });
+                  }
                 }}
               >
                 +1 Win
@@ -576,8 +624,17 @@ export default function StreamExtensionPanel() {
                 className="zf-btn"
                 style={{ padding: '2px 7px', fontSize: 11 }}
                 onClick={async () => {
-                  const res = await post('/api/stream/state', { losses: state.losses + 1 });
-                  if (res?.state) setState(res.state);
+                  try {
+                    const fresh = await fetch('/api/stream/state').then((r) => r.json()).catch(() => null);
+                    const curLosses = typeof fresh?.state?.losses === 'number' ? fresh.state.losses : state.losses;
+                    const res = await post('/api/stream/state', { losses: curLosses + 1 });
+                    if (res?.state) setState(res.state);
+                  } catch (err) {
+                    setStatusMsg({
+                      text: err instanceof Error ? err.message : 'Failed to update score',
+                      tone: 'err',
+                    });
+                  }
                 }}
               >
                 +1 Loss

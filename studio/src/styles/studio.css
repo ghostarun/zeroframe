@@ -258,22 +258,27 @@
   --muted-pill-ink: #93c5fd;
 }
 
-/* User-Configurable Font Size / Readability Scale */
+/* User-Configurable UI Readability Scale (scales all text including fixed-px labels in WebView2/Chromium) */
 :root { --ui-font-size: 13.5px; }
-[data-font-size="compact"] { --ui-font-size: 12px; }
+[data-font-size="compact"] { --ui-font-size: 12.5px; }
+[data-font-size="compact"] .zf-shell { zoom: 0.94; }
 [data-font-size="standard"] { --ui-font-size: 13.5px; }
-[data-font-size="large"] { --ui-font-size: 15px; }
+[data-font-size="large"] { --ui-font-size: 14.5px; }
+[data-font-size="large"] .zf-shell { zoom: 1.07; }
 
-/* User-Configurable Surface Transparency / Glass Depth */
+/* User-Configurable Surface Contrast Depth (zero wasted backdrop-filter GPU blur over flat surfaces) */
 [data-surface="subtle"] .zf-bench-card,
-[data-surface="subtle"] .zf-card {
-  background: color-mix(in srgb, var(--bg-card) 88%, transparent);
-  backdrop-filter: blur(8px);
+[data-surface="subtle"] .zf-card,
+[data-surface="subtle"] .zf-normie-card {
+  background: color-mix(in srgb, var(--bg-card) 92%, var(--accent) 8%);
+  border-color: color-mix(in srgb, var(--line) 80%, var(--accent) 20%);
 }
 [data-surface="glass"] .zf-bench-card,
-[data-surface="glass"] .zf-card {
-  background: color-mix(in srgb, var(--bg-card) 74%, transparent);
-  backdrop-filter: blur(14px);
+[data-surface="glass"] .zf-card,
+[data-surface="glass"] .zf-normie-card {
+  background: linear-gradient(180deg, color-mix(in srgb, var(--bg-card) 86%, #ffffff 6%) 0%, var(--bg-card) 100%);
+  border-color: color-mix(in srgb, var(--line) 65%, var(--accent) 35%);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.32);
 }
 
 * {

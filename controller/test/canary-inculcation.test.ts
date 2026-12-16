@@ -123,11 +123,11 @@ describe('Canary Native Inculcation (W0 Read-Only Library + W1/W2/W4 Contracts)'
     assert.equal(health.channel, 'canary');
     assert.equal(health.libraryReadOnly, true);
 
-    // 2. /api/lab/manifest reports exactly the 5 graduated native features
+    // 2. /api/lab/manifest reports exactly the 5 graduated native features (no branch leak!)
     const manifestRes = await fetch(`${base}/api/lab/manifest`);
-    const manifest = (await manifestRes.json()) as { featureCount: number; experimentalPreviewEnabled: boolean };
+    const manifest = (await manifestRes.json()) as { featureCount: number; branch?: string };
     assert.equal(manifest.featureCount, 5);
-    assert.equal(manifest.experimentalPreviewEnabled, false);
+    assert.equal(manifest.branch, undefined);
 
     // 3. Quota purge must be a strict no-op in Canary (never deletes VODs!)
     const purge = ctx.quota.enforceQuota();

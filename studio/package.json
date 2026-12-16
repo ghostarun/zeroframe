@@ -1,11 +1,12 @@
 {
   "name": "zeroframe-studio",
-  "version": "7.5.0",
+  "version": "7.6.0",
   "private": true,
   "type": "module",
   "scripts": {
     "dev": "vite --host 127.0.0.1 --port 5173",
     "build": "tsc --noEmit && vite build",
+    "test": "node scripts/smoke-test.mjs",
     "bench:perf": "npm run build && node scripts/bench-build.mjs",
     "preview": "vite preview --host 127.0.0.1 --port 4173",
     "typecheck": "tsc --noEmit"

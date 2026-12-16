@@ -1,6 +1,6 @@
 {
   "name": "zeroframe-controller",
-  "version": "7.5.0",
+  "version": "7.6.0",
   "description": "ZeroFrame headless capture controller daemon, SQLite store, and FFmpeg smart exporter",
   "type": "module",
   "main": "dist/src/index.js",
@@ -9,7 +9,7 @@
     "start": "node dist/src/index.js",
     "dev": "tsx watch src/index.ts",
     "eval:detectors": "npm run build && node dist/src/tools/evalDetectors.js",
-    "test": "npm run build && node --test dist/test/controller.test.js dist/test/lab-sonar-deathcourt.test.js dist/test/lab-comms-ledger.test.js dist/test/lab-war-crosshair.test.js dist/test/lab-coach-map-review.test.js dist/test/lab-factory-squad.test.js dist/test/lab-hardening.test.js dist/test/canary-inculcation.test.js dist/test/dual-audio-match-reels.test.js"
+    "test": "npm run build && node --test dist/test/controller.test.js dist/test/lab-sonar-deathcourt.test.js dist/test/lab-war-crosshair.test.js dist/test/lab-coach-map-review.test.js dist/test/lab-factory-squad.test.js dist/test/lab-hardening.test.js dist/test/canary-inculcation.test.js dist/test/dual-audio-match-reels.test.js"
   },
   "dependencies": {
     "cors": "^2.8.5",

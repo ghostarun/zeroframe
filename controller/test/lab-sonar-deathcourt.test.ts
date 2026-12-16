@@ -15,172 +15,6 @@ import {
   type DeathInput,
 } from '../src/lab/deathCourt.js';
 import { createAudioDeathLabRouter } from '../src/lab/routesAudioDeath.js';
-import {
-  analyzeGameAudioPcm,
-  applyTemporalNms,
-  setSonarPcmProvider,
-  type SonarDetection,
-} from '../src/lab/sonar.js';
-
-const SR = 16000;
-
-function makeBuffer(seconds: number): Float64Array {
-  const buf = new Float64Array(Math.floor(seconds * SR));
-  let seed = 12345;
-  for (let i = 0; i < buf.length; i++) {
-    seed = (seed * 1664525 + 1013904223) >>> 0;
-    buf[i] = ((seed / 0xffffffff) * 2 - 1) * 0.002;
-  }
-  return buf;
-}
-
-function addTone(
-  buf: Float64Array,
-  startSec: number,
-  durSec: number,
-  partials: Array<[number, number]>,
-  decay = 6,
-): void {
-  const s0 = Math.floor(startSec * SR);
-  const n = Math.floor(durSec * SR);
-  for (let i = 0; i < n && s0 + i < buf.length; i++) {
-    const t = i / SR;
-    const env = Math.min(1, i / (0.003 * SR)) * Math.exp(-decay * t);
-    let v = 0;
-    for (const [f, a] of partials) v += a * Math.sin(2 * Math.PI * f * t);
-    buf[s0 + i] += v * env;
-  }
-}
-
-function addSustained(
-  buf: Float64Array,
-  startSec: number,
-  durSec: number,
-  partials: Array<[number, number]>,
-): void {
-  const s0 = Math.floor(startSec * SR);
-  const n = Math.floor(durSec * SR);
-  for (let i = 0; i < n && s0 + i < buf.length; i++) {
-    const t = i / SR;
-    const env = Math.min(1, i / (0.02 * SR), (n - i) / (0.02 * SR));
-    let v = 0;
-    for (const [f, a] of partials) v += a * Math.sin(2 * Math.PI * f * t);
-    buf[s0 + i] += v * env;
-  }
-}
-
-function addSiren(buf: Float64Array, startSec: number, durSec: number): void {
-  const s0 = Math.floor(startSec * SR);
-  const n = Math.floor(durSec * SR);
-  let phase = 0;
-  for (let i = 0; i < n && s0 + i < buf.length; i++) {
-    const t = i / SR;
-    const f = 1150 + 350 * Math.sin(2 * Math.PI * 1.5 * t);
-    phase += (2 * Math.PI * f) / SR;
-    buf[s0 + i] += 0.3 * Math.sin(phase);
-  }
-}
-
-function toPcm(buf: Float64Array): Int16Array {
-  const out = new Int16Array(buf.length);
-  for (let i = 0; i < buf.length; i++) {
-    out[i] = Math.max(-32768, Math.min(32767, Math.round(buf[i] * 32767)));
-  }
-  return out;
-}
-
-const near = (a: number, b: number, tol: number): boolean => Math.abs(a - b) <= tol;
-const byKind = (d: SonarDetection[], k: string): SonarDetection[] => d.filter((x) => x.kind === k);
-
-describe('Sonar DSP', () => {
-  it('detects Valorant kill chimes with strict 4.5s NMS, headshot transient and spike pulse', () => {
-    const buf = makeBuffer(34);
-    addTone(buf, 3, 0.5, [[880, 0.3], [1760, 0.12]]);
-    addTone(buf, 4.2, 0.5, [[1046, 0.3], [2092, 0.12]]); // escalating chime inside NMS window
-    addTone(buf, 12, 0.5, [[880, 0.3], [1760, 0.12]]);
-    addTone(buf, 20, 0.12, [[3400, 0.3], [4300, 0.25], [5200, 0.2]], 25); // metallic transient
-    for (let b = 0; b < 6; b++) addTone(buf, 26 + b * 0.5, 0.1, [[1000, 0.3]], 10); // spike pulse
-    const dets = analyzeGameAudioPcm(toPcm(buf), SR, 'valorant');
-
-    const chimes = byKind(dets, 'kill_chime');
-    assert.equal(chimes.length, 2, JSON.stringify(dets));
-    assert.ok(near(chimes[0].timestampSec, 3, 0.2));
-    assert.ok(near(chimes[1].timestampSec, 12, 0.2));
-    assert.ok(near(chimes[0].spectralPeakHz, 880, 60));
-    assert.equal(chimes[0].metadata.suppressed, 1);
-    assert.equal(chimes[0].metadata.escalating, true);
-    for (let i = 1; i < chimes.length; i++) {
-      assert.ok(chimes[i].timestampSec - chimes[i - 1].timestampSec >= 4.5);
-    }
-    const hs = byKind(dets, 'headshot_ping');
-    assert.equal(hs.length, 1);
-    assert.ok(near(hs[0].timestampSec, 20, 0.2));
-    assert.ok(hs[0].spectralPeakHz >= 2800);
-    const pulse = byKind(dets, 'spike_pulse');
-    assert.equal(pulse.length, 1);
-    assert.ok(near(pulse[0].timestampSec, 26, 0.2));
-    assert.ok(Number(pulse[0].metadata.beats) >= 5);
-    // pulse beeps must not leak as kill chimes
-    assert.ok(!chimes.some((c) => c.timestampSec > 25));
-    for (const d of dets) assert.ok(d.confidence > 0.5 && d.confidence <= 1);
-  });
-
-  it('detects Overwatch 2 elimination ping and ultimate voice-line burst', () => {
-    const buf = makeBuffer(20);
-    addTone(buf, 2, 0.4, [[1800, 0.3], [3600, 0.05]], 8);
-    const harm: Array<[number, number]> = [];
-    for (let k = 2; k <= 9; k++) harm.push([200 * k, 0.06]);
-    addSustained(buf, 8, 3, harm);
-    const dets = analyzeGameAudioPcm(toPcm(buf), SR, 'overwatch2');
-    const ping = byKind(dets, 'elim_ping');
-    assert.equal(ping.length, 1, JSON.stringify(dets));
-    assert.ok(near(ping[0].timestampSec, 2, 0.2));
-    assert.ok(near(ping[0].spectralPeakHz, 1800, 60));
-    const ult = byKind(dets, 'ult_voice');
-    assert.equal(ult.length, 1, JSON.stringify(dets));
-    assert.ok(near(ult[0].timestampSec, 8, 0.3));
-    assert.ok(Number(ult[0].metadata.durationSec) >= 1.2);
-    assert.ok(!byKind(dets, 'elim_ping').some((p) => p.timestampSec >= 8));
-  });
-
-  it('detects THE FINALS elimination coin chime and cashout siren', () => {
-    const buf = makeBuffer(20);
-    addTone(buf, 3, 0.35, [[2200, 0.3], [2640, 0.15]], 9);
-    addSiren(buf, 10, 2.5);
-    const dets = analyzeGameAudioPcm(toPcm(buf), SR, 'the_finals');
-    const coin = byKind(dets, 'elim_chime');
-    assert.equal(coin.length, 1, JSON.stringify(dets));
-    assert.ok(near(coin[0].timestampSec, 3, 0.2));
-    const siren = byKind(dets, 'cashout_siren');
-    assert.equal(siren.length, 1, JSON.stringify(dets));
-    assert.ok(near(siren[0].timestampSec, 10, 0.4));
-    assert.ok(siren[0].spectralPeakHz >= 700 && siren[0].spectralPeakHz <= 1600);
-  });
-
-  it('is deterministic and silent on noise / unsupported games', () => {
-    const noise = toPcm(makeBuffer(10));
-    assert.deepEqual(analyzeGameAudioPcm(noise, SR, 'valorant'), []);
-    assert.deepEqual(analyzeGameAudioPcm(noise, SR, 'the_finals'), []);
-    const buf = makeBuffer(8);
-    addTone(buf, 2, 0.5, [[880, 0.3]]);
-    const pcm = toPcm(buf);
-    assert.deepEqual(analyzeGameAudioPcm(pcm, SR, 'valorant'), analyzeGameAudioPcm(pcm, SR, 'valorant'));
-    assert.deepEqual(analyzeGameAudioPcm(pcm, SR, 'aaa_generic'), []);
-    assert.deepEqual(analyzeGameAudioPcm(new Int16Array(10), SR, 'valorant'), []);
-  });
-
-  it('applyTemporalNms keeps same-kind hits >= 4.5s apart and leaves other kinds alone', () => {
-    const mk = (t: number, kind: SonarDetection['kind']): SonarDetection => ({
-      timestampSec: t, kind, label: kind, confidence: 0.9, spectralPeakHz: 1000, rmsDb: -20, metadata: {},
-    });
-    const out = applyTemporalNms([
-      mk(1, 'kill_chime'), mk(3, 'kill_chime'), mk(5.5, 'kill_chime'), mk(2, 'headshot_ping'),
-    ]);
-    assert.deepEqual(out.map((d) => `${d.kind}@${d.timestampSec}`), [
-      'kill_chime@1', 'headshot_ping@2', 'kill_chime@5.5',
-    ]);
-  });
-});
 
 describe('Death Court plan + FFmpeg args', () => {
   const mkDeaths = (n: number, spacing = 40): DeathInput[] =>
@@ -254,7 +88,7 @@ describe('Death Court plan + FFmpeg args', () => {
   });
 });
 
-describe('Sonar + Death Court HTTP routes', () => {
+describe('Death Court HTTP routes', () => {
   let tmpDir: string;
   let db: ZeroFrameDB;
   let backend: MockCaptureBackend;
@@ -305,12 +139,6 @@ describe('Sonar + Death Court HTTP routes', () => {
     }
     db.createMarker({ clip_id: clipId, match_id: matchId, timestamp_sec: 46, kind: 'death', label: 'Dup', source: 'valorant_scanner' });
 
-    const buf = makeBuffer(30);
-    addTone(buf, 5, 0.5, [[880, 0.3], [1760, 0.12]]);
-    addTone(buf, 18, 0.5, [[880, 0.3], [1760, 0.12]]);
-    const pcm = toPcm(buf);
-    setSonarPcmProvider(async () => ({ samples: pcm, trackIndex: 2 }));
-
     const app = express();
     app.use('/api/lab', createAudioDeathLabRouter(ctx));
     server = app.listen(0, '127.0.0.1');
@@ -321,62 +149,12 @@ describe('Sonar + Death Court HTTP routes', () => {
   });
 
   after(async () => {
-    setSonarPcmProvider(null);
     setDeathCourtRenderRunner(null);
     ctx.dispose();
     await backend.disconnect();
     await new Promise<void>((r) => server.close(() => r()));
     db.close();
     fs.rmSync(tmpDir, { recursive: true, force: true });
-  });
-
-  it('validates sonar params (gated behind ZEROFRAME_EXPERIMENTAL_PREVIEW=1)', async () => {
-    delete process.env.ZEROFRAME_EXPERIMENTAL_PREVIEW;
-    assert.equal((await call('GET', `/api/lab/sonar/events?clipId=${clipId}`)).status, 404);
-    process.env.ZEROFRAME_EXPERIMENTAL_PREVIEW = '1';
-    try {
-      assert.equal((await call('GET', '/api/lab/sonar/events')).status, 400);
-      assert.equal((await call('POST', '/api/lab/sonar/scan', {})).status, 400);
-      assert.equal((await call('POST', '/api/lab/sonar/scan', { clipId: 'nope' })).status, 404);
-    } finally {
-      delete process.env.ZEROFRAME_EXPERIMENTAL_PREVIEW;
-    }
-  });
-
-  it('refuses sonar scan with 409 DEFERRED while a game is active', async () => {
-    process.env.ZEROFRAME_EXPERIMENTAL_PREVIEW = '1';
-    try {
-      gameActive = true;
-      const r = await call('POST', '/api/lab/sonar/scan', { clipId });
-      gameActive = false;
-      assert.equal(r.status, 409);
-      assert.equal(r.body.status, 'DEFERRED');
-    } finally {
-      delete process.env.ZEROFRAME_EXPERIMENTAL_PREVIEW;
-    }
-  });
-
-  it('scans, persists, lists and mirrors sonar events into bookmark markers (never kill)', async () => {
-    process.env.ZEROFRAME_EXPERIMENTAL_PREVIEW = '1';
-    try {
-      const r = await call('POST', '/api/lab/sonar/scan', { clipId, syncMarkers: true });
-      assert.equal(r.status, 200, JSON.stringify(r.body));
-      assert.equal(r.body.trackIndex, 2);
-      assert.equal(r.body.events.length, 2);
-      assert.equal(r.body.events[0].kind, 'kill_chime');
-      assert.equal(r.body.markersCreated, 2);
-      const again = await call('POST', '/api/lab/sonar/scan', { clipId, syncMarkers: true });
-      assert.equal(again.body.events.length, 2);
-      const sonarMarkers = db.listMarkers({ clipId }).filter((m) => m.dedupe_key?.startsWith('sonar:'));
-      assert.equal(sonarMarkers.length, 2);
-      assert.ok(sonarMarkers.every((m) => m.kind === 'bookmark'));
-      const byClip = await call('GET', `/api/lab/sonar/events?clipId=${clipId}`);
-      assert.equal(byClip.body.events.length, 2);
-      const byMatch = await call('GET', `/api/lab/sonar/events?matchId=${matchId}`);
-      assert.equal(byMatch.body.events.length, 2);
-    } finally {
-      delete process.env.ZEROFRAME_EXPERIMENTAL_PREVIEW;
-    }
   });
 
   it('plans a Death Court reel (deduping near-duplicate deaths, zero filler lines) and lists it', async () => {

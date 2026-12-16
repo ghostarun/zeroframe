@@ -316,17 +316,8 @@ export function collectDeaths(
   if (!match) throw new DeathCourtError(404, 'Match not found', 'match_not_found');
   const summary = ctx.db.getMatchSummary(matchId);
   const clips = summary?.clips ?? [];
-  const sonar = raw
-    .prepare('SELECT clip_id, timestamp_sec, kind, label FROM lab_sonar_events WHERE match_id = ?')
-    .all(matchId) as unknown as SonarCtxRow[];
-  let transcripts: Array<{ clip_id: string; start_sec: number; end_sec: number }> = [];
-  try {
-    transcripts = raw
-      .prepare('SELECT clip_id, start_sec, end_sec FROM lab_transcripts WHERE match_id = ?')
-      .all(matchId) as unknown as typeof transcripts;
-  } catch {
-    transcripts = [];
-  }
+  const sonar: SonarCtxRow[] = [];
+  const transcripts: Array<{ clip_id: string; start_sec: number; end_sec: number }> = [];
 
   // Detect earliest match-start / round_start anchor + collect kill timestamps for OCR ambiguity filtering
   let firstMatchStartSec: number | null = null;

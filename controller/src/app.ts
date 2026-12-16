@@ -8,7 +8,6 @@ import { createExportsRouter } from './routes/exports.js';
 import { createMediaRouter } from './routes/media.js';
 import { createSystemRouter } from './routes/system.js';
 import { createAudioDeathLabRouter } from './lab/routesAudioDeath.js';
-import { createCommsLedgerLabRouter } from './lab/routesCommsLedger.js';
 import { createWarCrosshairLabRouter } from './lab/routesWarCrosshair.js';
 import { createCoachMapReviewLabRouter } from './lab/routesCoachMapReview.js';
 import { createFactorySquadLabRouter } from './lab/routesFactorySquad.js';
@@ -84,16 +83,14 @@ export function createApp(ctx: ControllerContext): Express {
   app.use('/api/capture', createCaptureRouter(ctx));
   app.use('/api/exports', createExportsRouter(ctx));
   app.use('/api/stream', ctx.streamExtension.router);
-  // Native Canary Features (graduated from Lab into core app surfaces; preview shells gated behind ZEROFRAME_EXPERIMENTAL_PREVIEW=1)
+  // Graduated v7.6 features (core native studio surfaces)
   app.get('/api/lab/manifest', (_req, res) => {
     res.json({
-      branch: 'exp/hallucination',
       channel: process.env.ZEROFRAME_CHANNEL || 'stable',
-      experimentalPreviewEnabled: process.env.ZEROFRAME_EXPERIMENTAL_PREVIEW === '1',
       featureCount: 5,
       features: [
-        { id: 1, key: 'shorts_hud_remix', name: 'Shorts 9:16 +HUD & Comedy Trim (Core Export Footer)', group: 'core_export' },
-        { id: 2, key: 'death_reel', name: 'Death Reel (Match Sidebar Picker & Async Render)', group: 'audio_death' },
+        { id: 1, key: 'shorts_hud_remix', name: 'Shorts 9:16 +HUD & Clip Reaction (Core Export Footer)', group: 'core_export' },
+        { id: 2, key: 'match_reels', name: 'Match Reels & Death Reel Studio (Async FFmpeg Render)', group: 'audio_death' },
         { id: 3, key: 'player_telestrator', name: 'Player Telestrator & Coach Tags (Sessions Video Overlay)', group: 'coach_map_review' },
         { id: 4, key: 'tilt_stop_loss', name: 'Tilt Stop-Loss (Sessions Header Pill)', group: 'war_crosshair' },
         { id: 5, key: 'weekly_recap', name: 'Weekly Recap (Match Sidebar Modal)', group: 'factory_squad' },
@@ -101,7 +98,6 @@ export function createApp(ctx: ControllerContext): Express {
     });
   });
   app.use('/api/lab', createAudioDeathLabRouter(ctx));
-  app.use('/api/lab', createCommsLedgerLabRouter(ctx));
   app.use('/api/lab', createWarCrosshairLabRouter(ctx));
   app.use('/api/lab', createCoachMapReviewLabRouter(ctx));
   app.use('/api/lab', createFactorySquadLabRouter(ctx));

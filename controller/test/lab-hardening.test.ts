@@ -10,9 +10,7 @@ import { createApp } from '../src/app.js';
 import { MockCaptureBackend } from '../src/capture/mockBackend.js';
 import { ControllerContext } from '../src/context.js';
 import { ZeroFrameDB } from '../src/db.js';
-import { ingestTranscriptSegments, purgeDiscordTranscripts } from '../src/lab/commsBrain.js';
 import { buildDeathCourtFfmpegArgs, buildDeathCourtPlan } from '../src/lab/deathCourt.js';
-import { scanClipSonar, setSonarPcmProvider } from '../src/lab/sonar.js';
 import { computeSundaySquadWrapped } from '../src/lab/squadWrapped.js';
 import { resolveFfmpegBinary } from '../src/services/binaryResolver.js';
 
@@ -96,86 +94,32 @@ describe('Hallucination Lab — Opus Max Hardening Verification (createApp + P0/
   });
 
   after(async () => {
-    setSonarPcmProvider(null);
     await new Promise<void>((r) => server.close(() => r()));
     db.close();
     fs.rmSync(tmpDir, { recursive: true, force: true });
   });
 
-  it('P0-1 / P2-12: createApp() enforces loopback Host firewall (403 on external hosts) and gates Review Room unless preview enabled', async () => {
+  it('P0-1 / P2-12: createApp() enforces loopback Host firewall (403) and strips ungraduated lab routes (404)', async () => {
     const blocked = await rawHttpRequest(port, 'GET', '/api/lab/manifest', {
       Host: 'evil.trycloudflare.com',
     });
     assert.equal(blocked.status, 403);
 
-    delete process.env.ZEROFRAME_EXPERIMENTAL_PREVIEW;
-    const gated = await rawHttpRequest(port, 'GET', '/api/lab/review-room/rooms', {
+    for (const removed of ['/api/lab/review-room/rooms', '/api/lab/sonar/events', '/api/lab/ai-audio/status']) {
+      const r = await rawHttpRequest(port, 'GET', removed, { Host: `127.0.0.1:${port}` });
+      assert.equal(r.status, 404, `${removed} should be 404`);
+    }
+
+    const manifestRes = await rawHttpRequest(port, 'GET', '/api/lab/manifest', {
       Host: `127.0.0.1:${port}`,
     });
-    assert.equal(gated.status, 404);
-
-    process.env.ZEROFRAME_EXPERIMENTAL_PREVIEW = '1';
-    try {
-      const allowed = await rawHttpRequest(port, 'GET', '/api/lab/review-room/rooms', {
-        Host: `127.0.0.1:${port}`,
-      });
-      assert.equal(allowed.status, 200);
-      const parsed = JSON.parse(allowed.body);
-      assert.equal(parsed.remote_sharing_enabled, false);
-      assert.equal(parsed.tunnel.port, 4410);
-      assert.equal(parsed.tunnel.tailscale, '');
-    } finally {
-      delete process.env.ZEROFRAME_EXPERIMENTAL_PREVIEW;
-    }
+    assert.equal(manifestRes.status, 200);
+    const parsed = JSON.parse(manifestRes.body);
+    assert.equal(parsed.branch, undefined);
+    assert.equal(parsed.featureCount, 5);
   });
 
-  it('P0-2: Sonar writes lab_sonar source (never suppressed hype_audio) and never maps headshot_ping to kill', async () => {
-    const sr = 16000;
-    const pcm = new Int16Array(sr * 10);
-    // Inject metallic high-freq headshot transient at t=4s
-    for (let i = 0; i < sr * 0.12; i++) {
-      const t = i / sr;
-      const env = Math.min(1, i / (0.003 * sr)) * Math.exp(-25 * t);
-      const v = (0.3 * Math.sin(2 * Math.PI * 3400 * t) + 0.25 * Math.sin(2 * Math.PI * 4300 * t)) * env;
-      pcm[Math.floor(4 * sr) + i] = Math.round(v * 32767);
-    }
-    setSonarPcmProvider(async () => ({ samples: pcm, trackIndex: 2 }));
-    const res = await scanClipSonar(ctx, clipId, { syncMarkers: true });
-    setSonarPcmProvider(null);
-
-    assert.ok(res.events.some((e) => e.kind === 'headshot_ping'));
-    for (const m of res.markers) {
-      assert.equal(m.source, 'lab_sonar');
-      if (m.metadata?.kind === 'headshot_ping') {
-        assert.equal(m.kind, 'bookmark');
-      }
-    }
-    const stored = db.listMarkers({ clipId });
-    assert.ok(stored.every((m) => m.source !== 'hype_audio'));
-    assert.ok(stored.every((m) => m.kind !== 'kill'));
-  });
-
-  it('P1-3 & P2-9: Wrapped never leaks Track 3 Discord speech and never fabricates dB deltas; purge removes Discord rows', () => {
-    ingestTranscriptSegments(db, {
-      clipId,
-      matchId,
-      trackKind: 'discord',
-      includeDiscordConsent: true,
-      segments: [
-        { start_sec: 1, end_sec: 3, text: 'secret private friend catchphrase', speaker: 'Friend' },
-        { start_sec: 4, end_sec: 6, text: 'secret private friend catchphrase', speaker: 'Friend' },
-      ],
-    });
-    ingestTranscriptSegments(db, {
-      clipId,
-      matchId,
-      trackKind: 'mic',
-      segments: [
-        { start_sec: 10, end_sec: 12, text: 'nice try team', speaker: 'You' },
-        { start_sec: 14, end_sec: 16, text: 'nice try team', speaker: 'You' },
-      ],
-    });
-    // Marker with no dB measurement in label must NOT fabricate confidence*10 dB
+  it('P2-9: Wrapped never fabricates dB deltas when label has no measured dB', () => {
     db.createMarker({
       clip_id: clipId,
       match_id: matchId,
@@ -188,12 +132,7 @@ describe('Hallucination Lab — Opus Max Hardening Verification (createApp + P0/
     });
 
     const wrapped = computeSundaySquadWrapped(db, { days: 7 });
-    assert.ok(wrapped.topCatchphrase);
-    assert.ok(!wrapped.topCatchphrase.phrase.includes('secret'));
     assert.equal(wrapped.loudestPeak, null);
-
-    const purged = purgeDiscordTranscripts(db);
-    assert.equal(purged, 2);
   });
 
   it('P2-12: Real FFmpeg lavfi smoke test renders a Death Court MP4 end-to-end (zero mocks, zero filler lines)', () => {

@@ -15,19 +15,9 @@ import {
   listCoachAnnotations,
   queryTagPlaylist,
 } from '../src/lab/coachDesk.js';
-import {
-  appendRoomStroke,
-  buildHlsRemuxFfmpegArgs,
-  buildTunnelInstructions,
-  createReviewRoom,
-  renderReviewRoomViewerHtml,
-  revokeRoomToken,
-  syncReviewRoom,
-  verifyRoomToken,
-} from '../src/lab/reviewRoom.js';
 import { createCoachMapReviewLabRouter } from '../src/lab/routesCoachMapReview.js';
 
-describe('Hallucination Lab — Coach Desk & Review Room', () => {
+describe('Graduated Features — Player Telestrator & Coach Tags', () => {
   let db: ZeroFrameDB;
   let sse: SseHub;
   let server: http.Server;
@@ -124,51 +114,6 @@ describe('Hallucination Lab — Coach Desk & Review Room', () => {
     });
   });
 
-  describe('Review Room', () => {
-    it('creates rooms with revocable tokens, syncs state, appends strokes', () => {
-      const room = createReviewRoom(db, { clip_id: clipId, title: 'VOD Review' });
-      assert.equal(room.access_token.length, 48);
-      assert.equal(verifyRoomToken(room, room.access_token), true);
-      assert.equal(verifyRoomToken(room, 'nope'), false);
-      assert.equal(verifyRoomToken(room, undefined), false);
-      const synced = syncReviewRoom(db, room.id, { playbackSec: 33.3, playing: true, playbackRate: 9 })!;
-      assert.equal(synced.playback_sec, 33.3);
-      assert.equal(synced.playing, true);
-      assert.equal(synced.playback_rate, 4);
-      const stroked = appendRoomStroke(db, room.id, { points: [{ x: 2, y: -1 }], author: 'Coach' })!;
-      assert.deepEqual(stroked.stroke.points[0], { x: 1, y: 0 });
-      assert.equal(stroked.room.strokes.length, 1);
-      const revoked = revokeRoomToken(db, room.id)!;
-      assert.notEqual(revoked.access_token, room.access_token);
-      assert.equal(verifyRoomToken(revoked, room.access_token), false);
-    });
-
-    it('HLS remux plan is zero-re-encode fMP4', () => {
-      const args = buildHlsRemuxFfmpegArgs('C:\\clips\\a.mp4', 'C:\\cache\\hls\\room1');
-      assert.ok(args.join(' ').includes('-c copy'));
-      assert.equal(args[args.indexOf('-hls_segment_type') + 1], 'fmp4');
-      assert.ok(!args.includes('libx264') && !args.includes('-crf'));
-      assert.ok(args[args.length - 1].endsWith('index.m3u8'));
-    });
-
-    it('tunnel helper disables remote sharing and warns against loopback Host rewriting', () => {
-      const t = buildTunnelInstructions(4410);
-      assert.equal(t.remote_enabled, false);
-      assert.equal(t.port, 4410);
-      assert.equal(t.tailscale, '');
-      assert.equal(t.cloudflared, '');
-      assert.match(t.note, /loopback/i);
-    });
-
-    it('viewer HTML is self-contained and escapes content', () => {
-      const room = createReviewRoom(db, { clip_id: clipId, title: '<script>alert(1)</script>' });
-      const html = renderReviewRoomViewerHtml(room, { id: clipId, title: 'x</title>' });
-      assert.ok(html.includes('<video') && html.includes('<canvas') && html.includes('EventSource'));
-      assert.ok(!html.includes('<script>alert(1)</script>'));
-      assert.ok(html.includes('&lt;script&gt;'));
-    });
-  });
-
   describe('HTTP routes', () => {
     it('Coach Desk routes: annotations + SSE stroke broadcast, tags, playlists', async () => {
       events.length = 0;
@@ -201,67 +146,9 @@ describe('Hallucination Lab — Coach Desk & Review Room', () => {
       assert.equal(delTag.status, 200);
     });
 
-    it('Map Room routes are removed (404) and Review Room is gated behind ZEROFRAME_EXPERIMENTAL_PREVIEW=1', async () => {
+    it('Ungraduated Map Room and Review Room routes are removed (404)', async () => {
       assert.equal((await call('GET', '/api/lab/map-room/catalog')).status, 404);
-      delete process.env.ZEROFRAME_EXPERIMENTAL_PREVIEW;
       assert.equal((await call('GET', '/api/lab/review-room/rooms')).status, 404);
-    });
-
-    it('Review Room routes (when ZEROFRAME_EXPERIMENTAL_PREVIEW=1): token auth, redacted listing, sync, stroke, revoke', async () => {
-      process.env.ZEROFRAME_EXPERIMENTAL_PREVIEW = '1';
-      try {
-        events.length = 0;
-      const created = await call('POST', '/api/lab/review-room/rooms', { clip_id: clipId, title: 'Friday Review' });
-      assert.equal(created.status, 201);
-      const { id } = created.body.room;
-      const access_token: string = created.body.access_token;
-      assert.equal(created.body.room.access_token, undefined);
-      assert.ok(created.body.watch_path.includes(access_token));
-
-      const listed = await call('GET', `/api/lab/review-room/rooms?clip_id=${clipId}`);
-      assert.ok(listed.body.rooms.some((r: any) => r.id === id));
-      assert.equal(listed.body.rooms.every((r: any) => r.access_token === undefined), true);
-      assert.equal(listed.body.remote_sharing_enabled, false);
-
-      // watch: wrong/missing token => 401, valid => 200 HTML, unknown room => 404
-      assert.equal((await call('GET', `/api/lab/review-room/${id}/watch?token=wrong`)).status, 401);
-      assert.equal((await call('GET', `/api/lab/review-room/${id}/watch`)).status, 401);
-      assert.equal((await call('GET', `/api/lab/review-room/room_missing/watch?token=${access_token}`)).status, 404);
-      const watchRes = await fetch(`${baseUrl}/api/lab/review-room/${id}/watch?token=${access_token}`);
-      assert.equal(watchRes.status, 200);
-      assert.match(watchRes.headers.get('content-type') ?? '', /text\/html/);
-      const html = await watchRes.text();
-      assert.ok(html.includes('Friday Review') && html.includes('<video') && html.includes(`/api/clips/${clipId}/stream`));
-
-      // sync
-      assert.equal((await call('POST', `/api/lab/review-room/${id}/sync?token=bad`, { playbackSec: 1 })).status, 401);
-      const sync = await call('POST', `/api/lab/review-room/${id}/sync?token=${access_token}`, { playbackSec: 42, playing: true, playbackRate: 1.5 });
-      assert.equal(sync.status, 200);
-      assert.equal(sync.body.room.access_token, undefined);
-      const syncEvt = events.find((e) => e.event === 'review_room.sync');
-      assert.ok(syncEvt);
-      assert.equal(syncEvt.data.playbackSec, 42);
-      assert.equal(JSON.stringify(syncEvt.data).includes(access_token), false);
-
-      // stroke
-      assert.equal((await call('POST', `/api/lab/review-room/${id}/stroke`, { points: [{ x: 0.1, y: 0.1 }] })).status, 401);
-      const stroke = await call('POST', `/api/lab/review-room/${id}/stroke?token=${access_token}`, { points: [{ x: 0.1, y: 0.2 }, { x: 0.3, y: 0.4 }], client_id: 'abc' });
-      assert.equal(stroke.status, 201);
-      assert.equal(stroke.body.stroke_count, 1);
-      assert.ok(events.some((e) => e.event === 'review_room.stroke' && e.data.client_id === 'abc'));
-      assert.ok(events.some((e) => e.event === 'lab.telestrator.stroke' && e.data.room_id === id));
-      assert.equal((await call('POST', `/api/lab/review-room/${id}/stroke?token=${access_token}`, { points: [] })).status, 400);
-
-      // revoke requires valid token (P0-1)
-      assert.equal((await call('POST', `/api/lab/review-room/${id}/revoke`)).status, 401);
-      assert.equal((await call('POST', `/api/lab/review-room/${id}/revoke?token=wrong`)).status, 401);
-      const revoked = await call('POST', `/api/lab/review-room/${id}/revoke?token=${access_token}`);
-      assert.equal(revoked.status, 200);
-      assert.notEqual(revoked.body.access_token, access_token);
-      assert.equal((await call('GET', `/api/lab/review-room/${id}/watch?token=${access_token}`)).status, 401);
-      } finally {
-        delete process.env.ZEROFRAME_EXPERIMENTAL_PREVIEW;
-      }
     });
   });
 });
