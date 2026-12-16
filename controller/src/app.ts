@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import cors from 'cors';
 import express, { type Express } from 'express';
@@ -18,11 +19,21 @@ import { createCoachMapReviewLabRouter } from './lab/routesCoachMapReview.js';
 import { createFactorySquadLabRouter } from './lab/routesFactorySquad.js';
 import { createSquadRouter } from './squad/squadRoutes.js';
 import { listGameSpecs } from './games/gameRegistry.js';
+import { extractLocalGameIconPng, isIconGameId } from './games/localGameIcons.js';
 import {
   isAllowedLoopbackHostHeader,
   isAllowedLoopbackOrigin,
   isMutatingHttpMethod,
 } from './services/security.js';
+
+/** Private per-user cache for extracted game icons (next to the SQLite DB; never inside the repo). */
+function resolveGameIconCacheDir(ctx: ControllerContext): string {
+  if (process.env.ZEROFRAME_GAME_ICON_CACHE_DIR) return process.env.ZEROFRAME_GAME_ICON_CACHE_DIR;
+  if (ctx.db.dbPath && ctx.db.dbPath !== ':memory:') {
+    return path.join(path.dirname(ctx.db.dbPath), 'game-icons');
+  }
+  return path.join(os.tmpdir(), 'zeroframe-game-icons');
+}
 
 export function createApp(ctx: ControllerContext): Express {
   const app = express();
@@ -115,6 +126,55 @@ export function createApp(ctx: ControllerContext): Express {
   // Shared Game Registry (loopback-only via the ZF-01 Host guard above; read-only)
   app.get('/api/games/registry', (_req, res) => {
     res.json({ games: listGameSpecs() });
+  });
+  // Real local .exe game icons (loopback-only; extracted from the user's own installs, never bundled or uploaded)
+  app.get('/api/games/icon/:gameId', async (req, res) => {
+    const gameId = String(req.params.gameId ?? '');
+    if (!isIconGameId(gameId)) {
+      res.status(404).json({ error: `Unknown game '${gameId.slice(0, 40)}'.` });
+      return;
+    }
+    try {
+      const png = await extractLocalGameIconPng(gameId, resolveGameIconCacheDir(ctx));
+      if (!png) {
+        res.status(404).json({ error: `${gameId} is not installed on this PC.` });
+        return;
+      }
+      res.setHeader('Content-Type', 'image/png');
+      res.setHeader('Cache-Control', 'private, max-age=3600');
+      res.status(200).send(png);
+    } catch {
+      res.status(404).json({ error: `Icon for ${gameId} unavailable.` });
+    }
+  });
+  // Match Hero/Agent/Build + score persistence (loopback-only)
+  app.patch('/api/matches/:id/meta', (req, res) => {
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const meta: { heroOrAgent?: string | null; scoreSummary?: string | null } = {};
+    for (const key of ['heroOrAgent', 'scoreSummary'] as const) {
+      if (!(key in body)) continue;
+      const v = body[key];
+      if (v !== null && typeof v !== 'string') {
+        res.status(400).json({ error: `${key} must be a string or null.` });
+        return;
+      }
+      meta[key] = v as string | null;
+    }
+    if (Object.keys(meta).length === 0) {
+      res.status(400).json({ error: 'Provide heroOrAgent and/or scoreSummary.' });
+      return;
+    }
+    const updated = ctx.db.updateMatchMeta(String(req.params.id), meta);
+    if (!updated) {
+      res.status(404).json({ error: 'Match not found.' });
+      return;
+    }
+    res.json({
+      id: updated.id,
+      game: updated.game,
+      heroOrAgent: updated.heroOrAgent ?? null,
+      scoreSummary: updated.scoreSummary ?? null,
+    });
   });
   // Graduated v7.6 features (core native studio surfaces)
   app.get('/api/lab/manifest', (_req, res) => {

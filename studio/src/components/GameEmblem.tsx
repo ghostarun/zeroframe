@@ -2,9 +2,28 @@
 // None of these trace or reproduce any publisher trademark; they are bespoke marks evoking each
 // game's genre. All four are drawn on a 48-unit grid with bold primary silhouettes so they stay
 // legible at 16px, and gain fine detail layers (facets, inner rings, rays) from ~22px upward.
-import { useId } from 'react';
+import { useId, useState } from 'react';
 import type { CSSProperties } from 'react';
 import { resolveGameTheme, type GameThemeId } from '../games/gameThemes';
+
+/** Games for which the controller can serve the real icon extracted from the local install's .exe. */
+const LOCAL_ICON_GAMES: ReadonlySet<GameThemeId> = new Set<GameThemeId>(['overwatch2', 'valorant', 'the_finals']);
+
+/**
+ * Icon URLs that failed to load (game not installed → 404, or decode error). Module-level so every
+ * emblem instance — and every later mount — goes straight to the SVG emblem without re-requesting
+ * or flashing a broken image.
+ */
+const failedLocalIconUrls = new Set<string>();
+
+export function localGameIconUrl(id: GameThemeId): string {
+  return `/api/games/icon/${id}`;
+}
+
+/** Test hook: forget recorded icon failures. */
+export function resetLocalIconFailures(): void {
+  failedLocalIconUrls.clear();
+}
 
 export interface GameEmblemProps {
   /** Game id, display name, short code or process hint — resolved via resolveGameTheme. */
@@ -16,6 +35,12 @@ export interface GameEmblemProps {
   glow?: boolean;
   className?: string;
   style?: CSSProperties;
+  /**
+   * Prefer the real icon extracted from the locally installed game's .exe (OW2, Valorant, THE FINALS).
+   * Defaults to true in the browser; always off during SSR. Falls back permanently to the SVG emblem
+   * once the icon URL fails.
+   */
+  preferLocalIcon?: boolean;
 }
 
 /** Fine-detail layers render from this pixel size upward. */
@@ -264,11 +289,61 @@ function UniversalAperture({ uid, detailed }: { uid: string; detailed: boolean }
   );
 }
 
-export function GameEmblem({ game, size = 24, label, glow = false, className, style }: GameEmblemProps) {
+export function GameEmblem({
+  game,
+  size = 24,
+  label,
+  glow = false,
+  className,
+  style,
+  preferLocalIcon,
+}: GameEmblemProps) {
   const theme = resolveGameTheme(game);
   const uid = `zfe${useId().replace(/[^a-zA-Z0-9_-]/g, '')}`;
+  // Bumped when an icon fails so this instance re-renders onto the SVG emblem.
+  const [, setFailTick] = useState(0);
   const detailed = size >= DETAIL_MIN_PX;
   const id: GameThemeId = theme.id;
+
+  const isBrowser = typeof window !== 'undefined';
+  const wantsLocal = isBrowser && (preferLocalIcon ?? true);
+  const iconUrl = localGameIconUrl(id);
+  if (wantsLocal && LOCAL_ICON_GAMES.has(id) && !failedLocalIconUrls.has(iconUrl)) {
+    return (
+      <img
+        src={iconUrl}
+        width={size}
+        height={size}
+        alt={label ?? theme.name}
+        aria-hidden={label ? undefined : true}
+        className={className}
+        data-game-emblem={id}
+        data-game-emblem-source="local-exe"
+        decoding="async"
+        draggable={false}
+        onError={() => {
+          failedLocalIconUrls.add(iconUrl);
+          setFailTick((n) => n + 1);
+        }}
+        style={{
+          flex: 'none',
+          display: 'inline-block',
+          verticalAlign: 'middle',
+          width: size,
+          height: size,
+          objectFit: 'contain',
+          borderRadius: Math.round(size * 0.22),
+          border: `1px solid ${theme.accent}66`,
+          boxSizing: 'border-box',
+          background: 'rgba(8, 10, 16, 0.6)',
+          boxShadow: glow
+            ? `0 0 ${Math.max(3, Math.round(size / 5))}px ${theme.accent}88`
+            : `0 0 ${Math.max(2, Math.round(size / 8))}px ${theme.accent}33`,
+          ...style,
+        }}
+      />
+    );
+  }
   return (
     <svg
       width={size}

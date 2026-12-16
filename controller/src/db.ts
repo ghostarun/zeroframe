@@ -356,6 +356,12 @@ export class ZeroFrameDB {
     if (!matchCols.some((c) => c.name === 'label_confidence')) {
       this.db.exec(`ALTER TABLE matches ADD COLUMN label_confidence REAL;`);
     }
+    if (!matchCols.some((c) => c.name === 'hero_or_agent')) {
+      this.db.exec(`ALTER TABLE matches ADD COLUMN hero_or_agent TEXT;`);
+    }
+    if (!matchCols.some((c) => c.name === 'score_summary')) {
+      this.db.exec(`ALTER TABLE matches ADD COLUMN score_summary TEXT;`);
+    }
 
     this.db.exec(`
       CREATE TABLE IF NOT EXISTS favorites (
@@ -2011,7 +2017,34 @@ export class ZeroFrameDB {
         row.label_confidence !== null && row.label_confidence !== undefined
           ? Number(row.label_confidence)
           : null,
+      heroOrAgent: row.hero_or_agent ? String(row.hero_or_agent) : null,
+      scoreSummary: row.score_summary ? String(row.score_summary) : null,
     };
+  }
+
+  /**
+   * Persists user-entered Hero/Agent/Build and final score line for a match.
+   * Omitted keys are left untouched; empty strings / null clear the value. Returns null if match is unknown.
+   */
+  updateMatchMeta(
+    matchId: string,
+    meta: { heroOrAgent?: string | null; scoreSummary?: string | null },
+  ): MatchRecord | null {
+    const existing = this.getMatch(matchId);
+    if (!existing) return null;
+    const clean = (v: string | null | undefined, max: number): string | null => {
+      if (v === null || v === undefined) return null;
+      const t = String(v).trim().slice(0, max);
+      return t ? t : null;
+    };
+    const nextHero =
+      meta.heroOrAgent !== undefined ? clean(meta.heroOrAgent, 80) : (existing.heroOrAgent ?? null);
+    const nextScore =
+      meta.scoreSummary !== undefined ? clean(meta.scoreSummary, 120) : (existing.scoreSummary ?? null);
+    this.db
+      .prepare('UPDATE matches SET hero_or_agent = ?, score_summary = ? WHERE id = ?')
+      .run(nextHero, nextScore, matchId);
+    return this.getMatch(matchId);
   }
 
   // ---- Markers ----

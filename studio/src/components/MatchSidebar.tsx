@@ -31,7 +31,8 @@ import type {
   TheFinalsMapEntry,
   ValorantMapEntry,
 } from '../types';
-import { resolveGameTheme } from '../games/gameThemes';
+import { resolveGameTheme, type GameTheme } from '../games/gameThemes';
+import { updateMatchMeta } from '../api';
 import { GameEmblem } from './GameEmblem';
 
 /** Optional enrichment fields a match row may carry (camelCase or controller snake_case). */
@@ -47,6 +48,63 @@ function readMatchPills(match: MatchSummary): { heroOrAgent: string | null; scor
   const hero = (m.heroOrAgent ?? m.hero_or_agent ?? '').toString().trim();
   const score = (m.scoreSummary ?? m.score_summary ?? '').toString().trim();
   return { heroOrAgent: hero || null, scoreSummary: score || null };
+}
+
+type MatchPills = { heroOrAgent: string | null; scoreSummary: string | null };
+
+/**
+ * Normalise a typed score (`13-11`, `13 : 11`, `2–1`) to `a-b`. Empty → null (clear).
+ * Returns `undefined` when the input isn't a recognisable score.
+ */
+function normalizeScoreSummary(raw: string): string | null | undefined {
+  const s = raw.trim();
+  if (!s) return null;
+  const m = /^(\d{1,3})\s*[-–—:/]\s*(\d{1,3})$/.exec(s);
+  if (!m) return undefined;
+  return `${Number(m[1])}-${Number(m[2])}`;
+}
+
+function HeroPill({ theme, value }: { theme: GameTheme; value: string }) {
+  return (
+    <span
+      title={`${theme.rosterLabel}: ${value}`}
+      style={{
+        fontSize: 10,
+        fontWeight: 650,
+        padding: '1px 6px',
+        borderRadius: 999,
+        background: theme.accentSoft,
+        border: `1px solid ${theme.accent}55`,
+        color: theme.accent,
+        whiteSpace: 'nowrap',
+        maxWidth: 120,
+        overflow: 'hidden',
+        textOverflow: 'ellipsis',
+      }}
+    >
+      {value}
+    </span>
+  );
+}
+
+function ScorePill({ value }: { value: string }) {
+  return (
+    <span
+      className="mono"
+      title="Score summary"
+      style={{
+        fontSize: 10,
+        padding: '1px 6px',
+        borderRadius: 999,
+        background: 'rgba(255,255,255,0.05)',
+        border: '1px solid var(--border)',
+        color: 'var(--ink-muted)',
+        whiteSpace: 'nowrap',
+      }}
+    >
+      {value}
+    </span>
+  );
 }
 
 interface MatchSidebarProps {
@@ -91,6 +149,14 @@ interface MatchSidebarProps {
     result?: string | null,
   ) => Promise<void>;
   onSaveMatchNotes?: (matchId: string, notes: string) => Promise<void>;
+  /**
+   * Persist Hero/Agent/Build + score. Defaults to `updateMatchMeta` (PATCH /api/matches/:id/meta).
+   * The sidebar applies the change optimistically and reverts on failure.
+   */
+  onUpdateMatchMeta?: (
+    matchId: string,
+    meta: { heroOrAgent?: string | null; scoreSummary?: string | null },
+  ) => Promise<unknown>;
   onBuildMatchReel: (match: MatchSummary) => void;
   onOpenDeathReel?: (match: MatchSummary) => void;
   onOpenWeeklyRecap?: () => void;
@@ -231,6 +297,42 @@ export function MatchSidebar(props: MatchSidebarProps) {
   const [draftClipTitle, setDraftClipTitle] = useState('');
   const [failedThumbs, setFailedThumbs] = useState<Record<string, boolean>>({});
 
+  // 1-click Hero/Agent/Build + Score picker (optimistic overrides until props catch up)
+  const [metaOverrides, setMetaOverrides] = useState<Record<string, MatchPills>>({});
+  const [scoreDraft, setScoreDraft] = useState<{ matchId: string; value: string } | null>(null);
+  const [metaError, setMetaError] = useState<{ matchId: string; message: string } | null>(null);
+
+  const pillsFor = (match: MatchSummary): MatchPills => metaOverrides[match.id] ?? readMatchPills(match);
+
+  const commitMatchMeta = async (
+    match: MatchSummary,
+    patch: { heroOrAgent?: string | null; scoreSummary?: string | null },
+  ) => {
+    const before = pillsFor(match);
+    const priorOverride = metaOverrides[match.id];
+    const next: MatchPills = {
+      heroOrAgent: patch.heroOrAgent !== undefined ? patch.heroOrAgent : before.heroOrAgent,
+      scoreSummary: patch.scoreSummary !== undefined ? patch.scoreSummary : before.scoreSummary,
+    };
+    if (next.heroOrAgent === before.heroOrAgent && next.scoreSummary === before.scoreSummary) return;
+    setMetaError(null);
+    setMetaOverrides((prev) => ({ ...prev, [match.id]: next }));
+    try {
+      await (props.onUpdateMatchMeta ?? updateMatchMeta)(match.id, patch);
+    } catch (err) {
+      setMetaOverrides((prev) => {
+        const copy = { ...prev };
+        if (priorOverride) copy[match.id] = priorOverride;
+        else delete copy[match.id];
+        return copy;
+      });
+      setMetaError({
+        matchId: match.id,
+        message: err instanceof Error ? err.message : 'Could not save match details',
+      });
+    }
+  };
+
   // Multi-select state for BOTH Layer 1 (matches) and Layer 2 (clips)
   const [matchSelectMode, setMatchSelectMode] = useState(false);
   const [selectedMatchIds, setSelectedMatchIds] = useState<Set<string>>(() => new Set());
@@ -353,6 +455,23 @@ export function MatchSidebar(props: MatchSidebarProps) {
     const totalSegments = focusedMatch.clips.filter((c) => c.source_type === 'segment').length;
     const activeClip =
       focusedMatch.clips.find((c) => c.id === props.selectedClipId) ?? focusedMatch.clips[0] ?? null;
+    const focusTheme = resolveGameTheme(focusedMatch.game);
+    const focusPills = pillsFor(focusedMatch);
+    const scoreValue =
+      scoreDraft?.matchId === focusedMatch.id ? scoreDraft.value : (focusPills.scoreSummary ?? '');
+    const scoreInvalid = scoreDraft?.matchId === focusedMatch.id && normalizeScoreSummary(scoreDraft.value) === undefined;
+    const commitScore = () => {
+      if (scoreDraft?.matchId !== focusedMatch.id) return;
+      const normalized = normalizeScoreSummary(scoreDraft.value);
+      if (normalized === undefined) return; // keep the draft visible + flagged until fixed
+      setScoreDraft(null);
+      void commitMatchMeta(focusedMatch, { scoreSummary: normalized });
+    };
+    // Keep a hero/agent that isn't in the static roster (e.g. OCR-detected new hero) selectable.
+    const rosterOptions =
+      focusPills.heroOrAgent && !focusTheme.roster.includes(focusPills.heroOrAgent)
+        ? [focusPills.heroOrAgent, ...focusTheme.roster]
+        : focusTheme.roster;
 
     return (
       <aside className="zf-sidebar" aria-label="Focused Match">
@@ -441,11 +560,76 @@ export function MatchSidebar(props: MatchSidebarProps) {
                 {formatGameShort(focusedMatch.game)}
               </span>
               {resBadge && <span className={`zf-result-pill ${resBadge.cls}`}>{resBadge.label}</span>}
+              {focusPills.heroOrAgent && <HeroPill theme={focusTheme} value={focusPills.heroOrAgent} />}
+              {focusPills.scoreSummary && <ScorePill value={focusPills.scoreSummary} />}
               <span className="zf-mode-tag">{modeLabel}</span>
               <span className="zf-match-time mono">
                 {formatDuration(focusedMatch.duration_sec)} · {formatClockTime(focusedMatch.started_at)}
               </span>
             </div>
+
+            <div
+              className="zf-match-meta-picker"
+              style={{ display: 'flex', alignItems: 'center', gap: 5, marginTop: 6 }}
+            >
+              {rosterOptions.length > 0 && (
+                <select
+                  className="zf-select"
+                  aria-label={focusTheme.rosterLabel}
+                  title={`${focusTheme.rosterLabel} played this match`}
+                  style={{
+                    flex: 1,
+                    minWidth: 0,
+                    fontSize: 11,
+                    padding: '2px 5px',
+                    borderColor: focusPills.heroOrAgent ? `${focusTheme.accent}77` : undefined,
+                  }}
+                  value={focusPills.heroOrAgent ?? ''}
+                  onChange={(e) =>
+                    void commitMatchMeta(focusedMatch, { heroOrAgent: e.target.value || null })
+                  }
+                >
+                  <option value="">{focusTheme.rosterLabel}…</option>
+                  {rosterOptions.map((name) => (
+                    <option key={name} value={name}>
+                      {name}
+                    </option>
+                  ))}
+                </select>
+              )}
+              <input
+                type="text"
+                inputMode="numeric"
+                className="zf-input mono"
+                aria-label="Score"
+                aria-invalid={scoreInvalid || undefined}
+                placeholder={focusTheme.id === 'valorant' ? '13-11' : '2-1'}
+                title={scoreInvalid ? 'Use a score like 13-11 or 2-1' : 'Score (Enter or blur to save)'}
+                maxLength={9}
+                style={{
+                  width: 62,
+                  fontSize: 11,
+                  padding: '2px 6px',
+                  borderColor: scoreInvalid ? 'var(--danger, #ef4444)' : undefined,
+                }}
+                value={scoreValue}
+                onChange={(e) => setScoreDraft({ matchId: focusedMatch.id, value: e.target.value })}
+                onBlur={commitScore}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') {
+                    e.preventDefault();
+                    commitScore();
+                  } else if (e.key === 'Escape') {
+                    setScoreDraft(null);
+                  }
+                }}
+              />
+            </div>
+            {metaError?.matchId === focusedMatch.id && (
+              <span role="alert" style={{ fontSize: 10, color: 'var(--danger, #ef4444)' }}>
+                {metaError.message}
+              </span>
+            )}
 
             {editingMeta && (
               <div className="zf-map-editor">
@@ -1286,7 +1470,7 @@ export function MatchSidebar(props: MatchSidebarProps) {
                 subParts.push(formatClockTime(match.started_at));
                 subParts.push(`${match.clip_count} ${match.clip_count === 1 ? 'clip' : 'clips'}`);
                 const theme = resolveGameTheme(match.game);
-                const pills = readMatchPills(match);
+                const pills = pillsFor(match);
 
                 return (
                   <div
@@ -1379,43 +1563,8 @@ export function MatchSidebar(props: MatchSidebarProps) {
 
                         {(pills.heroOrAgent || pills.scoreSummary) && (
                           <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap', minWidth: 0 }}>
-                            {pills.heroOrAgent && (
-                              <span
-                                title={`${theme.rosterLabel}: ${pills.heroOrAgent}`}
-                                style={{
-                                  fontSize: 10,
-                                  fontWeight: 650,
-                                  padding: '1px 6px',
-                                  borderRadius: 999,
-                                  background: theme.accentSoft,
-                                  border: `1px solid ${theme.accent}55`,
-                                  color: theme.accent,
-                                  whiteSpace: 'nowrap',
-                                  maxWidth: 120,
-                                  overflow: 'hidden',
-                                  textOverflow: 'ellipsis',
-                                }}
-                              >
-                                {pills.heroOrAgent}
-                              </span>
-                            )}
-                            {pills.scoreSummary && (
-                              <span
-                                className="mono"
-                                title="Score summary"
-                                style={{
-                                  fontSize: 10,
-                                  padding: '1px 6px',
-                                  borderRadius: 999,
-                                  background: 'rgba(255,255,255,0.05)',
-                                  border: '1px solid var(--border)',
-                                  color: 'var(--ink-muted)',
-                                  whiteSpace: 'nowrap',
-                                }}
-                              >
-                                {pills.scoreSummary}
-                              </span>
-                            )}
+                            {pills.heroOrAgent && <HeroPill theme={theme} value={pills.heroOrAgent} />}
+                            {pills.scoreSummary && <ScorePill value={pills.scoreSummary} />}
                           </div>
                         )}
 

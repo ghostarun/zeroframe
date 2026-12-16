@@ -261,6 +261,14 @@ export const api = {
       method: 'PATCH',
       body: JSON.stringify(patch),
     }),
+  updateMatchMeta: (matchId: string, meta: { heroOrAgent?: string | null; scoreSummary?: string | null }) =>
+    request<{ match?: MatchRecord; heroOrAgent?: string | null; scoreSummary?: string | null }>(
+      `/api/matches/${encodeURIComponent(matchId)}/meta`,
+      {
+        method: 'PATCH',
+        body: JSON.stringify(meta),
+      },
+    ),
   mergeMatches: (targetMatchId: string, sourceMatchId: string) =>
     request<{ match: MatchRecord }>(`/api/matches/${encodeURIComponent(targetMatchId)}/merge`, {
       method: 'POST',
@@ -998,6 +1006,14 @@ export const api = {
       { method: 'POST' },
     ),
 };
+
+/** PATCH a match's Hero/Agent/Build and score summary (`null` clears a field; omitted = unchanged). */
+export function updateMatchMeta(
+  matchId: string,
+  meta: { heroOrAgent?: string | null; scoreSummary?: string | null },
+) {
+  return api.updateMatchMeta(matchId, meta);
+}
 
 // ─── Universal Capture (manual recording for any app / fullscreen game) ─────────
 

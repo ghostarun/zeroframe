@@ -19,8 +19,26 @@ export interface GameTheme {
   /** Honest description of the capture path ZeroFrame actually uses for this game. */
   captureBadge: string;
   rosterLabel: 'Hero' | 'Agent' | 'Build' | 'Loadout';
+  /** Pickable roster entries (heroes / agents / builds), alphabetical. Empty → free-form only. */
+  roster: readonly string[];
   coachTagPresets: readonly string[];
 }
+
+const OW2_HEROES: readonly string[] = [
+  'Ana', 'Ashe', 'Baptiste', 'Bastion', 'Brigitte', 'Cassidy', 'D.Va', 'Doomfist', 'Echo', 'Freja',
+  'Genji', 'Hanzo', 'Hazard', 'Illari', 'Junker Queen', 'Junkrat', 'Juno', 'Kiriko', 'Lifeweaver',
+  'Lúcio', 'Mauga', 'Mei', 'Mercy', 'Moira', 'Orisa', 'Pharah', 'Ramattra', 'Reaper', 'Reinhardt',
+  'Roadhog', 'Sigma', 'Sojourn', 'Soldier: 76', 'Sombra', 'Symmetra', 'Torbjörn', 'Tracer', 'Venture',
+  'Widowmaker', 'Winston', 'Wrecking Ball', 'Wuyang', 'Zarya', 'Zenyatta',
+];
+
+const VALORANT_AGENTS: readonly string[] = [
+  'Astra', 'Breach', 'Brimstone', 'Chamber', 'Clove', 'Cypher', 'Deadlock', 'Fade', 'Gekko', 'Harbor',
+  'Iso', 'Jett', 'KAY/O', 'Killjoy', 'Neon', 'Omen', 'Phoenix', 'Raze', 'Reyna', 'Sage', 'Skye', 'Sova',
+  'Tejo', 'Veto', 'Viper', 'Vyse', 'Waylay', 'Yoru',
+];
+
+const THE_FINALS_BUILDS: readonly string[] = ['Light', 'Medium', 'Heavy'];
 
 export const GAME_THEMES: Readonly<Record<GameThemeId, GameTheme>> = {
   overwatch2: {
@@ -33,6 +51,7 @@ export const GAME_THEMES: Readonly<Record<GameThemeId, GameTheme>> = {
     gradient: 'linear-gradient(135deg, rgba(250,156,30,0.22) 0%, rgba(56,189,248,0.07) 38%, rgba(16,18,24,0.96) 68%)',
     captureBadge: 'OBS Game Capture Hook',
     rosterLabel: 'Hero',
+    roster: OW2_HEROES,
     coachTagPresets: ['Ult Economy', 'C9 / Obj', 'Positioning', 'Combo'],
   },
   valorant: {
@@ -45,6 +64,7 @@ export const GAME_THEMES: Readonly<Record<GameThemeId, GameTheme>> = {
     gradient: 'linear-gradient(135deg, rgba(255,70,85,0.24) 0%, rgba(31,41,55,0.55) 40%, rgba(16,18,24,0.96) 70%)',
     captureBadge: 'WGC Window (Vanguard-Safe)',
     rosterLabel: 'Agent',
+    roster: VALORANT_AGENTS,
     coachTagPresets: ['Trade', 'Post-Plant', 'Utility', 'Eco'],
   },
   the_finals: {
@@ -57,6 +77,7 @@ export const GAME_THEMES: Readonly<Record<GameThemeId, GameTheme>> = {
     gradient: 'linear-gradient(135deg, rgba(255,46,99,0.24) 0%, rgba(255,215,0,0.10) 42%, rgba(16,18,24,0.96) 76%)',
     captureBadge: 'WGC / Display Capture',
     rosterLabel: 'Build',
+    roster: THE_FINALS_BUILDS,
     coachTagPresets: ['Cashout Steal', 'Team Wipe', 'Vault Rotate', 'Destruction'],
   },
   universal: {
@@ -69,6 +90,7 @@ export const GAME_THEMES: Readonly<Record<GameThemeId, GameTheme>> = {
     gradient: 'linear-gradient(135deg, rgba(56,189,248,0.18) 0%, rgba(34,197,94,0.07) 40%, rgba(16,18,24,0.96) 72%)',
     captureBadge: 'WGC / Display',
     rosterLabel: 'Loadout',
+    roster: [],
     coachTagPresets: ['Rotation', 'Positioning', 'Comms', 'Clutch'],
   },
 };
