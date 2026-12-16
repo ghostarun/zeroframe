@@ -24,6 +24,7 @@ import { StreamKitBridgeService } from './services/streamKitBridge.js';
 import { ThumbnailerService, type ThumbnailerOptions } from './services/thumbnailer.js';
 import type { CaptureMode, ClipRecord, GameId, SessionRecord } from './types.js';
 import { SquadService, defaultSquadStateDir, type SquadServiceOptions } from './squad/squadService.js';
+import { getOutputRoot } from './paths.js';
 
 export interface ControllerContextOptions {
   db: ZeroFrameDB;
@@ -120,6 +121,7 @@ export class ControllerContext {
         const clip = this.db.getClip(clipId, false);
         return clip ? { filePath: clip.file_path, title: clip.title } : null;
       },
+      exportsDir: () => path.join(getOutputRoot(this.db.getSettings().clipsDir), 'exports'),
       log: (m) => console.warn(m),
       ...opts.squadOptions,
     });

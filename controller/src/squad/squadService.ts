@@ -32,6 +32,27 @@ import { CloudflaredManager } from './cloudflaredManager.js';
 import { HubSupervisor } from './hubSupervisor.js';
 import { SquadClient, type SquadClientOptions } from './squadClient.js';
 import { canonicalizeOrigin } from './tokens.js';
+import {
+  MultiPovError,
+  renderDirectorCut,
+  renderQuadGrid,
+  type DirectorCutOptions,
+  type QuadGridOptions,
+} from './multiPovExporter.js';
+
+export interface MultiPovQuadInput {
+  povs: Array<{ assetId: string; label: string; syncOffsetMs: number; muted?: boolean }>;
+  preset: QuadGridOptions['preset'];
+  maxDurationSec?: number;
+  startSec?: number;
+  title?: string;
+}
+
+export interface MultiPovDirectorInput {
+  cuts: Array<{ assetId: string; startSec: number; endSec: number; label: string }>;
+  format: DirectorCutOptions['format'];
+  title?: string;
+}
 
 export interface SquadSseSink { broadcast(event: string, data: unknown): void }
 
@@ -47,6 +68,13 @@ export interface SquadServiceOptions {
   hubPort?: number;
   createSupervisor?: () => IHubSupervisor;
   createTunnel?: () => ICloudflaredManager;
+  /** Phase 2 multi-POV render output dir (default `<stateDir>/exports`). */
+  exportsDir?: string | (() => string);
+  /** Phase 2: resolve a hub asset to a local file (default: download via a signed URL into `<stateDir>/pov-cache`). */
+  resolveAssetFile?: (assetId: string) => Promise<string>;
+  /** Phase 2: render overrides (tests). Default = multiPovExporter.renderQuadGrid / renderDirectorCut. */
+  renderQuadGrid?: typeof renderQuadGrid;
+  renderDirectorCut?: typeof renderDirectorCut;
   /** Extra SquadClient options (tests: reconnect / upload tuning). */
   clientOptions?: Partial<Omit<SquadClientOptions, 'dataDir' | 'idleGate'>>;
   log?: (msg: string) => void;
@@ -419,6 +447,92 @@ export class SquadService {
 
   async react(assetId: string, emoji: ReactionEmoji, on: boolean): Promise<FeedItem> {
     return this.requireActiveClient().react(assetId, emoji, on);
+  }
+
+  // ===================================================================================
+  // Phase 2: stacks, moments, multi-POV renders
+  // ===================================================================================
+  stacks(limit?: number): Promise<unknown> {
+    return this.requireActiveClient().stacks(limit);
+  }
+
+  confirmStack(stackId: string): Promise<unknown> {
+    return this.requireActiveClient().confirmStack(stackId);
+  }
+
+  createMoment(input: { squadMatchId: string; momentUtc?: string | number; preSec?: number; postSec?: number; label?: string }): Promise<unknown> {
+    return this.requireActiveClient().createMoment(input);
+  }
+
+  getMoment(momentId: string): Promise<unknown> {
+    return this.requireActiveClient().getMoment(momentId);
+  }
+
+  private exportsDir(): string {
+    const d = this.opts.exportsDir;
+    return path.resolve(d === undefined ? path.join(this.stateDir(), 'exports') : typeof d === 'function' ? d() : d);
+  }
+
+  private async assetFile(assetId: string): Promise<string> {
+    if (this.opts.resolveAssetFile) return this.opts.resolveAssetFile(assetId);
+    const client = this.requireActiveClient();
+    const dest = path.join(this.stateDir(), 'pov-cache', `${assetId}.mp4`);
+    if (fs.existsSync(dest) && fs.statSync(dest).size > 0) return dest;
+    return client.downloadAsset(assetId, dest);
+  }
+
+  private outputPathFor(kind: string, title: string | undefined, suffix: string): string {
+    const stem = (title ?? '').replace(/[^A-Za-z0-9 _-]+/g, '').trim().replace(/\s+/g, '_').slice(0, 48) || 'Squad';
+    const dir = this.exportsDir();
+    fs.mkdirSync(dir, { recursive: true });
+    return path.join(dir, `${stem}_${kind}_${suffix}_${Date.now()}.mp4`);
+  }
+
+  private renderGate(): { isGameActive: () => boolean } {
+    if (this.idleGate.isGameActive()) throw new SquadError('invalid_request', 'Game is running — multi-POV render deferred until idle', 409);
+    return { isGameActive: () => this.idleGate.isGameActive() };
+  }
+
+  private mapRenderError(e: unknown): never {
+    if (e instanceof MultiPovError) {
+      throw new SquadError(e.status >= 500 ? 'internal' : 'invalid_request', e.message, e.status);
+    }
+    throw e;
+  }
+
+  async exportQuadGrid(input: MultiPovQuadInput): Promise<{ outputPath: string; bytes: number }> {
+    const run = this.renderGate();
+    try {
+      const povs = [];
+      for (const p of input.povs) {
+        povs.push({ filePath: await this.assetFile(p.assetId), label: p.label, syncOffsetMs: p.syncOffsetMs, muted: p.muted, hasAudio: true });
+      }
+      const outputPath = this.outputPathFor('QuadGrid', input.title, input.preset);
+      const render = this.opts.renderQuadGrid ?? renderQuadGrid;
+      return await render({
+        povs, outputPath, preset: input.preset,
+        maxDurationSec: input.maxDurationSec ?? (input.preset === 'discord_10mb' ? 60 : 120),
+        startSec: input.startSec,
+      }, run);
+    } catch (e) {
+      return this.mapRenderError(e);
+    }
+  }
+
+  async exportDirectorCut(input: MultiPovDirectorInput): Promise<{ outputPath: string; bytes: number }> {
+    const run = this.renderGate();
+    try {
+      const files = new Map<string, string>();
+      for (const c of input.cuts) {
+        if (!files.has(c.assetId)) files.set(c.assetId, await this.assetFile(c.assetId));
+      }
+      const segments = input.cuts.map((c) => ({ filePath: files.get(c.assetId)!, startSec: c.startSec, endSec: c.endSec, label: c.label, hasAudio: true }));
+      const outputPath = this.outputPathFor('DirectorCut', input.title, input.format);
+      const render = this.opts.renderDirectorCut ?? renderDirectorCut;
+      return await render({ segments, outputPath, format: input.format }, run);
+    } catch (e) {
+      return this.mapRenderError(e);
+    }
   }
 
   /** Host share links are minted on loopback; rewrite them onto the public tunnel origin friends can reach. */

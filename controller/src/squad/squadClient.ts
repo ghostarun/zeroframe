@@ -355,6 +355,41 @@ export class SquadClient implements ISquadClient {
     return (await this.authed<FeedItem>('POST', `/hub/assets/${encodeURIComponent(assetId)}/reactions`, { emoji, on })).json;
   }
 
+  // ---------------- Phase 2: stacks + multi-POV moments ----------------
+  async stacks(limit?: number): Promise<unknown> {
+    const q = limit ? `?limit=${encodeURIComponent(String(limit))}` : '';
+    return (await this.authed<unknown>('GET', `/hub/stacks${q}`)).json;
+  }
+
+  async confirmStack(stackId: string): Promise<unknown> {
+    return (await this.authed<unknown>('POST', `/hub/stacks/${encodeURIComponent(stackId)}/confirm`)).json;
+  }
+
+  async createMoment(body: { squadMatchId: string; momentUtc?: string | number; preSec?: number; postSec?: number; label?: string }): Promise<unknown> {
+    return (await this.authed<unknown>('POST', '/hub/moments', body)).json;
+  }
+
+  async getMoment(momentId: string): Promise<unknown> {
+    return (await this.authed<unknown>('GET', `/hub/moments/${encodeURIComponent(momentId)}`)).json;
+  }
+
+  /** Download a hub asset (via a short-lived signed stream URL) to `destPath` (atomic rename). */
+  async downloadAsset(assetId: string, destPath: string): Promise<string> {
+    const { streamUrl } = await this.signAsset(assetId);
+    const res = await this.fetchImpl(streamUrl, { redirect: 'manual' });
+    if (res.status !== 200 || !res.body) throw new SquadError('not_found', `asset download failed (${res.status})`, res.status === 404 ? 404 : 502);
+    fs.mkdirSync(path.dirname(destPath), { recursive: true });
+    const tmp = `${destPath}.${process.pid}.${crypto.randomBytes(4).toString('hex')}.part`;
+    try {
+      fs.writeFileSync(tmp, Buffer.from(await res.arrayBuffer()));
+      fs.renameSync(tmp, destPath);
+    } catch (e) {
+      try { fs.rmSync(tmp, { force: true }); } catch { /* ignore */ }
+      throw e;
+    }
+    return destPath;
+  }
+
   // ===================================================================================
   // Uploads (serial queue, IdleGate-respecting)
   // ===================================================================================

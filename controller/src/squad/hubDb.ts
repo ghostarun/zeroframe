@@ -1,5 +1,5 @@
 // ZeroFrame Squad Hub — SQLite store (W1). Opened ONLY by the hub child process.
-// Separate database file (squad-hub.sqlite), WAL, PRAGMA user_version = 1.
+// Separate database file (squad-hub.sqlite), WAL, PRAGMA user_version = 2 (v2 = Phase 2 additive tables).
 // Never receives ControllerContext; only contracts + tokens helpers.
 import fs from 'node:fs';
 import path from 'node:path';
@@ -42,9 +42,18 @@ import {
   normalizeInviteCode,
   verifyTokenHash,
 } from './tokens.js';
+import {
+  PRESENCE_STATES,
+  type MemberPresence,
+  type PresenceState,
+  type SquadMatch,
+  type SquadMoment,
+  type SquadMomentStatus,
+} from './stackMatcher.js';
 
 export const SQUAD_HUB_DB_FILENAME = 'squad-hub.sqlite';
-export const SQUAD_HUB_SCHEMA_VERSION = 1;
+/** v1 = Phase 1 core; v2 = Phase 2 presence / squad_matches / squad_moments (additive). */
+export const SQUAD_HUB_SCHEMA_VERSION = 2;
 const LAST_SEEN_THROTTLE_MS = 30_000;
 const ASSET_KINDS: readonly AssetKind[] = ['pov_clip', 'shared_clip', 'multipov_export', 'review_source'];
 const REACTIONS: readonly ReactionEmoji[] = ['fire', 'skull', 'laugh', 'trophy'];
@@ -82,7 +91,47 @@ function cleanText(raw: unknown, max: number): string {
   return String(raw ?? '').replace(/[\u0000-\u001f\u007f]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, max);
 }
 
-export class SquadHubStore implements ISquadHubStore {
+function parseIdList(v: unknown, sort = true): string[] {
+  try {
+    const arr = JSON.parse(str(v) || '[]');
+    if (!Array.isArray(arr)) return [];
+    const ids = arr.filter((x): x is string => typeof x === 'string');
+    return sort ? ids.sort() : ids;
+  } catch {
+    return [];
+  }
+}
+
+const sortedIds = (ids: readonly string[]): string[] => [...new Set(ids.map(String).filter(Boolean))].sort();
+
+/** Phase 2 presence write (store applies sanitisation). */
+export interface PresenceInput {
+  memberId: string; state: PresenceState; game: string | null; mapName: string | null;
+  matchStartedAtUtc: string | null; inPartyWith?: string[];
+}
+
+/** Phase 2 (v2) store surface. Kept off the frozen ISquadHubStore; the server feature-detects it. */
+export interface ISquadPhase2Store {
+  upsertPresence(input: PresenceInput): MemberPresence;
+  getPresence(memberId: string): MemberPresence | null;
+  listPresence(): MemberPresence[];
+  createSquadMatch(input: { game: string; mapName: string | null; startedAt: string; participants: string[]; verified?: boolean; confirmedBy?: string[] }): SquadMatch;
+  updateSquadMatch(id: string, patch: Partial<Pick<SquadMatch, 'mapName' | 'startedAt' | 'endedAt' | 'verified' | 'participants' | 'confirmedBy'>>): SquadMatch;
+  addSquadMatchConfirmation(id: string, memberId: string): SquadMatch;
+  getSquadMatch(id: string): SquadMatch | null;
+  listSquadMatches(opts?: { activeOnly?: boolean; limit?: number }): SquadMatch[];
+  createSquadMoment(input: { squadMatchId: string; requestedBy: string; momentUtc: string; preSec: number; postSec: number; label?: string }): SquadMoment;
+  getSquadMoment(id: string): SquadMoment | null;
+  listSquadMoments(squadMatchId: string): SquadMoment[];
+  attachSquadMomentAsset(momentId: string, assetId: string, status?: SquadMomentStatus): SquadMoment;
+}
+
+export function isPhase2Store(s: unknown): s is ISquadPhase2Store {
+  const o = s as Partial<ISquadPhase2Store> | null;
+  return !!o && typeof o.upsertPresence === 'function' && typeof o.createSquadMatch === 'function' && typeof o.createSquadMoment === 'function';
+}
+
+export class SquadHubStore implements ISquadHubStore, ISquadPhase2Store {
   readonly dbPath: string;
   private readonly db: DatabaseSync;
   private readonly now: () => number;
@@ -113,6 +162,37 @@ export class SquadHubStore implements ISquadHubStore {
     }
     if (version === SQUAD_HUB_SCHEMA_VERSION) return;
     this.tx(() => {
+      if (version < 1) this.migrateV1();
+      if (version < 2) this.migrateV2();
+      this.db.exec(`PRAGMA user_version = ${SQUAD_HUB_SCHEMA_VERSION};`);
+    });
+  }
+
+  /** v2 (Phase 2, additive): presence, squad matches (stacks), squad moments. */
+  private migrateV2(): void {
+    this.db.exec(`
+      CREATE TABLE IF NOT EXISTS hub_presence (
+        member_id TEXT PRIMARY KEY, state TEXT NOT NULL, game TEXT, map_name TEXT, match_started_at TEXT,
+        in_party_with_json TEXT NOT NULL DEFAULT '[]', updated_at TEXT NOT NULL
+      );
+      CREATE TABLE IF NOT EXISTS squad_matches (
+        id TEXT PRIMARY KEY, game TEXT NOT NULL, map_name TEXT, started_at TEXT NOT NULL, ended_at TEXT,
+        verified INTEGER NOT NULL DEFAULT 0, participants_json TEXT NOT NULL DEFAULT '[]',
+        confirmed_json TEXT NOT NULL DEFAULT '[]', updated_at TEXT NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS squad_matches_active ON squad_matches(ended_at, game);
+      CREATE INDEX IF NOT EXISTS squad_matches_started ON squad_matches(started_at);
+      CREATE TABLE IF NOT EXISTS squad_moments (
+        id TEXT PRIMARY KEY, squad_match_id TEXT NOT NULL, requested_by TEXT NOT NULL, moment_utc TEXT NOT NULL,
+        pre_sec INTEGER NOT NULL, post_sec INTEGER NOT NULL, label TEXT NOT NULL DEFAULT '', status TEXT NOT NULL,
+        asset_ids_json TEXT NOT NULL DEFAULT '[]', created_at TEXT NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS squad_moments_match ON squad_moments(squad_match_id, created_at);
+    `);
+  }
+
+  private migrateV1(): void {
+    {
       this.db.exec(`
         CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS members (
@@ -157,8 +237,7 @@ export class SquadHubStore implements ISquadHubStore {
           views_count INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL
         );
       `);
-      this.db.exec(`PRAGMA user_version = ${SQUAD_HUB_SCHEMA_VERSION};`);
-    });
+    }
   }
 
   private seed(opts: SquadHubStoreOptions): void {
@@ -772,6 +851,171 @@ export class SquadHubStore implements ISquadHubStore {
   incrementShareViews(id: string): void {
     this.assertOpen();
     this.db.prepare('UPDATE shares SET views_count = views_count + 1 WHERE id = ?').run(String(id ?? ''));
+  }
+
+  // ===================================================================================
+  // Phase 2 (v2): presence, squad matches (stacks), squad moments
+  // ===================================================================================
+  private mapPresence(r: Row): MemberPresence {
+    return {
+      memberId: str(r.member_id), state: str(r.state) as PresenceState, game: strOrNull(r.game), mapName: strOrNull(r.map_name),
+      matchStartedAtUtc: strOrNull(r.match_started_at), inPartyWith: parseIdList(r.in_party_with_json), updatedAt: str(r.updated_at),
+    };
+  }
+
+  upsertPresence(input: PresenceInput): MemberPresence {
+    if (!PRESENCE_STATES.includes(input.state)) throw new SquadError('invalid_request', 'invalid presence state', 400);
+    const memberId = String(input.memberId ?? '');
+    if (!memberId) throw new SquadError('invalid_request', 'memberId required', 400);
+    const party = [...new Set((input.inPartyWith ?? []).map(String).filter((id) => id && id !== memberId))].sort().slice(0, 16);
+    return this.tx(() => {
+      this.db.prepare(`INSERT INTO hub_presence(member_id, state, game, map_name, match_started_at, in_party_with_json, updated_at)
+        VALUES(?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(member_id) DO UPDATE SET state = excluded.state, game = excluded.game, map_name = excluded.map_name,
+          match_started_at = excluded.match_started_at, in_party_with_json = excluded.in_party_with_json, updated_at = excluded.updated_at`).run(
+        memberId, input.state, input.game ? cleanText(input.game, 64) || null : null, input.mapName ? cleanText(input.mapName, 64) || null : null,
+        input.matchStartedAtUtc ?? null, JSON.stringify(party), this.iso(),
+      );
+      return this.getPresence(memberId)!;
+    });
+  }
+
+  getPresence(memberId: string): MemberPresence | null {
+    this.assertOpen();
+    const r = this.db.prepare('SELECT * FROM hub_presence WHERE member_id = ?').get(String(memberId ?? ''));
+    return r ? this.mapPresence(r) : null;
+  }
+
+  /** Presence rows for ACTIVE members only (revoked members never participate in stacks). */
+  listPresence(): MemberPresence[] {
+    this.assertOpen();
+    return this.db.prepare(`SELECT p.* FROM hub_presence p JOIN members m ON m.id = p.member_id
+      WHERE m.status = 'active' ORDER BY p.member_id ASC`).all().map((r) => this.mapPresence(r));
+  }
+
+  private mapSquadMatch(r: Row): SquadMatch {
+    return {
+      id: str(r.id), game: str(r.game), mapName: strOrNull(r.map_name), startedAt: str(r.started_at), endedAt: strOrNull(r.ended_at),
+      verified: bool(r.verified), participants: parseIdList(r.participants_json), confirmedBy: parseIdList(r.confirmed_json),
+      updatedAt: str(r.updated_at),
+    };
+  }
+
+  createSquadMatch(input: { game: string; mapName: string | null; startedAt: string; participants: string[]; verified?: boolean; confirmedBy?: string[] }): SquadMatch {
+    const game = cleanText(input.game, 64);
+    if (!game) throw new SquadError('invalid_request', 'game required', 400);
+    return this.tx(() => {
+      const id = newId('sqm');
+      this.db.prepare(`INSERT INTO squad_matches(id, game, map_name, started_at, ended_at, verified, participants_json, confirmed_json, updated_at)
+        VALUES(?, ?, ?, ?, NULL, ?, ?, ?, ?)`).run(
+        id, game, input.mapName ? cleanText(input.mapName, 64) || null : null, input.startedAt, input.verified ? 1 : 0,
+        JSON.stringify(sortedIds(input.participants)), JSON.stringify(sortedIds(input.confirmedBy ?? [])), this.iso(),
+      );
+      return this.getSquadMatch(id)!;
+    });
+  }
+
+  updateSquadMatch(id: string, patch: Partial<Pick<SquadMatch, 'mapName' | 'startedAt' | 'endedAt' | 'verified' | 'participants' | 'confirmedBy'>>): SquadMatch {
+    return this.tx(() => {
+      const cur = this.getSquadMatch(id);
+      if (!cur) throw new SquadError('not_found', 'squad match not found', 404);
+      const next: SquadMatch = {
+        ...cur,
+        ...(patch.mapName !== undefined ? { mapName: patch.mapName } : {}),
+        ...(patch.startedAt !== undefined ? { startedAt: patch.startedAt } : {}),
+        ...(patch.endedAt !== undefined ? { endedAt: patch.endedAt } : {}),
+        ...(patch.verified !== undefined ? { verified: !!patch.verified } : {}),
+        ...(patch.participants !== undefined ? { participants: sortedIds(patch.participants) } : {}),
+        ...(patch.confirmedBy !== undefined ? { confirmedBy: sortedIds(patch.confirmedBy) } : {}),
+      };
+      this.db.prepare(`UPDATE squad_matches SET map_name = ?, started_at = ?, ended_at = ?, verified = ?, participants_json = ?,
+        confirmed_json = ?, updated_at = ? WHERE id = ?`).run(
+        next.mapName, next.startedAt, next.endedAt, next.verified ? 1 : 0, JSON.stringify(next.participants),
+        JSON.stringify(next.confirmedBy), this.iso(), id,
+      );
+      return this.getSquadMatch(id)!;
+    });
+  }
+
+  /** Records a member's explicit party confirmation (idempotent). Verification is decided by the caller (stackMatcher). */
+  addSquadMatchConfirmation(id: string, memberId: string): SquadMatch {
+    return this.tx(() => {
+      const cur = this.getSquadMatch(id);
+      if (!cur) throw new SquadError('not_found', 'squad match not found', 404);
+      if (cur.confirmedBy.includes(memberId)) return cur;
+      return this.updateSquadMatch(id, { confirmedBy: [...cur.confirmedBy, memberId] });
+    });
+  }
+
+  getSquadMatch(id: string): SquadMatch | null {
+    this.assertOpen();
+    const r = this.db.prepare('SELECT * FROM squad_matches WHERE id = ?').get(String(id ?? ''));
+    return r ? this.mapSquadMatch(r) : null;
+  }
+
+  /** Newest first. */
+  listSquadMatches(opts?: { activeOnly?: boolean; limit?: number }): SquadMatch[] {
+    this.assertOpen();
+    const limit = Math.max(1, Math.min(500, Math.trunc(opts?.limit ?? 20)));
+    const sql = opts?.activeOnly
+      ? 'SELECT * FROM squad_matches WHERE ended_at IS NULL ORDER BY started_at DESC, rowid DESC LIMIT ?'
+      : 'SELECT * FROM squad_matches ORDER BY started_at DESC, rowid DESC LIMIT ?';
+    return this.db.prepare(sql).all(limit).map((r) => this.mapSquadMatch(r));
+  }
+
+  private mapMoment(r: Row): SquadMoment {
+    return {
+      id: str(r.id), squadMatchId: str(r.squad_match_id), requestedBy: str(r.requested_by), momentUtc: str(r.moment_utc),
+      preSec: num(r.pre_sec), postSec: num(r.post_sec), label: str(r.label), status: str(r.status) as SquadMomentStatus,
+      assetIds: parseIdList(r.asset_ids_json, false), createdAt: str(r.created_at),
+    };
+  }
+
+  createSquadMoment(input: { squadMatchId: string; requestedBy: string; momentUtc: string; preSec: number; postSec: number; label?: string }): SquadMoment {
+    const pre = Math.trunc(Number(input.preSec));
+    const post = Math.trunc(Number(input.postSec));
+    if (!Number.isFinite(pre) || pre < 0 || pre > 120 || !Number.isFinite(post) || post < 0 || post > 120 || pre + post < 1) {
+      throw new SquadError('invalid_request', 'preSec/postSec must be 0..120 and cover at least 1s', 400);
+    }
+    if (!Number.isFinite(Date.parse(input.momentUtc))) throw new SquadError('invalid_request', 'invalid momentUtc', 400);
+    return this.tx(() => {
+      if (!this.getSquadMatch(input.squadMatchId)) throw new SquadError('not_found', 'squad match not found', 404);
+      const id = newId('mom');
+      this.db.prepare(`INSERT INTO squad_moments(id, squad_match_id, requested_by, moment_utc, pre_sec, post_sec, label, status, asset_ids_json, created_at)
+        VALUES(?, ?, ?, ?, ?, ?, ?, 'requested', '[]', ?)`).run(
+        id, input.squadMatchId, input.requestedBy, new Date(Date.parse(input.momentUtc)).toISOString(), pre, post,
+        cleanText(input.label ?? '', 80), this.iso(),
+      );
+      return this.getSquadMoment(id)!;
+    });
+  }
+
+  getSquadMoment(id: string): SquadMoment | null {
+    this.assertOpen();
+    const r = this.db.prepare('SELECT * FROM squad_moments WHERE id = ?').get(String(id ?? ''));
+    return r ? this.mapMoment(r) : null;
+  }
+
+  listSquadMoments(squadMatchId: string): SquadMoment[] {
+    this.assertOpen();
+    return this.db.prepare('SELECT * FROM squad_moments WHERE squad_match_id = ? ORDER BY created_at ASC, rowid ASC').all(String(squadMatchId ?? '')).map((r) => this.mapMoment(r));
+  }
+
+  /**
+   * Attaches an asset (idempotent), links the asset row to the moment + squad match, and sets status.
+   * Status defaults to 'collecting'; the caller passes 'complete' once every participant contributed.
+   */
+  attachSquadMomentAsset(momentId: string, assetId: string, status?: SquadMomentStatus): SquadMoment {
+    return this.tx(() => {
+      const m = this.getSquadMoment(momentId);
+      if (!m) throw new SquadError('not_found', 'moment not found', 404);
+      if (!this.getAsset(assetId)) throw new SquadError('not_found', 'asset not found', 404);
+      const ids = m.assetIds.includes(assetId) ? m.assetIds : [...m.assetIds, assetId];
+      const nextStatus: SquadMomentStatus = status ?? (m.status === 'complete' ? 'complete' : 'collecting');
+      this.db.prepare('UPDATE squad_moments SET asset_ids_json = ?, status = ? WHERE id = ?').run(JSON.stringify(ids), nextStatus, momentId);
+      this.db.prepare('UPDATE assets SET moment_id = ?, squad_match_id = ? WHERE id = ?').run(momentId, m.squadMatchId, assetId);
+      return this.getSquadMoment(momentId)!;
+    });
   }
 
   // ===================================================================================

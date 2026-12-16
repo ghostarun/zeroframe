@@ -23,6 +23,7 @@ import {
   SquadError,
   type AssetKind,
   type CreateShareResponse,
+  type EventAudience,
   type HelloResponse,
   type HubMember,
   type HubSnapshot,
@@ -41,7 +42,19 @@ import {
   type UploadSession,
   type UploadStatusResponse,
 } from './contracts.js';
+import type { ISquadPhase2Store } from './hubDb.js';
 import { SquadRealtimeHub } from './hubRealtime.js';
+import {
+  PRESENCE_STATES,
+  SUGGESTED_STACK_LABEL,
+  evaluateStackCandidate,
+  normalizeGame,
+  resolveStackVerification,
+  stackLabel,
+  type PresenceState,
+  type SquadMatch,
+  type SquadMoment,
+} from './stackMatcher.js';
 import { SHARE_PAGE_CSP, renderSharePage, renderShareUnavailablePage, safeDownloadName } from './hubSharePage.js';
 import {
   canonicalizeOrigin,
@@ -766,6 +779,116 @@ export class SquadHubServer {
       res.json(item);
     });
 
+    // ---------------- Phase 2: presence, stacks, multi-POV moments ----------------
+    app.post('/hub/presence', auth, json, (req, res) => {
+      const p2 = this.phase2();
+      const member = res.locals.member as HubMember;
+      const b = req.body ?? {};
+      if (!PRESENCE_STATES.includes(b.state)) throw bad('state must be idle|in_game|in_match|offline');
+      const state = b.state as PresenceState;
+      const game = b.game == null || b.game === '' ? null : cleanText(b.game, 'game', 1, 64);
+      const mapName = b.mapName == null || b.mapName === '' ? null : cleanText(b.mapName, 'mapName', 1, 64);
+      let matchStartedAtUtc: string | null = null;
+      if (b.matchStartedAtUtc != null) {
+        const t = typeof b.matchStartedAtUtc === 'number' ? b.matchStartedAtUtc : Date.parse(String(b.matchStartedAtUtc));
+        if (!Number.isFinite(t) || t <= 0) throw bad('matchStartedAtUtc must be an ISO timestamp or epoch ms');
+        matchStartedAtUtc = new Date(t).toISOString();
+      }
+      if (state === 'in_match' && (!game || !matchStartedAtUtc)) throw bad('in_match requires game and matchStartedAtUtc');
+      let inPartyWith: string[] = [];
+      if (b.inPartyWith != null) {
+        if (!Array.isArray(b.inPartyWith) || b.inPartyWith.length > 16 || !b.inPartyWith.every((x: unknown) => typeof x === 'string' && ID_RE.test(x))) {
+          throw bad('inPartyWith must be an array of up to 16 member ids');
+        }
+        inPartyWith = b.inPartyWith;
+      }
+      const presence = p2.upsertPresence({
+        memberId: member.id, state, game: state === 'offline' ? null : game, mapName: state === 'offline' ? null : mapName,
+        matchStartedAtUtc: state === 'in_match' ? matchStartedAtUtc : null, inPartyWith: state === 'in_match' ? inPartyWith : [],
+      });
+      this.realtime.broadcast('presence.updated', { memberId: member.id, presence: presence.state }, { kind: 'all_members' });
+      const changed = this.reconcileStacks(p2);
+      const mine = changed.filter((m) => m.participants.includes(member.id)).map((m) => this.stackView(p2, m));
+      res.json({ presence, stacks: mine });
+    });
+
+    app.get('/hub/stacks', auth, (req, res) => {
+      const p2 = this.phase2();
+      const limitRaw = Number(req.query.limit ?? 20);
+      const limit = Number.isInteger(limitRaw) ? Math.min(100, Math.max(1, limitRaw)) : 20;
+      const presence = p2.listPresence().filter((p) => p.state !== 'offline');
+      res.json({
+        presence,
+        stacks: p2.listSquadMatches({ limit }).map((m) => this.stackView(p2, m)),
+        suggestedLabel: SUGGESTED_STACK_LABEL,
+      });
+    });
+
+    app.post('/hub/stacks/:id/confirm', auth, (req, res) => {
+      const p2 = this.phase2();
+      const member = res.locals.member as HubMember;
+      const match = p2.getSquadMatch(paramId(req, 'id'));
+      if (!match) throw new SquadError('not_found', 'stack not found', 404);
+      if (!match.participants.includes(member.id)) throw new SquadError('forbidden', 'only stack participants may confirm the party', 403);
+      if (match.endedAt) throw new SquadError('invalid_request', 'stack has ended', 409);
+      let next = p2.addSquadMatchConfirmation(match.id, member.id);
+      const v = resolveStackVerification(next.participants, p2.listPresence(), next.confirmedBy);
+      if (v.verified && !next.verified) next = p2.updateSquadMatch(next.id, { verified: true });
+      this.broadcastStack(p2, next);
+      res.json(this.stackView(p2, next));
+    });
+
+    app.post('/hub/moments', auth, json, (req, res) => {
+      const p2 = this.phase2();
+      const member = res.locals.member as HubMember;
+      const b = req.body ?? {};
+      if (typeof b.squadMatchId !== 'string' || !ID_RE.test(b.squadMatchId)) throw bad('squadMatchId required');
+      const match = p2.getSquadMatch(b.squadMatchId);
+      if (!match) throw new SquadError('not_found', 'stack not found', 404);
+      if (!match.participants.includes(member.id)) throw new SquadError('forbidden', 'only stack participants may request a moment', 403);
+      // A4 privacy guardrail: POV requests only for party-verified stacks (never timing-only suggestions).
+      if (!match.verified) throw new SquadError('forbidden', `stack is not verified: ${SUGGESTED_STACK_LABEL}`, 403);
+      const tRaw = b.momentUtc ?? this.now();
+      const t = typeof tRaw === 'number' ? tRaw : Date.parse(String(tRaw));
+      if (!Number.isFinite(t) || t <= 0) throw bad('momentUtc must be an ISO timestamp or epoch ms');
+      const preSec = b.preSec == null ? 15 : Number(b.preSec);
+      const postSec = b.postSec == null ? 10 : Number(b.postSec);
+      if (!Number.isInteger(preSec) || !Number.isInteger(postSec)) throw bad('preSec/postSec must be integers');
+      const label = b.label == null || b.label === '' ? '' : cleanText(b.label, 'label', 1, 80);
+      const moment = p2.createSquadMoment({ squadMatchId: match.id, requestedBy: member.id, momentUtc: new Date(t).toISOString(), preSec, postSec, label });
+      this.emit('moment.requested', {
+        momentId: moment.id, squadMatchId: match.id, requestedBy: member.id, momentUtc: moment.momentUtc,
+        preSec: moment.preSec, postSec: moment.postSec, label: moment.label,
+      }, { kind: 'members', memberIds: match.participants });
+      res.status(201).json(moment);
+    });
+
+    app.get('/hub/moments/:id', auth, (req, res) => {
+      const p2 = this.phase2();
+      const { moment, match } = this.momentFor(p2, req, res.locals.member as HubMember);
+      res.json({ moment, stack: this.stackView(p2, match), assets: moment.assetIds.map((id) => this.store.getAsset(id)).filter((a): a is SquadAsset => !!a) });
+    });
+
+    app.post('/hub/moments/:id/attach', auth, json, (req, res) => {
+      const p2 = this.phase2();
+      const member = res.locals.member as HubMember;
+      const { moment, match } = this.momentFor(p2, req, member);
+      const assetId = req.body?.assetId;
+      if (typeof assetId !== 'string' || !ID_RE.test(assetId)) throw bad('assetId required');
+      const asset = this.store.getAsset(assetId);
+      if (!asset) throw new SquadError('not_found', 'asset not found', 404);
+      if (asset.uploaderId !== member.id) throw new SquadError('forbidden', 'only your own POV can be attached', 403);
+      if (asset.momentId && asset.momentId !== moment.id) throw new SquadError('upload_conflict', 'asset already attached to another moment', 409);
+      const assetIds = moment.assetIds.includes(assetId) ? moment.assetIds : [...moment.assetIds, assetId];
+      const contributors = new Set(assetIds.map((id) => (id === assetId ? asset : this.store.getAsset(id))?.uploaderId).filter(Boolean));
+      const complete = match.participants.every((id) => contributors.has(id));
+      const next = p2.attachSquadMomentAsset(moment.id, assetId, complete ? 'complete' : 'collecting');
+      this.emit('moment.asset_attached', {
+        momentId: next.id, squadMatchId: match.id, assetId, uploaderId: member.id, assetIds: next.assetIds, status: next.status,
+      }, { kind: 'members', memberIds: match.participants });
+      res.json(next);
+    });
+
     // ---------------- shares ----------------
     app.post('/hub/shares', auth, json, (req, res) => {
       const member = res.locals.member as HubMember;
@@ -846,6 +969,92 @@ export class SquadHubServer {
       sendError(res, new SquadError('internal', 'internal error', 500));
     });
     return app;
+  }
+
+  // ---------------------------------------------------------------------------------
+  // Phase 2 helpers
+  // ---------------------------------------------------------------------------------
+  private phase2(): ISquadPhase2Store {
+    const s = this.store as unknown as Partial<ISquadPhase2Store>;
+    if (typeof s.upsertPresence !== 'function' || typeof s.createSquadMatch !== 'function' || typeof s.createSquadMoment !== 'function') {
+      throw new SquadError('hub_disabled', 'squad presence/stacks are not supported by this hub store', 503);
+    }
+    return s as ISquadPhase2Store;
+  }
+
+  /**
+   * Phase 2 events beyond the frozen HubEventMap shapes (extra fields / 'moment.asset_attached').
+   * Contracts are frozen, so the payload is widened here; frame envelope + audience rules are unchanged.
+   */
+  private emit(event: string, data: Record<string, unknown>, audience: EventAudience): void {
+    (this.realtime.broadcast as (e: string, d: unknown, a: EventAudience) => void).call(this.realtime, event, data, audience);
+  }
+
+  private stackView(p2: ISquadPhase2Store, m: SquadMatch) {
+    const v = resolveStackVerification(m.participants, p2.listPresence(), m.confirmedBy);
+    const verified = m.verified || v.verified;
+    return {
+      ...m,
+      verified,
+      label: stackLabel(verified),
+      autoPovEnabled: verified && !m.endedAt,
+      confirmedMemberIds: v.confirmedMemberIds,
+    };
+  }
+
+  private broadcastStack(p2: ISquadPhase2Store, m: SquadMatch): void {
+    const view = this.stackView(p2, m);
+    this.emit('stack.updated', {
+      squadMatchId: m.id, memberIds: m.participants, game: m.game, mapName: m.mapName, verified: view.verified,
+      label: view.label, autoPovEnabled: view.autoPovEnabled, endedAt: m.endedAt,
+    }, { kind: 'members', memberIds: m.participants });
+  }
+
+  /**
+   * Runs the pure matcher over current presence and persists the result: creates / extends active squad_matches,
+   * re-evaluates verification (explicit confirmation only; sticky once verified), and ends stacks that fell below
+   * 2 members still in that match. Returns every match that changed (each was broadcast to its participants).
+   */
+  private reconcileStacks(p2: ISquadPhase2Store): SquadMatch[] {
+    const presences = p2.listPresence();
+    const active = p2.listSquadMatches({ activeOnly: true, limit: 500 });
+    const changed = new Map<string, SquadMatch>();
+    const manual = new Set(active.flatMap((m) => m.confirmedBy));
+    for (const c of evaluateStackCandidate(presences, { manuallyConfirmed: manual })) {
+      const existing = active.find((m) => normalizeGame(m.game) === c.game && m.participants.some((id) => c.memberIds.includes(id)));
+      if (!existing) {
+        const created = p2.createSquadMatch({ game: c.game, mapName: c.mapName, startedAt: c.startedAtUtc, participants: c.memberIds, verified: c.verified, confirmedBy: [] });
+        active.push(created);
+        changed.set(created.id, created);
+        continue;
+      }
+      const participants = [...new Set([...existing.participants, ...c.memberIds])].sort();
+      const verified = existing.verified || resolveStackVerification(participants, presences, existing.confirmedBy).verified;
+      const sameMembers = participants.length === existing.participants.length;
+      if (sameMembers && verified === existing.verified && (existing.mapName || !c.mapName)) continue;
+      const updated = p2.updateSquadMatch(existing.id, { participants, verified, mapName: existing.mapName ?? c.mapName });
+      active.splice(active.indexOf(existing), 1, updated);
+      changed.set(updated.id, updated);
+    }
+    const byId = new Map(presences.map((p) => [p.memberId, p]));
+    const nowIso = new Date(this.now()).toISOString();
+    for (const m of active) {
+      const stillIn = m.participants.filter((id) => {
+        const p = byId.get(id);
+        return p?.state === 'in_match' && normalizeGame(p.game) === normalizeGame(m.game);
+      });
+      if (stillIn.length < 2) changed.set(m.id, p2.updateSquadMatch(m.id, { endedAt: nowIso }));
+    }
+    for (const m of changed.values()) this.broadcastStack(p2, m);
+    return [...changed.values()];
+  }
+
+  private momentFor(p2: ISquadPhase2Store, req: Request, member: HubMember): { moment: SquadMoment; match: SquadMatch } {
+    const moment = p2.getSquadMoment(paramId(req, 'id'));
+    const match = moment ? p2.getSquadMatch(moment.squadMatchId) : null;
+    if (!moment || !match) throw new SquadError('not_found', 'moment not found', 404);
+    if (!match.participants.includes(member.id) && member.role !== 'host') throw new SquadError('not_found', 'moment not found', 404);
+    return { moment, match };
   }
 
   /** Bearer OR member-bound signed grant. Re-checked on every request (revocation / authVersion bump kills it). */

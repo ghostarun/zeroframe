@@ -162,6 +162,77 @@ export interface CreateShareLinkResult {
 }
 
 // ---------------------------------------------------------------------------------------
+// Phase 2: squad stacks, multi-POV moments, multi-POV exports
+// ---------------------------------------------------------------------------------------
+export type PresenceState = 'idle' | 'in_game' | 'in_match' | 'offline';
+export interface MemberPresence {
+  memberId: string;
+  state: PresenceState;
+  game: string | null;
+  mapName: string | null;
+  matchStartedAtUtc: string | null;
+  inPartyWith: string[];
+  updatedAt: string;
+}
+export interface SquadStack {
+  id: string;
+  game: string;
+  mapName: string | null;
+  startedAt: string;
+  endedAt: string | null;
+  verified: boolean;
+  participants: string[];
+  confirmedBy: string[];
+  updatedAt: string;
+  label: string;
+  autoPovEnabled: boolean;
+  confirmedMemberIds: string[];
+}
+export interface StacksResponse {
+  presence: MemberPresence[];
+  stacks: SquadStack[];
+  suggestedLabel: string;
+}
+export type SquadMomentStatus = 'requested' | 'collecting' | 'complete';
+export interface SquadMoment {
+  id: string;
+  squadMatchId: string;
+  requestedBy: string;
+  momentUtc: string;
+  preSec: number;
+  postSec: number;
+  label: string;
+  status: SquadMomentStatus;
+  assetIds: string[];
+  createdAt: string;
+}
+export interface MomentDetail {
+  moment: SquadMoment;
+  stack: SquadStack;
+  assets: SquadAsset[];
+}
+export interface CreateMomentInput {
+  squadMatchId: string;
+  momentUtc?: string | number;
+  preSec?: number;
+  postSec?: number;
+  label?: string;
+}
+export interface ExportQuadGridInput {
+  povs: Array<{ assetId: string; label: string; syncOffsetMs: number; muted?: boolean }>;
+  preset: '1080p' | 'discord_10mb';
+  title?: string;
+}
+export interface ExportDirectorCutInput {
+  cuts: Array<{ assetId: string; startSec: number; endSec: number; label: string }>;
+  format: '16x9' | '9x16' | 'discord_10mb';
+  title?: string;
+}
+export interface MultiPovExportResult {
+  outputPath: string;
+  bytes?: number;
+}
+// ---------------------------------------------------------------------------------------
 // Request helper (matches api.ts style; also unwraps squad `{error:{code,message}}` bodies)
 // ---------------------------------------------------------------------------------------
 export class SquadApiError extends Error {
@@ -253,8 +324,23 @@ export const squadApi = {
     request<{ ok: boolean }>(`/api/squad/client/shares/${encodeURIComponent(shareId)}`, {
       method: 'DELETE',
     }),
-};
+  signAsset: (assetId: string) =>
+    post<{ streamUrl: string; thumbUrl: string | null; expiresAtMs: number }>(
+      `/api/squad/client/assets/${encodeURIComponent(assetId)}/sign`,
+    ),
 
+  // Phase 2: stacks + multi-POV
+  getStacks: () => request<StacksResponse>('/api/squad/client/stacks'),
+  confirmStack: (stackId: string) =>
+    post<SquadStack>(`/api/squad/client/stacks/${encodeURIComponent(stackId)}/confirm`),
+  createMoment: (input: CreateMomentInput) => post<SquadMoment>('/api/squad/client/moments', input),
+  getMoment: (momentId: string) =>
+    request<MomentDetail>(`/api/squad/client/moments/${encodeURIComponent(momentId)}`),
+  exportQuadGrid: (input: ExportQuadGridInput) =>
+    post<MultiPovExportResult>('/api/squad/client/multipov/quad', input),
+  exportDirectorCut: (input: ExportDirectorCutInput) =>
+    post<MultiPovExportResult>('/api/squad/client/multipov/director', input),
+};
 // ---------------------------------------------------------------------------------------
 // Live updates: core SSE emits 'squad.status' | 'squad.feed' | 'squad.job'.
 // ---------------------------------------------------------------------------------------

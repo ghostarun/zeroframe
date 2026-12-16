@@ -1,7 +1,7 @@
 // ZeroFrame Studio — Squad Hub workspace (lazy-loaded tab; default export for React.lazy).
 // Host a hub over a Cloudflare tunnel, or join a friend's hub, then share clips to the
 // Squad Locker Room and hand out browser share links (/s/clip/...).
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import { api } from '../api';
 import type { ClipRecord } from '../types';
@@ -20,9 +20,14 @@ import type {
   InviteResult,
   ShareExpiry,
   ShareLink,
+  SquadStack,
   SquadStatusDto,
   UploadJobStatus,
 } from '../squadApi';
+import type { PovClipItem } from './SquadPovStudioModal';
+
+// Multi-POV Studio is heavy (synced players + director tools): keep it out of the Squad chunk.
+const SquadPovStudioModal = lazy(() => import('./SquadPovStudioModal'));
 
 export interface SquadHubViewProps {
   /** Library clips for the "Share a Clip" picker. Fetched lazily from /api/clips when omitted. */
@@ -372,6 +377,17 @@ export default function SquadHubView({ clips, defaultDisplayName = '', onToast }
             />
           </div>
         )}
+
+        {status ? (
+          <SquadStacksCard
+            status={status}
+            online={clientOnline || status.host.hubState === 'ready'}
+            run={run}
+            busy={busy}
+            notify={notify}
+            refreshNonce={feedNonce}
+          />
+        ) : null}
       </div>
     </div>
   );
@@ -1208,5 +1224,205 @@ function ClipPicker({
         </>
       ) : null}
     </div>
+  );
+}
+
+// ---------------------------------------------------------------------------------------
+// Squad Stacks (Phase 2): confirm party → pull squad POVs → Multi-POV Studio
+// ---------------------------------------------------------------------------------------
+interface StudioState {
+  title: string;
+  momentId: string;
+  povs: PovClipItem[];
+}
+
+function SquadStacksCard({
+  status,
+  online,
+  run,
+  busy,
+  notify,
+  refreshNonce,
+}: {
+  status: SquadStatusDto;
+  online: boolean;
+  run: RunFn;
+  busy: string | null;
+  notify: (text: string, tone?: 'info' | 'error') => void;
+  refreshNonce: number;
+}) {
+  const [stacks, setStacks] = useState<SquadStack[]>([]);
+  const [stacksError, setStacksError] = useState<string | null>(null);
+  /** Most recent moment pulled per stack (squadMatchId → momentId). */
+  const [moments, setMoments] = useState<Record<string, string>>({});
+  const [studio, setStudio] = useState<StudioState | null>(null);
+  const myId = status.client.memberId;
+
+  const loadStacks = useCallback(async () => {
+    try {
+      const res = await squadApi.getStacks();
+      setStacks(res.stacks.filter((s) => !s.endedAt));
+      setStacksError(null);
+    } catch (err) {
+      setStacksError(errorText(err));
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!online) {
+      setStacks([]);
+      return;
+    }
+    void loadStacks();
+    const timer = window.setInterval(() => {
+      if (document.visibilityState === 'visible') void loadStacks();
+    }, POLL_MS);
+    return () => window.clearInterval(timer);
+  }, [online, refreshNonce, loadStacks]);
+
+  const confirm = async (s: SquadStack) => {
+    const r = await run(`stack:confirm:${s.id}`, () => squadApi.confirmStack(s.id), 'Party confirmed.');
+    if (r) setStacks((prev) => prev.map((x) => (x.id === r.id ? r : x)));
+  };
+
+  const pull = async (s: SquadStack) => {
+    const r = await run(
+      `stack:pull:${s.id}`,
+      () => squadApi.createMoment({ squadMatchId: s.id, label: `${s.game}${s.mapName ? ` · ${s.mapName}` : ''}` }),
+      'Squad POVs requested — friends upload their clips when they are idle.',
+    );
+    if (r) setMoments((prev) => ({ ...prev, [s.id]: r.id }));
+  };
+
+  const openStudio = async (s: SquadStack) => {
+    const momentId = moments[s.id];
+    if (!momentId) return;
+    const r = await run(`stack:studio:${s.id}`, async () => {
+      const detail = await squadApi.getMoment(momentId);
+      const povs: PovClipItem[] = [];
+      for (const [i, a] of detail.assets.slice(0, 4).entries()) {
+        const signed = await squadApi.signAsset(a.id);
+        povs.push({
+          assetId: a.id,
+          memberName: a.uploaderId === myId ? 'You' : a.title || `POV ${i + 1}`,
+          streamUrl: signed.streamUrl,
+          durationSec: a.durationSec ?? 0,
+          syncOffsetMs: a.syncOffsetMs,
+        });
+      }
+      return { detail, povs };
+    });
+    if (!r) return;
+    if (r.povs.length === 0) {
+      notify('No POVs have arrived for this moment yet — try again in a minute.', 'info');
+      return;
+    }
+    setStudio({ title: r.detail.moment.label || `${s.game} squad moment`, momentId, povs: r.povs });
+  };
+
+  const exportQuad = async (opts: { preset: '1080p' | 'discord_10mb'; offsetsMs: Record<string, number>; mutedIds: string[] }) => {
+    if (!studio) return;
+    const out = await squadApi.exportQuadGrid({
+      preset: opts.preset,
+      title: studio.title,
+      povs: studio.povs.map((p) => ({
+        assetId: p.assetId,
+        label: p.memberName,
+        syncOffsetMs: opts.offsetsMs[p.assetId] ?? 0,
+        muted: opts.mutedIds.includes(p.assetId),
+      })),
+    });
+    notify(`Quad grid saved: ${out.outputPath}`);
+  };
+
+  const exportDirector = async (opts: {
+    format: '16x9' | '9x16' | 'discord_10mb';
+    cuts: Array<{ assetId: string; startSec: number; endSec: number; label: string }>;
+  }) => {
+    if (!studio) return;
+    const out = await squadApi.exportDirectorCut({ format: opts.format, cuts: opts.cuts, title: studio.title });
+    notify(`Director reel saved: ${out.outputPath}`);
+  };
+
+  if (!online) return null;
+
+  return (
+    <section className="zf-bench-card" style={{ marginTop: 16 }} aria-label="Squad Stacks">
+      <h3>
+        Squad Stacks
+        <span className="zf-squad-dim" style={{ marginLeft: 'auto', fontWeight: 500 }}>
+          {stacks.length ? `${stacks.length} active` : 'None active'}
+        </span>
+      </h3>
+      {stacksError ? <span className="zf-squad-dim">Couldn't load stacks: {stacksError}</span> : null}
+      {stacks.length === 0 && !stacksError ? (
+        <div className="zf-squad-empty">
+          When you and your friends queue into the same match, your stack shows up here.
+        </div>
+      ) : (
+        <ul className="zf-squad-list">
+          {stacks.map((s) => {
+            const iConfirmed = !!myId && s.confirmedMemberIds.includes(myId);
+            const momentId = moments[s.id];
+            return (
+              <li key={s.id} style={{ flexWrap: 'wrap' }}>
+                <Dot color={s.verified ? 'var(--mint)' : 'var(--amber)'} />
+                <span style={{ fontSize: 12, fontWeight: 600 }}>
+                  {s.game}
+                  {s.mapName ? ` · ${s.mapName}` : ''}
+                </span>
+                <span className="zf-squad-dim">
+                  {s.participants.length} players · {s.label} · started {timeAgo(s.startedAt)}
+                </span>
+                <span className="zf-squad-row" style={{ marginLeft: 'auto', gap: 6 }}>
+                  {!s.verified ? (
+                    <button
+                      type="button"
+                      className="zf-cta zf-cta-sm"
+                      disabled={iConfirmed || busy === `stack:confirm:${s.id}`}
+                      onClick={() => void confirm(s)}
+                    >
+                      {iConfirmed ? 'Waiting for squad…' : busy === `stack:confirm:${s.id}` ? 'Confirming…' : 'Confirm Party'}
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      className="zf-cta zf-cta-sm"
+                      disabled={busy === `stack:pull:${s.id}`}
+                      onClick={() => void pull(s)}
+                    >
+                      {busy === `stack:pull:${s.id}` ? 'Requesting…' : 'Pull Squad POVs'}
+                    </button>
+                  )}
+                  {s.verified && momentId ? (
+                    <button
+                      type="button"
+                      className="zf-btn"
+                      disabled={busy === `stack:studio:${s.id}`}
+                      onClick={() => void openStudio(s)}
+                    >
+                      {busy === `stack:studio:${s.id}` ? 'Loading POVs…' : 'Open Multi-POV Studio'}
+                    </button>
+                  ) : null}
+                </span>
+              </li>
+            );
+          })}
+        </ul>
+      )}
+
+      {studio ? (
+        <Suspense fallback={<div className="zf-squad-dim">Loading Multi-POV Studio…</div>}>
+          <SquadPovStudioModal
+            open
+            title={studio.title}
+            povs={studio.povs}
+            onClose={() => setStudio(null)}
+            onExportQuad={exportQuad}
+            onExportDirector={exportDirector}
+          />
+        </Suspense>
+      ) : null}
+    </section>
   );
 }

@@ -80,7 +80,7 @@ async function assertSquadReject(p: Promise<unknown>, code: string, status?: num
 
 // =====================================================================================
 describe('SquadHubStore: schema, config, Ed25519 identity, epoch', () => {
-  it('uses a separate WAL db at user_version 1 and persists Ed25519 identity + epoch across reopen', () => {
+  it('uses a separate WAL db at user_version 2 and persists Ed25519 identity + epoch across reopen', () => {
     const dir = tmpDir();
     const store = openStore(dir);
     const id1 = store.getHostIdentity();
@@ -110,7 +110,7 @@ describe('SquadHubStore: schema, config, Ed25519 identity, epoch', () => {
     reopened.close();
 
     const raw = new DatabaseSync(path.join(dir, SQUAD_HUB_DB_FILENAME));
-    assert.equal(Number(raw.prepare('PRAGMA user_version').get()!.user_version), 1);
+    assert.equal(Number(raw.prepare('PRAGMA user_version').get()!.user_version), 2);
     assert.equal(String(raw.prepare('PRAGMA journal_mode').get()!.journal_mode).toLowerCase(), 'wal');
     raw.close();
   });

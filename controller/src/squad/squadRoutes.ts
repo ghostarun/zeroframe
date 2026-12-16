@@ -141,6 +141,70 @@ export function createSquadRouter(squad: SquadService): Router {
     return squad.react(id(req, 'id'), emoji, req.body.on);
   }));
 
+  // ---------------- Phase 2: stacks, moments, multi-POV ----------------
+  r.get('/client/stacks', wrap((req) => {
+    const limit = optInt(req.query.limit, 'limit');
+    return squad.stacks(limit === undefined ? undefined : Math.min(100, Math.max(1, Math.trunc(limit))));
+  }));
+  r.post('/client/stacks/:id/confirm', wrap((req) => squad.confirmStack(id(req, 'id'))));
+
+  r.post('/client/moments', wrap((req, res) => {
+    const b = req.body ?? {};
+    if (typeof b.squadMatchId !== 'string' || !ID_RE.test(b.squadMatchId)) throw new SquadError('invalid_request', 'squadMatchId required');
+    let momentUtc: string | number | undefined;
+    if (b.momentUtc !== undefined && b.momentUtc !== null) {
+      if (typeof b.momentUtc !== 'string' && typeof b.momentUtc !== 'number') throw new SquadError('invalid_request', 'momentUtc must be ISO or epoch ms');
+      momentUtc = b.momentUtc;
+    }
+    return squad.createMoment({
+      squadMatchId: b.squadMatchId,
+      momentUtc,
+      preSec: optInt(b.preSec, 'preSec'),
+      postSec: optInt(b.postSec, 'postSec'),
+      label: optStr(b.label, 'label', 80),
+    }).then((out) => {
+      res.status(201);
+      return out;
+    });
+  }));
+  r.get('/client/moments/:id', wrap((req) => squad.getMoment(id(req, 'id'))));
+
+  r.post('/client/multipov/quad', wrap((req) => {
+    const b = req.body ?? {};
+    if (b.preset !== '1080p' && b.preset !== 'discord_10mb') throw new SquadError('invalid_request', 'preset must be 1080p|discord_10mb');
+    if (!Array.isArray(b.povs) || b.povs.length < 2 || b.povs.length > 4) throw new SquadError('invalid_request', 'povs must have 2..4 entries');
+    const povs = b.povs.map((p: Record<string, unknown>, i: number) => {
+      if (!p || typeof p.assetId !== 'string' || !ID_RE.test(p.assetId)) throw new SquadError('invalid_request', `povs[${i}].assetId required`);
+      return {
+        assetId: p.assetId,
+        label: optStr(p.label, 'label', 32) ?? `P${i + 1}`,
+        syncOffsetMs: optInt(p.syncOffsetMs, 'syncOffsetMs') ?? 0,
+        muted: p.muted === true,
+      };
+    });
+    return squad.exportQuadGrid({
+      povs,
+      preset: b.preset,
+      maxDurationSec: optInt(b.maxDurationSec, 'maxDurationSec'),
+      startSec: optInt(b.startSec, 'startSec'),
+      title: optStr(b.title, 'title', 120),
+    });
+  }));
+
+  r.post('/client/multipov/director', wrap((req) => {
+    const b = req.body ?? {};
+    if (b.format !== '16x9' && b.format !== '9x16' && b.format !== 'discord_10mb') throw new SquadError('invalid_request', 'format must be 16x9|9x16|discord_10mb');
+    if (!Array.isArray(b.cuts) || b.cuts.length < 1 || b.cuts.length > 64) throw new SquadError('invalid_request', 'cuts must have 1..64 entries');
+    const cuts = b.cuts.map((c: Record<string, unknown>, i: number) => {
+      if (!c || typeof c.assetId !== 'string' || !ID_RE.test(c.assetId)) throw new SquadError('invalid_request', `cuts[${i}].assetId required`);
+      const startSec = optInt(c.startSec, 'startSec');
+      const endSec = optInt(c.endSec, 'endSec');
+      if (startSec === undefined || endSec === undefined) throw new SquadError('invalid_request', `cuts[${i}] needs startSec and endSec`);
+      return { assetId: c.assetId, startSec, endSec, label: optStr(c.label, 'label', 64) ?? `POV ${i + 1}` };
+    });
+    return squad.exportDirectorCut({ cuts, format: b.format, title: optStr(b.title, 'title', 120) });
+  }));
+
   r.use('/', (_req: Request, res: Response) => {
     res.status(404).json({ error: { code: 'not_found', message: 'squad route not found' } });
   });
