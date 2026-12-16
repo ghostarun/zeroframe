@@ -1048,6 +1048,9 @@ export const SSE_EVENT_TYPES = [
   'queue.alert',
   'queue.inactivity_cleared',
   'capture.error',
+  'wayfinder.highlight',
+  'wayfinder.clear',
+  'wayfinder.ack',
 ] as const;
 
 export type SseEventName = (typeof SSE_EVENT_TYPES)[number];

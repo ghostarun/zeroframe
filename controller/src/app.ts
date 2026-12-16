@@ -7,6 +7,7 @@ import { createCaptureRouter } from './routes/capture.js';
 import { createExportsRouter } from './routes/exports.js';
 import { createMediaRouter } from './routes/media.js';
 import { createSystemRouter } from './routes/system.js';
+import { WayfinderStore, createWayfinderRouter } from './routes/wayfinder.js';
 import { createAudioDeathLabRouter } from './lab/routesAudioDeath.js';
 import { createWarCrosshairLabRouter } from './lab/routesWarCrosshair.js';
 import { createCoachMapReviewLabRouter } from './lab/routesCoachMapReview.js';
@@ -102,6 +103,8 @@ export function createApp(ctx: ControllerContext): Express {
   app.use('/api/stream', ctx.streamExtension.router);
   // Squad Hub local control plane (loopback-only; the hub itself runs in a supervised child on :4440)
   app.use('/api/squad', createSquadRouter(ctx.squad));
+  // Wayfinder Spotlight (loopback-only; external LLM / curated tours drive glowing UI highlights over SSE)
+  app.use('/api/wayfinder', createWayfinderRouter(new WayfinderStore(ctx.sse)));
   // Graduated v7.6 features (core native studio surfaces)
   app.get('/api/lab/manifest', (_req, res) => {
     res.json({

@@ -12,7 +12,7 @@ const BUDGETS = {
   maxEntryJsRawKb: 240,
   maxEntryJsGzipKb: 72,
   maxTotalCssRawKb: 48,
-  requiredLazyChunks: ['CaptureGuardView', 'ReelBuilderView', 'MatchReelsModal', 'SetupWayfinderModal', 'StreamExtensionPanel', 'SquadHubView'],
+  requiredLazyChunks: ['CaptureGuardView', 'ReelBuilderView', 'MatchReelsModal', 'SetupWayfinderModal', 'StreamExtensionPanel', 'SquadHubView', 'WayfinderSpotlightOverlay'],
 };
 
 if (!fs.existsSync(DIST_ASSETS)) {

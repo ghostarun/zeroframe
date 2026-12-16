@@ -36,6 +36,7 @@ import { PrecisionTimeline } from './components/PrecisionTimeline';
 import { TiltChip } from './components/TiltChip';
 import { WayfinderPalette, type WayfinderAction } from './components/WayfinderPalette';
 import { applyMediaVolumeBoost, resumeAudioBooster } from './utils/audioBoost';
+import { wayfinderApi, type WayfinderHighlight } from './wayfinderApi';
 
 // Lazy-loaded heavy workspaces & modals (keeps initial Studio paint lean and fast!)
 const CaptureGuardView = lazy(() =>
@@ -54,6 +55,8 @@ const WeeklyRecapModal = lazy(() =>
   import('./components/WeeklyRecapModal').then((m) => ({ default: m.WeeklyRecapModal })),
 );
 const SquadHubView = lazy(() => import('./components/SquadHubView'));
+const WayfinderSpotlightOverlay = lazy(() => import('./components/WayfinderSpotlightOverlay'));
+const WAYFINDER_TABS: readonly StudioTab[] = ['sessions', 'reels', 'capture', 'stream', 'squad', 'settings'];
 import type {
   ActiveInactivityCountdown,
   AudioMixConfig,
@@ -210,6 +213,19 @@ export function App() {
   }, [volumePct]);
 
   const [tab, setTab] = useState<StudioTab>('sessions');
+  // Wayfinder Spotlight: the overlay chunk is lazy-loaded only while a highlight is active.
+  const [wayfinderHighlight, setWayfinderHighlight] = useState<WayfinderHighlight | null>(null);
+  const syncWayfinderState = useCallback(() => {
+    wayfinderApi
+      .getState()
+      .then((s) => setWayfinderHighlight(s.active ? s.highlight : null))
+      .catch(() => {});
+  }, []);
+  const switchTabForWayfinder = useCallback((next: string) => {
+    if (!WAYFINDER_TABS.includes(next as StudioTab)) return;
+    if (next === 'reels') setHasMountedReels(true);
+    setTab(next as StudioTab);
+  }, []);
   const [sessionsMode, setSessionsMode] = useState<SessionsViewMode>(() => {
     try {
       const saved = localStorage.getItem('zf_sessions_mode');
@@ -651,6 +667,13 @@ export function App() {
           scheduleSseRefresh('status');
         } else if (eventName === 'status.changed') {
           scheduleSseRefresh('status');
+        } else if (eventName === 'wayfinder.highlight' && payload) {
+          setWayfinderHighlight(payload as WayfinderHighlight);
+        } else if (eventName === 'wayfinder.clear') {
+          setWayfinderHighlight(null);
+        } else if (eventName === 'connected') {
+          // (Re)connected: pick up a highlight posted while the stream was down.
+          syncWayfinderState();
         }
       },
       () => {},
@@ -662,7 +685,7 @@ export function App() {
         sseDebounceTimerRef.current = null;
       }
     };
-  }, [scheduleSseRefresh, notify]);
+  }, [scheduleSseRefresh, notify, syncWayfinderState]);
 
   // When selectedClip changes: load duration, default trim range, waveform, and idle filmstrip
   useEffect(() => {
@@ -1670,6 +1693,21 @@ export function App() {
         onSelect: () => setTab('squad'),
       },
       {
+        id: 'squad-hub-tour',
+        group: 'Alerts & Stream',
+        title: 'Guided Tour: Squad Hub (v8.0)',
+        description: 'Step-by-step spotlight tour: host or join, start a Quick Tunnel, invite friends, share clips, Squad Stacks, and VOD Review Rooms.',
+        location: 'Top Nav › Squad › Guided Tour',
+        keywords: 'tour guide tutorial walkthrough spotlight help squad hub new',
+        icon: 'discord',
+        onSelect: () => {
+          void wayfinderApi
+            .startTour('squad-hub-v8')
+            .then((s) => setWayfinderHighlight(s.highlight))
+            .catch((err: unknown) => notify(err instanceof Error ? err.message : 'Could not start the tour'));
+        },
+      },
+      {
         id: 'pc-fps-optimizer',
         group: 'Performance',
         title: '1-Click PC FPS Optimizer & Game INI Audit',
@@ -1753,6 +1791,7 @@ export function App() {
           <button
             type="button"
             className={`zf-nav-btn ${tab === 'sessions' ? 'active' : ''}`}
+            data-wayfinder="tab-sessions"
             onClick={() => setTab('sessions')}
           >
             Sessions
@@ -1761,6 +1800,7 @@ export function App() {
           <button
             type="button"
             className={`zf-nav-btn ${tab === 'reels' ? 'active' : ''}`}
+            data-wayfinder="tab-reels"
             onClick={() => {
               setHasMountedReels(true);
               setTab('reels');
@@ -1776,6 +1816,7 @@ export function App() {
           <button
             type="button"
             className={`zf-nav-btn ${tab === 'capture' ? 'active' : ''}`}
+            data-wayfinder="tab-capture"
             onClick={() => setTab('capture')}
           >
             Capture
@@ -1783,6 +1824,7 @@ export function App() {
           <button
             type="button"
             className={`zf-nav-btn ${tab === 'stream' ? 'active' : ''}`}
+            data-wayfinder="tab-stream"
             onClick={() => setTab('stream')}
           >
             Stream
@@ -1800,6 +1842,7 @@ export function App() {
           <button
             type="button"
             className={`zf-nav-btn ${tab === 'squad' ? 'active' : ''}`}
+            data-wayfinder="tab-squad"
             onClick={() => setTab('squad')}
           >
             Squad
@@ -1807,6 +1850,7 @@ export function App() {
           <button
             type="button"
             className={`zf-nav-btn ${tab === 'settings' ? 'active' : ''}`}
+            data-wayfinder="tab-settings"
             onClick={() => setTab('settings')}
           >
             Settings
@@ -3480,6 +3524,19 @@ export function App() {
         actions={wayfinderActions}
         onClose={() => setPaletteOpen(false)}
       />
+
+      {wayfinderHighlight && (
+        <ErrorBoundary name="Wayfinder Spotlight">
+          <Suspense fallback={null}>
+            <WayfinderSpotlightOverlay
+              highlight={wayfinderHighlight}
+              currentTab={tab}
+              onSwitchTab={switchTabForWayfinder}
+              onHighlightChange={setWayfinderHighlight}
+            />
+          </Suspense>
+        </ErrorBoundary>
+      )}
 
       {deathReelMatch && (
         <ErrorBoundary name="Match Reels">

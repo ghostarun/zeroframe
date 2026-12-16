@@ -251,6 +251,46 @@ try {
     assert.ok(html.length > 20);
   });
 
+  const { default: WayfinderSpotlightOverlay } = await vite.ssrLoadModule('/src/components/WayfinderSpotlightOverlay.tsx');
+  const { default: SquadHubView } = await vite.ssrLoadModule('/src/components/SquadHubView.tsx');
+
+  await test('WayfinderSpotlightOverlay renders the coach card with badge, step counter, where-to-click hint, Next and Dismiss', () => {
+    const html = renderToStaticMarkup(
+      React.createElement(WayfinderSpotlightOverlay, {
+        highlight: {
+          targetId: 'squad-mode-switch',
+          selector: null,
+          tab: 'squad',
+          title: 'Host or join',
+          body: 'Host a hub from your own PC.',
+          actionHint: 'Pick Host a Squad Hub.',
+          badge: 'NEW IN v8.0 · SQUAD HUB',
+          stepIndex: 1,
+          totalSteps: 7,
+          placement: 'bottom',
+          source: 'tour',
+          shownAt: '2026-12-17T10:00:00.000Z',
+        },
+        currentTab: 'squad',
+        onSwitchTab: () => {},
+        onHighlightChange: () => {},
+      }),
+    );
+    assert.ok(html.includes('NEW IN v8.0 · SQUAD HUB'));
+    assert.ok(html.includes('Step <!-- -->2<!-- --> of <!-- -->7') || html.includes('Step 2 of 7'), 'step counter');
+    assert.ok(html.includes('Host or join'));
+    assert.ok(html.includes('Where to click'));
+    assert.ok(html.includes('Pick Host a Squad Hub.'));
+    assert.ok(html.includes('>Next<'));
+    assert.ok(html.includes('Dismiss (Esc)'));
+  });
+
+  await test('SquadHubView header exposes Wayfinder anchors and the Guided Tour button', () => {
+    const html = renderToStaticMarkup(React.createElement(SquadHubView, {}));
+    assert.ok(html.includes('data-wayfinder="squad-mode-switch"'));
+    assert.ok(html.includes('Guided Tour'));
+  });
+
   console.log(`PASS: All ${passed} Studio smoke & honesty tests passed!`);
 } finally {
   await vite.close();

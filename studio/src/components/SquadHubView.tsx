@@ -4,6 +4,7 @@
 import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import { api } from '../api';
+import { wayfinderApi } from '../wayfinderApi';
 import type { ClipRecord } from '../types';
 import {
   DEFAULT_VAULT_MAX_BYTES,
@@ -364,10 +365,22 @@ export default function SquadHubView({ clips, defaultDisplayName = '', onToast }
       <div className="zf-squad-inner">
         <div className="zf-squad-head">
           <div>
-            <h2 className="zf-squad-title">Squad Hub</h2>
+            <div className="zf-squad-row" style={{ gap: 10 }}>
+              <h2 className="zf-squad-title">Squad Hub</h2>
+              <button
+                type="button"
+                className="zf-btn zf-btn-ghost"
+                style={{ fontSize: 11.5, padding: '3px 10px' }}
+                disabled={busy === 'wayfinder:tour'}
+                title="Step-by-step spotlight tour of Squad Hub"
+                onClick={() => void run('wayfinder:tour', () => wayfinderApi.startTour('squad-hub-v8'))}
+              >
+                {busy === 'wayfinder:tour' ? 'Starting…' : 'Guided Tour'}
+              </button>
+            </div>
             <p className="zf-squad-sub">Share clips with your squad over a private link — no accounts, no cloud storage.</p>
           </div>
-          <div className="zf-squad-row" role="tablist" aria-label="Squad Hub mode">
+          <div className="zf-squad-row" role="tablist" aria-label="Squad Hub mode" data-wayfinder="squad-mode-switch">
             <button
               type="button"
               role="tab"
@@ -678,7 +691,7 @@ function HostCard({
           ) : null}
 
           <div className="zf-squad-row">
-            <button type="button" className="zf-cta" disabled={!canStart || busy === 'host:start'} onClick={() => void start()}>
+            <button type="button" className="zf-cta" data-wayfinder="squad-host-start" disabled={!canStart || busy === 'host:start'} onClick={() => void start()}>
               {busy === 'host:start' ? 'Starting…' : 'Start Squad Hub'}
             </button>
           </div>
@@ -710,6 +723,7 @@ function HostCard({
             <button
               type="button"
               className="zf-cta zf-cta-sm"
+              data-wayfinder="squad-invite-copy"
               disabled={!publicUrl || busy === 'host:invite'}
               onClick={() => void copyInvite()}
             >
@@ -1094,6 +1108,7 @@ function LockerRoomFeed({
           <button
             type="button"
             className="zf-cta zf-cta-sm"
+            data-wayfinder="squad-locker-upload"
             disabled={!online}
             onClick={() => setPickerOpen((o) => !o)}
             aria-expanded={pickerOpen}
@@ -1260,7 +1275,7 @@ function ReviewRoomsCard({
   };
 
   return (
-    <section className="zf-bench-card" style={{ marginTop: 16 }} aria-label="VOD Review Rooms">
+    <section className="zf-bench-card" style={{ marginTop: 16 }} aria-label="VOD Review Rooms" data-wayfinder="squad-reviews-card">
       <h3>
         VOD Review Rooms
         <span className="zf-squad-row" style={{ marginLeft: 'auto', gap: 6 }}>
@@ -1592,7 +1607,7 @@ function SquadStacksCard({
   if (!online) return null;
 
   return (
-    <section className="zf-bench-card" style={{ marginTop: 16 }} aria-label="Squad Stacks">
+    <section className="zf-bench-card" style={{ marginTop: 16 }} aria-label="Squad Stacks" data-wayfinder="squad-stacks-card">
       <h3>
         Squad Stacks
         <span className="zf-squad-dim" style={{ marginLeft: 'auto', fontWeight: 500 }}>
