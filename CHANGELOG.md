@@ -13,11 +13,39 @@ This project follows [Semantic Versioning](https://semver.org/) (`MAJOR.MINOR.PA
 
 ---
 
-## [7.5.0] — 2026-12-16 *(Core Gate — Local Release Candidate, Held Pending 3-Match/Game Verification)*
+## [7.6.0-canary.2] — 2026-12-16 *(Canary Branch `exp/hallucination` — Native Inculcation & Read-Only Library Isolation)*
 
-**Audit basis:** Opus High `$critic` Core Gate overhaul
+**Audit & plan basis:** Live Opus Max `$critic` audit + 2-Model Council (`Neon Medium` + `Opus Medium`) Native Canary Inculcation Plan · **Matching desktop host:** `desktop-apps` `exp/hallucination` (`ZeroFrameDesktop 7.6.0-canary.2`)
+
+### Added & Changed (5 Graduated Native Features — Zero Quarantined `Lab` Tab)
+- **Canary Read-Only Library Isolation (`paths.ts`, `quota.ts`, `media.ts`, `exporter.ts`, `montage.ts`, `thumbnailer.ts`, `system.ts`, `scripts/build-canary.ps1`):**
+  - Added side-by-side local Canary builder (`%LOCALAPPDATA%\Programs\ZeroFrame-Canary`, port `4412`) leaving `v7.5.0-stable` untouched.
+  - Enforced strict read-only protection over the shared VOD library (`ZEROFRAME_CHANNEL=canary`, `ZEROFRAME_OUTPUT_ROOT`, `ZEROFRAME_CACHE_ROOT`): all Canary exports, Death Reels, backups, thumbnails, proxies, and death strips write exclusively under `%LOCALAPPDATA%\ZeroFrame-Canary\{exports,cache}`, quota purges are no-ops, and delete routes never unlink VODs on disk (`libraryReadOnly: true` exposed in `/api/health` and displayed as a **`Canary · Read-Only`** header pill).
+- **Core Export `Shorts 9:16 +HUD`, Inline Preview & Comedy `<10 MB` Trim (`exporter.ts`, `routes/exports.ts`, `App.tsx`, `PrecisionTimeline.tsx`):**
+  - Integrated a 3-way split `1080×1920` HUD remix filtergraph (center gameplay + top-right killfeed + per-game bottom HUD crop for OW2, Valorant, and THE FINALS) directly into core `shorts_9x16` exports with a **`+HUD ON/OFF`** toggle in the Export Footer.
+  - Added an inline **Preview** modal (`/api/exports/:id/stream`) after export completion and a 1-click **`Trim <10 MB`** action on laugh/rage timeline markers.
+- **Honest Death Reel Picker Inside Match Sidebar (`deathCourt.ts`, `routesAudioDeath.ts`, `DeathReelModal.tsx`, `MatchSidebar.tsx`):**
+  - Added **`Death Reel`** directly inside the Focused Match quick-bar with a checkbox picker modal, per-death thumbnails, non-gameplay death filtering (practice range / queue / hero ban / pre-round-start under a `"Show N filtered"` override), killer-name parsing, zero filler diagnosis lines, `Allow >90s` opt-in, async `202` idle-priority rendering with live **Cancel**, inline `<video>` playback, and 1-click Windows clipboard file copy.
+- **Native Fitted Player Telestrator & Header Tilt Stop-Loss Chip (`PlayerTelestrator.tsx`, `TiltChip.tsx`, `coachDesk.ts`, `warRoom.ts`, `ErrorBoundary.tsx`):**
+  - Embedded an SVG Telestrator (`Draw` button / `D` shortcut) pixel-locked to `<video>`'s exact letterboxed content rect with pen/arrow/circle tools, 4 colors, undo/clear, and 1-click Coach Tags synced to the playhead (synchronous pointer capture permanently resolves the P0 black-screen crash).
+  - Added a top-header **Tilt Stop-Loss** chip auto-resolved to the active or most-recently-played game (hidden when `CALM`, amber on `CAUTION`, crimson on `STOP_QUEUEING` with per-game breakdown popover).
+  - Wrapped the app root, tabs, player overlay, and modals in React `<ErrorBoundary>` recovery surfaces.
+- **Honest Local Weekly Recap Modal (`squadWrapped.ts`, `routesFactorySquad.ts`, `WeeklyRecapModal.tsx`, `MatchSidebar.tsx`):**
+  - Added **`Recap`** in the Sessions header (`7 Days` / `30 Days`), fixed overlapping `kill` + `multikill` 4s cluster double-counting, hid empty cards (no `"—"` fillers), kept catchphrases strictly mic-only, and added opt-in Discord webhook posting.
+- **Mock Removal & Preview Quarantine (`app.ts`, `lab/*`, `PrecisionTimeline.tsx`):**
+  - Deleted the quarantined `Lab (12)` tab (`studio/src/lab/`) and 5 mock/duplicate backend modules (`clipFactory`, `crosshairTruth`, `mapRoom`, `squadSync`, `teamfightLedger`).
+  - Gated `Sonar`, `Comms Brain`, and `Review Room` behind `ZEROFRAME_EXPERIMENTAL_PREVIEW=1` (`404` by default), remapped Sonar chimes strictly to `bookmark`, and hid unaccepted `lab_sonar` pins on the timeline.
+  - Added automated Canary isolation & W0–W4 contract suite (`controller/test/canary-inculcation.test.ts`; **128/128** tests passing).
+
+---
+
+## [7.5.0] — 2026-12-16 *(Core Gate — Local Release Candidate, Tagged `v7.5.0-stable`)*
+
+**Audit basis:** Opus High `$critic` Core Gate overhaul · **Git tag:** `v7.5.0-stable`
 
 ### Added & Fixed (Core Gate — Reliability, Honesty & Zero-Python Accuracy)
+- **Opt-Out In-Game Capture Feedback Chimes & Tray Notifications (`settings`, `CaptureGuardView.tsx`, `ZeroFrameDesktop`):**
+  - Added `captureFeedbackChimes` and `captureFeedbackToasts` settings so recording start/stop, replay saves, and capture warnings provide subtle audible/tray confirmation with instant opt-out.
 - **Continuous Session Recording (`session_continuous`) + Offline Whole-VOD Match-Span Indexer (`idx-3`):**
   - Added `session_continuous` capture mode (`CaptureGuardView.tsx`, `routes/capture.ts`, `context.ts`, `obsBackend.ts`) that records cleanly from game launch to exit without brittle live OCR start/stop interruptions.
   - Upgraded offline Match Indexer (`vodTailScanner.ts`) to **`idx-3`** with a fast `-skip_frame nokey` whole-VOD keyframe sweep + `discoverMatchSpansFromTimeline()`, excluding Practice Range (`STANDARD BOT`, `TANK BOT`, `TRAINING BOT`) and menus, recovering map/mode/outcome anywhere in long recordings (including 2+ minutes before EOF), and writing non-destructive `match_spans` trims without false defeats.
