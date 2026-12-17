@@ -137,7 +137,10 @@ export function createCaptureRouter(ctx: ControllerContext): Router {
 
       const rawQuality = typeof req.body?.qualityPreset === 'string' ? req.body.qualityPreset : undefined;
       const qualityPreset =
-        rawQuality === 'compact' || rawQuality === 'balanced' || rawQuality === 'high'
+        rawQuality === 'compact' ||
+        rawQuality === 'balanced' ||
+        rawQuality === 'high' ||
+        rawQuality === 'ultra_light_0fps'
           ? rawQuality
           : undefined;
 
@@ -146,7 +149,7 @@ export function createCaptureRouter(ctx: ControllerContext): Router {
           outputWidth: number;
           outputHeight: number;
           fps: number;
-          qualityPreset?: 'compact' | 'balanced' | 'high';
+          qualityPreset?: 'compact' | 'balanced' | 'high' | 'ultra_light_0fps';
         }) => Promise<{
           baseWidth: number;
           baseHeight: number;

@@ -285,7 +285,7 @@ export function App() {
   const [fpsSessions, setFpsSessions] = useState<FpsSessionRecord[]>([]);
   const [perfLogs, setPerfLogs] = useState<PerfLogSummary | null>(null);
   const [videoSettings, setVideoSettings] = useState({ outputWidth: 1920, outputHeight: 1080, fps: 60 });
-  const [qualityPreset, setQualityPreset] = useState<'compact' | 'balanced' | 'high'>('balanced');
+  const [qualityPreset, setQualityPreset] = useState<'compact' | 'balanced' | 'high' | 'ultra_light_0fps'>('balanced');
   const [widgetPrefs, setWidgetPrefs] = useState<WidgetPrefs | null>(null);
 
   // Player, Isolated Stem Audition & Timeline state

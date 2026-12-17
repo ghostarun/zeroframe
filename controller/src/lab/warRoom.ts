@@ -527,14 +527,26 @@ export function filterSessionMatches<T extends Pick<MatchSummary, 'started_at'>>
   });
 }
 
+/** v8.0.1: results produced by a network DC, game crash or incomplete capture — never a loss. */
+export const INTERRUPTED_MATCH_RESULTS: readonly string[] = ['dc', 'crash', 'incomplete'];
+
+/** True when a match result is DC / CRASH / INCOMPLETE (case-insensitive). */
+export function isInterruptedMatchResult(result: string | null | undefined): boolean {
+  return INTERRUPTED_MATCH_RESULTS.includes((result ?? '').trim().toLowerCase());
+}
+
 export function evaluateTiltStopLoss(
   ctx: DbCtx,
   opts: { game?: GameId; nowMs?: number; sessionWindowMs?: number } = {},
 ): TiltStopLossResult {
   const nowMs = opts.nowMs ?? Date.now();
   const matches = ctx.db.listMatches({ limit: 50, ...(opts.game ? { game: opts.game } : {}) });
+  // Disconnects / crashes / incomplete captures never count as an L and never break a streak:
+  // they are dropped entirely before the streak is computed.
   const sessionMatches = filterSessionMatches(
-    opts.game ? matches.filter((m) => m.game === opts.game) : matches,
+    (opts.game ? matches.filter((m) => m.game === opts.game) : matches).filter(
+      (m) => !isInterruptedMatchResult(m.result),
+    ),
     nowMs,
     opts.sessionWindowMs ?? TILT_SESSION_WINDOW_MS,
   );

@@ -24,6 +24,99 @@ import {
   resolveGameProfilePolicy,
 } from './backend.js';
 
+/** Capture quality presets. `ultra_light_0fps` is the v8.0.1 competitive 0-FPS-loss preset. */
+export type CaptureQualityPreset = 'compact' | 'balanced' | 'high' | 'ultra_light_0fps';
+
+export const CAPTURE_QUALITY_PRESETS: readonly CaptureQualityPreset[] = [
+  'compact',
+  'balanced',
+  'high',
+  'ultra_light_0fps',
+];
+
+export function isCaptureQualityPreset(v: unknown): v is CaptureQualityPreset {
+  return typeof v === 'string' && (CAPTURE_QUALITY_PRESETS as readonly string[]).includes(v);
+}
+
+export interface UltraLightEncoderPlan {
+  /** OBS encoder id written to `RecEncoder` in basic.ini. */
+  encoderId: 'obs_nvenc_h264_tex' | 'obs_x264';
+  /** Fallback used when NVENC is unavailable. */
+  fallbackEncoderId: 'obs_x264';
+  /** Contents written to recordEncoder.json. */
+  settings: Record<string, unknown>;
+  fps: 60;
+  /** Only the Replay Buffer runs — no simultaneous Full Match recording (no dual-encode). */
+  replayBufferOnly: true;
+  dualEncode: false;
+  /** OBS Preview is disabled (PreviewEnabled=false). */
+  previewEnabled: false;
+}
+
+/**
+ * v8.0.1 Ultra-Light (0-FPS Loss) preset: NVENC H.264 P1 (Fastest), no lookahead / psycho-AQ,
+ * CQP 23, 60 fps, Replay Buffer only, OBS Preview off. Falls back to x264 ultrafast without NVENC.
+ */
+export function buildUltraLight0FpsEncoderPlan(opts: { nvencAvailable?: boolean } = {}): UltraLightEncoderPlan {
+  const nvenc = opts.nvencAvailable !== false;
+  const settings: Record<string, unknown> = nvenc
+    ? {
+        rate_control: 'CQP',
+        cqp: 23,
+        keyint_sec: 2,
+        preset: 'p1',
+        preset2: 'p1',
+        tune: 'll',
+        multipass: 'disabled',
+        profile: 'high',
+        lookahead: false,
+        psycho_aq: false,
+        adaptive_quantization: false,
+        bf: 0,
+        repeat_headers: false,
+      }
+    : {
+        rate_control: 'CRF',
+        crf: 23,
+        keyint_sec: 2,
+        preset: 'ultrafast',
+        tune: 'zerolatency',
+        profile: 'high',
+        lookahead: false,
+        psycho_aq: false,
+      };
+  return {
+    encoderId: nvenc ? 'obs_nvenc_h264_tex' : 'obs_x264',
+    fallbackEncoderId: 'obs_x264',
+    settings,
+    fps: 60,
+    replayBufferOnly: true,
+    dualEncode: false,
+    previewEnabled: false,
+  };
+}
+
+/** Pure ini rewrite: set a key (adds it under `[section]` when missing). */
+function upsertIniKey(content: string, section: string, key: string, value: string): string {
+  const keyRe = new RegExp(`^${key}=.*$`, 'm');
+  if (keyRe.test(content)) return content.replace(keyRe, `${key}=${value}`);
+  const secRe = new RegExp(`^\\[${section}\\]\\s*$`, 'm');
+  if (secRe.test(content)) return content.replace(secRe, `[${section}]\n${key}=${value}`);
+  return `${content.replace(/\s*$/, '')}\n\n[${section}]\n${key}=${value}\n`;
+}
+
+/** Apply the ultra-light plan to a profile basic.ini text (encoder + 60 fps). */
+export function applyUltraLightToBasicIni(content: string, plan: UltraLightEncoderPlan): string {
+  let out = upsertIniKey(content, 'AdvOut', 'RecEncoder', plan.encoderId);
+  out = upsertIniKey(out, 'Video', 'FPSCommon', String(plan.fps));
+  return out;
+}
+
+/** Apply PreviewEnabled=false to an OBS user.ini / global.ini text. */
+export function applyPreviewDisabledToIni(content: string): string {
+  return upsertIniKey(content, 'BasicWindow', 'PreviewEnabled', 'false');
+}
+
 export interface ObsSocketLike {
   connect(
     url?: string,
@@ -970,7 +1063,9 @@ export class ObsWebsocketBackend implements CaptureBackend {
     outputWidth: number;
     outputHeight: number;
     fps: number;
-    qualityPreset?: 'compact' | 'balanced' | 'high';
+    qualityPreset?: CaptureQualityPreset;
+    /** Only consulted for `ultra_light_0fps`; false selects the x264 ultrafast fallback. */
+    nvencAvailable?: boolean;
   }): Promise<{
     baseWidth: number;
     baseHeight: number;
@@ -982,8 +1077,17 @@ export class ObsWebsocketBackend implements CaptureBackend {
     if (!this.connected) {
       throw new Error('OBS WebSocket is not connected.');
     }
+    const ultraPlan =
+      opts.qualityPreset === 'ultra_light_0fps'
+        ? buildUltraLight0FpsEncoderPlan({ nvencAvailable: opts.nvencAvailable })
+        : null;
+    if (ultraPlan) {
+      opts = { ...opts, fps: ultraPlan.fps };
+    }
     const wasReplay = this.replayBufferActive;
+    // Ultra-Light is Replay-Buffer-only: a running Full Match recording is stopped and not restarted (no dual-encode).
     const wasRecording = this.recordingActive;
+    const restartRecording = wasRecording && !ultraPlan;
 
     // OBS rejects SetVideoSettings while any output (replay/record) is active
     if (wasReplay) {
@@ -1036,7 +1140,27 @@ export class ObsWebsocketBackend implements CaptureBackend {
         fs.writeFileSync(iniPath, content, 'utf8');
       }
 
-      if (opts.qualityPreset) {
+      if (ultraPlan) {
+        if (fs.existsSync(iniPath)) {
+          const ini = fs.readFileSync(iniPath, 'utf8');
+          fs.writeFileSync(iniPath, applyUltraLightToBasicIni(ini, ultraPlan), 'utf8');
+        }
+        if (fs.existsSync(profDir)) {
+          fs.writeFileSync(
+            path.join(profDir, 'recordEncoder.json'),
+            JSON.stringify(ultraPlan.settings, null, 2),
+            'utf8',
+          );
+        }
+        // Disable OBS Preview (takes effect on next OBS load)
+        const obsDir = path.join(process.env.APPDATA || '', 'obs-studio');
+        for (const name of ['user.ini', 'global.ini']) {
+          const p = path.join(obsDir, name);
+          if (fs.existsSync(p)) {
+            fs.writeFileSync(p, applyPreviewDisabledToIni(fs.readFileSync(p, 'utf8')), 'utf8');
+          }
+        }
+      } else if (opts.qualityPreset) {
         const vbrMap: Record<string, { bitrate: number; max_bitrate: number }> = {
           compact: { bitrate: 4000, max_bitrate: 5500 },
           balanced: { bitrate: 6500, max_bitrate: 9000 },
@@ -1095,13 +1219,15 @@ export class ObsWebsocketBackend implements CaptureBackend {
         // ignore
       }
     }
-    if (wasRecording) {
+    if (restartRecording) {
       try {
         await this.obs.call('StartRecord');
         this.recordingActive = true;
       } catch {
         // ignore
       }
+    } else if (wasRecording) {
+      this.recordingActive = false;
     }
 
     const updated = await this.getVideoSettings();

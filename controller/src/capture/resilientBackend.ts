@@ -268,7 +268,7 @@ export class ResilientBackendProxy implements CaptureBackend {
     outputWidth: number;
     outputHeight: number;
     fps: number;
-    qualityPreset?: 'compact' | 'balanced' | 'high';
+    qualityPreset?: 'compact' | 'balanced' | 'high' | 'ultra_light_0fps';
   }): Promise<{
     baseWidth: number;
     baseHeight: number;
@@ -282,7 +282,7 @@ export class ResilientBackendProxy implements CaptureBackend {
         outputWidth: number;
         outputHeight: number;
         fps: number;
-        qualityPreset?: 'compact' | 'balanced' | 'high';
+        qualityPreset?: 'compact' | 'balanced' | 'high' | 'ultra_light_0fps';
       }) => Promise<{
         baseWidth: number;
         baseHeight: number;

@@ -49,7 +49,7 @@ interface CaptureGuardViewProps {
   fpsSessions: FpsSessionRecord[];
   perfLogs: PerfLogSummary | null;
   videoSettings: { outputWidth: number; outputHeight: number; fps: number };
-  qualityPreset: 'compact' | 'balanced' | 'high';
+  qualityPreset: 'compact' | 'balanced' | 'high' | 'ultra_light_0fps';
   samplingFps: boolean;
   optimizingFps: boolean;
   onModeChange: (mode: CaptureMode) => void;
@@ -57,7 +57,7 @@ interface CaptureGuardViewProps {
   onToggleMatchDetector: (enabled: boolean) => void;
   onToggleSuspendOcrInMatch: (suspend: boolean) => void;
   onToggleGameWatcher: (enabled: boolean) => void;
-  onVideoChange: (width: number, height: number, fps: number, quality: 'compact' | 'balanced' | 'high') => void;
+  onVideoChange: (width: number, height: number, fps: number, quality: 'compact' | 'balanced' | 'high' | 'ultra_light_0fps') => void;
   onSaveReplay: () => void;
   onMinimizeToTray: () => void;
   onSampleFps: () => Promise<void> | void;
@@ -121,7 +121,7 @@ function dbToLitCount(peakDb: number | null, muted: boolean): number {
 }
 
 const QUALITY_SPECS: Record<
-  'compact' | 'balanced' | 'high',
+  'compact' | 'balanced' | 'high' | 'ultra_light_0fps',
   { label: string; est: string; detail: string }
 > = {
   compact: {
@@ -139,7 +139,15 @@ const QUALITY_SPECS: Record<
     est: '~450 MB / 5m',
     detail: 'NVENC HEVC VBR 12 Mbps · est. 450 MB / 5 min · next match',
   },
+  ultra_light_0fps: {
+    label: 'Ultra-Light (0-FPS Loss)',
+    est: 'Replay only',
+    detail:
+      'NVENC H.264 P1 (Fastest) · CQP 23 · 60 fps · Look-ahead & Psycho-AQ OFF · Replay Buffer only (no Full Match dual-encode) · OBS Preview OFF · x264 ultrafast fallback',
+  },
 };
+
+const QUALITY_PRESET_ORDER = ['compact', 'balanced', 'high', 'ultra_light_0fps'] as const;
 
 export function CaptureGuardView(props: CaptureGuardViewProps) {
   const workspace = props.workspace ?? 'capture';
@@ -589,16 +597,18 @@ export function CaptureGuardView(props: CaptureGuardViewProps) {
                     <option value="30">30 fps</option>
                   </select>
                   <div className="zf-choice">
-                    {(['compact', 'balanced', 'high'] as const).map((q) => (
+                    {QUALITY_PRESET_ORDER.map((q) => (
                       <button
                         key={q}
                         type="button"
+                        title={QUALITY_SPECS[q].detail}
+                        aria-pressed={props.qualityPreset === q}
                         className={props.qualityPreset === q ? 'active' : ''}
                         onClick={() =>
                           props.onVideoChange(
                             props.videoSettings.outputWidth,
                             props.videoSettings.outputHeight,
-                            props.videoSettings.fps,
+                            q === 'ultra_light_0fps' ? 60 : props.videoSettings.fps,
                             q,
                           )
                         }

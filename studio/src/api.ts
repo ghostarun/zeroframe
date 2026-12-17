@@ -537,7 +537,7 @@ export const api = {
     outputWidth: number;
     outputHeight: number;
     fps: number;
-    qualityPreset?: 'compact' | 'balanced' | 'high';
+    qualityPreset?: 'compact' | 'balanced' | 'high' | 'ultra_light_0fps';
   }) =>
     request<{
       ok: boolean;
