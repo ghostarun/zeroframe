@@ -1,3 +1,4 @@
+import { useFocusTrap } from '../useFocusTrap';
 // ZeroFrame Studio — Squad VOD Review Room modal (lazy-loadable; default export).
 // Shared, frame-synced VOD playback over the hub WebSocket with a multi-user vector telestrator,
 // timestamped coach tags, live participant pills, share-link copy and host room revocation.
@@ -952,6 +953,9 @@ export default function SquadReviewRoomModal({
     return () => window.removeEventListener('keydown', onKey);
   }, [open, revoking, onClose, togglePlay, undo]);
 
+  const focusTrapRef = useRef<HTMLDivElement | null>(null);
+  useFocusTrap(open, focusTrapRef);
+
   if (!open) return null;
 
   // Roster always shows self, even before the server sends a list.
@@ -989,6 +993,7 @@ export default function SquadReviewRoomModal({
   return (
     <div
       className="zf-modal-backdrop"
+      ref={focusTrapRef}
       role="dialog"
       aria-modal="true"
       aria-label={`Review Room: ${title}`}

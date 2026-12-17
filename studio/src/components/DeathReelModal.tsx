@@ -1,3 +1,4 @@
+import { useFocusTrap } from '../useFocusTrap';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useEscapeKey } from '../useEscapeKey';
 import {
@@ -26,6 +27,8 @@ interface DeathReelModalProps {
   onJumpToClip: (clipId: string, timestampSec: number) => void;
   onNotify: (msg: string, tone?: 'mint') => void;
   onRevealFile?: (filePath: string) => void;
+  /** True while a game is running: render polling must never run mid-match. */
+  gameActive?: boolean;
 }
 
 function fmtTime(sec: number): string {
@@ -49,6 +52,7 @@ export function DeathReelModal({
   onJumpToClip,
   onNotify,
   onRevealFile,
+  gameActive = false,
 }: DeathReelModalProps) {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -68,6 +72,8 @@ export function DeathReelModal({
   });
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const pollTimerRef = useRef<number | null>(null);
+  const gameActiveRef = useRef(gameActive);
+  gameActiveRef.current = gameActive;
 
   const stopPolling = useCallback(() => {
     if (pollTimerRef.current !== null) {
@@ -77,6 +83,14 @@ export function DeathReelModal({
   }, []);
 
   useEffect(() => () => stopPolling(), [stopPolling]);
+
+  // Never poll mid-match: pause as soon as a game becomes active.
+  useEffect(() => {
+    if (!gameActive || pollTimerRef.current === null) return;
+    stopPolling();
+    setRendering(false);
+    setError('Game active — Death Reel progress polling paused. Reopen after your match.');
+  }, [gameActive, stopPolling]);
 
   useEffect(() => {
     let alive = true;
@@ -169,6 +183,7 @@ export function DeathReelModal({
       setJob(started.job);
 
       pollTimerRef.current = window.setInterval(() => {
+        if (gameActiveRef.current) return;
         void api
           .getLabJob(started.job.id)
           .then(async ({ job: latest }) => {
@@ -236,9 +251,13 @@ export function DeathReelModal({
 
   const matchTitle = match.map_name?.trim() || `${formatGameDisplay(match.game)} Match`;
 
+  const focusTrapRef = useRef<HTMLDivElement | null>(null);
+  useFocusTrap(true, focusTrapRef);
+
   return (
     <div
       className="zf-modal-backdrop"
+      ref={focusTrapRef}
       role="dialog"
       aria-modal="true"
       aria-label="Match Death Reel"

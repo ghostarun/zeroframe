@@ -1,3 +1,4 @@
+import { useFocusTrap } from '../useFocusTrap';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useEscapeKey } from '../useEscapeKey';
 import {
@@ -39,6 +40,7 @@ interface MatchReelsModalProps {
   onJumpToClip: (clipId: string, timestampSec: number) => void;
   onNotify: (msg: string, tone?: 'mint') => void;
   onRevealFile?: (filePath: string) => void;
+  gameActive?: boolean;
   onMarkersChanged?: () => void;
 }
 
@@ -127,6 +129,7 @@ export function MatchReelsModal({
   onNotify,
   onRevealFile,
   onMarkersChanged,
+  gameActive = false,
 }: MatchReelsModalProps) {
   const [overview, setOverview] = useState<MatchReelsOverview | null>(null);
   const [activeMode, setActiveMode] = useState<MatchReelMode>(initialMode ?? 'kills');
@@ -455,6 +458,7 @@ export function MatchReelsModal({
           onJumpToClip={onJumpToClip}
           onNotify={onNotify}
           onRevealFile={onRevealFile}
+          gameActive={gameActive}
         />
       </div>
     );
@@ -463,8 +467,12 @@ export function MatchReelsModal({
   const latestCompleted = activeReel?.status === 'completed' ? activeReel : existingReels[0] ?? null;
   const meta = MODE_META[activeMode];
 
+  const focusTrapRef = useRef<HTMLDivElement | null>(null);
+  useFocusTrap(true, focusTrapRef);
+
   return (
     <div
+      ref={focusTrapRef}
       role="dialog"
       aria-modal="true"
       aria-label="Match Reels Studio"

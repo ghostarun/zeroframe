@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useFocusTrap } from '../useFocusTrap';
+import { useEffect, useMemo, useState, useRef } from 'react';
 import { useEscapeKey } from '../useEscapeKey';
 import {
   ArrowRight,
@@ -103,6 +104,9 @@ export function SetupWayfinderModal(props: SetupWayfinderModalProps) {
 
   useEscapeKey(props.open, () => props.onClose(false));
 
+  const focusTrapRef = useRef<HTMLDivElement | null>(null);
+  useFocusTrap(props.open, focusTrapRef);
+
   if (!props.open) return null;
 
   const runBusy = async (key: string, fn: () => Promise<unknown>) => {
@@ -131,6 +135,7 @@ export function SetupWayfinderModal(props: SetupWayfinderModalProps) {
 
   return (
     <div
+      ref={focusTrapRef}
       role="dialog"
       aria-modal="true"
       aria-label="ZeroFrame Setup Wayfinder"

@@ -1,4 +1,5 @@
-import { useEffect, useState } from 'react';
+import { useFocusTrap } from '../useFocusTrap';
+import { useEffect, useState, useRef } from 'react';
 import { useEscapeKey } from '../useEscapeKey';
 import { BarChart3, CheckCircle2, ExternalLink, Send, X } from 'lucide-react';
 import { api } from '../api';
@@ -72,8 +73,12 @@ export function WeeklyRecapModal({
     }
   };
 
+  const focusTrapRef = useRef<HTMLDivElement | null>(null);
+  useFocusTrap(true, focusTrapRef);
+
   return (
     <div
+      ref={focusTrapRef}
       role="dialog"
       aria-modal="true"
       aria-label="Weekly Session Recap"

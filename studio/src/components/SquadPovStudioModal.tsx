@@ -1,3 +1,4 @@
+import { useFocusTrap } from '../useFocusTrap';
 // ZeroFrame Studio — Squad Multi-POV Synced Player & Director modal (lazy-loadable; default export).
 // Plays up to four squad POVs in lockstep against one shared timeline clock, with per-POV sync
 // nudges, mute/solo audio, three layouts and a director cut list for exporting a single reel.
@@ -375,6 +376,9 @@ export default function SquadPovStudioModal({
     setNudgesMs((prev) => ({ ...prev, [assetId]: snapped }));
   };
 
+  const focusTrapRef = useRef<HTMLDivElement | null>(null);
+  useFocusTrap(open, focusTrapRef);
+
   if (!open) return null;
 
   const colorFor = (p: PovClipItem, i: number) => p.colorHex || FALLBACK_COLORS[i % FALLBACK_COLORS.length];
@@ -426,6 +430,7 @@ export default function SquadPovStudioModal({
   return (
     <div
       className="zf-modal-backdrop"
+      ref={focusTrapRef}
       role="dialog"
       aria-modal="true"
       aria-label={`Multi-POV Studio: ${title}`}

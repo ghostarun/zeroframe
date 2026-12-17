@@ -371,6 +371,7 @@ export function createMediaRouter(ctx: ControllerContext): Router {
     const filter: MatchFilterKey =
       rawFilter === 'favorites' ||
       rawFilter === 'suggested' ||
+      rawFilter === 'unlabeled' ||
       rawFilter === 'laugh' ||
       rawFilter === 'rage' ||
       rawFilter === 'hype' ||

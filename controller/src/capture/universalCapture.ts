@@ -360,9 +360,14 @@ export function backendRecordingHooks(backend: UniversalBackendLike): UniversalR
           await backend.applyUniversalSource(source).catch(() => {});
         }
         await backend.startFullMatch({ game: 'aaa_generic' });
+        const after = await backend.getStatus();
+        if (!after.recordingActive) {
+          throw new Error('OBS accepted the start request but is not recording.');
+        }
         return true;
-      } catch {
-        return false;
+      } catch (err) {
+        // OBS is connected (or unreadable): surface the real failure, never fake an active session.
+        throw err instanceof Error ? err : new Error(String(err));
       }
     },
     async stopRecording() {
@@ -527,8 +532,13 @@ export class UniversalCaptureManager {
     });
     try {
       this.recordingStarted = await this.hooks.startRecording(source, this.state);
-    } catch {
+    } catch (err) {
+      // OBS start failed: do not leave a phantom active session behind.
       this.recordingStarted = false;
+      this.state = idleState();
+      this.startedMs = null;
+      const reason = err instanceof Error ? err.message : String(err);
+      throw new UniversalCaptureError(`OBS failed to start recording: ${reason}`, 502);
     }
 
     if (autoStopOnExit) this.armExitWatch();

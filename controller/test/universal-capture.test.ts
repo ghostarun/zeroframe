@@ -245,6 +245,22 @@ describe('Universal Capture — UniversalCaptureManager', () => {
   });
 });
 
+  it('does not mark the session active when the OBS start hook throws', async () => {
+    const mgr = new UniversalCaptureManager({
+      windowListRunner: async () => '[]',
+      hooks: {
+        startRecording: async () => {
+          throw new Error('OBS websocket refused StartRecord');
+        },
+        stopRecording: async () => {},
+      },
+    });
+    await assert.rejects(mgr.startSession({ mode: 'display_fullscreen' }), /OBS failed to start recording: OBS websocket refused/);
+    assert.equal(mgr.getStatus().active, false);
+    assert.equal(mgr.getStatus().recording, false);
+    mgr.dispose();
+  });
+
 describe('Universal Capture — /api/capture/universal', () => {
   let tmpDir: string;
   let db: ZeroFrameDB;

@@ -3623,6 +3623,7 @@ export function App() {
               }}
               onNotify={notify}
               onRevealFile={handleRevealFile}
+              gameActive={Boolean(activeGameName)}
               onMarkersChanged={() => void refreshMatches()}
             />
           </Suspense>

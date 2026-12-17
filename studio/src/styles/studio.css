@@ -2830,3 +2830,82 @@ select:focus-visible,
     grid-template-columns: 1fr;
   }
 }
+
+
+/* ============================================================================
+   1024-1366px / 150% DPI overflow safety: zero horizontal page overflow
+   ============================================================================ */
+html,
+body,
+#root {
+  max-width: 100vw;
+  overflow-x: hidden;
+}
+
+.zf-shell {
+  max-width: 100vw;
+}
+
+.zf-header {
+  min-width: 0;
+}
+
+.zf-nav {
+  min-width: 0;
+  flex: 1 1 auto;
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: none;
+}
+.zf-nav::-webkit-scrollbar {
+  display: none;
+}
+
+.zf-header-right {
+  min-width: 0;
+  max-width: 62%;
+  flex: 0 1 auto;
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: thin;
+}
+
+.zf-main,
+.zf-stage {
+  min-width: 0;
+}
+
+.zf-modal-backdrop > * {
+  max-width: 100%;
+  min-width: 0;
+}
+
+[role="dialog"] {
+  max-width: 100vw;
+  max-height: 100vh;
+  box-sizing: border-box;
+}
+[role="dialog"] > * {
+  min-width: 0;
+  max-width: 100%;
+}
+
+@media (max-width: 1366px) {
+  .zf-header {
+    gap: 10px;
+    padding: 0 10px;
+  }
+  .zf-nav {
+    gap: 10px;
+  }
+}
+
+@media (max-width: 1100px) {
+  .zf-nav-btn {
+    font-size: 12px;
+  }
+  .zf-modal-backdrop {
+    padding: 8px;
+    overflow: auto;
+  }
+}
