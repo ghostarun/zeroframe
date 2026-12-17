@@ -190,7 +190,8 @@ export class ControllerContext {
           (game === 'overwatch2' || game === 'valorant' || game === 'the_finals') &&
           settings.mode === 'full_match' &&
           this.matchDetector.getStatus().enabled &&
-          this.matchDetector.getStatus().running
+          this.matchDetector.getStatus().running &&
+          this.matchDetector.getStatus().liveOcrEnabled
         ) {
           // Wait in 0%-GPU standby until MatchDetector sees an actual OW2 / Valorant / THE FINALS match start (skip menus/queues)
           const standby = this.backend as unknown as { enterIdleStandby?: () => Promise<void> };
