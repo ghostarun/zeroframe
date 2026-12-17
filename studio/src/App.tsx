@@ -57,6 +57,7 @@ const WeeklyRecapModal = lazy(() =>
 const SquadHubView = lazy(() => import('./components/SquadHubView'));
 const WayfinderSpotlightOverlay = lazy(() => import('./components/WayfinderSpotlightOverlay'));
 const UniversalCaptureCard = lazy(() => import('./components/UniversalCaptureCard'));
+const WindowsAndFpsAiCard = lazy(() => import('./components/WindowsAndFpsAiCard'));
 const WAYFINDER_TABS: readonly StudioTab[] = ['sessions', 'reels', 'capture', 'stream', 'squad', 'settings'];
 import type {
   ActiveInactivityCountdown,
@@ -3291,6 +3292,17 @@ export function App() {
             }
           }}
         />
+          </Suspense>
+        </ErrorBoundary>
+      )}
+
+      {/* WINDOWS LAUNCH & FPS AI PACK (Settings tab only; lazy chunk keeps App.js lean) */}
+      {tab === 'settings' && (
+        <ErrorBoundary name="Windows & FPS AI">
+          <Suspense fallback={<div style={{ padding: 16, color: 'var(--ink-muted)' }}>Loading Windows &amp; FPS AI tools…</div>}>
+            <div style={{ padding: '16px 24px 24px' }}>
+              <WindowsAndFpsAiCard onToast={(message, tone) => notify(message, tone === 'accent' ? 'accent' : 'mint')} />
+            </div>
           </Suspense>
         </ErrorBoundary>
       )}

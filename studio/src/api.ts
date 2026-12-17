@@ -1119,6 +1119,89 @@ export function deleteCustomGameProfile(processName: string) {
   );
 }
 
+// ─── Windows Launch & Auto-Start Integration ────────────────────────────────
+
+export interface WindowsIntegrationStatus {
+  /** Launch ZeroFrame (minimized to tray) when the user signs into Windows. */
+  startWithWindows: boolean;
+  /** Arm capture automatically when a supported or custom game launches. */
+  autoStartWithGameDetection: boolean;
+  startMenuShortcutInstalled: boolean;
+  desktopShortcutInstalled: boolean;
+  /** Resolved executable the shortcuts / Run key point at. */
+  executablePath?: string | null;
+  startMenuShortcutPath?: string | null;
+  desktopShortcutPath?: string | null;
+  /** False when the host is not Windows or the integration is unavailable. */
+  supported?: boolean;
+  lastError?: string | null;
+}
+
+export interface WindowsIntegrationPatch {
+  startWithWindows?: boolean;
+  autoStartWithGameDetection?: boolean;
+  startMenuShortcut?: boolean;
+  desktopShortcut?: boolean;
+}
+
+export const WINDOWS_INTEGRATION_URL = '/api/system/windows-integration';
+
+export function getWindowsIntegration() {
+  return request<WindowsIntegrationStatus>(WINDOWS_INTEGRATION_URL);
+}
+
+export function updateWindowsIntegration(patch: WindowsIntegrationPatch) {
+  return request<WindowsIntegrationStatus>(WINDOWS_INTEGRATION_URL, {
+    method: 'POST',
+    body: JSON.stringify(patch),
+  });
+}
+
+// ─── FPS Optimization AI Diagnostic Pack ────────────────────────────────────
+
+export interface FpsAiOpportunity {
+  id: string;
+  title: string;
+  detail?: string;
+  /** Rough expected gain, e.g. "+5–12 FPS" or "lower 1% lows stutter". */
+  estimatedGain?: string | null;
+  severity?: 'high' | 'medium' | 'low' | 'info';
+  category?: string;
+}
+
+export interface FpsAiDiagnosticPack {
+  generatedAt: string;
+  hardware: {
+    cpu?: string | null;
+    cpuCores?: number | null;
+    gpu?: string | null;
+    gpuDriver?: string | null;
+    ramGb?: number | null;
+    displayHz?: number | null;
+    displayResolution?: string | null;
+    os?: string | null;
+  };
+  fpsSessionCount: number;
+  opportunities: FpsAiOpportunity[];
+  [key: string]: unknown;
+}
+
+export interface FpsAiPackResponse {
+  pack: FpsAiDiagnosticPack;
+  /** Ready-to-paste prompt for ChatGPT / Claude / Gemini. */
+  markdownPrompt: string;
+}
+
+export const FPS_AI_PACK_URL = '/api/diagnostics/fps-ai-pack';
+
+export function getFpsAiDiagnosticsPack() {
+  return request<FpsAiPackResponse>(FPS_AI_PACK_URL);
+}
+
+export function fpsAiPackDownloadUrl(format: 'md' | 'json') {
+  return `${FPS_AI_PACK_URL}?download=1&format=${format}`;
+}
+
 export const SSE_EVENT_TYPES = [
   'connected',
   'status.changed',

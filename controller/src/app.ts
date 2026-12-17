@@ -18,6 +18,10 @@ import { createWarCrosshairLabRouter } from './lab/routesWarCrosshair.js';
 import { createCoachMapReviewLabRouter } from './lab/routesCoachMapReview.js';
 import { createFactorySquadLabRouter } from './lab/routesFactorySquad.js';
 import { createSquadRouter } from './squad/squadRoutes.js';
+import {
+  createWindowsAndFpsAiRouter,
+  type WindowsAndFpsAiRouterOptions,
+} from './routes/windowsAndFpsAi.js';
 import { listGameSpecs } from './games/gameRegistry.js';
 import { extractLocalGameIconPng, isIconGameId } from './games/localGameIcons.js';
 import {
@@ -35,7 +39,12 @@ function resolveGameIconCacheDir(ctx: ControllerContext): string {
   return path.join(os.tmpdir(), 'zeroframe-game-icons');
 }
 
-export function createApp(ctx: ControllerContext): Express {
+export interface CreateAppOptions {
+  /** Inject Windows Integration / FPS AI services (tests: mocked registry/shortcut/PowerShell hooks). */
+  windowsAndFpsAi?: WindowsAndFpsAiRouterOptions;
+}
+
+export function createApp(ctx: ControllerContext, appOpts: CreateAppOptions = {}): Express {
   const app = express();
 
   app.disable('x-powered-by');
@@ -194,6 +203,8 @@ export function createApp(ctx: ControllerContext): Express {
   app.use('/api/lab', createWarCrosshairLabRouter(ctx));
   app.use('/api/lab', createCoachMapReviewLabRouter(ctx));
   app.use('/api/lab', createFactorySquadLabRouter(ctx));
+  // Windows Integration toggles + FPS Optimization AI Diagnostic Pack (loopback-only)
+  app.use('/api', createWindowsAndFpsAiRouter(ctx, appOpts.windowsAndFpsAi));
   app.use('/api', createMediaRouter(ctx));
   app.use('/api', createSystemRouter(ctx));
 
