@@ -35,6 +35,7 @@ import {
   classifyValorantHudLines,
   detectOw2InactivityBanner,
   MatchDetectorService,
+  resolveLiveOcrEnabled,
 } from '../src/services/matchDetector.js';
 import { formatDiscordMention, QueueAlertService } from '../src/services/queueAlerts.js';
 import {
@@ -4196,6 +4197,38 @@ describe('ZeroFrame Controller Daemon', () => {
     await internal.applyStateTransition('unknown', 'No OCR text on frame');
     assert.equal(endedCount, 1);
     assert.equal(internal.recordingTriggered, false);
+    detector.dispose();
+  });
+
+  it('True Zero-Frame Mode: live OCR is opt-in and never captures screenshots by default', async () => {
+    assert.equal(resolveLiveOcrEnabled(undefined, {}), false);
+    assert.equal(resolveLiveOcrEnabled(undefined, { ZEROFRAME_LIVE_OCR_ENABLED: '0' }), false);
+    assert.equal(resolveLiveOcrEnabled(undefined, { ZEROFRAME_LIVE_OCR_ENABLED: 'true' }), true);
+    assert.equal(resolveLiveOcrEnabled(undefined, { ZEROFRAME_LIVE_OCR_ENABLED: '1' }), true);
+    assert.equal(resolveLiveOcrEnabled(false, { ZEROFRAME_LIVE_OCR_ENABLED: '1' }), false);
+
+    let screenshots = 0;
+    const detector = new MatchDetectorService({
+      sse: new SseHub(),
+      workerScriptPath: path.join(tmpDir, 'nonexistent_ocr.ps1'),
+      liveOcrEnabled: false,
+      captureScreenshot: async () => {
+        screenshots += 1;
+        return null;
+      },
+      isEligibleToPoll: () => true,
+      getActiveGame: () => 'overwatch2',
+      onMatchStarted: async () => {},
+      onMatchEnded: async () => {},
+    });
+    const internal = detector as unknown as { tick: () => Promise<void> };
+    await internal.tick();
+    await internal.tick();
+    assert.equal(screenshots, 0, 'No CopyFromScreen / OBS screenshot readbacks while live OCR is off');
+    const st = detector.getStatus();
+    assert.equal(st.liveOcrEnabled, false);
+    assert.equal(st.workerPid, null);
+    assert.equal(detector.setLiveOcrEnabled(true).liveOcrEnabled, true);
     detector.dispose();
   });
 

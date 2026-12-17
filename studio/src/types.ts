@@ -372,6 +372,8 @@ export interface MatchDetectorStatus {
   detectedGameMode?: string | null;
   detectedQueueType?: string | null;
   suspendInMatch?: boolean;
+  /** True Zero-Frame Mode: false (default) = no live screenshot/OCR while gaming. */
+  liveOcrEnabled?: boolean;
   workerPid?: number | null;
   lastOcrMode?: string | null;
   lastScreenshotMs?: number | null;

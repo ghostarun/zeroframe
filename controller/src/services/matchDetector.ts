@@ -46,6 +46,12 @@ export interface MatchDetectorStatus {
   detectedGameMode: string | null;
   detectedQueueType: string | null;
   suspendInMatch?: boolean;
+  /**
+   * True Zero-Frame Mode: when false (default), no live screenshot/OCR probes ever run while a game is
+   * active (0 GPU readbacks). Process-only game detection, hotkeys and post-match VOD tail scanning still work.
+   * Opt in with ZEROFRAME_LIVE_OCR_ENABLED=1 or setLiveOcrEnabled(true).
+   */
+  liveOcrEnabled?: boolean;
   workerPid?: number | null;
   lastOcrMode?: OcrProbeMode | null;
   lastScreenshotMs?: number | null;
@@ -632,6 +638,19 @@ export function classifyHudLinesForGame(
   return classifyOw2HudLines(lines);
 }
 
+/**
+ * Resolves the live-OCR opt-in. Default is OFF (True Zero-Frame Mode): only an explicit truthy
+ * ZEROFRAME_LIVE_OCR_ENABLED (1 / true / yes / on) enables mid-match screen capture + OCR.
+ */
+export function resolveLiveOcrEnabled(
+  explicit?: boolean,
+  env: NodeJS.ProcessEnv = process.env,
+): boolean {
+  if (typeof explicit === 'boolean') return explicit;
+  const raw = String(env.ZEROFRAME_LIVE_OCR_ENABLED ?? '').trim().toLowerCase();
+  return raw === '1' || raw === 'true' || raw === 'yes' || raw === 'on';
+}
+
 export interface MatchDetectorOptions {
   sse: SseHub;
   workerScriptPath: string;
@@ -639,6 +658,8 @@ export interface MatchDetectorOptions {
   potgGraceMs?: number;
   noHudTimeoutMs?: number;
   suspendInMatch?: boolean;
+  /** Live screenshot/OCR polling opt-in. Omitted → ZEROFRAME_LIVE_OCR_ENABLED env (default false). */
+  liveOcrEnabled?: boolean;
   captureScreenshot: () => Promise<Buffer | null>;
   isEligibleToPoll: () => boolean;
   getActiveGame?: () => GameId | null;
@@ -677,6 +698,7 @@ export class MatchDetectorService {
   private pollInFlight = false;
   private enabled = true;
   private suspendInMatch = false;
+  private liveOcrEnabled = false;
   private disposed = false;
 
   private state: MatchLifecycleState = 'idle';
@@ -719,6 +741,7 @@ export class MatchDetectorService {
     // NEVER get falsely chopped mid-match at 3m45s while the game is still active!
     this.noHudTimeoutMs = Math.max(30_000, opts.noHudTimeoutMs ?? 600_000);
     this.suspendInMatch = Boolean(opts.suspendInMatch);
+    this.liveOcrEnabled = resolveLiveOcrEnabled(opts.liveOcrEnabled);
     this.tempImagePath = path.join(os.tmpdir(), `zeroframe_match_probe_${process.pid}.jpg`);
   }
 
@@ -736,6 +759,7 @@ export class MatchDetectorService {
       detectedGameMode: this.detectedGameMode,
       detectedQueueType: this.detectedQueueType,
       suspendInMatch: this.suspendInMatch,
+      liveOcrEnabled: this.liveOcrEnabled,
       workerPid: this.workerPid,
       lastOcrMode: this.lastOcrMode,
       lastScreenshotMs: this.lastScreenshotMs,
@@ -779,6 +803,16 @@ export class MatchDetectorService {
 
   public setSuspendInMatch(suspend: boolean): MatchDetectorStatus {
     this.suspendInMatch = Boolean(suspend);
+    this.broadcast();
+    return this.getStatus();
+  }
+
+  public setLiveOcrEnabled(enabled: boolean): MatchDetectorStatus {
+    this.liveOcrEnabled = Boolean(enabled);
+    if (!this.liveOcrEnabled) {
+      // Release the PowerShell OCR worker immediately — no readbacks while gaming.
+      this.stopWorker();
+    }
     this.broadcast();
     return this.getStatus();
   }
@@ -1108,6 +1142,17 @@ export class MatchDetectorService {
 
     const currentGame: GameId = this.opts.getActiveGame?.() ?? 'overwatch2';
     this.activeGame = currentGame;
+
+    // True Zero-Frame Mode (default): never grab screenshots or run OCR while a game is running.
+    // Recording is driven by process detection + hotkeys; match boundaries come from post-match tail scanning.
+    if (!this.liveOcrEnabled) {
+      const zeroFrameReason = 'True Zero-Frame Mode: live OCR off (process detection + hotkeys + post-match scan)';
+      if (this.reason !== zeroFrameReason) {
+        this.reason = zeroFrameReason;
+        this.broadcast();
+      }
+      return;
+    }
 
     // Optional Max-FPS Mode: suspend all OCR & screenshots once recording is confirmed active
     // (recording still stops cleanly on game exit or manual F9 stop).

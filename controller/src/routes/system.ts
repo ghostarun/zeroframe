@@ -754,6 +754,8 @@ export function createSystemRouter(ctx: ControllerContext): Router {
             txt = txt.replace(/^PreviewEnabled=.*/gim, 'PreviewEnabled=false');
           } else if (/^\[BasicWindow\]/im.test(txt)) {
             txt = txt.replace(/^\[BasicWindow\]/im, '[BasicWindow]\nPreviewEnabled=false');
+          } else {
+            txt = `${txt.replace(/\s*$/, '')}\n\n[BasicWindow]\nPreviewEnabled=false\n`;
           }
           fs.writeFileSync(iniPath, txt, 'utf8');
           actions.push(`Set PreviewEnabled=false in ${path.basename(iniPath)}`);

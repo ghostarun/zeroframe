@@ -12,17 +12,20 @@ param(
     [string]$Version = "7.6.0",
     [switch]$SkipInstaller,
     [switch]$UpdateLiveRelease,
-    [switch]$SkipTests
+    [switch]$SkipTests,
+    [switch]$AllowWhileGameOpen
 )
 
 $ErrorActionPreference = 'Stop'
 
-# 1. Gaming safety gate: NEVER build while Overwatch 2, Valorant, THE FINALS, or Marvel Rivals is running
-$activeGames = Get-Process -ErrorAction SilentlyContinue | Where-Object {
-    $_.ProcessName -match '^(Overwatch|VALORANT-Win64-Shipping|Discovery|Discovery-e|Discovery-d|Discovery-Win64-Shipping|Marvel-Win64-Shipping)$'
-}
-if ($activeGames) {
-    throw "Refusing to build while a competitive game is running: $($activeGames.ProcessName -join ', ')"
+# 1. Gaming safety gate: NEVER build while Overwatch 2, Valorant, THE FINALS, or Marvel Rivals is running (unless explicitly overridden)
+if (-not $AllowWhileGameOpen) {
+    $activeGames = Get-Process -ErrorAction SilentlyContinue | Where-Object {
+        $_.ProcessName -match '^(Overwatch|VALORANT-Win64-Shipping|Discovery|Discovery-e|Discovery-d|Discovery-Win64-Shipping|Marvel-Win64-Shipping)$'
+    }
+    if ($activeGames) {
+        throw "Refusing to build while a competitive game is running: $($activeGames.ProcessName -join ', ')"
+    }
 }
 
 $scriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path

@@ -1063,7 +1063,15 @@ export class ObsWebsocketBackend implements CaptureBackend {
         if (fs.existsSync(encPath)) {
           try {
             const existing = JSON.parse(fs.readFileSync(encPath, 'utf8')) as Record<string, unknown>;
-            encPayload = { ...existing, bitrate: chosen.bitrate, max_bitrate: chosen.max_bitrate };
+            // True Zero-Frame: always force fixed-function-only NVENC (no CUDA lookahead / psycho-visual AQ),
+            // even when merging into a user-edited recordEncoder.json.
+            encPayload = {
+              ...existing,
+              bitrate: chosen.bitrate,
+              max_bitrate: chosen.max_bitrate,
+              lookahead: false,
+              psycho_aq: false,
+            };
           } catch {
             // fallback to default payload
           }
