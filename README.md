@@ -1,6 +1,8 @@
 # ZeroFrame — Low-Overhead Gaming Clipper, VOD Studio & Optional Broadcast Suite
 
-**ZeroFrame (`v7.6.0`)** is a local-first Windows 11 capture companion, VOD review studio, and optional broadcast suite built for **Overwatch 2**, **Valorant**, and **THE FINALS** — engineered for **0 MB UI footprint while gaming**, **Vanguard-safe WGC capture**, **4-track isolated audio**, **instant Discord & vertical Shorts exports**, and a **Browseable Feature Directory (`Ctrl+K`)** so every feature lives where you expect it.
+**ZeroFrame (`v8.0.0`)** is a local-first Windows 11 capture companion, VOD review studio, and optional broadcast suite built for **Overwatch 2**, **Valorant**, and **THE FINALS** — engineered for **0 MB UI footprint while gaming**, **Vanguard-safe WGC capture**, **4-track isolated audio**, **instant Discord & vertical Shorts exports**, and a **Browseable Feature Directory (`Ctrl+K`)** so every feature lives where you expect it.
+
+> **Download latest Windows 11 Installer & Portable ZIP:** [**GitHub Releases (`v8.0.0`)**](https://github.com/ghostarun/zeroframe/releases/latest) · **Portfolio Hub:** [**ghostarun.github.io**](https://ghostarun.github.io)
 
 > **New here or setting up for friends?**
 > - **Interactive Visual Tour:** Open [**docs/ZEROFRAME-README-DECK.html**](./docs/ZEROFRAME-README-DECK.html)
@@ -115,14 +117,31 @@ Set-Location .\controller; npm test
 # Build Studio UI
 Set-Location ..\studio; npm run build
 
-# Build full Zero-Dependency Friends Beta Installer + Portable ZIP + SHA256SUMS.txt
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\build-friends-beta.ps1 -Version 7.5.0
+# Build full Zero-Dependency Installer + Portable ZIP + SHA256SUMS.txt
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\build-friends-beta.ps1 -Version 8.0.0
+```
+
+### Folder Structure
+```text
+zeroframe/
+├── controller/        # Node.js + TypeScript + SQLite capture, OCR, alerts & Stream extension
+├── studio/            # React + Vite + TypeScript OLED VOD review & Clip Studio UI
+├── profiles/          # OBS scenes & capture profiles (OW2, Valorant, THE FINALS)
+├── scripts/           # WinRT OCR worker, benchmark runner & installer builder
+├── scanner/           # Optional Python killfeed/HUD analyzer
+├── bench/             # PresentMon & frame-time analysis harness
+└── docs/              # Wayfinder guide, visual deck, screenshots & patch logs
 ```
 
 ### Release Governance & Docs
+- **Download Latest Release:** [**GitHub Releases**](https://github.com/ghostarun/zeroframe/releases/latest)
+- **Native Windows Tray & Widget Host:** [**ghostarun/x1-desktop-apps**](https://github.com/ghostarun/x1-desktop-apps)
 - **Player Checklist & Wayfinder Guide:** [**docs/USER-CHECKLIST-AND-WAYFINDER-GUIDE.md**](./docs/USER-CHECKLIST-AND-WAYFINDER-GUIDE.md)
 - **Interactive Visual README Deck:** [**docs/ZEROFRAME-README-DECK.html**](./docs/ZEROFRAME-README-DECK.html)
 - **Friends Beta Setup Guide:** [**FRIENDS-BETA-SETUP.md**](./FRIENDS-BETA-SETUP.md)
 - **Release Notes:** [**CHANGELOG.md**](./CHANGELOG.md)
 - **Detailed Patch Logs:** [**docs/patches/README.md**](./docs/patches/README.md)
 - **HTTP + SSE Contract:** [**API_SPEC.md**](./API_SPEC.md)
+
+### License
+Released under the [MIT License](./LICENSE).
