@@ -4,13 +4,22 @@ import { execFile } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 
+/**
+ * Exact JSON contract of GET/POST /api/system/windows-integration.
+ * Studio's `WindowsIntegrationStatus` (studio/src/api.ts) mirrors these keys 1:1 — keep them in sync
+ * (asserted in controller/test/windows-and-fps-ai.test.ts).
+ */
 export type WindowsIntegrationStatus = {
   platform: string;
+  /** False off Windows: OS toggles are refused (autoStartWithGames still persists). */
+  supported: boolean;
   exePath: string;
   startWithWindows: boolean;
   startMenuShortcut: boolean;
   desktopShortcut: boolean;
   autoStartWithGames: boolean;
+  startMenuShortcutPath: string | null;
+  desktopShortcutPath: string | null;
 };
 
 export type WindowsIntegrationPatch = {
@@ -46,6 +55,11 @@ export interface WindowsIntegrationHooks {
   regSetRun(name: string, data: string): Promise<void>;
   regDeleteRun(name: string): Promise<void>;
   createShortcut(spec: ShortcutSpec): Promise<void>;
+  /**
+   * Real Desktop folder (honors OneDrive / redirected Desktop, e.g. E:\OneDrive\Desktop).
+   * Optional: when absent or it yields nothing, falls back to %USERPROFILE%\Desktop.
+   */
+  resolveDesktopDir?(): Promise<string | null>;
 }
 
 export class WindowsIntegrationError extends Error {
@@ -145,10 +159,23 @@ export function createDefaultWindowsIntegrationHooks(stateDir: string, exePath =
       );
       if (r.code !== 0) throw new Error(`shortcut creation failed: ${r.stderr.trim() || `exit ${r.code}`}`);
     },
+    resolveDesktopDir: async () => {
+      if (process.platform !== 'win32') return null;
+      const r = await execFileText(
+        'powershell.exe',
+        ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', "[Environment]::GetFolderPath('Desktop')"],
+        { timeoutMs: 6000 },
+      );
+      const dir = r.stdout.trim().split(/\r?\n/).pop()?.trim() ?? '';
+      return r.code === 0 && dir ? dir : null;
+    },
   };
 }
 
 export class WindowsIntegrationService {
+  private desktopDirCache: string | null = null;
+  private desktopDirResolved = false;
+
   constructor(private readonly hooks: WindowsIntegrationHooks) {}
 
   get startMenuShortcutPath(): string {
@@ -156,9 +183,33 @@ export class WindowsIntegrationService {
     return path.win32.join(appData, 'Microsoft', 'Windows', 'Start Menu', 'Programs', SHORTCUT_FILE_NAME);
   }
 
+  /** Fallback Desktop shortcut path (%USERPROFILE%\Desktop) — use resolveDesktopShortcutPath() for the real one. */
   get desktopShortcutPath(): string {
     const profile = this.hooks.env.USERPROFILE ?? '';
     return path.win32.join(profile, 'Desktop', SHORTCUT_FILE_NAME);
+  }
+
+  /** Real Desktop folder (OneDrive-aware), resolved once and cached; null when it cannot be located. */
+  async resolveDesktopDir(): Promise<string | null> {
+    if (!this.desktopDirResolved) {
+      let dir: string | null = null;
+      if (this.hooks.resolveDesktopDir) {
+        try {
+          dir = (await this.hooks.resolveDesktopDir())?.trim() || null;
+        } catch {
+          dir = null;
+        }
+      }
+      if (!dir && this.hooks.env.USERPROFILE) dir = path.win32.join(this.hooks.env.USERPROFILE, 'Desktop');
+      this.desktopDirCache = dir;
+      this.desktopDirResolved = true;
+    }
+    return this.desktopDirCache;
+  }
+
+  async resolveDesktopShortcutPath(): Promise<string | null> {
+    const dir = await this.resolveDesktopDir();
+    return dir ? path.win32.join(dir, SHORTCUT_FILE_NAME) : null;
   }
 
   get stateFilePath(): string {
@@ -196,22 +247,32 @@ export class WindowsIntegrationService {
     let startWithWindows = false;
     let startMenuShortcut = false;
     let desktopShortcut = false;
+    let startMenuShortcutPath: string | null = null;
+    let desktopShortcutPath: string | null = null;
     if (this.isWindows) {
       try {
         startWithWindows = (await this.hooks.regQueryRun(RUN_VALUE_NAME)) !== null;
       } catch {
         startWithWindows = false;
       }
-      startMenuShortcut = Boolean(this.hooks.env.APPDATA) && this.hooks.fileExists(this.startMenuShortcutPath);
-      desktopShortcut = Boolean(this.hooks.env.USERPROFILE) && this.hooks.fileExists(this.desktopShortcutPath);
+      startMenuShortcutPath = this.hooks.env.APPDATA ? this.startMenuShortcutPath : null;
+      desktopShortcutPath = await this.resolveDesktopShortcutPath();
+      startMenuShortcut = startMenuShortcutPath !== null && this.hooks.fileExists(startMenuShortcutPath);
+      desktopShortcut =
+        (desktopShortcutPath !== null && this.hooks.fileExists(desktopShortcutPath)) ||
+        // legacy shortcut created before the OneDrive-aware resolver
+        (Boolean(this.hooks.env.USERPROFILE) && this.hooks.fileExists(this.desktopShortcutPath));
     }
     return {
       platform: this.hooks.platform,
+      supported: this.isWindows,
       exePath: this.hooks.exePath,
       startWithWindows,
       startMenuShortcut,
       desktopShortcut,
       autoStartWithGames: persisted.autoStartWithGames,
+      startMenuShortcutPath,
+      desktopShortcutPath,
     };
   }
 
@@ -250,10 +311,10 @@ export class WindowsIntegrationService {
       });
     }
     const toggleShortcut = async (
-      toggle: 'startMenuShortcut' | 'desktopShortcut',
+      toggle: 'startMenuShortcut',
       value: boolean,
       lnkPath: string,
-      envKey: 'APPDATA' | 'USERPROFILE',
+      envKey: 'APPDATA',
     ) => {
       await attempt(toggle, async () => {
         requireWindows();
@@ -266,7 +327,19 @@ export class WindowsIntegrationService {
       await toggleShortcut('startMenuShortcut', patch.startMenuShortcut, this.startMenuShortcutPath, 'APPDATA');
     }
     if (typeof patch.desktopShortcut === 'boolean') {
-      await toggleShortcut('desktopShortcut', patch.desktopShortcut, this.desktopShortcutPath, 'USERPROFILE');
+      const value = patch.desktopShortcut;
+      await attempt('desktopShortcut', async () => {
+        requireWindows();
+        const lnkPath = await this.resolveDesktopShortcutPath();
+        if (!lnkPath) throw new Error('Desktop folder could not be located; cannot place desktopShortcut.');
+        if (value) {
+          await this.hooks.createShortcut(this.shortcutSpec(lnkPath));
+        } else {
+          for (const p of new Set([lnkPath, this.hooks.env.USERPROFILE ? this.desktopShortcutPath : lnkPath])) {
+            if (this.hooks.fileExists(p)) this.hooks.removeFile(p);
+          }
+        }
+      });
     }
 
     const status = await this.getStatus();

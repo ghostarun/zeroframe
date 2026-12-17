@@ -18,6 +18,7 @@ import {
   evaluateTiltFromOutcomes,
   evaluateTiltStopLoss,
   extractDeathStripFrames,
+  filterSessionMatches,
   ordinal,
   percentileOfValue,
   recordWarRoomSnapshot,
@@ -199,7 +200,8 @@ describe('Lab: War Room (Tilt Stop-Loss + Death Strip) integration & HTTP', () =
     fetch(`${base}/api/lab${p}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
 
   it('computes tilt from real matches and recent hype_audio rage markers', () => {
-    const t0 = Date.parse('2026-12-14T10:00:00.000Z');
+    // Tilt only counts the current session (last 4h), so seed matches relative to now.
+    const t0 = Date.now() - 3.5 * 3_600_000;
     const results = ['victory', 'defeat', 'defeat', 'defeat'];
     results.forEach((result, i) => {
       const m = db.createMatch({
@@ -225,6 +227,28 @@ describe('Lab: War Room (Tilt Stop-Loss + Death Strip) integration & HTTP', () =
     assert.equal(evaluateTiltStopLoss(ctx, { game: 'overwatch2', nowMs: Date.now() + 3 * 3_600_000 }).rageCountLast45Min, 0);
   });
 
+  it('scopes the loss streak to the current 4h session and to the requested game', () => {
+    const nowMs = Date.now();
+    // Three THE FINALS losses from 3 days ago must never count today.
+    const old = nowMs - 3 * 24 * 3_600_000;
+    for (let i = 0; i < 3; i += 1) {
+      const at = new Date(old + i * 1_800_000).toISOString();
+      const m = db.createMatch({ game: 'the_finals', result: 'defeat', status: 'completed', started_at: at });
+      db.createClip({ match_id: m.id, title: `F${i}`, game: 'the_finals', source_type: 'replay', file_path: path.join(clipsDir, `f${i}.mkv`), duration_sec: 10, size_bytes: 1, created_at: at });
+    }
+    const finals = evaluateTiltStopLoss(ctx, { game: 'the_finals', nowMs });
+    assert.equal(finals.lossStreak, 0);
+    assert.equal(finals.matchesConsidered, 0); // TiltChip hides when matchesConsidered === 0
+    assert.notEqual(finals.verdict, 'STOP_QUEUEING');
+    // Same data evaluated "3 days ago" still shows the streak, proving the window (not the data) hides it.
+    assert.equal(evaluateTiltStopLoss(ctx, { game: 'the_finals', nowMs: old + 2 * 3_600_000 }).lossStreak, 3);
+    // Overwatch 2 session streak is untouched by THE FINALS matches.
+    assert.equal(evaluateTiltStopLoss(ctx, { game: 'overwatch2', nowMs }).lossStreak, 3);
+    // Pure helper
+    assert.equal(filterSessionMatches([{ started_at: new Date(nowMs - 5 * 3_600_000).toISOString() }], nowMs).length, 0);
+    assert.equal(filterSessionMatches([{ started_at: new Date(nowMs - 3 * 3_600_000).toISOString() }], nowMs).length, 1);
+  });
+
   it('persists snapshots and computes percentile against history', () => {
     ensureLabSchema(db);
     for (const v of [100, 200, 300, 400]) {
@@ -244,6 +268,8 @@ describe('Lab: War Room (Tilt Stop-Loss + Death Strip) integration & HTTP', () =
     assert.equal(body.tilt.verdict, 'STOP_QUEUEING');
     assert.equal(body.tilt.lossStreak, 3);
     assert.ok(body.byGame.overwatch2);
+
+    assert.equal((body as { sessionWindowHours?: number }).sessionWindowHours, 4);
 
     assert.equal((await post('/war-room/snapshot', { game: 'valorant', kills: 1 })).status, 404);
     assert.equal((await post('/crosshair-truth/analyze', { clipId })).status, 404);

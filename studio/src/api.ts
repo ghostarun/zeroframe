@@ -1121,27 +1121,36 @@ export function deleteCustomGameProfile(processName: string) {
 
 // ─── Windows Launch & Auto-Start Integration ────────────────────────────────
 
+/**
+ * Exact JSON contract of GET/POST /api/system/windows-integration
+ * (controller/src/services/windowsIntegration.ts `WindowsIntegrationStatus`). Keys are asserted 1:1 in
+ * controller/test/windows-and-fps-ai.test.ts — do not rename one side only.
+ */
 export interface WindowsIntegrationStatus {
-  /** Launch ZeroFrame (minimized to tray) when the user signs into Windows. */
-  startWithWindows: boolean;
-  /** Arm capture automatically when a supported or custom game launches. */
-  autoStartWithGameDetection: boolean;
-  startMenuShortcutInstalled: boolean;
-  desktopShortcutInstalled: boolean;
+  platform: string;
+  /** False when the host is not Windows (OS toggles are refused). */
+  supported: boolean;
   /** Resolved executable the shortcuts / Run key point at. */
-  executablePath?: string | null;
-  startMenuShortcutPath?: string | null;
-  desktopShortcutPath?: string | null;
-  /** False when the host is not Windows or the integration is unavailable. */
-  supported?: boolean;
+  exePath: string;
+  /** Launch ZeroFrame when the user signs into Windows (HKCU Run key). */
+  startWithWindows: boolean;
+  startMenuShortcut: boolean;
+  desktopShortcut: boolean;
+  /** Arm capture automatically when a supported or custom game launches. */
+  autoStartWithGames: boolean;
+  startMenuShortcutPath: string | null;
+  /** Real (OneDrive-aware) Desktop shortcut path. */
+  desktopShortcutPath: string | null;
+  /** Client-side only: set when a POST partially failed (controller returned 500 with `status`). */
   lastError?: string | null;
 }
 
+/** POST body: any subset of these exact keys (controller rejects unknown-only bodies with 400). */
 export interface WindowsIntegrationPatch {
   startWithWindows?: boolean;
-  autoStartWithGameDetection?: boolean;
   startMenuShortcut?: boolean;
   desktopShortcut?: boolean;
+  autoStartWithGames?: boolean;
 }
 
 export const WINDOWS_INTEGRATION_URL = '/api/system/windows-integration';
@@ -1150,46 +1159,95 @@ export function getWindowsIntegration() {
   return request<WindowsIntegrationStatus>(WINDOWS_INTEGRATION_URL);
 }
 
-export function updateWindowsIntegration(patch: WindowsIntegrationPatch) {
-  return request<WindowsIntegrationStatus>(WINDOWS_INTEGRATION_URL, {
+export async function updateWindowsIntegration(patch: WindowsIntegrationPatch): Promise<WindowsIntegrationStatus> {
+  const res = await fetch(WINDOWS_INTEGRATION_URL, {
     method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(patch),
   });
+  const text = await res.text();
+  let parsed: unknown = null;
+  try {
+    parsed = text ? JSON.parse(text) : null;
+  } catch {
+    parsed = { error: text };
+  }
+  if (res.ok) return parsed as WindowsIntegrationStatus;
+  const body = (parsed ?? {}) as {
+    error?: string;
+    status?: WindowsIntegrationStatus;
+    failures?: Array<{ toggle: string; error: string }>;
+  };
+  // Partial failure: controller still returns the fresh status — surface it with the error instead of throwing it away.
+  if (body.status && typeof body.status === 'object') {
+    const detail = body.failures?.map((f) => `${f.toggle}: ${f.error}`).join('; ');
+    return { ...body.status, lastError: detail || body.error || `HTTP ${res.status}` };
+  }
+  throw new Error(body.error || `HTTP ${res.status}`);
 }
 
 // ─── FPS Optimization AI Diagnostic Pack ────────────────────────────────────
+// Exact JSON contract of GET /api/diagnostics/fps-ai-pack (controller/src/services/fpsAiDiagnostics.ts).
+
+export type FpsAiOpportunitySeverity = 'high' | 'medium' | 'low';
 
 export interface FpsAiOpportunity {
-  id: string;
-  title: string;
-  detail?: string;
-  /** Rough expected gain, e.g. "+5–12 FPS" or "lower 1% lows stutter". */
-  estimatedGain?: string | null;
-  severity?: 'high' | 'medium' | 'low' | 'info';
-  category?: string;
+  area: string;
+  severity: FpsAiOpportunitySeverity;
+  finding: string;
+  exploitIdea: string;
+}
+
+export interface FpsAiPcSpecs {
+  cpuModel: string | null;
+  cpuCores: number | null;
+  cpuThreads: number | null;
+  totalRamGb: number | null;
+  osName: string | null;
+  osRelease: string | null;
+  windowsBuild: string | null;
+  windowsDisplayVersion: string | null;
+  gpuName: string | null;
+  gpuVramGb: number | null;
+  gpuDriverVersion: string | null;
+  displayRefreshHz: number | null;
+  displayResolution: string | null;
+  powerPlan: string | null;
+  hagsEnabled: boolean | null;
+  gameModeEnabled: boolean | null;
+  probeState: 'probed' | 'cached' | 'deferred_game_active' | 'unavailable';
+  probeError: string | null;
+}
+
+export interface FpsAiGameMetrics {
+  game: string;
+  sessionCount: number;
+  avgFps: number;
+  avgLow1PctFps: number;
+  lowToAvgRatio: number;
+  frameTimeSpikeSessions: number;
+  avgRecordingDeltaPct: number | null;
+  avgObsRenderLagPct: number;
+  totalSampledSec: number;
 }
 
 export interface FpsAiDiagnosticPack {
+  schema: 'zeroframe.fps-ai-pack/v1';
   generatedAt: string;
-  hardware: {
-    cpu?: string | null;
-    cpuCores?: number | null;
-    gpu?: string | null;
-    gpuDriver?: string | null;
-    ramGb?: number | null;
-    displayHz?: number | null;
-    displayResolution?: string | null;
-    os?: string | null;
+  specs: FpsAiPcSpecs;
+  metrics: {
+    totalSessions: number;
+    games: FpsAiGameMetrics[];
+    definitions: Record<string, string>;
   };
-  fpsSessionCount: number;
   opportunities: FpsAiOpportunity[];
-  [key: string]: unknown;
 }
 
 export interface FpsAiPackResponse {
   pack: FpsAiDiagnosticPack;
   /** Ready-to-paste prompt for ChatGPT / Claude / Gemini. */
   markdownPrompt: string;
+  filename: string;
 }
 
 export const FPS_AI_PACK_URL = '/api/diagnostics/fps-ai-pack';

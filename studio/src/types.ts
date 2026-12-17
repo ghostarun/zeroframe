@@ -377,6 +377,9 @@ export interface MatchDetectorStatus {
   lastScreenshotMs?: number | null;
   lastOcrMs?: number | null;
   timeoutCount?: number;
+  /** 'searching' only on a confirmed matchmaking banner; 'menu' for plain menus; null outside menu_or_queue. */
+  queuePhase?: 'searching' | 'menu' | null;
+  queueStartedAt?: string | null;
 }
 
 export interface FpsCulpritItem {
@@ -1276,6 +1279,10 @@ export interface WarRoomTiltResponse {
   tilt: TiltStopLossSummary;
   byGame: Partial<Record<GameId, TiltStopLossSummary>>;
   gameActive: boolean;
+  /** Game currently detected as running (null when none). */
+  activeGame?: string | null;
+  /** Loss streaks only count matches from this many trailing hours (current session). */
+  sessionWindowHours?: number;
 }
 
 export interface CoachNormPoint {

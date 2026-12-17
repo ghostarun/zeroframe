@@ -9,7 +9,9 @@ import {
   buildDeathStripPlan,
   evaluateTiltStopLoss,
   extractDeathStripFrames,
+  filterSessionMatches,
   resolveDeathStripFile,
+  TILT_SESSION_WINDOW_MS,
   WAR_ROOM_GAMES,
   type FrameRunner,
 } from './warRoom.js';
@@ -36,15 +38,20 @@ export function createWarCrosshairLabRouter(
 
   router.get('/war-room/summary', (req: Request, res: Response) => {
     try {
+      const nowMs = Date.now();
       const explicitGame = parseGame(req.query.game);
-      // Auto-resolve to active running game -> else most recently played match's game (never sidebar VOD!)
-      const activeGame = ctx.gameWatcher.getStatus().activeGame as GameId | null;
-      const latestMatchGame = (ctx.db.listMatches({ limit: 1 })[0]?.game ?? undefined) as GameId | undefined;
+      // Auto-resolve: explicit -> active running game -> game of the latest match IN THIS SESSION (last 4h).
+      // A stale streak from another game / days ago must never surface while a different game is running.
+      const activeGame = (ctx.gameWatcher.getStatus().activeGame ?? null) as GameId | null;
+      const latestSessionMatch = filterSessionMatches(ctx.db.listMatches({ limit: 5 }), nowMs)[0];
+      const latestMatchGame = (latestSessionMatch?.game ?? undefined) as GameId | undefined;
       const resolvedGame = explicitGame ?? activeGame ?? latestMatchGame;
-      const tilt = evaluateTiltStopLoss(ctx, { game: resolvedGame });
+      const tilt = evaluateTiltStopLoss(ctx, { game: resolvedGame, nowMs });
       const byGame: Record<string, ReturnType<typeof evaluateTiltStopLoss>> = {};
       for (const g of ['overwatch2', 'valorant', 'the_finals'] as const) {
-        const t = evaluateTiltStopLoss(ctx, { game: g });
+        // While a game is active, only that game's session streak is relevant.
+        if (activeGame && !explicitGame && g !== activeGame) continue;
+        const t = evaluateTiltStopLoss(ctx, { game: g, nowMs });
         if (t.matchesConsidered > 0) byGame[g] = t;
       }
       res.json({
@@ -52,6 +59,8 @@ export function createWarCrosshairLabRouter(
         tilt,
         byGame,
         gameActive: ctx.gameWatcher.isGameActive(),
+        activeGame,
+        sessionWindowHours: TILT_SESSION_WINDOW_MS / 3_600_000,
       });
     } catch (err) {
       res.status(500).json({ error: errMsg(err) });

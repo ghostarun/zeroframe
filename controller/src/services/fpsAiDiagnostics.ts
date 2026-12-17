@@ -26,6 +26,8 @@ export interface PcSpecs {
   gpuVramGb: number | null;
   gpuDriverVersion: string | null;
   displayRefreshHz: number | null;
+  /** e.g. "2560x1440" from the primary GPU's current mode. */
+  displayResolution: string | null;
   powerPlan: string | null;
   hagsEnabled: boolean | null;
   gameModeEnabled: boolean | null;
@@ -89,6 +91,8 @@ export interface SpecProbeResult {
   gpuVramBytes?: number | null;
   gpuDriverVersion?: string | null;
   refreshHz?: number | null;
+  resW?: number | null;
+  resH?: number | null;
   powerPlan?: string | null;
   hwSchMode?: number | null;
   autoGameModeEnabled?: number | null;
@@ -120,7 +124,7 @@ const SPEC_PROBE_SCRIPT = [
   '$o=[ordered]@{}',
   '$g=Get-CimInstance Win32_VideoController | Where-Object { $_.Name -notmatch "Basic|Virtual|Remote|Parsec|Meta" } | Sort-Object AdapterRAM -Descending | Select-Object -First 1',
   'if(-not $g){$g=Get-CimInstance Win32_VideoController | Select-Object -First 1}',
-  '$o.gpuName=$g.Name;$o.gpuDriverVersion=$g.DriverVersion;$o.refreshHz=$g.CurrentRefreshRate;$o.gpuVramBytes=$g.AdapterRAM',
+  '$o.gpuName=$g.Name;$o.gpuDriverVersion=$g.DriverVersion;$o.refreshHz=$g.CurrentRefreshRate;$o.gpuVramBytes=$g.AdapterRAM;$o.resW=$g.CurrentHorizontalResolution;$o.resH=$g.CurrentVerticalResolution',
   '$cls=Get-ChildItem "HKLM:\\SYSTEM\\CurrentControlSet\\Control\\Class\\{4d36e968-e325-11ce-bfc1-08002be10318}" | Where-Object { $_.PSChildName -match "^\\d{4}$" }',
   'foreach($k in $cls){$p=Get-ItemProperty $k.PSPath;if($p.DriverDesc -eq $g.Name -and $p."HardwareInformation.qwMemorySize"){$o.gpuVramBytes=[int64]$p."HardwareInformation.qwMemorySize";break}}',
   '$pp=(powercfg /getactivescheme) -join " ";if($pp -match "\\((.+)\\)"){$o.powerPlan=$Matches[1]}else{$o.powerPlan=$pp}',
@@ -173,6 +177,8 @@ export function parseSpecProbe(stdout: string): SpecProbeResult {
     gpuVramBytes: numOrNull(raw.gpuVramBytes),
     gpuDriverVersion: strOrNull(raw.gpuDriverVersion),
     refreshHz: numOrNull(raw.refreshHz),
+    resW: numOrNull(raw.resW),
+    resH: numOrNull(raw.resH),
     powerPlan: strOrNull(raw.powerPlan),
     hwSchMode: numOrNull(raw.hwSchMode),
     autoGameModeEnabled: numOrNull(raw.autoGameModeEnabled),
@@ -353,6 +359,7 @@ export class FpsAiDiagnosticsService {
       gpuVramGb: null,
       gpuDriverVersion: null,
       displayRefreshHz: null,
+      displayResolution: null,
       powerPlan: null,
       hagsEnabled: null,
       gameModeEnabled: null,
@@ -399,6 +406,7 @@ export class FpsAiDiagnosticsService {
       specs.gpuVramGb = probe.gpuVramBytes && probe.gpuVramBytes > 0 ? round(probe.gpuVramBytes / 1024 ** 3, 1) : null;
       specs.gpuDriverVersion = probe.gpuDriverVersion ?? null;
       specs.displayRefreshHz = probe.refreshHz && probe.refreshHz > 1 ? probe.refreshHz : null;
+      specs.displayResolution = probe.resW && probe.resH && probe.resW > 0 && probe.resH > 0 ? `${probe.resW}x${probe.resH}` : null;
       specs.powerPlan = probe.powerPlan ?? null;
       specs.hagsEnabled = probe.hwSchMode === 2 ? true : probe.hwSchMode === 1 ? false : null;
       // GameBar AutoGameModeEnabled absent => Windows default (ON)
@@ -468,6 +476,7 @@ export function buildFpsAiPromptMarkdown(pack: FpsAiPack): string {
   lines.push(`| GPU driver | ${show(s.gpuDriverVersion)} |`);
   lines.push(`| OS | ${show(s.osName)} ${s.windowsDisplayVersion ?? ''} build ${show(s.windowsBuild ?? s.osRelease)} |`);
   lines.push(`| Display refresh | ${show(s.displayRefreshHz, ' Hz')} |`);
+  lines.push(`| Display resolution | ${show(s.displayResolution)} |`);
   lines.push(`| Power plan | ${show(s.powerPlan)} |`);
   lines.push(`| HAGS | ${s.hagsEnabled === null ? 'unknown' : s.hagsEnabled ? 'ON' : 'OFF'} |`);
   lines.push(`| Game Mode | ${s.gameModeEnabled === null ? 'unknown' : s.gameModeEnabled ? 'ON' : 'OFF'} |`);

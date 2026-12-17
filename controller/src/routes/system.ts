@@ -141,6 +141,8 @@ export function createSystemRouter(ctx: ControllerContext): Router {
           recordingTriggered: matchDetector.recordingTriggered,
           detectedMapName: matchDetector.detectedMapName,
           detectedGameMode: matchDetector.detectedGameMode,
+          queuePhase: matchDetector.queuePhase ?? null,
+          queueStartedAt: matchDetector.queueStartedAt ?? null,
         },
         hype: {
           lastKind: hype.lastKind,

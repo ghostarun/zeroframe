@@ -5,6 +5,7 @@ import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import { after, before, describe, it } from 'node:test';
+import { fileURLToPath } from 'node:url';
 import { createApp } from '../src/app.js';
 import { MockCaptureBackend } from '../src/capture/mockBackend.js';
 import { ControllerContext } from '../src/context.js';
@@ -69,6 +70,8 @@ const PROBE_JSON = JSON.stringify({
   gpuName: 'NVIDIA GeForce RTX 4070',
   gpuDriverVersion: '32.0.15.6614',
   refreshHz: 165,
+  resW: 2560,
+  resH: 1440,
   gpuVramBytes: 12 * 1024 ** 3,
   powerPlan: 'Balanced',
   hwSchMode: 2,
@@ -112,11 +115,14 @@ describe('WindowsIntegrationService (mocked hooks)', () => {
     const initial = await svc.getStatus();
     assert.deepEqual(initial, {
       platform: 'win32',
+      supported: true,
       exePath: 'C:\\Fake\\ZeroFrame\\ZeroFrame.exe',
       startWithWindows: false,
       startMenuShortcut: false,
       desktopShortcut: false,
       autoStartWithGames: false,
+      startMenuShortcutPath: 'C:\\Fake\\AppData\\Roaming\\Microsoft\\Windows\\Start Menu\\Programs\\ZeroFrame.lnk',
+      desktopShortcutPath: 'C:\\Fake\\User\\Desktop\\ZeroFrame.lnk',
     });
 
     const on = await svc.update({ startWithWindows: true, startMenuShortcut: true, desktopShortcut: true, autoStartWithGames: true });
@@ -144,6 +150,27 @@ describe('WindowsIntegrationService (mocked hooks)', () => {
     assert.equal(off.autoStartWithGames, true);
     assert.ok(m.calls.includes(`regDelete:${RUN_VALUE_NAME}`));
     assert.ok(m.calls.includes('remove:C:\\Fake\\User\\Desktop\\ZeroFrame.lnk'));
+  });
+
+  it('places the Desktop shortcut in the real (OneDrive-redirected) Desktop folder', async () => {
+    let resolveCalls = 0;
+    const m = makeMockHooks({
+      resolveDesktopDir: async () => {
+        resolveCalls += 1;
+        return 'E:\\OneDrive\\Desktop';
+      },
+    });
+    const svc = new WindowsIntegrationService(m.hooks);
+    const initial = await svc.getStatus();
+    assert.equal(initial.desktopShortcutPath, 'E:\\OneDrive\\Desktop\\ZeroFrame.lnk');
+    const on = await svc.update({ desktopShortcut: true });
+    assert.equal(on.desktopShortcut, true);
+    assert.deepEqual(m.shortcuts.map((s) => s.lnkPath), ['E:\\OneDrive\\Desktop\\ZeroFrame.lnk']);
+    assert.ok(!m.files.has('C:\\Fake\\User\\Desktop\\ZeroFrame.lnk'), 'never writes the hardcoded %USERPROFILE%\\Desktop');
+    const off = await svc.update({ desktopShortcut: false });
+    assert.equal(off.desktopShortcut, false);
+    assert.ok(!m.files.has('E:\\OneDrive\\Desktop\\ZeroFrame.lnk'));
+    assert.equal(resolveCalls, 1, 'Desktop folder is resolved once and cached');
   });
 
   it('refuses OS toggles off Windows but still persists autoStartWithGames', async () => {
@@ -245,7 +272,7 @@ describe('FPS AI Diagnostic Pack', () => {
       {
         cpuModel: null, cpuCores: null, cpuThreads: null, totalRamGb: 16, osName: null, osRelease: null,
         windowsBuild: null, windowsDisplayVersion: null, gpuName: 'GPU', gpuVramGb: null, gpuDriverVersion: null,
-        displayRefreshHz: 240, powerPlan: 'High performance', hagsEnabled: null, gameModeEnabled: true,
+        displayRefreshHz: 240, displayResolution: null, powerPlan: 'High performance', hagsEnabled: null, gameModeEnabled: true,
         probeState: 'probed', probeError: null,
       },
       games,
@@ -348,6 +375,78 @@ describe('Windows Integration + FPS AI routes', () => {
     const parsed = (await js.json()) as Json;
     assert.equal(parsed.pack.schema, 'zeroframe.fps-ai-pack/v1');
     assert.equal(typeof parsed.markdownPrompt, 'string');
+  });
+
+  it('Studio WindowsAndFpsAiCard.tsx consumes ONLY keys the controller actually returns (W1/W2 contract)', async () => {
+    const cardPath = path.resolve(
+      path.dirname(fileURLToPath(import.meta.url)),
+      '..', '..', '..', 'studio', 'src', 'components', 'WindowsAndFpsAiCard.tsx',
+    );
+    const src = fs.readFileSync(cardPath, 'utf8');
+    const uniq = (re: RegExp) => [...new Set([...src.matchAll(re)].map((m) => m[1]))].sort();
+
+    // Exact keys the card reads / sends (pinned so a rename on either side fails loudly).
+    const winKeysRead = uniq(/\bwin\??\.(\w+)/g).filter((k) => k !== 'lastError'); // lastError is client-side only
+    assert.deepEqual(winKeysRead, ['autoStartWithGames', 'desktopShortcut', 'desktopShortcutPath', 'exePath', 'startMenuShortcut', 'startMenuShortcutPath', 'startWithWindows', 'supported']);
+    const patchKeysSent = uniq(/patchWin\(\s*'(\w+)'/g);
+    assert.ok(src.includes("'autoStartWithGames'"), 'card sends autoStartWithGames');
+    assert.ok(!src.includes('autoStartWithGameDetection'), 'legacy autoStartWithGameDetection key is gone');
+    for (const k of ['startWithWindows', 'autoStartWithGames']) assert.ok(patchKeysSent.includes(k), `card sends ${k}`);
+    assert.match(src, /key: 'startMenuShortcut' \| 'desktopShortcut'/);
+
+    const g = (await (await fetch(`${baseUrl}/api/system/windows-integration`)).json()) as Json;
+    for (const k of winKeysRead) assert.ok(k in g, `GET /api/system/windows-integration returns '${k}' (card reads it)`);
+    assert.equal(typeof g.exePath, 'string');
+    assert.ok(g.exePath.length > 0);
+    assert.equal(typeof g.startMenuShortcutPath, 'string');
+    assert.equal(typeof g.desktopShortcutPath, 'string');
+
+    // Every key the card can POST is accepted on its own (no "Provide at least one of..." 400).
+    for (const k of ['startWithWindows', 'autoStartWithGames', 'startMenuShortcut', 'desktopShortcut']) {
+      const r = await fetch(`${baseUrl}/api/system/windows-integration`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ [k]: true }),
+      });
+      assert.equal(r.status, 200, `POST {${k}: true} accepted`);
+      const body = (await r.json()) as Json;
+      assert.equal(body[k], true, `${k} reflected in response`);
+    }
+
+    // FPS AI pack: every specs / opportunity / metrics key the card reads exists and is populated.
+    const specsKeysRead = uniq(/\bspecs\??\.(\w+)/g);
+    assert.deepEqual(specsKeysRead, ['cpuCores', 'cpuModel', 'cpuThreads', 'displayRefreshHz', 'displayResolution', 'gpuName', 'gpuVramGb', 'probeError', 'probeState', 'totalRamGb']);
+    const oppKeysRead = uniq(/\bo\.(\w+)/g);
+    assert.deepEqual(oppKeysRead, ['area', 'exploitIdea', 'finding', 'severity']);
+    assert.match(src, /pack\.pack\.metrics\?\.totalSessions/);
+    assert.match(src, /pack\?\.pack\.specs/);
+
+    const body = (await (await fetch(`${baseUrl}/api/diagnostics/fps-ai-pack`)).json()) as Json;
+    for (const k of specsKeysRead) assert.ok(k in body.pack.specs, `pack.specs.${k} present (card reads it)`);
+    assert.equal(body.pack.specs.cpuModel, 'AMD Ryzen 7 7800X3D 8-Core Processor');
+    assert.equal(body.pack.specs.cpuCores, 8);
+    assert.equal(body.pack.specs.totalRamGb, 32);
+    assert.equal(body.pack.specs.gpuName, 'NVIDIA GeForce RTX 4070');
+    assert.equal(body.pack.specs.displayRefreshHz, 165);
+    assert.equal(body.pack.specs.displayResolution, '2560x1440');
+    assert.equal(body.pack.metrics.totalSessions, 3);
+    assert.ok(body.pack.opportunities.length > 0);
+    for (const o of body.pack.opportunities) {
+      for (const k of oppKeysRead) {
+        assert.equal(typeof o[k], 'string', `opportunity.${k} is a string`);
+        assert.ok(o[k].length > 0, `opportunity.${k} is non-empty (no blank colored bars)`);
+      }
+      assert.ok(['high', 'medium', 'low'].includes(o.severity));
+    }
+    assert.equal(typeof body.markdownPrompt, 'string');
+    assert.equal(typeof body.filename, 'string');
+  });
+
+  it('CPU / RAM come from os even while the GPU probe is deferred during a game', async () => {
+    const pack = await makeFpsService(() => [], { gameActive: true }).buildPack();
+    assert.equal(pack.specs.probeState, 'deferred_game_active');
+    assert.equal(pack.specs.cpuModel, 'AMD Ryzen 7 7800X3D 8-Core Processor');
+    assert.equal(pack.specs.totalRamGb, 32);
   });
 
   it('refuses Cloudflare-tunneled requests with 403', async () => {

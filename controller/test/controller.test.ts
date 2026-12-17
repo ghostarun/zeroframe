@@ -30,6 +30,7 @@ import {
 import {
   classifyHudLinesForGame,
   classifyOw2HudLines,
+  detectQueueSearching,
   classifyTheFinalsHudLines,
   classifyValorantHudLines,
   detectOw2InactivityBanner,
@@ -2521,6 +2522,13 @@ describe('ZeroFrame Controller Daemon', () => {
     assert.equal(queue.classification, 'menu_or_queue');
     const requeue = classifyOw2HudLines([{ text: 'REQUEUE', xPct: 82, yPct: 90 }]);
     assert.equal(requeue.classification, 'menu_or_queue');
+    // Only an explicit matchmaking banner confirms an active search (widget QUEUE timer); plain menus do not.
+    assert.equal(detectQueueSearching([{ text: 'SEARCHING FOR GAME' }]), true);
+    assert.equal(detectQueueSearching([{ text: 'FINDING MATCH' }, { text: 'CANCEL MATCHMAKING' }]), true);
+    assert.equal(detectQueueSearching([{ text: 'PLAY' }, { text: 'HEROES' }, { text: 'SHOP' }]), false);
+    assert.equal(detectQueueSearching([{ text: 'REQUEUE' }]), false);
+    assert.equal(detectQueueSearching([{ text: 'ROLE QUEUE' }, { text: 'BATTLE PASS' }]), false);
+    assert.equal(detectQueueSearching([]), false);
 
     // 5. Practice range takes precedence over HP bar
     const pr = classifyOw2HudLines([

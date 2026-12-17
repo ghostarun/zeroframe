@@ -511,11 +511,33 @@ export function countRecentRage(ctx: DbCtx, nowMs: number = Date.now()): number 
   return Number(row?.n ?? 0);
 }
 
+/** Loss streaks only count matches from the current play session (last 4 hours). */
+export const TILT_SESSION_WINDOW_MS = 4 * 60 * 60 * 1000;
+
+/** Keep only matches that started inside the current session window ending at `nowMs`. */
+export function filterSessionMatches<T extends Pick<MatchSummary, 'started_at'>>(
+  matches: readonly T[],
+  nowMs: number = Date.now(),
+  windowMs: number = TILT_SESSION_WINDOW_MS,
+): T[] {
+  const since = nowMs - windowMs;
+  return matches.filter((m) => {
+    const t = Date.parse(m.started_at);
+    return Number.isFinite(t) && t >= since && t <= nowMs + 60_000;
+  });
+}
+
 export function evaluateTiltStopLoss(
   ctx: DbCtx,
-  opts: { game?: GameId; nowMs?: number } = {},
+  opts: { game?: GameId; nowMs?: number; sessionWindowMs?: number } = {},
 ): TiltStopLossResult {
+  const nowMs = opts.nowMs ?? Date.now();
   const matches = ctx.db.listMatches({ limit: 50, ...(opts.game ? { game: opts.game } : {}) });
-  const outcomes = outcomesFromMatches(matches.slice(0, 50));
-  return evaluateTiltFromOutcomes(outcomes, countRecentRage(ctx, opts.nowMs));
+  const sessionMatches = filterSessionMatches(
+    opts.game ? matches.filter((m) => m.game === opts.game) : matches,
+    nowMs,
+    opts.sessionWindowMs ?? TILT_SESSION_WINDOW_MS,
+  );
+  const outcomes = outcomesFromMatches(sessionMatches.slice(0, 50));
+  return evaluateTiltFromOutcomes(outcomes, countRecentRage(ctx, nowMs));
 }

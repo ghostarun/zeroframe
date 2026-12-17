@@ -6,6 +6,7 @@ import {
   updateWindowsIntegration,
   type FpsAiOpportunity,
   type FpsAiPackResponse,
+  type FpsAiPcSpecs,
   type WindowsIntegrationPatch,
   type WindowsIntegrationStatus,
 } from '../api';
@@ -83,11 +84,10 @@ const mono: CSSProperties = {
   border: '1px solid var(--line-btn)',
   wordBreak: 'break-all',
 };
-const severityColor: Record<NonNullable<FpsAiOpportunity['severity']>, string> = {
+const severityColor: Record<FpsAiOpportunity['severity'], string> = {
   high: 'var(--accent-rec)',
   medium: 'var(--amber)',
   low: 'var(--mint)',
-  info: 'var(--ink-dim)',
 };
 
 function Toggle({
@@ -174,9 +174,25 @@ async function copyText(text: string): Promise<boolean> {
   }
 }
 
-function fmt(value: unknown, suffix = ''): string {
-  if (value === null || value === undefined || value === '') return 'Unknown';
+function fmt(value: unknown, suffix = '', missing = 'Unknown'): string {
+  if (value === null || value === undefined || value === '') return missing;
   return `${value}${suffix}`;
+}
+
+/** Text for probe-only specs (GPU / Display) when the PowerShell probe hasn't produced them. */
+function probeMissingText(specs: FpsAiPcSpecs | undefined): string {
+  if (!specs) return 'Unknown';
+  if (specs.probeState === 'deferred_game_active') return 'Deferred while a game runs — Refresh after you exit';
+  if (specs.probeState === 'unavailable') return specs.probeError ? `Unavailable (${specs.probeError})` : 'Unavailable';
+  return 'Not reported';
+}
+
+function cpuText(specs: FpsAiPcSpecs | undefined): string {
+  if (!specs) return 'Unknown';
+  const parts: string[] = [];
+  if (specs.cpuCores) parts.push(`${specs.cpuCores} cores`);
+  if (specs.cpuThreads) parts.push(`${specs.cpuThreads} threads`);
+  return fmt(specs.cpuModel) + (parts.length ? ` · ${parts.join(' / ')}` : '');
 }
 
 export default function WindowsAndFpsAiCard({ onToast }: WindowsAndFpsAiCardProps) {
@@ -326,8 +342,9 @@ export default function WindowsAndFpsAiCard({ onToast }: WindowsAndFpsAiCardProp
     </div>
   );
 
-  const hw = pack?.pack.hardware;
+  const specs = pack?.pack.specs;
   const opportunities = pack?.pack.opportunities ?? [];
+  const missing = probeMissingText(specs);
 
   return (
     <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(360px, 1fr))', gap: 16 }}>
@@ -346,7 +363,7 @@ export default function WindowsAndFpsAiCard({ onToast }: WindowsAndFpsAiCardProp
         {unsupported && (
           <div style={{ ...sub, color: 'var(--amber)' }}>Windows integration is only available on Windows hosts.</div>
         )}
-        {winError && <div style={{ fontSize: 12, color: 'var(--accent-rec)' }}>{winError}</div>}
+        {winError && <div style={{ fontSize: 12, color: 'var(--accent-rec)', wordBreak: 'break-word' }}>{winError}</div>}
 
         <div style={row}>
           <div>
@@ -370,11 +387,11 @@ export default function WindowsAndFpsAiCard({ onToast }: WindowsAndFpsAiCardProp
           </div>
           <Toggle
             label="Auto-Start with Game Detection"
-            checked={Boolean(win?.autoStartWithGameDetection)}
+            checked={Boolean(win?.autoStartWithGames)}
             disabled={!win || winBusy !== null}
             onChange={(v) =>
               void patchWin(
-                'autoStartWithGameDetection',
+                'autoStartWithGames',
                 v,
                 v ? 'Capture will arm when a game launches' : 'Game-detection auto-start disabled',
               )
@@ -388,14 +405,14 @@ export default function WindowsAndFpsAiCard({ onToast }: WindowsAndFpsAiCardProp
             {shortcutRow(
               'Start Menu Shortcut',
               'Find ZeroFrame from Windows Search and the Start menu.',
-              Boolean(win?.startMenuShortcutInstalled),
+              Boolean(win?.startMenuShortcut),
               'startMenuShortcut',
               win?.startMenuShortcutPath,
             )}
             {shortcutRow(
               'Desktop Shortcut',
               'One double-click to open ZeroFrame Studio.',
-              Boolean(win?.desktopShortcutInstalled),
+              Boolean(win?.desktopShortcut),
               'desktopShortcut',
               win?.desktopShortcutPath,
             )}
@@ -404,7 +421,7 @@ export default function WindowsAndFpsAiCard({ onToast }: WindowsAndFpsAiCardProp
 
         <div>
           <div style={sectionLabel}>Resolved Executable</div>
-          <div style={mono}>{win ? win.executablePath || 'Not resolved (running from source?)' : 'Loading…'}</div>
+          <div style={mono}>{win ? win.exePath || 'Not resolved (running from source?)' : winError ? 'Unavailable' : 'Loading…'}</div>
         </div>
       </section>
 
@@ -428,11 +445,21 @@ export default function WindowsAndFpsAiCard({ onToast }: WindowsAndFpsAiCardProp
           <>
             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 8 }}>
               {[
-                ['CPU', fmt(hw?.cpu) + (hw?.cpuCores ? ` · ${hw.cpuCores} cores` : '')],
-                ['GPU', fmt(hw?.gpu)],
-                ['RAM', fmt(hw?.ramGb, ' GB')],
-                ['Display', fmt(hw?.displayHz, ' Hz') + (hw?.displayResolution ? ` · ${hw.displayResolution}` : '')],
-                ['FPS Sessions Saved', String(pack.pack.fpsSessionCount ?? 0)],
+                ['CPU', cpuText(specs)],
+                [
+                  'GPU',
+                  fmt(specs?.gpuName, '', missing) + (specs?.gpuName && specs.gpuVramGb ? ` · ${specs.gpuVramGb} GB VRAM` : ''),
+                ],
+                ['RAM', fmt(specs?.totalRamGb, ' GB')],
+                [
+                  'Display',
+                  specs?.displayRefreshHz || specs?.displayResolution
+                    ? [specs.displayRefreshHz ? `${specs.displayRefreshHz} Hz` : null, specs.displayResolution]
+                        .filter(Boolean)
+                        .join(' · ')
+                    : missing,
+                ],
+                ['FPS Sessions Saved', String(pack.pack.metrics?.totalSessions ?? 0)],
                 ['Generated', new Date(pack.pack.generatedAt).toLocaleString()],
               ].map(([k, v]) => (
                 <div key={k} style={{ ...row, flexDirection: 'column', alignItems: 'flex-start', gap: 2, padding: '8px 10px' }}>
@@ -448,22 +475,35 @@ export default function WindowsAndFpsAiCard({ onToast }: WindowsAndFpsAiCardProp
                 <div style={sub}>No obvious bottlenecks detected — your PC looks well tuned.</div>
               ) : (
                 <ul style={{ listStyle: 'none', margin: 0, padding: 0, display: 'flex', flexDirection: 'column', gap: 6 }}>
-                  {opportunities.map((o) => (
+                  {opportunities.map((o, i) => (
                     <li
-                      key={o.id}
+                      key={`${o.area}-${i}`}
                       style={{
                         ...row,
                         alignItems: 'flex-start',
-                        borderLeft: `3px solid ${severityColor[o.severity ?? 'info']}`,
+                        borderLeft: `3px solid ${severityColor[o.severity] ?? 'var(--ink-dim)'}`,
                       }}
                     >
-                      <div style={{ minWidth: 0 }}>
-                        <div style={{ fontSize: 13, fontWeight: 600 }}>{o.title}</div>
-                        {o.detail && <div style={sub}>{o.detail}</div>}
+                      <div style={{ minWidth: 0, flex: 1 }}>
+                        <div style={{ fontSize: 13, fontWeight: 600, wordBreak: 'break-word' }}>{o.area}</div>
+                        {o.finding && <div style={{ ...sub, wordBreak: 'break-word' }}>{o.finding}</div>}
+                        {o.exploitIdea && (
+                          <div style={{ ...sub, color: 'var(--ink)', marginTop: 4, wordBreak: 'break-word' }}>
+                            <strong>Try:</strong> {o.exploitIdea}
+                          </div>
+                        )}
                       </div>
-                      {o.estimatedGain && (
-                        <span style={{ ...statusPill(true), flexShrink: 0 }}>{o.estimatedGain}</span>
-                      )}
+                      <span
+                        style={{
+                          ...statusPill(true),
+                          flexShrink: 0,
+                          borderColor: severityColor[o.severity] ?? 'var(--line-btn)',
+                          color: severityColor[o.severity] ?? 'var(--ink-dim)',
+                          background: 'transparent',
+                        }}
+                      >
+                        {o.severity}
+                      </span>
                     </li>
                   ))}
                 </ul>

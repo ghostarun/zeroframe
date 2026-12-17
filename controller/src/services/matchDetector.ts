@@ -51,6 +51,32 @@ export interface MatchDetectorStatus {
   lastScreenshotMs?: number | null;
   lastOcrMs?: number | null;
   timeoutCount?: number;
+  /**
+   * Sub-phase of `menu_or_queue`: 'searching' ONLY when an explicit matchmaking banner
+   * (SEARCHING FOR GAME / FINDING MATCH / IN QUEUE / CANCEL MATCHMAKING…) was read on screen;
+   * 'menu' for plain menus/lobby/post-match; null in any other state.
+   */
+  queuePhase?: 'searching' | 'menu' | null;
+  /** ISO time the current confirmed matchmaking search started (null unless queuePhase === 'searching'). */
+  queueStartedAt?: string | null;
+}
+
+/** Phrases that ONLY appear while matchmaking is actively searching (never on idle menus). */
+const QUEUE_SEARCHING_PATTERNS = [
+  /\bSEARCHING\s+FOR\s+(?:GAME|MATCH)\b/i,
+  /\bFINDING\s+(?:GAME|MATCH)\b/i,
+  /\bIN\s+QUEUE\b/i,
+  /\bESTIMATED\s+TIME\b/i,
+  /\bCANCEL\s+MATCHMAKING\b/i,
+  /\bCANCEL\s+SEARCH\b/i,
+  /\bLEAVE\s+QUEUE\b/i,
+];
+
+/** True only when the OCR frame shows an explicit, active matchmaking-search banner. */
+export function detectQueueSearching(lines: Array<{ text: string }>): boolean {
+  if (!lines.length) return false;
+  const fullText = lines.map((l) => l.text).join(' | ');
+  return QUEUE_SEARCHING_PATTERNS.some((re) => re.test(fullText));
 }
 
 // Strictly menu/queue/post-match phrases that NEVER appear on mid-match HUD, TAB scoreboard, or ESC menu
@@ -674,6 +700,11 @@ export class MatchDetectorService {
   private lastOcrMs: number | null = null;
   private timeoutCount = 0;
 
+  // Confirmed matchmaking-search sub-phase of menu_or_queue (drives widget "QUEUE mm:ss" vs "IN MENU")
+  private queueSearching = false;
+  private queueStartedAtMs: number | null = null;
+  private queueMissTicks = 0;
+
   private detectedMapName: string | null = null;
   private detectedGameMode: string | null = null;
   private detectedQueueType: string | null = null;
@@ -710,7 +741,40 @@ export class MatchDetectorService {
       lastScreenshotMs: this.lastScreenshotMs,
       lastOcrMs: this.lastOcrMs,
       timeoutCount: this.timeoutCount,
+      queuePhase: this.state === 'menu_or_queue' ? (this.queueSearching ? 'searching' : 'menu') : null,
+      queueStartedAt:
+        this.state === 'menu_or_queue' && this.queueSearching && this.queueStartedAtMs !== null
+          ? new Date(this.queueStartedAtMs).toISOString()
+          : null,
     };
+  }
+
+  /**
+   * Track the confirmed matchmaking search. `searchHit` is null when the frame was not a menu/queue frame
+   * (transitional/unknown) so the phase is left as-is; two consecutive menu frames without a search banner clear it.
+   * Returns true when the externally visible phase changed.
+   */
+  private updateQueuePhase(searchHit: boolean | null, nowMs: number = Date.now()): boolean {
+    const before = this.queueSearching;
+    if (this.state !== 'menu_or_queue') {
+      this.queueSearching = false;
+      this.queueStartedAtMs = null;
+      this.queueMissTicks = 0;
+    } else if (searchHit === true) {
+      if (!this.queueSearching) {
+        this.queueSearching = true;
+        this.queueStartedAtMs = nowMs;
+      }
+      this.queueMissTicks = 0;
+    } else if (searchHit === false && this.queueSearching) {
+      this.queueMissTicks += 1;
+      if (this.queueMissTicks >= 2) {
+        this.queueSearching = false;
+        this.queueStartedAtMs = null;
+        this.queueMissTicks = 0;
+      }
+    }
+    return before !== this.queueSearching;
   }
 
   public setSuspendInMatch(suspend: boolean): MatchDetectorStatus {
@@ -796,6 +860,9 @@ export class MatchDetectorService {
     this.noHudSinceMs = null;
     this.inMatchTickCount = 0;
     this.preMatchTickCount = 0;
+    this.queueSearching = false;
+    this.queueStartedAtMs = null;
+    this.queueMissTicks = 0;
     this.clearMatchMeta();
   }
 
@@ -1096,6 +1163,8 @@ export class MatchDetectorService {
       this.lastCheckedAt = new Date().toISOString();
 
       await this.applyStateTransition(classification, reason, metaChanged);
+      const searchHit = classification === 'menu_or_queue' ? detectQueueSearching(lines) : null;
+      if (this.updateQueuePhase(searchHit)) this.broadcast();
     } catch {
       // Non-fatal probe error
     } finally {

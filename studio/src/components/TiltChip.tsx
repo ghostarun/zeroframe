@@ -24,16 +24,22 @@ export function TiltChip({ refreshKey, onSelectGameFilter }: TiltChipProps) {
 
   useEffect(() => {
     let alive = true;
-    api
-      .getTiltSummary()
-      .then((res) => {
-        if (alive) setData(res);
-      })
-      .catch(() => {
-        // silent: chip stays hidden when unavailable
-      });
+    const load = () => {
+      api
+        .getTiltSummary()
+        .then((res) => {
+          if (alive) setData(res);
+        })
+        .catch(() => {
+          // silent: chip stays hidden when unavailable
+        });
+    };
+    load();
+    // Re-check periodically so a streak ages out of the 4h session window / follows the detected game.
+    const id = window.setInterval(load, 120_000);
     return () => {
       alive = false;
+      window.clearInterval(id);
     };
   }, [refreshKey]);
 
@@ -49,6 +55,10 @@ export function TiltChip({ refreshKey, onSelectGameFilter }: TiltChipProps) {
   }, [open]);
 
   if (!data || data.tilt.verdict === 'CALM' || data.tilt.matchesConsidered === 0) {
+    return null;
+  }
+  // Never show another game's streak while a different game is running.
+  if (data.activeGame && data.game && data.activeGame !== data.game) {
     return null;
   }
 
