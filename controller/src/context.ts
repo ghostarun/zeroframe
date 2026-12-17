@@ -22,6 +22,11 @@ import { SseHub } from './services/sse.js';
 import { StreamExtensionManager } from './services/streamExtensionManager.js';
 import { StreamKitBridgeService } from './services/streamKitBridge.js';
 import { ThumbnailerService, type ThumbnailerOptions } from './services/thumbnailer.js';
+import {
+  ValorantLogWatcher,
+  type ValorantLogEvent,
+  type ValorantLogWatcherOptions,
+} from './services/valorantLogWatcher.js';
 import type { CaptureMode, ClipRecord, GameId, SessionRecord } from './types.js';
 import { SquadService, defaultSquadStateDir, type SquadServiceOptions } from './squad/squadService.js';
 import { getOutputRoot } from './paths.js';
@@ -44,6 +49,8 @@ export interface ControllerContextOptions {
   alertFetchFn?: AlertFetchFn;
   /** Squad Hub overrides (tests: stateDir, hubPort, supervisor/tunnel factories). */
   squadOptions?: Partial<SquadServiceOptions>;
+  /** Zero-FPS VALORANT ShooterGame.log tailer overrides (tests: logPath, pollIntervalMs). */
+  valorantLogWatcherOptions?: ValorantLogWatcherOptions;
 }
 
 export class ControllerContext {
@@ -67,6 +74,7 @@ export class ControllerContext {
   public readonly matchDetector: MatchDetectorService;
   public readonly fpsGuard: FpsGuardService;
   public readonly squad: SquadService;
+  public readonly valorantLogWatcher: ValorantLogWatcher;
   public readonly benchDir?: string;
   public readonly studioDistDir?: string;
   public requestShutdown?: () => Promise<void>;
@@ -85,6 +93,8 @@ export class ControllerContext {
   private readonly deferredProbeClipIds = new Set<string>();
   private readonly handledReplayPaths = new Set<string>();
   private readonly unsubscribeBackend: () => void;
+  /** Serializes async VALORANT log handling so start/end never interleave. */
+  private valorantLogChain: Promise<void> = Promise.resolve();
 
   constructor(opts: ControllerContextOptions) {
     this.db = opts.db;
@@ -124,6 +134,22 @@ export class ControllerContext {
       exportsDir: () => path.join(getOutputRoot(this.db.getSettings().clipsDir), 'exports'),
       log: (m) => console.warn(m),
       ...opts.squadOptions,
+    });
+
+    // v8.1.0: Zero-FPS VALORANT match boundaries from ShooterGame.log (read-only tail; no OCR, no GPU)
+    this.valorantLogWatcher = new ValorantLogWatcher(opts.valorantLogWatcherOptions);
+    this.valorantLogWatcher.on('event', (ev: ValorantLogEvent) => {
+      this.valorantLogChain = this.valorantLogChain
+        .then(() => this.handleValorantLogEvent(ev))
+        .catch((err) => {
+          this.logLifecycle('ValorantLog', 'Event handling failed', {
+            kind: ev.kind,
+            error: err instanceof Error ? err.message : String(err),
+          });
+        });
+    });
+    this.valorantLogWatcher.on('error', () => {
+      // Read errors are non-fatal; the next poll retries
     });
 
     this.gameWatcher = new GameWatcherService({
@@ -186,6 +212,18 @@ export class ControllerContext {
               body: 'Continuous session recording started. Press F8 for instant clip or F10 to bookmark.',
             });
           }
+        } else if (game === 'valorant' && settings.mode === 'full_match') {
+          // v8.1.0: Wait in 0%-GPU standby; ShooterGame.log `match_started` / `map_loaded` starts the recording
+          // (menus, queues & agent select are never recorded, and no live OCR is needed).
+          const standby = this.backend as unknown as { enterIdleStandby?: () => Promise<void> };
+          if (typeof standby.enterIdleStandby === 'function') {
+            await standby.enterIdleStandby();
+          }
+          await this.ensureActiveSession({ game, mode: settings.mode });
+          this.valorantLogWatcher.start();
+          this.logLifecycle('ValorantLog', 'Watching ShooterGame.log for match start', {
+            logPath: this.valorantLogWatcher.logPath,
+          });
         } else if (
           (game === 'overwatch2' || game === 'valorant' || game === 'the_finals') &&
           settings.mode === 'full_match' &&
@@ -209,6 +247,7 @@ export class ControllerContext {
           autoScanOnExit,
           activeMatchId: this.activeMatchId,
         });
+        this.valorantLogWatcher.stop();
         const endedSessionId = this.activeSessionId;
         const endedMatchId = this.activeMatchId;
         // P0-1 & P0-2: Hold finalizing match/session IDs across OBS StopRecord flush so final segment & pending markers attach cleanly!
@@ -411,6 +450,10 @@ export class ControllerContext {
           return;
         }
         const activeGame: GameId = this.gameWatcher.getStatus().activeGame ?? 'aaa_generic';
+        if (activeGame === 'valorant' && this.activeMatchId && this.valorantLogWatcher.isRunning()) {
+          // ShooterGame.log already started this VALORANT match; don't open a duplicate
+          return;
+        }
         this.logLifecycle('MatchDetector', `Match started (${activeGame})`, {
           reason,
           map: meta?.mapName ?? null,
@@ -992,6 +1035,130 @@ export class ControllerContext {
     this.streamKit.notifyReplaySaved(clip, saved.saveDurationMs);
   }
 
+  /** Resolves once every queued ShooterGame.log event has been handled (tests / shutdown). */
+  async waitForValorantLogIdle(): Promise<void> {
+    await this.valorantLogChain;
+  }
+
+  private async handleValorantLogEvent(ev: ValorantLogEvent): Promise<void> {
+    if (this.disposed || !this.db.isOpen()) return;
+    if (this.gameWatcher.getStatus().activeGame !== 'valorant') return;
+    const settings = this.db.getSettings();
+    if (settings.mode !== 'full_match') return;
+
+    const logState = this.valorantLogWatcher.getState();
+    const mapName = ev.mapName ?? logState.mapName;
+    const gameMode = ev.gameMode ?? logState.gameMode;
+
+    if (ev.kind === 'match_started' || ev.kind === 'map_loaded') {
+      if (this.activeMatchId) {
+        // Already recording: only backfill missing map / mode from a later map_loaded line
+        const current = this.db.getMatch(this.activeMatchId);
+        const patch: { map_name?: string; game_mode?: string } = {};
+        if (current && !current.map_name && mapName) patch.map_name = mapName;
+        if (current && !current.game_mode && gameMode) patch.game_mode = gameMode;
+        if (Object.keys(patch).length > 0) {
+          const updated = this.db.updateMatch(this.activeMatchId, patch);
+          if (updated) this.sse.broadcast('match.updated', { match: updated });
+        }
+        return;
+      }
+      if (mapName === 'The Range') return; // practice range is not a match
+
+      const recSt = await this.backend.setMode('full_match');
+      const session = await this.ensureActiveSession({ game: 'valorant', mode: 'full_match' });
+      const nowIso = new Date().toISOString();
+      const match = this.db.createMatch({
+        session_id: session.id,
+        game: 'valorant',
+        map_name: mapName ?? null,
+        game_mode: gameMode ?? null,
+        started_at: nowIso,
+        status: 'recording',
+        label_source: 'inferred',
+      });
+      this.activeMatchId = match.id;
+      this.activeMatchStartedMs = Date.parse(nowIso);
+      this.sse.broadcast('match.created', { match });
+      this.sse.broadcast('valorant.match.started', {
+        matchId: match.id,
+        trigger: ev.kind,
+        mapName: mapName ?? null,
+        gameMode: gameMode ?? null,
+      });
+      this.logLifecycle('ValorantLog', `Match started (${ev.kind})`, {
+        matchId: match.id,
+        map: mapName ?? null,
+        mode: gameMode ?? null,
+        recording: recSt.recordingActive,
+      });
+      if (recSt.recordingActive) {
+        this.queueAlerts.notifyCaptureFeedback({
+          kind: 'recording_started',
+          chimeStyle: 'rec_start',
+          game: 'valorant',
+          title: `ZeroFrame — Match Recording Started${mapName ? ` · ${mapName}` : ''}`,
+          body: 'Live match recording active. Press F8 to clip or F10 to bookmark.',
+        });
+      } else {
+        this.queueAlerts.notifyCaptureFeedback({
+          kind: 'capture_warning',
+          chimeStyle: 'warning',
+          game: 'valorant',
+          title: 'ZeroFrame — Match Started But Not Recording',
+          body: 'OBS did not start recording — check OBS WebSocket connection.',
+        });
+      }
+      return;
+    }
+
+    if (ev.kind === 'map_detected' || ev.kind === 'mode_detected') {
+      if (!this.activeMatchId) return;
+      const current = this.db.getMatch(this.activeMatchId);
+      const patch: { map_name?: string; game_mode?: string } = {};
+      if (current && !current.map_name && mapName) patch.map_name = mapName;
+      if (current && !current.game_mode && gameMode) patch.game_mode = gameMode;
+      if (Object.keys(patch).length > 0) {
+        const updated = this.db.updateMatch(this.activeMatchId, patch);
+        if (updated) this.sse.broadcast('match.updated', { match: updated });
+      }
+      return;
+    }
+
+    // match_ended
+    const finishedId = this.activeMatchId;
+    if (!finishedId) return;
+    const finishedStartedMs = this.activeMatchStartedMs;
+    const finishedSessionId = this.activeSessionId;
+    const current = this.db.getMatch(finishedId);
+    this.db.updateMatch(finishedId, {
+      map_name: current?.map_name ? undefined : (mapName ?? undefined),
+      game_mode: current?.game_mode ? undefined : (gameMode ?? undefined),
+      ended_at: new Date().toISOString(),
+      status: 'finalizing',
+    });
+    this.beginMatchFinalizing(finishedId, finishedStartedMs, finishedSessionId);
+    this.activeMatchId = null;
+    this.activeMatchStartedMs = null;
+    this.sse.broadcast('valorant.match.ended', { matchId: finishedId, mapName: mapName ?? null });
+    this.logLifecycle('ValorantLog', 'Match ended', { matchId: finishedId, map: mapName ?? null });
+    this.queueAlerts.notifyCaptureFeedback({
+      kind: 'recording_stopped',
+      chimeStyle: 'rec_stop',
+      game: 'valorant',
+      title: 'ZeroFrame — Match Recording Saved',
+      body: 'Match ended cleanly; highlights & map will index once idle.',
+    });
+    // Drop OBS straight back to 0%-GPU idle standby (menus / queues are never recorded)
+    const standby = this.backend as unknown as { enterIdleStandby?: () => Promise<void> };
+    if (typeof standby.enterIdleStandby === 'function') {
+      await standby.enterIdleStandby();
+    } else {
+      const st = await this.backend.getStatus();
+      if (st.recordingActive) await this.backend.stopFullMatch();
+    }
+  }
+
   private beginMatchFinalizing(matchId: string, startedMs: number | null, sessionId: string | null): void {
     if (this.finalizingTimer) {
       clearTimeout(this.finalizingTimer);
@@ -1194,6 +1361,8 @@ export class ControllerContext {
       this.finalizingTimer = null;
     }
     this.unsubscribeBackend();
+    this.valorantLogWatcher.stop();
+    this.valorantLogWatcher.removeAllListeners();
     this.analysisScheduler.dispose();
     this.fpsGuard.dispose();
     this.matchDetector.dispose();

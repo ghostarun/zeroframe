@@ -8,6 +8,30 @@ import { resolveFfmpegBinary, resolveFfprobeBinary } from './binaryResolver.js';
 import { classifyHudLinesForGame, type OcrHudLine } from './matchDetector.js';
 import { extractMatchMetaForGame, matchTheFinalsPlacement } from './matchLibrary.js';
 import { classifyGameEventText } from '../games/gameEventTaxonomy.js';
+import {
+  extractMatchMetadataFromOcr,
+  persistExtractedMatchMetadata,
+  type ExtractedMatchMetadata,
+} from '../games/metadataExtractor.js';
+
+const OW2_MAP_VOTE_RE = /\b(?:MAP\s+VOTE|VOTE\s+FOR\s+(?:A\s+)?MAP|VOTING\s+ENDS)\b/i;
+
+/**
+ * Joins OCR frames into one text blob for the v8.1.0 metadata extractor (overlay noise removed,
+ * OW2 map-vote screens skipped so an unchosen candidate map never leaks into map_name).
+ */
+export function ocrFramesToText(game: GameId, frames: TailOcrFrame[]): string {
+  const out: string[] = [];
+  for (const f of frames) {
+    const txt = filterNonOverlayLines(f.lines)
+      .map((l) => l.text)
+      .join(' | ');
+    if (!txt.trim()) continue;
+    if (game === 'overwatch2' && OW2_MAP_VOTE_RE.test(txt)) continue;
+    out.push(txt);
+  }
+  return out.join('\n');
+}
 
 // Independent Match Indexer schema revision (decoupled from App SemVer so normal app updates don't
 // wastefully re-scan already-indexed VODs; idx-3 adds whole-VOD -skip_frame nokey sweep + Practice Range span trimming).
@@ -409,6 +433,8 @@ export interface TailScanResult {
   matchResult: 'victory' | 'defeat' | 'draw' | null;
   mapName?: string | null;
   gameMode?: string | null;
+  heroOrAgent?: string | null;
+  scoreSummary?: string | null;
   spans?: DiscoveredMatchSpan[];
   parseErrors?: number;
   events: DetectedTailEvent[];
@@ -697,6 +723,7 @@ export async function scanClipTailForEvents(opts: {
     }
 
     // 4. Short-clip start-of-match metadata pass (first 120s every 4s) if map or mode is still missing
+    let introFrames: TailOcrFrame[] = [];
     const needsStartPass =
       (!recoveredMap && !existingMatch?.map_name) || (!recoveredMode && !existingMatch?.game_mode);
     if (
@@ -742,6 +769,7 @@ export async function scanClipTailForEvents(opts: {
             return Boolean(recoveredMap && recoveredMode);
           },
         );
+        introFrames = startBatch.frames;
         for (const f of startBatch.frames) {
           const meta = extractMatchMetaForGame(startClip.game, filterNonOverlayLines(f.lines));
           if (meta.mapName && !recoveredMap) recoveredMap = meta.mapName;
@@ -749,6 +777,19 @@ export async function scanClipTailForEvents(opts: {
         }
       }
     }
+
+    // 5. v8.1.0 Zero-FPS Auto-Metadata: registry-driven Map / Hero-Agent-Build / Score from Intro + Tail OCR text.
+    //    Tail frames are newest-first, so the final scoreboard line wins for scoreSummary.
+    //    Intro = start-of-match pass, falling back to the earliest keyframe-grid frames (loading / agent select).
+    const introSource = introFrames.length
+      ? introFrames
+      : [...fullSweepFrames].sort((a, b) => a.timestampSec - b.timestampSec).slice(0, 8);
+    const ocrMeta: ExtractedMatchMetadata = extractMatchMetadataFromOcr(
+      clip.game,
+      ocrFramesToText(clip.game, introSource),
+      ocrFramesToText(clip.game, ocrFrames),
+    );
+    if (ocrMeta.mapName && !recoveredMap) recoveredMap = ocrMeta.mapName;
 
     let markersAdded = 0;
     let matchResult: 'victory' | 'defeat' | 'draw' | null = null;
@@ -809,6 +850,11 @@ export async function scanClipTailForEvents(opts: {
           if (Object.keys(patch).length > 0) {
             db.updateMatch(clip.match_id, patch);
           }
+          // Hero/Agent/Build + score write-back (never overwrites populated or user-entered values)
+          persistExtractedMatchMetadata(db, clip.match_id, {
+            heroOrAgent: ocrMeta.heroOrAgent,
+            scoreSummary: ocrMeta.scoreSummary,
+          });
 
           // Non-destructive match_spans trimming: ONLY trim single-match recordings (discoveredSpans.length === 1)
           // where leading Practice Range or trailing menus exist — NEVER hide Match #2 inside a multi-match recording!
@@ -852,6 +898,8 @@ export async function scanClipTailForEvents(opts: {
       matchResult,
       mapName: recoveredMap,
       gameMode: recoveredMode,
+      heroOrAgent: ocrMeta.heroOrAgent,
+      scoreSummary: ocrMeta.scoreSummary,
       spans: discoveredSpans,
       parseErrors: tailParseErrors,
       events: detected,
