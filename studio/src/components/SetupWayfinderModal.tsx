@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
+import { useEscapeKey } from '../useEscapeKey';
 import {
   ArrowRight,
   Bell,
@@ -99,6 +100,8 @@ export function SetupWayfinderModal(props: SetupWayfinderModalProps) {
     }, 2500);
     return () => window.clearInterval(id);
   }, [props.open, step, opt?.pausedForGame, props.onRefreshLive]);
+
+  useEscapeKey(props.open, () => props.onClose(false));
 
   if (!props.open) return null;
 

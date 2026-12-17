@@ -3,6 +3,7 @@
   "version": "8.1.0",
   "description": "ZeroFrame headless capture controller daemon, SQLite store, and FFmpeg smart exporter",
   "type": "module",
+  "engines": { "node": ">=22.5.0" },
   "main": "dist/src/index.js",
   "scripts": {
     "build": "tsc -p tsconfig.json",

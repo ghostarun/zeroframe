@@ -63,6 +63,7 @@ export class ControllerContext {
   public readonly montage: MontageService;
   public readonly mediaProbe: MediaProbeService;
   public readonly gameWatcher: GameWatcherService;
+  private obsDisconnectWarned = false;
   public readonly thumbnailer: ThumbnailerService;
   public readonly presentMon: PresentMonSidecarService;
   public readonly scanner: ScannerBridgeService;
@@ -649,11 +650,14 @@ export class ControllerContext {
         case 'connected':
         case 'mode_changed':
         case 'stream_changed':
+          if (event.type === 'connected') this.obsDisconnectWarned = false;
           this.sse.broadcast('status.changed', event.status);
           break;
         case 'disconnected':
           this.sse.broadcast('status.changed', { connected: false, reason: event.reason });
-          if (this.gameWatcher.isGameActive()) {
+          // Warn/chime at most once per disconnect episode (reset only when OBS reconnects).
+          if (!this.obsDisconnectWarned && this.gameWatcher.isGameActive()) {
+            this.obsDisconnectWarned = true;
             this.queueAlerts.notifyCaptureFeedback({
               kind: 'capture_warning',
               chimeStyle: 'warning',

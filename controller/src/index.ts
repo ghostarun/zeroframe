@@ -1,4 +1,6 @@
 import fs from 'node:fs';
+import http from 'node:http';
+import express from 'express';
 import path from 'node:path';
 import { execFile, spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
@@ -31,6 +33,31 @@ async function main(): Promise<void> {
     ? path.resolve(currentDir, '..', '..')
     : path.resolve(currentDir, '..');
   const zeroframeRoot = path.resolve(controllerRoot, '..');
+
+  // Single-instance guard: bind the HTTP port FIRST (before DB/OBS). A second controller exits with code 1.
+  const host = process.env.ZEROFRAME_HOST || '127.0.0.1';
+  const port = Number(process.env.ZEROFRAME_PORT || 4410);
+  const bootApp = express();
+  const server: http.Server = http.createServer(bootApp);
+  await new Promise<void>((resolve) => {
+    server.once('error', (err: NodeJS.ErrnoException) => {
+      if (err.code === 'EADDRINUSE') {
+        console.error(
+          `[ZeroFrame] Port ${host}:${port} is already in use — another ZeroFrame controller is probably running. Exiting without touching OBS.`,
+        );
+      } else {
+        console.error(`[ZeroFrame] Failed to bind ${host}:${port}:`, err.message);
+      }
+      process.exit(1);
+    });
+    server.listen(port, host, () => resolve());
+  });
+  // Placeholder until the real app is mounted (requests during boot get 503, not a hang).
+  let realApp: express.Express | null = null;
+  bootApp.use((req, res, next) => {
+    if (realApp) return realApp(req, res, next);
+    res.status(503).json({ error: 'ZeroFrame controller is starting.' });
+  });
 
   const dbPath =
     process.env.ZEROFRAME_DB_PATH || path.join(controllerRoot, 'data', 'zeroframe.sqlite');
@@ -147,17 +174,14 @@ async function main(): Promise<void> {
   await ctx.streamExtension.initIfEnabled();
   ctx.squad.resumePersisted();
 
-  const app = createApp(ctx);
-  const host = process.env.ZEROFRAME_HOST || '127.0.0.1';
-  const port = Number(process.env.ZEROFRAME_PORT || 4410);
-
-  const server = app.listen(port, host, () => {
+  realApp = createApp(ctx);
+  {
     const rssMb = (process.memoryUsage().rss / (1024 * 1024)).toFixed(1);
     console.log(`[ZeroFrame] v${getAppVersion()} Controller daemon listening at http://${host}:${port} (RSS ${rssMb} MB)`);
     console.log(
       `[ZeroFrame] Studio UI hosting: ${fs.existsSync(studioDistDir) ? studioDistDir : 'not built yet (API-only mode)'}`,
     );
-  });
+  }
 
   let shuttingDown = false;
   const shutdown = async () => {

@@ -223,8 +223,23 @@ export class GameWatcherService {
     }
   }
 
+  private extraActiveProviders: Array<() => boolean> = [];
+
+  /** Registers an extra "busy" signal (e.g. Universal Capture session) that also pauses background jobs. */
+  addExtraActiveProvider(fn: () => boolean): void {
+    this.extraActiveProviders.push(fn);
+  }
+
   isGameActive(): boolean {
-    return this.state !== 'IDLE' || this.detectedProcesses.length > 0;
+    if (this.state !== 'IDLE' || this.detectedProcesses.length > 0) return true;
+    for (const fn of this.extraActiveProviders) {
+      try {
+        if (fn()) return true;
+      } catch {
+        // ignore provider errors
+      }
+    }
+    return false;
   }
 
   isIdleSafe(): boolean {

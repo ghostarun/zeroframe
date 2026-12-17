@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { useEscapeKey } from '../useEscapeKey';
 import { BarChart3, CheckCircle2, ExternalLink, Send, X } from 'lucide-react';
 import { api } from '../api';
 import type { WeeklyRecapData } from '../types';
@@ -24,6 +25,7 @@ export function WeeklyRecapModal({
   onJumpToMatch,
   onNotify,
 }: WeeklyRecapModalProps) {
+  useEscapeKey(true, onClose);
   const [days, setDays] = useState<7 | 30>(7);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);

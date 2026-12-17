@@ -45,6 +45,7 @@ export class ResilientBackendProxy implements CaptureBackend {
   private reconnectInFlight = false;
   private reconnectAttempt = 0;
   private lastReconnectError: string | null = null;
+  private disconnectEmitted = false;
 
   private desiredMode: CaptureMode | null = null;
   private desiredGame: { game: GameId; captureMethodOverride?: CaptureMethod } | null = null;
@@ -60,6 +61,7 @@ export class ResilientBackendProxy implements CaptureBackend {
     this.unsubscribePrimary = this.primary.onEvent((event) => {
       if (event.type === 'connected') {
         this.primaryConnected = true;
+        this.disconnectEmitted = false;
         this.clearReconnectTimer();
         this.reconnectAttempt = 0;
         this.lastReconnectError = null;
@@ -72,7 +74,11 @@ export class ResilientBackendProxy implements CaptureBackend {
 
       if (event.type === 'disconnected') {
         this.primaryConnected = false;
-        this.emit(event);
+        // Emit at most ONE disconnect event per episode; reset only after OBS reconnects.
+        if (!this.disconnectEmitted) {
+          this.disconnectEmitted = true;
+          this.emit(event);
+        }
         if (!this.stopped) {
           this.scheduleReconnect();
         }
@@ -171,6 +177,7 @@ export class ResilientBackendProxy implements CaptureBackend {
     try {
       await this.primary.connect();
       this.primaryConnected = true;
+      this.disconnectEmitted = false;
       this.lastReconnectError = null;
       this.reconnectAttempt = 0;
       this.clearReconnectTimer();
@@ -395,6 +402,7 @@ export class ResilientBackendProxy implements CaptureBackend {
     try {
       await this.primary.connect();
       this.primaryConnected = true;
+      this.disconnectEmitted = false;
       this.lastReconnectError = null;
       if (this.desiredGame) {
         await this.primary.switchGameProfile(

@@ -34,7 +34,7 @@ export function VideoTransport({
   startSec = 0,
   endSec,
   autoPlay = false,
-  volumePct = 150,
+  volumePct = 100,
   muted: initialMuted = false,
   videoRef: externalRef,
   onError,

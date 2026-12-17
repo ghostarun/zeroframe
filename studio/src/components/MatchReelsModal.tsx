@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useEscapeKey } from '../useEscapeKey';
 import {
   AlertTriangle,
   Check,
@@ -142,6 +143,9 @@ export function MatchReelsModal({
   const [previewCard, setPreviewCard] = useState<MatchReelCandidate | null>(null);
   const [showRenderedPlayer, setShowRenderedPlayer] = useState(false);
   const [rendering, setRendering] = useState(false);
+  useEscapeKey(true, () => {
+    if (!rendering) onClose();
+  });
   const [job, setJob] = useState<LabAsyncJob | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [acceptingId, setAcceptingId] = useState<string | null>(null);
@@ -719,7 +723,7 @@ export function MatchReelsModal({
               <video
                 src={`/api/lab/match-reels/${encodeURIComponent(latestCompleted.id)}/video`}
                 controls
-                autoPlay
+                autoPlay={typeof document === 'undefined' || document.visibilityState === 'visible'}
                 style={{ width: '100%', maxHeight: 300, display: 'block', background: '#000' }}
               />
             </div>

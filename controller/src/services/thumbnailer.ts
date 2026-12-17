@@ -836,20 +836,36 @@ export class ThumbnailerService {
     const jobPromise = (async (): Promise<ProxyArtifactResult> => {
       try {
         fs.mkdirSync(cacheDir, { recursive: true });
+        // Atomic write: encode to proxy.tmp.mp4, rename to proxy.mp4 only on clean exit + non-empty output.
+        const tmpPath = path.join(cacheDir, 'proxy.tmp.mp4');
+        const tmpCpuArgs = buildProxyFfmpegArgs({
+          inputPath: clip.file_path,
+          outputPath: tmpPath,
+          useNvenc: false,
+          useCuda: false,
+        });
         const attempts = ffmpegEnv.nvenc
           ? [
               buildProxyFfmpegArgs({
                 inputPath: clip.file_path,
-                outputPath: proxyPath,
+                outputPath: tmpPath,
                 useNvenc: true,
                 useCuda: true,
               }),
-              cpuArgs,
+              tmpCpuArgs,
             ]
-          : [cpuArgs];
+          : [tmpCpuArgs];
+        const removeTmp = () => {
+          try {
+            fs.unlinkSync(tmpPath);
+          } catch {
+            // ignore (missing)
+          }
+        };
 
         let lastErr = '';
         for (const args of attempts) {
+          removeTmp();
           if (this.isGameActive()) {
             this.deferredClipIds.add(clip.id);
             return {
@@ -865,7 +881,8 @@ export class ThumbnailerService {
           }
           try {
             await this.runner('ffmpeg', args, { timeoutMs: 60_000 });
-            if (fs.existsSync(proxyPath) && fs.statSync(proxyPath).size > 0) {
+            if (fs.existsSync(tmpPath) && fs.statSync(tmpPath).size > 0) {
+              fs.renameSync(tmpPath, proxyPath);
               this.deferredClipIds.delete(clip.id);
               this.sse.broadcast('thumbnailer.proxy_ready', {
                 clipId: clip.id,
@@ -882,11 +899,14 @@ export class ThumbnailerService {
                 detail: 'Generated H.264 720p30 browser preview proxy.',
               };
             }
+            removeTmp();
           } catch (err) {
+            removeTmp();
             lastErr = err instanceof Error ? err.message : String(err);
           }
         }
 
+        removeTmp();
         return {
           status: 'FAILED',
           clipId: clip.id,

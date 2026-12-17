@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useEscapeKey } from '../useEscapeKey';
 import {
   AlertTriangle,
   CheckCircle2,
@@ -62,6 +63,9 @@ export function DeathReelModal({
   const [showExistingPlayer, setShowExistingPlayer] = useState(false);
   const [job, setJob] = useState<LabAsyncJob | null>(null);
   const [rendering, setRendering] = useState(false);
+  useEscapeKey(true, () => {
+    if (!rendering) onClose();
+  });
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const pollTimerRef = useRef<number | null>(null);
 

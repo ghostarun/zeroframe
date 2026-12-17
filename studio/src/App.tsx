@@ -29,6 +29,7 @@ import {
 import { api, subscribeEvents } from './api';
 import { AudioRack } from './components/AudioRack';
 import { ErrorBoundary } from './components/ErrorBoundary';
+import { useEscapeKey } from './useEscapeKey';
 import { PlayerTelestrator } from './components/PlayerTelestrator';
 import { ALERTS_PROMPT_SUPPRESS_KEY, SessionAlertsPrompt } from './components/SessionAlertsPrompt';
 import { MatchSidebar } from './components/MatchSidebar';
@@ -202,7 +203,7 @@ export function App() {
     } catch {
       // ignore
     }
-    return 150;
+    return 100;
   });
   const [muted, setMuted] = useState(false);
 
@@ -313,6 +314,7 @@ export function App() {
   const [exportDoneCopied, setExportDoneCopied] = useState(false);
   const [lastCompletedExport, setLastCompletedExport] = useState<ExportRecord | null>(null);
   const [previewExportOpen, setPreviewExportOpen] = useState(false);
+  useEscapeKey(previewExportOpen, () => setPreviewExportOpen(false));
 
   // Native Graduated Surface state (Telestrator, Death Reel, Weekly Recap, Tilt, Wayfinder)
   const [drawMode, setDrawMode] = useState(false);
@@ -438,30 +440,49 @@ export function App() {
         }
 
         lastExpensiveRefreshAtRef.current = now;
-        const [st, cfg, chk, fpsSess, perf, pf, opt, hlth] = await Promise.all([
+        // allSettled: one failing endpoint must never leave Studio half-loaded and silent
+        const settled = await Promise.allSettled([
           api.getStatus(),
           api.getSettings(),
           api.getSetupCheck(),
           api.getFpsSessions(60),
-          api.getPerfLogs().catch(() => null),
-          api.getPreflight().catch(() => null),
-          api.getFpsOptimizer().catch(() => null),
-          api.getHealth().catch(() => null),
+          api.getPerfLogs(),
+          api.getPreflight(),
+          api.getFpsOptimizer(),
+          api.getHealth(),
         ]);
-        setStatus(st);
+        const ok = <T,>(r: PromiseSettledResult<T>): T | null => (r.status === 'fulfilled' ? r.value : null);
+        const st = ok(settled[0]);
+        const cfg = ok(settled[1]);
+        const chk = ok(settled[2]);
+        const fpsSess = ok(settled[3]);
+        const perf = ok(settled[4]);
+        const pf = ok(settled[5]);
+        const opt = ok(settled[6]);
+        const hlth = ok(settled[7]);
+        const failedRequired = (['status', 'settings', 'setup check', 'FPS sessions'] as const).filter(
+          (_, i) => settled[i].status === 'rejected',
+        );
+        if (failedRequired.length > 0) {
+          lastExpensiveRefreshAtRef.current = 0; // retry the full load on the next refresh
+          notify(`Could not load ${failedRequired.join(', ')} from the ZeroFrame controller. Retrying…`);
+        }
+        if (st) setStatus(st);
         if (hlth) setHealth(hlth);
-        setSettings(cfg.settings);
-        setSetup(chk);
-        if (st.matchDetector) setMatchDetector(st.matchDetector);
-        if (st.fpsGuard) setFpsGuard(st.fpsGuard);
-        setFpsSessions(fpsSess.sessions);
+        if (cfg) setSettings(cfg.settings);
+        if (chk) setSetup(chk);
+        if (st?.matchDetector) setMatchDetector(st.matchDetector);
+        if (st?.fpsGuard) setFpsGuard(st.fpsGuard);
+        if (fpsSess) setFpsSessions(fpsSess.sessions);
         if (perf?.summary) setPerfLogs(perf.summary);
         if (pf?.preflight) {
           setPreflight(pf.preflight);
           if (!wayfinderAutoCheckedRef.current) {
             wayfinderAutoCheckedRef.current = true;
             try {
-              const done = window.localStorage.getItem('zeroframe_wayfinder_done_v1') === '1';
+              const done =
+                window.localStorage.getItem('zeroframe_wayfinder_done_v1') === '1' ||
+                window.localStorage.getItem('zeroframe.setupDismissed') === '1';
               if (!done && !pf.preflight.overallReady) {
                 setWayfinderOpen(true);
               }
@@ -471,7 +492,7 @@ export function App() {
           }
         }
         if (opt?.optimizer) setOptimizer(opt.optimizer);
-        setInactivityCountdown(st.inactivityCountdown ?? null);
+        setInactivityCountdown(st?.inactivityCountdown ?? null);
       } catch {
         // ignore transient network glitches
       } finally {
@@ -889,15 +910,25 @@ export function App() {
   useEffect(() => {
     if (tab !== 'sessions') return;
     const onKey = (e: KeyboardEvent) => {
-      const tag = (e.target as HTMLElement | null)?.tagName;
-      if (tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA') return;
+      // Never hijack browser/OS chords (Ctrl+F, Ctrl+R, Alt+Left, ...)
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
+      const target = e.target as HTMLElement | null;
+      const tag = target?.tagName;
+      if (tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA' || target?.isContentEditable) return;
       if (e.key === '?' || (e.shiftKey && e.key === '/')) {
         e.preventDefault();
         setShortcutsOpen((v) => !v);
-      } else if (e.key === 'Escape' && shortcutsOpen) {
+        return;
+      }
+      if (e.key === 'Escape' && shortcutsOpen) {
         e.preventDefault();
         setShortcutsOpen(false);
-      } else if (e.code === 'Space' || e.key === 'k' || e.key === 'K') {
+        return;
+      }
+      // Any open modal/dialog owns the keyboard; keys on focused buttons/links keep their native behaviour
+      if (shortcutsOpen || document.querySelector('[role="dialog"], [aria-modal="true"]')) return;
+      if ((e.code === 'Space' || e.key === 'Enter') && (tag === 'BUTTON' || tag === 'A' || tag === 'SUMMARY')) return;
+      if (e.code === 'Space' || e.key === 'k' || e.key === 'K') {
         e.preventDefault();
         togglePlay();
       } else if (e.key === 'j' || e.key === 'J') {
@@ -3308,6 +3339,7 @@ export function App() {
       )}
 
       {wayfinderOpen && (
+        <ErrorBoundary name="Setup Wayfinder">
         <Suspense fallback={null}>
           <SetupWayfinderModal
         open={wayfinderOpen}
@@ -3330,6 +3362,12 @@ export function App() {
         }}
         onClose={(markCompleted) => {
           setWayfinderOpen(false);
+          try {
+            // "Later" / Esc / backdrop: don't nag again on every launch (re-open via Setup Guide)
+            window.localStorage.setItem('zeroframe.setupDismissed', '1');
+          } catch {
+            // ignore
+          }
           if (markCompleted) {
             try {
               window.localStorage.setItem('zeroframe_wayfinder_done_v1', '1');
@@ -3484,6 +3522,7 @@ export function App() {
         }}
       />
         </Suspense>
+        </ErrorBoundary>
       )}
 
       {settings && (

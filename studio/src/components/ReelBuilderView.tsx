@@ -81,7 +81,7 @@ export function ReelBuilderView({
   initialScope = null,
   explicitScopeNonce = 0,
   audioMix,
-  volumePct = 150,
+  volumePct = 100,
   muted = false,
   onDraftCountChange,
   onBackToSessions,
@@ -834,11 +834,14 @@ export function ReelBuilderView({
         </div>
 
         <div className="zf-reel-preview-box">
-          {finishedStreamUrl ? (
+          {finishedStreamUrl && !active ? (
+            // Hidden tab stays mounted (display:none): unmount the player so it can never play audibly in the background
+            <div />
+          ) : finishedStreamUrl ? (
             <VideoTransport
               src={finishedStreamUrl}
               autoPlay
-              volumePct={volumePct}
+              volumePct={Math.min(volumePct, 100)}
               muted={muted}
             />
           ) : previewMoment ? (

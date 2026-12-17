@@ -124,7 +124,10 @@ export function createApp(ctx: ControllerContext, appOpts: CreateAppOptions = {}
   app.use(express.json({ limit: '2mb' }));
 
   // Universal Capture (manual recording for any app / fullscreen or borderless game; WGC, loopback-only)
-  app.use('/api/capture/universal', createUniversalCaptureRouter(createUniversalCaptureManager(ctx)));
+  const universalCapture = createUniversalCaptureManager(ctx);
+  // Universal Capture sessions count as "game active" so background jobs pause in unsupported games too.
+  ctx.gameWatcher.addExtraActiveProvider(() => universalCapture.getStatus().active === true);
+  app.use('/api/capture/universal', createUniversalCaptureRouter(universalCapture));
   app.use('/api/capture', createCaptureRouter(ctx));
   app.use('/api/exports', createExportsRouter(ctx));
   app.use('/api/stream', ctx.streamExtension.router);
