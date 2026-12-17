@@ -2177,17 +2177,23 @@ export class ObsWebsocketBackend implements CaptureBackend {
     }
 
     // Confirm real OBS stream state instead of blindly assuming active
+    // OBS flips outputActive asynchronously after StartStream, so poll up to 8 x 250ms (2s max).
     let confirmedActive = true;
-    try {
-      const st = (await this.obs.call('GetStreamStatus')) as {
-        outputActive?: boolean;
-        outputReconnecting?: boolean;
-      };
-      if (typeof st?.outputActive === 'boolean') {
+    for (let attempt = 0; attempt < 8; attempt++) {
+      try {
+        const st = (await this.obs.call('GetStreamStatus')) as {
+          outputActive?: boolean;
+          outputReconnecting?: boolean;
+        };
+        if (typeof st?.outputActive !== 'boolean') break; // mock/older OBS without status shape
         confirmedActive = st.outputActive || Boolean(st.outputReconnecting);
+        if (confirmedActive) break;
+      } catch {
+        // fallback if mock/older OBS doesn't support GetStreamStatus
+        confirmedActive = true;
+        break;
       }
-    } catch {
-      // fallback if mock/older OBS doesn't support GetStreamStatus
+      if (attempt < 7) await new Promise<void>((resolve) => setTimeout(resolve, 250));
     }
 
     this.streamingActive = confirmedActive;

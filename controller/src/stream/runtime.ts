@@ -43,7 +43,27 @@ export async function createStreamExtensionRuntime(
   });
 
   router.patch('/state', (req, res) => {
-    const state = store.updateState(req.body ?? {});
+    const b = (req.body ?? {}) as Record<string, unknown>;
+    const pick = <T>(...vals: T[]): T | undefined => vals.find((v) => v !== undefined);
+    const patch: Parameters<StreamStateStore['updateState']>[0] = {
+      activeScene: pick(b.activeScene, b.scene) as StreamSceneId | undefined,
+      layoutMode: b.layoutMode as never,
+      theme: b.theme as never,
+      gameTitle: pick(b.gameTitle) as string | undefined,
+      streamTitle: pick(b.streamTitle, b.title) as string | undefined,
+      tickerMessage: pick(b.tickerMessage, b.ticker) as string | undefined,
+      countdownSeconds: pick(b.countdownSeconds, b.countdownSec) as number | undefined,
+      countdownRunning: b.countdownRunning as boolean | undefined,
+      chatEnabled: b.chatEnabled as boolean | undefined,
+      goal: b.goal as never,
+    };
+    let state = store.updateState(patch);
+    for (const key of ['wins', 'losses'] as const) {
+      const v = b[key];
+      if (typeof v === 'number' && Number.isFinite(v)) {
+        state = store.bumpCounter(key, { value: v });
+      }
+    }
     res.json({ state });
   });
 
@@ -216,7 +236,7 @@ export async function createStreamExtensionRuntime(
 
   router.delete('/lan-deck/token', async (_req, res) => {
     lanDeck.revokeToken();
-    res.json({ lanDeck: await lanDeck.getStatus() });
+    res.json({ ok: true, revoked: true, lanDeck: await lanDeck.getStatus() });
   });
 
   return {

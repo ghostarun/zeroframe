@@ -4531,8 +4531,8 @@ describe('ZeroFrame Controller Daemon', () => {
       '/api/stream/macros/clutch_popoff/run',
     );
     assert.equal(macroRun.status, 200);
-    assert.equal(macroRun.body.run.actionsExecuted, 4);
-    assert.equal(macroRun.body.state.wins, 1);
+    assert.equal(macroRun.body.run.actionsExecuted, 3);
+    assert.equal(macroRun.body.state.wins, 0, 'CLUTCH is alert-only and must not bump W/L');
 
     const customMacro = await api<{ macro: { id: string } }>(baseUrl, 'POST', '/api/stream/macros', {
       name: 'Quick Hype',

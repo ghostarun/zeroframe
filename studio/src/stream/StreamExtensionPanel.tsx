@@ -1,7 +1,12 @@
 import { useCallback, useEffect, useState } from 'react';
+import { api } from '../api';
+import type { CaptureStatus } from '../types';
 import {
   ArrowRight,
   CheckCircle2,
+  Copy,
+  Play,
+  Square,
   ChevronDown,
   ChevronRight,
   ExternalLink,
@@ -28,6 +33,7 @@ interface StreamState {
   activeScene: 'starting' | 'live_gameplay' | 'brb' | 'ending';
   theme: 'astra_crimson' | 'obsidian_minimal' | 'cyber_mint' | 'ember_gold';
   gameTitle: string;
+  streamTitle?: string;
   wins: number;
   losses: number;
   clipsSaved: number;
@@ -99,16 +105,16 @@ export default function StreamExtensionPanel() {
       es = new EventSource('/api/stream/events');
       const onState = (ev: MessageEvent) => {
         try {
-          const parsed = JSON.parse(ev.data) as { state?: StreamState } & Partial<StreamState>;
-          const next = parsed?.state ?? (typeof parsed?.wins === 'number' ? (parsed as StreamState) : null);
+          const env = JSON.parse(ev.data) as Record<string, any>;
+          const payload = (env?.data ?? env) as Record<string, any>;
+          const next = (payload?.state ?? (typeof payload?.wins === 'number' ? payload : null)) as StreamState | null;
           if (next) setState(next);
         } catch {
           // ignore malformed SSE frame
         }
       };
-      es.addEventListener('stream.state', onState);
-      es.addEventListener('stream.macro', onState);
       es.addEventListener('state', onState);
+      es.addEventListener('snapshot', onState);
     } catch {
       // EventSource unavailable in non-browser environment
     }
@@ -117,15 +123,80 @@ export default function StreamExtensionPanel() {
     };
   }, [refresh]);
 
-  const post = async (url: string, body?: unknown) => {
+  const call = async (method: string, url: string, body?: unknown) => {
     const res = await fetch(url, {
-      method: 'POST',
+      method,
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(body ?? {}),
     });
-    const data = await res.json();
+    const data = await res.json().catch(() => ({}));
     if (!res.ok) throw new Error(data?.error || `HTTP ${res.status}`);
     return data;
+  };
+  const post = (url: string, body?: unknown) => call('POST', url, body);
+  const patchState = (body: unknown) => call('PATCH', '/api/stream/state', body);
+
+  // OBS broadcast health (polled; guarded start/stop)
+  const [capture, setCapture] = useState<CaptureStatus | null>(null);
+  const [armed, setArmed] = useState(false);
+  const [broadcastBusy, setBroadcastBusy] = useState(false);
+  const [broadcastErr, setBroadcastErr] = useState<string | null>(null);
+  const [titleDraft, setTitleDraft] = useState<string | null>(null);
+  const [gameDraft, setGameDraft] = useState<string | null>(null);
+
+  useEffect(() => {
+    let alive = true;
+    const poll = async () => {
+      try {
+        const s = await api.getStatus();
+        if (alive) setCapture({ ...s.backend, obsStats: s.obsStats ?? s.backend.obsStats ?? null });
+      } catch {
+        if (alive) setCapture(null);
+      }
+    };
+    void poll();
+    const t = setInterval(() => void poll(), 3000);
+    return () => {
+      alive = false;
+      clearInterval(t);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!armed) return;
+    const t = setTimeout(() => setArmed(false), 4000);
+    return () => clearTimeout(t);
+  }, [armed]);
+
+  const handleBroadcast = async () => {
+    const live = Boolean(capture?.streamingActive);
+    if (!armed) {
+      setArmed(true);
+      return;
+    }
+    setArmed(false);
+    setBroadcastBusy(true);
+    setBroadcastErr(null);
+    try {
+      const res = live ? await api.stopStream() : await api.startStream({ target: 'twitch' });
+      setCapture((prev) => ({ ...(prev as CaptureStatus), ...res.status, obsStats: prev?.obsStats ?? null }));
+    } catch (err) {
+      setBroadcastErr(err instanceof Error ? err.message : 'OBS stream command failed');
+    } finally {
+      setBroadcastBusy(false);
+    }
+  };
+
+  const saveLabels = async (body: { streamTitle?: string; gameTitle?: string }) => {
+    try {
+      const res = await patchState(body);
+      if (res?.state) setState(res.state);
+      setTitleDraft(null);
+      setGameDraft(null);
+      setStatusMsg({ text: 'Overlay labels saved.', tone: 'ok' });
+    } catch (err) {
+      setStatusMsg({ text: err instanceof Error ? err.message : 'Failed to save labels', tone: 'err' });
+    }
   };
 
   const handleProvisionObsOverlay = async () => {
@@ -181,6 +252,76 @@ export default function StreamExtensionPanel() {
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 14, marginTop: 10 }}>
+      {/* OBS Broadcast Control + Stream Health Strip */}
+      {(() => {
+        const live = Boolean(capture?.streamingActive);
+        const obsOk = Boolean(capture?.connected);
+        const st = capture?.obsStats;
+        return (
+          <div
+            style={{
+              display: 'flex',
+              flexWrap: 'wrap',
+              alignItems: 'center',
+              gap: 12,
+              padding: '10px 14px',
+              borderRadius: 10,
+              background: live ? 'rgba(239,68,68,0.10)' : 'rgba(255,255,255,0.03)',
+              border: `1px solid ${live ? 'rgba(239,68,68,0.5)' : 'var(--border)'}`,
+            }}
+          >
+            <style>{`@keyframes zfLivePulse{0%,100%{opacity:1}50%{opacity:.35}}`}</style>
+            <span
+              style={{
+                padding: '3px 10px',
+                borderRadius: 999,
+                fontWeight: 800,
+                fontSize: 11.5,
+                letterSpacing: '0.06em',
+                background: live ? '#ef4444' : 'rgba(255,255,255,0.1)',
+                color: live ? '#fff' : 'var(--ink-muted)',
+                animation: live ? 'zfLivePulse 1.2s ease-in-out infinite' : undefined,
+              }}
+            >
+              {live ? '● LIVE' : 'OFFLINE'}
+            </span>
+            <span style={{ fontSize: 12, color: obsOk ? '#34d399' : '#fca5a5' }}>
+              OBS {obsOk ? 'connected' : 'not connected'}
+            </span>
+            {st && (
+              <span className="mono" style={{ fontSize: 11.5, color: st.lagWarning ? '#facc15' : 'var(--ink-muted)' }}>
+                Dropped {st.outputSkippedFrames}/{st.outputTotalFrames} · CPU {st.cpuUsagePct.toFixed(1)}%
+              </span>
+            )}
+            <button
+              type="button"
+              className="zf-cta"
+              disabled={broadcastBusy || !obsOk}
+              style={{
+                marginLeft: 'auto',
+                padding: '8px 16px',
+                fontSize: 13,
+                background: live ? '#ef4444' : undefined,
+                color: live ? '#fff' : undefined,
+              }}
+              onClick={() => void handleBroadcast()}
+            >
+              {live ? <Square size={13} /> : <Play size={13} />}
+              {broadcastBusy
+                ? 'Working…'
+                : armed
+                  ? live ? 'Click again to STOP' : 'Click again to GO LIVE'
+                  : live ? 'Stop OBS Stream' : 'Start OBS Stream'}
+            </button>
+            {(broadcastErr || (!live && capture?.lastError)) && (
+              <div style={{ flexBasis: '100%', fontSize: 12, color: '#fca5a5' }}>
+                {broadcastErr ?? capture?.lastError}
+              </div>
+            )}
+          </div>
+        );
+      })()}
+
       {/* Visual 3-Step Beginner Progress Rail */}
       <div
         style={{
@@ -512,7 +653,7 @@ export default function StreamExtensionPanel() {
                     }}
                     onClick={async () => {
                       try {
-                        const res = await post('/api/stream/state', { theme: t.id });
+                        const res = await patchState( { theme: t.id });
                         if (res?.state) setState(res.state);
                       } catch (err) {
                         setStatusMsg({
@@ -542,6 +683,28 @@ export default function StreamExtensionPanel() {
             Changes the transparent ZeroFrame overlay banner shown inside your OBS Browser Source (OBS scene switching stays in OBS).
           </div>
 
+          {/* Editable overlay labels */}
+          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+            {([
+              ['Stream Title', titleDraft ?? state.streamTitle ?? '', setTitleDraft, 'streamTitle', titleDraft],
+              ['Game Label', gameDraft ?? state.gameTitle ?? '', setGameDraft, 'gameTitle', gameDraft],
+            ] as const).map(([label, value, setDraft, key, draft]) => (
+              <label key={key} style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 11.5, color: 'var(--ink-muted)', flex: '1 1 220px' }}>
+                {label}
+                <input
+                  value={value}
+                  maxLength={80}
+                  onChange={(e) => setDraft(e.target.value)}
+                  onBlur={() => draft !== null && void saveLabels({ [key]: draft })}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' && draft !== null) void saveLabels({ [key]: draft });
+                  }}
+                  style={{ flex: 1, minWidth: 0, fontSize: 12, padding: '4px 8px', borderRadius: 6, background: 'var(--bg-card)', border: '1px solid var(--border)', color: 'var(--ink)' }}
+                />
+              </label>
+            ))}
+          </div>
+
           {/* 4 Clear Overlay Screen Cards */}
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(175px, 1fr))', gap: 8 }}>
             {SCENE_CARDS.map((sc) => {
@@ -552,7 +715,7 @@ export default function StreamExtensionPanel() {
                   type="button"
                   onClick={async () => {
                     try {
-                      const res = await post('/api/stream/state', { activeScene: sc.id });
+                      const res = await patchState( { activeScene: sc.id });
                       if (res?.state) setState(res.state);
                     } catch (err) {
                       setStatusMsg({
@@ -607,7 +770,7 @@ export default function StreamExtensionPanel() {
                   try {
                     const fresh = await fetch('/api/stream/state').then((r) => r.json()).catch(() => null);
                     const curWins = typeof fresh?.state?.wins === 'number' ? fresh.state.wins : state.wins;
-                    const res = await post('/api/stream/state', { wins: curWins + 1 });
+                    const res = await patchState( { wins: curWins + 1 });
                     if (res?.state) setState(res.state);
                   } catch (err) {
                     setStatusMsg({
@@ -627,7 +790,7 @@ export default function StreamExtensionPanel() {
                   try {
                     const fresh = await fetch('/api/stream/state').then((r) => r.json()).catch(() => null);
                     const curLosses = typeof fresh?.state?.losses === 'number' ? fresh.state.losses : state.losses;
-                    const res = await post('/api/stream/state', { losses: curLosses + 1 });
+                    const res = await patchState( { losses: curLosses + 1 });
                     if (res?.state) setState(res.state);
                   } catch (err) {
                     setStatusMsg({
@@ -655,7 +818,7 @@ export default function StreamExtensionPanel() {
                 title={m.description}
                 onClick={async () => {
                   try {
-                    const res = await post(`/api/stream/macros/${encodeURIComponent(m.id)}/execute`);
+                    const res = await post(`/api/stream/macros/${encodeURIComponent(m.id)}/run`);
                     if (res?.state) setState(res.state);
                     setStatusMsg({ text: `Triggered "${m.name}" — ${m.description}`, tone: 'ok' });
                   } catch (err) {
@@ -667,7 +830,7 @@ export default function StreamExtensionPanel() {
                 }}
               >
                 <Zap size={12} style={{ color: 'var(--accent)' }} />
-                {m.shortLabel}
+                {m.shortLabel.trim().toUpperCase() === 'GO LIVE' ? 'LIVE SCENE' : m.shortLabel}
               </button>
             ))}
           </div>
@@ -740,6 +903,40 @@ export default function StreamExtensionPanel() {
               <div style={{ fontSize: 12, color: 'var(--ink-muted)', lineHeight: 1.5 }}>
                 Your phone opens a clean touch remote automatically. It can only trigger stream buttons—it cannot access your files or PC settings.
               </div>
+              {lanDeck.recommendedUrl && (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+                  <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+                    <input
+                      readOnly
+                      className="mono"
+                      aria-label="Phone Deck URL"
+                      value={lanDeck.recommendedUrl}
+                      onFocus={(e) => e.currentTarget.select()}
+                      style={{ flex: 1, minWidth: 0, fontSize: 11.5, padding: '4px 8px', borderRadius: 6, background: 'var(--bg-card)', border: '1px solid var(--border)', color: 'var(--ink)' }}
+                    />
+                    <button
+                      type="button"
+                      className="zf-btn"
+                      style={{ fontSize: 11.5, padding: '4px 9px' }}
+                      onClick={async () => {
+                        try {
+                          await navigator.clipboard.writeText(lanDeck.recommendedUrl ?? '');
+                          setStatusMsg({ text: 'Phone Deck URL copied.', tone: 'ok' });
+                        } catch {
+                          setStatusMsg({ text: 'Copy failed — select the URL and press Ctrl+C.', tone: 'err' });
+                        }
+                      }}
+                    >
+                      <Copy size={11} /> Copy
+                    </button>
+                  </div>
+                  {/(127\.0\.0\.1|localhost)/.test(lanDeck.recommendedUrl) && (
+                    <div style={{ fontSize: 11.5, color: '#facc15' }}>
+                      ⚠ This URL points to this PC (127.0.0.1) — your phone cannot reach it. Connect this PC to Wi-Fi/LAN and refresh.
+                    </div>
+                  )}
+                </div>
+              )}
 
               <div>
                 <button
@@ -761,9 +958,13 @@ export default function StreamExtensionPanel() {
                       className="zf-btn"
                       style={{ fontSize: 11.5, padding: '4px 9px' }}
                       onClick={async () => {
-                        const res = await post('/api/stream/lan-deck/rotate-token');
-                        if (res?.lanDeck) setLanDeck(res.lanDeck);
-                        setStatusMsg({ text: 'Generated a fresh QR code (old phone sessions logged out).', tone: 'ok' });
+                        try {
+                          const res = await post('/api/stream/lan-deck/rotate-token');
+                          if (res?.lanDeck) setLanDeck(res.lanDeck);
+                          setStatusMsg({ text: 'Generated a fresh QR code (old phone sessions logged out).', tone: 'ok' });
+                        } catch (err) {
+                          setStatusMsg({ text: err instanceof Error ? err.message : 'Failed to rotate token', tone: 'err' });
+                        }
                       }}
                     >
                       <RefreshCw size={11} /> New QR Code
@@ -773,9 +974,13 @@ export default function StreamExtensionPanel() {
                       className="zf-btn"
                       style={{ fontSize: 11.5, padding: '4px 9px' }}
                       onClick={async () => {
-                        const res = await post('/api/stream/lan-deck/revoke-token');
-                        if (res?.lanDeck) setLanDeck(res.lanDeck);
-                        setStatusMsg({ text: 'Revoked active phone remote access.', tone: 'ok' });
+                        try {
+                          const res = await call('DELETE', '/api/stream/lan-deck/token');
+                          if (res?.lanDeck) setLanDeck(res.lanDeck);
+                          setStatusMsg({ text: 'Revoked active phone remote access.', tone: 'ok' });
+                        } catch (err) {
+                          setStatusMsg({ text: err instanceof Error ? err.message : 'Failed to revoke phone access', tone: 'err' });
+                        }
                       }}
                     >
                       <ShieldAlert size={11} /> Disconnect Phones

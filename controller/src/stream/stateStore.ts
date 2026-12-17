@@ -111,18 +111,17 @@ export function createBuiltInStreamMacros(now = Date.now()): StreamMacro[] {
       id: 'clutch_popoff',
       name: 'Clutch Pop-Off',
       shortLabel: 'CLUTCH',
-      description: '+1 Win + Clutch alert + SFX + crimson/mint edge pulse',
+      description: 'Clutch alert + SFX + crimson/mint edge pulse (W/L counted by the match result)',
       accent: 'crimson',
       builtIn: true,
       createdAt: now,
       actions: [
-        { kind: 'counter', target: 'wins', delta: 1 },
         { kind: 'sound', cue: 'clutch' },
         {
           kind: 'alert',
           alertType: 'clutch',
-          title: 'CLUTCH WIN',
-          subtitle: '+1 SESSION WIN · CLEAN FINISH',
+          title: 'CLUTCH PLAY',
+          subtitle: 'CLEAN FINISH · LOCKED IN',
           durationMs: 4400,
           sound: 'clutch',
         },
@@ -496,7 +495,17 @@ export class StreamStateStore {
     }>,
   ): StreamState {
     if (patch.activeScene && VALID_SCENES.has(patch.activeScene)) {
+      const changed = this.state.activeScene !== patch.activeScene;
       this.state.activeScene = patch.activeScene;
+      // Entering Starting Soon / BRB starts a live countdown (default 5:00 unless countdownSeconds is supplied).
+      if (
+        (changed || typeof patch.countdownSeconds === 'number') &&
+        (patch.activeScene === 'starting' || patch.activeScene === 'brb')
+      ) {
+        const hasCustom = typeof patch.countdownSeconds === 'number' && Number.isFinite(patch.countdownSeconds);
+        this.state.countdownSeconds = hasCustom ? Math.max(0, Math.min(7200, Math.round(patch.countdownSeconds!))) : 300;
+        this.state.countdownRunning = this.state.countdownSeconds > 0 && patch.countdownRunning !== false;
+      }
     }
     if (patch.layoutMode && VALID_LAYOUTS.has(patch.layoutMode)) {
       this.state.layoutMode = patch.layoutMode;
