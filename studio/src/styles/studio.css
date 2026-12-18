@@ -3177,3 +3177,101 @@ kbd {
 [data-theme="oled_ice"] .zf-card {
   box-shadow: 0 0 0 1px color-mix(in srgb, #38BDF8 14%, transparent), 0 0 18px color-mix(in srgb, #60A5FA 7%, transparent);
 }
+
+/* ---- Settings "Back to …" bar (shown after a hyperlink jump into Settings) ---- */
+.zf-settings-backbar {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin: 0 24px 12px;
+  padding: 8px 10px;
+  border-radius: var(--radius-md);
+  border: 1px solid color-mix(in srgb, var(--accent) 35%, var(--line));
+  background: color-mix(in srgb, var(--accent) 8%, var(--bg-card));
+  position: sticky;
+  top: 0;
+  z-index: 5;
+}
+.zf-settings-backbar .zf-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-weight: 600;
+}
+.zf-settings-backbar span {
+  font-size: 12px;
+  color: var(--ink-muted);
+}
+
+/* ---- Skip-while-recording phase chips ---- */
+.zf-skip-phases {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 0 12px;
+  border-bottom: 1px solid var(--line);
+}
+.zf-skip-phases-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.zf-skip-phases-head span {
+  font-size: 13px;
+}
+.zf-skip-phases-head small {
+  font-size: 12px;
+  color: var(--ink-muted);
+}
+.zf-skip-phases-chips {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: 8px;
+}
+.zf-skip-chip {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 3px;
+  text-align: left;
+  padding: 9px 11px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--line);
+  background: var(--bg-card);
+  color: var(--ink);
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: border-color 0.15s ease, background 0.15s ease;
+}
+.zf-skip-chip small {
+  font-size: 12px;
+  font-weight: 400;
+  color: var(--ink-muted);
+}
+.zf-skip-chip:hover:not(:disabled) {
+  border-color: var(--ink-muted);
+}
+.zf-skip-chip:disabled {
+  cursor: not-allowed;
+}
+.zf-skip-chip-state {
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  padding: 1px 7px;
+  border-radius: var(--radius-pill);
+  background: color-mix(in srgb, var(--ink-muted) 18%, transparent);
+  color: var(--ink-muted);
+}
+.zf-skip-chip.recorded {
+  border-color: color-mix(in srgb, #ff4d5e 55%, var(--line));
+  background: color-mix(in srgb, #ff4d5e 8%, var(--bg-card));
+}
+.zf-skip-chip.recorded .zf-skip-chip-state {
+  background: #ff4d5e;
+  color: #fff;
+}

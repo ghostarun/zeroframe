@@ -388,6 +388,11 @@ export class ControllerContext {
       sse: this.sse,
       workerScriptPath: ocrWorkerScriptPath,
       suspendInMatch: Boolean(initialSettings.maxFpsSuspendOcrInMatch),
+      skipPhases: {
+        menus: initialSettings.skipMenus ?? true,
+        queue: initialSettings.skipQueue ?? true,
+        practice: initialSettings.skipPractice ?? true,
+      },
       getActiveGame: () => this.gameWatcher.getStatus().activeGame,
       captureScreenshot: async () => {
         const cap = this.backend as unknown as {

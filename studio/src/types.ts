@@ -1061,6 +1061,9 @@ export interface ZeroFrameSettings {
   gameWatcherEnabled?: boolean;
   autoScanOnExit?: boolean;
   maxFpsSuspendOcrInMatch?: boolean;
+  skipMenus?: boolean;
+  skipQueue?: boolean;
+  skipPractice?: boolean;
   playerName?: string;
   scannerHighlightMode?: ScannerHighlightMode;
   recordingFormat?: 'mkv' | 'mp4';

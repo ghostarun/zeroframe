@@ -157,6 +157,15 @@ const THEME_PROFILES: Array<{ id: ThemeProfileId; label: string; swatch: string;
   { id: 'cobalt-contrast', label: 'Cobalt Contrast', swatch: '#0c1322', ring: '#38bdf8' },
 ];
 
+const STUDIO_TAB_LABELS: Record<StudioTab, string> = {
+  sessions: 'Sessions',
+  reels: 'Reels',
+  capture: 'Capture',
+  stream: 'Stream',
+  squad: 'Squad Hub',
+  settings: 'Settings',
+};
+
 export function App() {
   const [theme, setTheme] = useState<ThemeProfileId>(() => {
     try {
@@ -375,12 +384,25 @@ export function App() {
   const wayfinderAutoCheckedRef = useRef(false);
   const [settingsInitialTab, setSettingsInitialTab] = useState<'obs' | 'alerts' | 'optimizer' | 'system' | 'windows_ai'>('obs');
   const [settingsTabNonce, setSettingsTabNonce] = useState(0);
+  const [settingsReturn, setSettingsReturn] = useState<{ tab: StudioTab; scrollTop: number } | null>(null);
+  const workspaceScrollRef = useRef<HTMLDivElement | null>(null);
+  const tabRef = useRef<StudioTab>('sessions');
+  useEffect(() => {
+    tabRef.current = tab;
+    // Leaving Settings by any route other than the Back button drops the stale return point.
+    if (tab !== 'settings') setSettingsReturn(null);
+  }, [tab]);
   const [widgetTroubleshootFeedback, setWidgetTroubleshootFeedback] = useState<{
     ok: boolean;
     message: string;
     ts: number;
   } | null>(null);
   const openSettingsSection = useCallback((section: 'obs' | 'alerts' | 'optimizer' | 'system' | 'windows_ai') => {
+    // Remember where the user jumped from so Settings can offer a "← Back to …" button.
+    const fromTab = tabRef.current;
+    if (fromTab !== 'settings') {
+      setSettingsReturn({ tab: fromTab, scrollTop: workspaceScrollRef.current?.scrollTop ?? 0 });
+    }
     setSettingsInitialTab(section);
     setSettingsTabNonce((n) => n + 1);
     setTab('settings');
@@ -3065,11 +3087,23 @@ export function App() {
 
       {/* TAB 3 / 4 / 5: CAPTURE · STREAM · SETTINGS (Single scrollable workspace container) */}
       {(tab === 'capture' || tab === 'stream' || tab === 'settings') && (
-        <div style={{ flex: 1, minHeight: 0, overflowY: 'auto', display: 'flex', flexDirection: 'column' }}>
+        <div ref={workspaceScrollRef} style={{ flex: 1, minHeight: 0, overflowY: 'auto', display: 'flex', flexDirection: 'column' }}>
         <ErrorBoundary name="Workspace">
           <Suspense fallback={<div style={{ padding: 32, color: 'var(--ink-muted)' }}>Loading workspace…</div>}>
             <CaptureGuardView
           workspace={tab}
+          settingsBackLabel={tab === 'settings' && settingsReturn ? STUDIO_TAB_LABELS[settingsReturn.tab] ?? 'previous page' : undefined}
+          onSettingsBack={() => {
+            const ret = settingsReturn;
+            if (!ret) return;
+            setSettingsReturn(null);
+            setTab(ret.tab);
+            requestAnimationFrame(() => {
+              requestAnimationFrame(() => {
+                if (workspaceScrollRef.current) workspaceScrollRef.current.scrollTop = ret.scrollTop;
+              });
+            });
+          }}
           channel={health?.channel ?? 'stable'}
           initialSettingsTab={settingsInitialTab}
           initialSettingsTabNonce={settingsTabNonce}
@@ -3138,6 +3172,15 @@ export function App() {
               notify(enabled ? 'Match Auto-Detect armed (skips menus & queue)' : 'Match Auto-Detect paused');
             } catch (err) {
               notify(err instanceof Error ? err.message : 'Toggle failed');
+            }
+          }}
+          onUpdateCaptureRules={async (patch, message) => {
+            try {
+              const res = await api.updateSettings(patch);
+              setSettings(res.settings);
+              notify(message, 'mint');
+            } catch (err) {
+              notify(err instanceof Error ? err.message : 'Setting update failed');
             }
           }}
           onToggleSuspendOcrInMatch={async (suspend) => {

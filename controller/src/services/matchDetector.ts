@@ -33,6 +33,15 @@ export type MatchLifecycleState =
 
 export type OcrProbeMode = 'match' | 'pre' | 'full1x' | 'full';
 
+export interface SkipPhases {
+  /** Skip menus / lobby / post-match screens. */
+  menus: boolean;
+  /** Skip active matchmaking queue search. */
+  queue: boolean;
+  /** Skip Practice Range / The Range / training. */
+  practice: boolean;
+}
+
 export interface MatchDetectorStatus {
   enabled: boolean;
   running: boolean;
@@ -46,6 +55,8 @@ export interface MatchDetectorStatus {
   detectedGameMode: string | null;
   detectedQueueType: string | null;
   suspendInMatch?: boolean;
+  /** Which non-match phases are skipped (true) vs recorded (false). */
+  skipPhases?: Partial<SkipPhases>;
   /**
    * True Zero-Frame Mode: when false (default), no live screenshot/OCR probes ever run while a game is
    * active (0 GPU readbacks). Process-only game detection, hotkeys and post-match VOD tail scanning still work.
@@ -658,6 +669,8 @@ export interface MatchDetectorOptions {
   potgGraceMs?: number;
   noHudTimeoutMs?: number;
   suspendInMatch?: boolean;
+  /** Which non-match phases are skipped (true) vs recorded (false). */
+  skipPhases?: Partial<SkipPhases>;
   /** Live screenshot/OCR polling opt-in. Omitted → ZEROFRAME_LIVE_OCR_ENABLED env (default false). */
   liveOcrEnabled?: boolean;
   captureScreenshot: () => Promise<Buffer | null>;
@@ -699,6 +712,7 @@ export class MatchDetectorService {
   private enabled = true;
   private suspendInMatch = false;
   private liveOcrEnabled = false;
+  private skipPhases: SkipPhases = { menus: true, queue: true, practice: true };
   private disposed = false;
 
   private state: MatchLifecycleState = 'idle';
@@ -741,6 +755,7 @@ export class MatchDetectorService {
     // NEVER get falsely chopped mid-match at 3m45s while the game is still active!
     this.noHudTimeoutMs = Math.max(30_000, opts.noHudTimeoutMs ?? 600_000);
     this.suspendInMatch = Boolean(opts.suspendInMatch);
+    this.skipPhases = { menus: true, queue: true, practice: true, ...(opts.skipPhases ?? {}) };
     this.liveOcrEnabled = resolveLiveOcrEnabled(opts.liveOcrEnabled);
     this.tempImagePath = path.join(os.tmpdir(), `zeroframe_match_probe_${process.pid}.jpg`);
   }
@@ -759,6 +774,7 @@ export class MatchDetectorService {
       detectedGameMode: this.detectedGameMode,
       detectedQueueType: this.detectedQueueType,
       suspendInMatch: this.suspendInMatch,
+      skipPhases: { ...this.skipPhases },
       liveOcrEnabled: this.liveOcrEnabled,
       workerPid: this.workerPid,
       lastOcrMode: this.lastOcrMode,
@@ -799,6 +815,12 @@ export class MatchDetectorService {
       }
     }
     return before !== this.queueSearching;
+  }
+
+  public setSkipPhases(patch: Partial<SkipPhases>): MatchDetectorStatus {
+    this.skipPhases = { ...this.skipPhases, ...patch };
+    this.broadcast();
+    return this.getStatus();
   }
 
   public setSuspendInMatch(suspend: boolean): MatchDetectorStatus {
@@ -1207,8 +1229,8 @@ export class MatchDetectorService {
       this.reason = reason;
       this.lastCheckedAt = new Date().toISOString();
 
-      await this.applyStateTransition(classification, reason, metaChanged);
       const searchHit = classification === 'menu_or_queue' ? detectQueueSearching(lines) : null;
+      await this.applyStateTransition(classification, reason, metaChanged, searchHit);
       if (this.updateQueuePhase(searchHit)) this.broadcast();
     } catch {
       // Non-fatal probe error
@@ -1217,14 +1239,33 @@ export class MatchDetectorService {
     }
   }
 
+  /**
+   * True when the user has un-skipped this non-match phase, i.e. wants it recorded too.
+   * `searchHit` distinguishes an active matchmaking search (Queue) from plain menus.
+   */
+  private isRecordablePhase(classification: Ow2ScreenClassification, searchHit: boolean | null): boolean {
+    if (classification === 'practice_range') return !this.skipPhases.practice;
+    if (classification === 'menu_or_queue') {
+      const searching = searchHit === true || (searchHit === null && this.queueSearching);
+      return searching ? !this.skipPhases.queue : !this.skipPhases.menus;
+    }
+    return false;
+  }
+
   private async applyStateTransition(
     classification: Ow2ScreenClassification,
     reason: string,
     metaChanged = false,
+    searchHit: boolean | null = null,
   ): Promise<void> {
     const prevState = this.state;
+    const recordablePhase = this.isRecordablePhase(classification, searchHit);
+    if (recordablePhase) {
+      reason = `${reason} — recording (skip disabled for this phase)`;
+      this.reason = reason;
+    }
 
-    if (classification === 'match_start' || classification === 'in_match') {
+    if (classification === 'match_start' || classification === 'in_match' || recordablePhase) {
       this.clearPotgTimer();
       this.consecutiveNotInMatch = 0;
       this.noHudSinceMs = null;

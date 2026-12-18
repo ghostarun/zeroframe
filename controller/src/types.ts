@@ -474,6 +474,12 @@ export interface ZeroFrameSettings {
   gameWatcherEnabled?: boolean;
   autoScanOnExit?: boolean;
   maxFpsSuspendOcrInMatch?: boolean;
+  /** Match-only recording: skip menus / lobby / post-match screens (default true). */
+  skipMenus?: boolean;
+  /** Match-only recording: skip active matchmaking queue search (default true). */
+  skipQueue?: boolean;
+  /** Match-only recording: skip Practice Range / The Range / training (default true). */
+  skipPractice?: boolean;
   playerName?: string;
   scannerHighlightMode?: ScannerHighlightMode;
   queueAlertsEnabled?: boolean;

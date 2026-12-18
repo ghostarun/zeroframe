@@ -105,6 +105,9 @@ export function getDefaultSettings(): ZeroFrameSettings {
     gameWatcherEnabled: true,
     autoScanOnExit: true,
     maxFpsSuspendOcrInMatch: false,
+    skipMenus: true,
+    skipQueue: true,
+    skipPractice: true,
     playerName: '',
     scannerHighlightMode: 'all',
     queueAlertsEnabled: false,
@@ -705,6 +708,9 @@ export class ZeroFrameDB {
       gameWatcherEnabled: bool('gameWatcherEnabled', defaults.gameWatcherEnabled ?? true),
       autoScanOnExit: bool('autoScanOnExit', defaults.autoScanOnExit ?? true),
       maxFpsSuspendOcrInMatch: bool('maxFpsSuspendOcrInMatch', defaults.maxFpsSuspendOcrInMatch ?? false),
+      skipMenus: bool('skipMenus', defaults.skipMenus ?? true),
+      skipQueue: bool('skipQueue', defaults.skipQueue ?? true),
+      skipPractice: bool('skipPractice', defaults.skipPractice ?? true),
       playerName: str('playerName', defaults.playerName ?? ''),
       scannerHighlightMode:
         (str('scannerHighlightMode', defaults.scannerHighlightMode ?? 'all') as ScannerHighlightMode) ||

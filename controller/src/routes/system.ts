@@ -435,6 +435,13 @@ export function createSystemRouter(ctx: ControllerContext): Router {
     if (patch.maxFpsSuspendOcrInMatch !== undefined) {
       ctx.matchDetector.setSuspendInMatch(Boolean(updated.maxFpsSuspendOcrInMatch));
     }
+    if (patch.skipMenus !== undefined || patch.skipQueue !== undefined || patch.skipPractice !== undefined) {
+      ctx.matchDetector.setSkipPhases({
+        menus: updated.skipMenus ?? true,
+        queue: updated.skipQueue ?? true,
+        practice: updated.skipPractice ?? true,
+      });
+    }
     // v7.0 Safety: NEVER auto-delete recordings as a side effect of updating settings!
     const quotaPlan = ctx.quota.planQuota();
     const purgeResult = {

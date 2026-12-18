@@ -16,6 +16,7 @@ import {
   Smartphone,
   Sparkles,
   Wrench,
+  ArrowLeft,
 } from 'lucide-react';
 import { api } from '../api';
 import type {
@@ -111,6 +112,11 @@ interface CaptureGuardViewProps {
   onWidgetTroubleshoot?: (action: 'test_spawn' | 'snap_secondary' | 'snap_primary' | 'reset_defaults') => void;
   onOpenWayfinder?: () => void;
   onNavigateSettings?: (section: SettingsTabId) => void;
+  /** Label of the page the user jumped to Settings from; renders a "← Back to …" bar when set. */
+  settingsBackLabel?: string;
+  onSettingsBack?: () => void;
+  /** Persist capture-rule settings (skip phases etc.). */
+  onUpdateCaptureRules?: (patch: Partial<ZeroFrameSettings>, message: string) => Promise<void> | void;
   onToast?: (message: string, tone?: 'accent' | 'mint') => void;
   initialSettingsTab?: SettingsTabId;
   initialSettingsTabNonce?: number;
@@ -158,6 +164,68 @@ const QUALITY_SPECS: Record<
 };
 
 const QUALITY_PRESET_ORDER = ['compact', 'balanced', 'high', 'ultra_light_0fps'] as const;
+
+const SKIP_PHASES: Array<{ key: 'skipMenus' | 'skipQueue' | 'skipPractice'; label: string; hint: string }> = [
+  { key: 'skipMenus', label: 'Menus & lobby', hint: 'Main menu, hero select lobby, post-match screens' },
+  { key: 'skipQueue', label: 'Queue', hint: 'While matchmaking is actively searching' },
+  { key: 'skipPractice', label: 'Practice / The Range', hint: 'Practice Range, The Range, training & bots' },
+];
+
+/** Real per-phase "skip while recording" toggles for match-only recording. */
+function SkipPhaseControls(props: {
+  settings: ZeroFrameSettings | null;
+  disabled?: boolean;
+  compact?: boolean;
+  onUpdate?: (patch: Partial<ZeroFrameSettings>, message: string) => Promise<void> | void;
+}) {
+  const skipped = SKIP_PHASES.filter((p) => props.settings?.[p.key] ?? true);
+  return (
+    <div
+      className="zf-skip-phases"
+      role="group"
+      aria-label="Skip these phases while recording"
+      style={props.disabled ? { opacity: 0.55 } : undefined}
+    >
+      <div className="zf-skip-phases-head">
+        <span>Skip while recording</span>
+        <small>
+          {props.disabled
+            ? 'Turn on “Record live matches only” to use these'
+            : skipped.length === SKIP_PHASES.length
+              ? 'Only live matches are recorded'
+              : skipped.length === 0
+                ? 'Nothing skipped — records menus, queue and practice too'
+                : `Recording ${SKIP_PHASES.filter((p) => !skipped.includes(p)).map((p) => p.label).join(' + ')} as well`}
+        </small>
+      </div>
+      <div className="zf-skip-phases-chips">
+        {SKIP_PHASES.map((p) => {
+          const isSkipped = props.settings?.[p.key] ?? true;
+          return (
+            <button
+              key={p.key}
+              type="button"
+              className={`zf-skip-chip ${isSkipped ? 'skipped' : 'recorded'}`}
+              aria-pressed={isSkipped}
+              disabled={props.disabled || !props.onUpdate}
+              title={`${p.hint}. Click to ${isSkipped ? 'record' : 'skip'} it.`}
+              onClick={() =>
+                void props.onUpdate?.(
+                  { [p.key]: !isSkipped } as Partial<ZeroFrameSettings>,
+                  isSkipped ? `${p.label} will now be recorded` : `${p.label} will now be skipped`,
+                )
+              }
+            >
+              <span className="zf-skip-chip-state">{isSkipped ? 'Skip' : 'Rec'}</span>
+              {p.label}
+              {!props.compact && <small>{p.hint}</small>}
+            </button>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
 
 export function CaptureGuardView(props: CaptureGuardViewProps) {
   const workspace = props.workspace ?? 'capture';
@@ -388,6 +456,15 @@ export function CaptureGuardView(props: CaptureGuardViewProps) {
       )}
 
       {/* Clean 4-Tab Bar ONLY inside Settings workspace (Capture & Stream stay single-purpose and clutter-free!) */}
+      {workspace === 'settings' && props.settingsBackLabel && props.onSettingsBack && (
+        <div className="zf-settings-backbar">
+          <button type="button" className="zf-btn" onClick={props.onSettingsBack} autoFocus>
+            <ArrowLeft size={14} />
+            Back to {props.settingsBackLabel}
+          </button>
+          <span>You jumped here from {props.settingsBackLabel}. Changes save instantly.</span>
+        </div>
+      )}
       {workspace === 'settings' && (
         <div className="zf-capture-subtabs" role="tablist" aria-label="Settings sections">
           <button
@@ -689,6 +766,17 @@ export function CaptureGuardView(props: CaptureGuardViewProps) {
               )}
             </div>
           </div>
+
+          {(mode === 'full_match' || mdEnabled) && (
+            <div style={{ padding: '0 24px 12px' }}>
+              <SkipPhaseControls
+                settings={props.settings}
+                compact
+                disabled={!mdEnabled}
+                onUpdate={props.onUpdateCaptureRules}
+              />
+            </div>
+          )}
 
           <div style={{ padding: '0 24px' }}>
             <GameHubPanel
@@ -1230,11 +1318,11 @@ export function CaptureGuardView(props: CaptureGuardViewProps) {
             </span>
           </div>
 
-          <div className="zf-setting-row">
+          <div className="zf-setting-row" style={{ alignItems: 'flex-start' }}>
             <div>
               <span>Record live matches only</span>
               <div style={{ fontSize: 11.5, color: 'var(--ink-muted)' }}>
-                Automatically skips Menus, Queue, and Practice / The Range — only records active matches
+                Uses on-screen match detection to start and stop recording automatically
               </div>
             </div>
             <button
@@ -1244,6 +1332,12 @@ export function CaptureGuardView(props: CaptureGuardViewProps) {
               onClick={() => props.onToggleMatchDetector(!mdEnabled)}
             />
           </div>
+
+          <SkipPhaseControls
+            settings={props.settings}
+            disabled={!mdEnabled}
+            onUpdate={props.onUpdateCaptureRules}
+          />
 
           <div className="zf-setting-row">
             <div>
