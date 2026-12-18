@@ -1,4 +1,5 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import './styles/studio.css';
 import {
   Check,
@@ -128,6 +129,11 @@ const DEFAULT_AUDIO_MIX: AudioMixConfig = {
 };
 
 type ThemeProfileId =
+  | 'oled_violet'
+  | 'oled_gold'
+  | 'oled_emerald'
+  | 'oled_sakura'
+  | 'oled_ice'
   | 'oled-pitch'
   | 'oled-crimson'
   | 'oled-ember'
@@ -138,7 +144,12 @@ type ThemeProfileId =
 type FontSizePreset = 'compact' | 'standard' | 'large';
 type SurfacePreset = 'solid' | 'subtle' | 'glass';
 
-const THEME_PROFILES: Array<{ id: ThemeProfileId; label: string; swatch: string; ring: string }> = [
+const THEME_PROFILES: Array<{ id: ThemeProfileId; label: string; swatch: string; ring: string; oled?: boolean }> = [
+  { id: 'oled_violet', label: 'OLED Violet', swatch: '#E879F9', ring: '#A855F7', oled: true },
+  { id: 'oled_gold', label: 'OLED Championship Gold', swatch: '#F59E0B', ring: '#FACC15', oled: true },
+  { id: 'oled_emerald', label: 'OLED Emerald', swatch: '#34D399', ring: '#10B981', oled: true },
+  { id: 'oled_sakura', label: 'OLED Sakura', swatch: '#F472B6', ring: '#FB7185', oled: true },
+  { id: 'oled_ice', label: 'OLED Glacial Ice', swatch: '#60A5FA', ring: '#38BDF8', oled: true },
   { id: 'oled-pitch', label: 'OLED Pitch', swatch: '#000000', ring: '#ff8c5a' },
   { id: 'oled-crimson', label: 'OLED Crimson', swatch: '#000000', ring: '#ff4655' },
   { id: 'oled-ember', label: 'OLED Ember', swatch: '#000000', ring: '#f2b84b' },
@@ -170,6 +181,34 @@ export function App() {
     return 'solid';
   });
   const [appearanceOpen, setAppearanceOpen] = useState(false);
+  const [themeAnchor, setThemeAnchor] = useState<{ top: number; right: number } | null>(null);
+  const themeBtnRef = useRef<HTMLButtonElement | null>(null);
+  const themePopRef = useRef<HTMLDivElement | null>(null);
+  const toggleThemePopover = () => {
+    const r = themeBtnRef.current?.getBoundingClientRect();
+    if (r) setThemeAnchor({ top: r.bottom + 8, right: Math.max(8, window.innerWidth - r.right) });
+    setAppearanceOpen((v) => !v);
+  };
+  useEffect(() => {
+    if (!appearanceOpen) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setAppearanceOpen(false);
+    };
+    const onDown = (e: MouseEvent) => {
+      const t = e.target as Node;
+      if (themePopRef.current?.contains(t) || themeBtnRef.current?.contains(t)) return;
+      setAppearanceOpen(false);
+    };
+    const onResize = () => setAppearanceOpen(false);
+    window.addEventListener('keydown', onKey);
+    window.addEventListener('mousedown', onDown);
+    window.addEventListener('resize', onResize);
+    return () => {
+      window.removeEventListener('keydown', onKey);
+      window.removeEventListener('mousedown', onDown);
+      window.removeEventListener('resize', onResize);
+    };
+  }, [appearanceOpen]);
   const [hasMountedReels, setHasMountedReels] = useState(false);
 
   useEffect(() => {
@@ -2014,18 +2053,26 @@ export function App() {
               className="zf-btn zf-btn-ghost"
               style={{ padding: '4px 8px', fontSize: 11.5, border: '1px solid var(--border)', borderRadius: 999 }}
               title="Appearance: Color profiles, transparency & font size"
-              onClick={() => setAppearanceOpen((v) => !v)}
+              ref={themeBtnRef}
+              aria-haspopup="dialog"
+              aria-expanded={appearanceOpen}
+              onClick={toggleThemePopover}
             >
               <Palette size={13} style={{ color: 'var(--accent)' }} />
             </button>
-            {appearanceOpen && (
+            {appearanceOpen && themeAnchor && createPortal(
               <div
+                ref={themePopRef}
+                role="dialog"
+                aria-label="Theme"
                 style={{
-                  position: 'absolute',
-                  top: 'calc(100% + 8px)',
-                  right: 0,
-                  zIndex: 92,
-                  width: 268,
+                  position: 'fixed',
+                  top: themeAnchor.top,
+                  right: themeAnchor.right,
+                  zIndex: 9000,
+                  width: 288,
+                  maxHeight: `calc(100vh - ${themeAnchor.top + 12}px)`,
+                  overflowY: 'auto',
                   padding: 12,
                   borderRadius: 12,
                   background: 'var(--surface-1)',
@@ -2051,40 +2098,69 @@ export function App() {
 
                 <div>
                   <div style={{ fontSize: 11, color: 'var(--ink-muted)', marginBottom: 6 }}>Color Profile</div>
-                  <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 5 }}>
-                    {THEME_PROFILES.map((tp) => (
-                      <button
-                        key={tp.id}
-                        type="button"
-                        onClick={() => {
-                          setTheme(tp.id);
-                          notify(`Theme: ${tp.label}`, 'mint');
-                        }}
-                        style={{
-                          display: 'flex',
-                          alignItems: 'center',
-                          gap: 6,
-                          padding: '5px 8px',
-                          borderRadius: 7,
-                          fontSize: 11.5,
-                          fontWeight: theme === tp.id ? 700 : 500,
-                          border: `1px solid ${theme === tp.id ? tp.ring : 'var(--border)'}`,
-                          background: theme === tp.id ? 'var(--surface-2)' : 'var(--bg-card)',
-                          color: 'var(--ink)',
-                          cursor: 'pointer',
-                        }}
-                      >
-                        <span
-                          style={{
-                            width: 11,
-                            height: 11,
-                            borderRadius: 999,
-                            background: `radial-gradient(circle at 65% 35%, ${tp.ring} 0%, ${tp.ring} 42%, ${tp.swatch} 48%)`,
-                            flex: 'none',
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+                    {THEME_PROFILES.map((tp, i) => (
+                      <div key={tp.id} style={{ display: 'contents' }}>
+                        {i === THEME_PROFILES.findIndex((x) => !x.oled) && (
+                          <div style={{ fontSize: 10, letterSpacing: 0.6, color: 'var(--ink-dim)', margin: '6px 2px 2px', textTransform: 'uppercase' }}>
+                            Classic profiles
+                          </div>
+                        )}
+                        <button
+                          type="button"
+                          aria-pressed={theme === tp.id}
+                          onClick={() => {
+                            document.documentElement.setAttribute('data-theme', tp.id);
+                            try {
+                              window.localStorage.setItem('zf_theme', tp.id);
+                            } catch {}
+                            setTheme(tp.id);
+                            notify(`Theme: ${tp.label}`, 'mint');
                           }}
-                        />
-                        <span>{tp.label}</span>
-                      </button>
+                          style={{
+                            display: 'flex',
+                            alignItems: 'center',
+                            gap: 9,
+                            padding: '6px 9px',
+                            borderRadius: 8,
+                            fontSize: 12,
+                            fontWeight: theme === tp.id ? 700 : 500,
+                            border: `1px solid ${theme === tp.id ? tp.ring : 'var(--border)'}`,
+                            background: theme === tp.id ? 'var(--surface-2)' : 'var(--bg-card)',
+                            color: 'var(--ink)',
+                            cursor: 'pointer',
+                            textAlign: 'left',
+                          }}
+                        >
+                          <span
+                            style={{
+                              width: 14,
+                              height: 14,
+                              borderRadius: 999,
+                              background: `linear-gradient(135deg, ${tp.ring} 0%, ${tp.ring} 50%, ${tp.swatch} 50%, ${tp.swatch} 100%)`,
+                              boxShadow: `0 0 8px ${tp.ring}99, 0 0 0 1px ${tp.ring}55`,
+                              flex: 'none',
+                            }}
+                          />
+                          <span style={{ flex: 1 }}>{tp.label}</span>
+                          {tp.oled && (
+                            <span
+                              style={{
+                                fontSize: 9,
+                                fontWeight: 800,
+                                letterSpacing: 0.5,
+                                padding: '1px 5px',
+                                borderRadius: 999,
+                                color: tp.ring,
+                                border: `1px solid ${tp.ring}77`,
+                              }}
+                            >
+                              OLED
+                            </span>
+                          )}
+                          {theme === tp.id && <Check size={13} style={{ color: tp.ring }} />}
+                        </button>
+                      </div>
                     ))}
                   </div>
                 </div>
@@ -2130,7 +2206,8 @@ export function App() {
                     ))}
                   </div>
                 </div>
-              </div>
+              </div>,
+              document.body,
             )}
           </div>
 

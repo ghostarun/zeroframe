@@ -2964,3 +2964,216 @@ kbd {
   .zf-nav { gap: 6px; }
   .zf-nav-btn { padding: 0 5px; font-size: var(--text-sm); }
 }
+
+/* ===== OLED Pure-Black Color Profiles (WCAG AA ink-dim >= 4.5:1 on #000/#0B0D12) ===== */
+
+[data-theme="oled_violet"] {
+  --bg-surround: #000000;
+  --bg-stage: #000000;
+  --bg-rail: #050608;
+  --bg-paper: #050608;
+  --bg-timeline: #000000;
+  --bg-panel-alt: #050608;
+  --bg-live: #050608;
+  --bg-card: #0B0D12;
+  --bg-card-hover: #12151c;
+  --surface-1: #0B0D12;
+  --surface-2: #141821;
+  --bg-selected: #160d24;
+  --bg-hover: #12151c;
+  --bg-btn: #12151c;
+  --bg-btn-hover: #1b1f29;
+  --bg-input: #050608;
+  --bg-quality-active: #160d24;
+  --bg-muted-pill: #2a1a44;
+
+  --ink: #f5f6f8;
+  --ink-muted: #a3a9b6;
+  --ink-dim: #9ba3b4;
+  --ink-on-accent: #05060a;
+
+  --line: #1a1d26;
+  --border: color-mix(in srgb, #A855F7 28%, #1a1d26);
+  --line-btn: color-mix(in srgb, #A855F7 22%, #20242e);
+  --line-sep: #10131a;
+  --line-muted-pill: #a78bfa;
+
+  --accent: #A855F7;
+  --accent-rec: #E879F9;
+  --amber: #facc15;
+  --mint: #6fe3b5;
+  --mint-bg: #0f2a21;
+  --muted-pill-ink: #c9a4f5;
+}
+[data-theme="oled_violet"] .zf-header,
+[data-theme="oled_violet"] .zf-card {
+  box-shadow: 0 0 0 1px color-mix(in srgb, #A855F7 14%, transparent), 0 0 18px color-mix(in srgb, #E879F9 7%, transparent);
+}
+[data-theme="oled_gold"] {
+  --bg-surround: #000000;
+  --bg-stage: #000000;
+  --bg-rail: #050608;
+  --bg-paper: #050608;
+  --bg-timeline: #000000;
+  --bg-panel-alt: #050608;
+  --bg-live: #050608;
+  --bg-card: #0B0D12;
+  --bg-card-hover: #12151c;
+  --surface-1: #0B0D12;
+  --surface-2: #141821;
+  --bg-selected: #1f1806;
+  --bg-hover: #12151c;
+  --bg-btn: #12151c;
+  --bg-btn-hover: #1b1f29;
+  --bg-input: #050608;
+  --bg-quality-active: #1f1806;
+  --bg-muted-pill: #3a2d0c;
+
+  --ink: #f5f6f8;
+  --ink-muted: #a3a9b6;
+  --ink-dim: #9ba3b4;
+  --ink-on-accent: #05060a;
+
+  --line: #1a1d26;
+  --border: color-mix(in srgb, #FACC15 28%, #1a1d26);
+  --line-btn: color-mix(in srgb, #FACC15 22%, #20242e);
+  --line-sep: #10131a;
+  --line-muted-pill: #facc15;
+
+  --accent: #FACC15;
+  --accent-rec: #F59E0B;
+  --amber: #facc15;
+  --mint: #6fe3b5;
+  --mint-bg: #0f2a21;
+  --muted-pill-ink: #f5d36a;
+}
+[data-theme="oled_gold"] .zf-header,
+[data-theme="oled_gold"] .zf-card {
+  box-shadow: 0 0 0 1px color-mix(in srgb, #FACC15 14%, transparent), 0 0 18px color-mix(in srgb, #F59E0B 7%, transparent);
+}
+[data-theme="oled_emerald"] {
+  --bg-surround: #000000;
+  --bg-stage: #000000;
+  --bg-rail: #050608;
+  --bg-paper: #050608;
+  --bg-timeline: #000000;
+  --bg-panel-alt: #050608;
+  --bg-live: #050608;
+  --bg-card: #0B0D12;
+  --bg-card-hover: #12151c;
+  --surface-1: #0B0D12;
+  --surface-2: #141821;
+  --bg-selected: #08201a;
+  --bg-hover: #12151c;
+  --bg-btn: #12151c;
+  --bg-btn-hover: #1b1f29;
+  --bg-input: #050608;
+  --bg-quality-active: #08201a;
+  --bg-muted-pill: #12382d;
+
+  --ink: #f5f6f8;
+  --ink-muted: #a3a9b6;
+  --ink-dim: #9ba3b4;
+  --ink-on-accent: #05060a;
+
+  --line: #1a1d26;
+  --border: color-mix(in srgb, #10B981 28%, #1a1d26);
+  --line-btn: color-mix(in srgb, #10B981 22%, #20242e);
+  --line-sep: #10131a;
+  --line-muted-pill: #34D399;
+
+  --accent: #10B981;
+  --accent-rec: #34D399;
+  --amber: #facc15;
+  --mint: #6fe3b5;
+  --mint-bg: #0f2a21;
+  --muted-pill-ink: #7fe3bd;
+}
+[data-theme="oled_emerald"] .zf-header,
+[data-theme="oled_emerald"] .zf-card {
+  box-shadow: 0 0 0 1px color-mix(in srgb, #10B981 14%, transparent), 0 0 18px color-mix(in srgb, #34D399 7%, transparent);
+}
+[data-theme="oled_sakura"] {
+  --bg-surround: #000000;
+  --bg-stage: #000000;
+  --bg-rail: #050608;
+  --bg-paper: #050608;
+  --bg-timeline: #000000;
+  --bg-panel-alt: #050608;
+  --bg-live: #050608;
+  --bg-card: #0B0D12;
+  --bg-card-hover: #12151c;
+  --surface-1: #0B0D12;
+  --surface-2: #141821;
+  --bg-selected: #240d16;
+  --bg-hover: #12151c;
+  --bg-btn: #12151c;
+  --bg-btn-hover: #1b1f29;
+  --bg-input: #050608;
+  --bg-quality-active: #240d16;
+  --bg-muted-pill: #401a2a;
+
+  --ink: #f5f6f8;
+  --ink-muted: #a3a9b6;
+  --ink-dim: #9ba3b4;
+  --ink-on-accent: #05060a;
+
+  --line: #1a1d26;
+  --border: color-mix(in srgb, #FB7185 28%, #1a1d26);
+  --line-btn: color-mix(in srgb, #FB7185 22%, #20242e);
+  --line-sep: #10131a;
+  --line-muted-pill: #FB7185;
+
+  --accent: #FB7185;
+  --accent-rec: #F472B6;
+  --amber: #facc15;
+  --mint: #6fe3b5;
+  --mint-bg: #0f2a21;
+  --muted-pill-ink: #f9a8b8;
+}
+[data-theme="oled_sakura"] .zf-header,
+[data-theme="oled_sakura"] .zf-card {
+  box-shadow: 0 0 0 1px color-mix(in srgb, #FB7185 14%, transparent), 0 0 18px color-mix(in srgb, #F472B6 7%, transparent);
+}
+[data-theme="oled_ice"] {
+  --bg-surround: #000000;
+  --bg-stage: #000000;
+  --bg-rail: #050608;
+  --bg-paper: #050608;
+  --bg-timeline: #000000;
+  --bg-panel-alt: #050608;
+  --bg-live: #050608;
+  --bg-card: #0B0D12;
+  --bg-card-hover: #12151c;
+  --surface-1: #0B0D12;
+  --surface-2: #141821;
+  --bg-selected: #08182a;
+  --bg-hover: #12151c;
+  --bg-btn: #12151c;
+  --bg-btn-hover: #1b1f29;
+  --bg-input: #050608;
+  --bg-quality-active: #08182a;
+  --bg-muted-pill: #112c47;
+
+  --ink: #f5f6f8;
+  --ink-muted: #a3a9b6;
+  --ink-dim: #9ba3b4;
+  --ink-on-accent: #05060a;
+
+  --line: #1a1d26;
+  --border: color-mix(in srgb, #38BDF8 28%, #1a1d26);
+  --line-btn: color-mix(in srgb, #38BDF8 22%, #20242e);
+  --line-sep: #10131a;
+  --line-muted-pill: #60A5FA;
+
+  --accent: #38BDF8;
+  --accent-rec: #60A5FA;
+  --amber: #facc15;
+  --mint: #6fe3b5;
+  --mint-bg: #0f2a21;
+  --muted-pill-ink: #8fd3fb;
+}
+[data-theme="oled_ice"] .zf-header,
+[data-theme="oled_ice"] .zf-card {
+  box-shadow: 0 0 0 1px color-mix(in srgb, #38BDF8 14%, transparent), 0 0 18px color-mix(in srgb, #60A5FA 7%, transparent);
+}
