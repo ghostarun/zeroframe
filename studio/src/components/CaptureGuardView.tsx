@@ -959,9 +959,26 @@ export function CaptureGuardView(props: CaptureGuardViewProps) {
 
               {props.widgetPrefs && props.onUpdateWidgetPrefs && (
                 <div style={{ paddingTop: 10, borderTop: '1px solid var(--line)', display: 'flex', flexDirection: 'column', gap: 8 }}>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 7, fontWeight: 600, fontSize: 13 }}>
-                    <Monitor size={14} style={{ color: 'var(--mint)' }} />
-                    2nd-Monitor Companion Widget
+                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 7, fontWeight: 600, fontSize: 13 }}>
+                      <Monitor size={14} style={{ color: 'var(--mint)' }} />
+                      2nd-Monitor Companion Widget
+                    </div>
+                    {props.onNavigateSettings && (
+                      <button
+                        type="button"
+                        className="zf-btn zf-btn-ghost"
+                        style={{ padding: '2px 6px', fontSize: 11.5, color: 'var(--accent)', height: 'auto' }}
+                        onClick={() => {
+                          props.onNavigateSettings?.('system');
+                          setTimeout(() => {
+                            document.getElementById('zf-widget-settings')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                          }, 80);
+                        }}
+                      >
+                        Advanced widget settings →
+                      </button>
+                    )}
                   </div>
                   <div className="zf-setting-row">
                     <span>Show widget on 2nd monitor</span>
@@ -982,6 +999,40 @@ export function CaptureGuardView(props: CaptureGuardViewProps) {
                         props.onUpdateWidgetPrefs?.({ OnlyShowInGame: !props.widgetPrefs?.OnlyShowInGame })
                       }
                     />
+                  </div>
+                  <div className="zf-setting-row">
+                    <span>Compact layout (off = Detailed)</span>
+                    <button
+                      type="button"
+                      className={`zf-switch ${props.widgetPrefs.CompactMode ? '' : 'off'}`}
+                      aria-pressed={props.widgetPrefs.CompactMode}
+                      onClick={() =>
+                        props.onUpdateWidgetPrefs?.({ CompactMode: !props.widgetPrefs?.CompactMode })
+                      }
+                    />
+                  </div>
+                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }}>
+                    <span style={{ fontSize: 12, color: 'var(--ink-muted)' }}>FPS &amp; Telemetry</span>
+                    <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap' }} role="group" aria-label="Widget telemetry mode">
+                      {(
+                        [
+                          { id: 'zero_impact' as TelemetryImpactMode, label: 'Zero Impact' },
+                          { id: 'live_metrics' as TelemetryImpactMode, label: 'Live FPS' },
+                          { id: 'monitor_and_store' as TelemetryImpactMode, label: 'Record FPS' },
+                        ] as const
+                      ).map((m) => (
+                        <button
+                          key={m.id}
+                          type="button"
+                          className={`zf-btn ${props.widgetPrefs?.TelemetryMode === m.id ? 'zf-btn-primary' : ''}`}
+                          style={{ padding: '3px 8px', fontSize: 11 }}
+                          aria-pressed={props.widgetPrefs?.TelemetryMode === m.id}
+                          onClick={() => props.onUpdateWidgetPrefs?.({ TelemetryMode: m.id })}
+                        >
+                          {m.label}
+                        </button>
+                      ))}
+                    </div>
                   </div>
                 </div>
               )}
@@ -1018,6 +1069,26 @@ export function CaptureGuardView(props: CaptureGuardViewProps) {
                     <Download size={12} />
                     {props.exportingDiagnostics ? 'Packing ZIP…' : 'Support Diagnostics ZIP'}
                   </button>
+                  {props.onNavigateSettings && (
+                    <>
+                      <button
+                        type="button"
+                        className="zf-btn zf-btn-ghost"
+                        style={{ color: 'var(--accent)', fontSize: 12 }}
+                        onClick={() => props.onNavigateSettings?.('obs')}
+                      >
+                        OBS &amp; Encoder Settings →
+                      </button>
+                      <button
+                        type="button"
+                        className="zf-btn zf-btn-ghost"
+                        style={{ color: 'var(--accent)', fontSize: 12 }}
+                        onClick={() => props.onNavigateSettings?.('system')}
+                      >
+                        Storage &amp; Audio Settings →
+                      </button>
+                    </>
+                  )}
                 </div>
               </div>
             </section>
@@ -1307,7 +1378,7 @@ export function CaptureGuardView(props: CaptureGuardViewProps) {
 
           {/* 2nd-Monitor Widget & Telemetry Impact Configuration */}
           {props.widgetPrefs && props.onUpdateWidgetPrefs && (
-            <div style={{ marginTop: 26, paddingTop: 18, borderTop: '1px solid var(--line)' }}>
+            <div id="zf-widget-settings" style={{ marginTop: 26, paddingTop: 18, borderTop: '1px solid var(--line)' }}>
               <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 10 }}>
                 <Monitor size={15} style={{ color: 'var(--accent)' }} />
                 <h2 style={{ margin: 0 }}>2nd-Monitor Widget &amp; Telemetry</h2>
