@@ -1224,14 +1224,19 @@ export function CaptureGuardView(props: CaptureGuardViewProps) {
         {settingsTab === 'system' && (
         <article className="zf-panel-col" style={{ gridColumn: '1 / -1' }}>
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
-            <h2 style={{ margin: 0 }}>Advanced Capture Rules &amp; Audio Calibration</h2>
+            <h2 style={{ margin: 0 }}>Capture Automation &amp; Rules</h2>
             <span style={{ fontSize: 11.5, color: 'var(--ink-muted)' }}>
-              Capture mode, Game Hubs &amp; video quality live in the Capture tab
+              Capture mode, format &amp; Game Hubs live in the Capture tab
             </span>
           </div>
 
           <div className="zf-setting-row">
-            <span>Record live matches only</span>
+            <div>
+              <span>Record live matches only</span>
+              <div style={{ fontSize: 11.5, color: 'var(--ink-muted)' }}>
+                Automatically skips Menus, Queue, and Practice / The Range — only records active matches
+              </div>
+            </div>
             <button
               type="button"
               className={`zf-switch ${mdEnabled ? '' : 'off'}`}
@@ -1241,7 +1246,12 @@ export function CaptureGuardView(props: CaptureGuardViewProps) {
           </div>
 
           <div className="zf-setting-row">
-            <span>Max-FPS: pause OCR mid-match</span>
+            <div>
+              <span>Max-FPS: pause OCR mid-match</span>
+              <div style={{ fontSize: 11.5, color: 'var(--ink-muted)' }}>
+                Suspends HUD screenshots once a live match starts; recording still stops cleanly on game exit or F9
+              </div>
+            </div>
             <button
               type="button"
               className={`zf-switch ${suspendOcrInMatch ? '' : 'off'}`}
@@ -1252,14 +1262,12 @@ export function CaptureGuardView(props: CaptureGuardViewProps) {
           </div>
 
           <div className="zf-setting-row">
-            <span>Skip</span>
-            <span style={{ color: 'var(--ink-muted)', fontSize: 12 }}>
-              Menus &nbsp;·&nbsp; Queue &nbsp;·&nbsp; Practice / The Range
-            </span>
-          </div>
-
-          <div className="zf-setting-row">
-            <span>Auto-arm on game launch</span>
+            <div>
+              <span>Auto-arm on game launch</span>
+              <div style={{ fontSize: 11.5, color: 'var(--ink-muted)' }}>
+                Automatically arms Replay Buffer or Match Recording when a supported game opens
+              </div>
+            </div>
             <button
               type="button"
               className={`zf-switch ${gwEnabled ? '' : 'off'}`}
@@ -1268,10 +1276,14 @@ export function CaptureGuardView(props: CaptureGuardViewProps) {
             />
           </div>
 
+          <div style={{ marginTop: 22, paddingTop: 16, borderTop: '1px solid var(--line)', marginBottom: 6 }}>
+            <h2 style={{ margin: 0 }}>Notifications &amp; Audio Feedback</h2>
+          </div>
+
           <div className="zf-setting-row">
             <div>
               <span>In-game capture chimes</span>
-              <div style={{ fontSize: 11, color: 'var(--ink-muted)' }}>
+              <div style={{ fontSize: 11.5, color: 'var(--ink-muted)' }}>
                 Subtle audio ping when match recording starts/stops, F8/F10 saves, or OBS disconnects
               </div>
             </div>
@@ -1307,7 +1319,7 @@ export function CaptureGuardView(props: CaptureGuardViewProps) {
           <div className="zf-setting-row">
             <div>
               <span>Tray status notifications</span>
-              <div style={{ fontSize: 11, color: 'var(--ink-muted)' }}>
+              <div style={{ fontSize: 11.5, color: 'var(--ink-muted)' }}>
                 Non-focus-stealing Windows tray popups confirming recording &amp; clipping status
               </div>
             </div>
