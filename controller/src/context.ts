@@ -1233,6 +1233,38 @@ export class ControllerContext {
     this.analysisScheduler.requeuePendingFromDb();
   }
 
+  private retryOrganizeClip(clipId: string, filePath: string, game: string, createdAt: string, attempt = 0): void {
+    const delays = [1500, 4000, 10_000, 30_000];
+    if (attempt >= delays.length) return;
+    const t = setTimeout(() => {
+      try {
+        if (!this.db.isOpen() || !fs.existsSync(filePath)) return;
+        const clip = this.db.getClip(clipId);
+        const same = (a: string, b: string) => path.resolve(a).toLowerCase() === path.resolve(b).toLowerCase();
+        // OBS reports `F:/CLIPS/...` while the DB stores `F:\CLIPS\...`: compare normalized paths.
+        if (!clip || !same(clip.file_path, filePath)) {
+          console.warn(`[ZeroFrame][ClipOrganizer] retry ${attempt + 1}: clip ${clipId} moved/removed meanwhile (${clip?.file_path ?? 'missing'})`);
+          return;
+        }
+        const moved = organizeSavedClipFile(clip.file_path, this.db.getSettings().clipsDir, {
+          game,
+          mode: 'Match',
+          timestamp: new Date(createdAt),
+        });
+        if (same(moved, clip.file_path)) {
+          this.retryOrganizeClip(clipId, filePath, game, createdAt, attempt + 1);
+          return;
+        }
+        this.db.updateClip(clipId, { file_path: moved });
+        console.log(`[ZeroFrame][ClipOrganizer] retry ${attempt + 1}: organized ${path.basename(filePath)} -> ${moved}`);
+        this.sse.broadcast('segment.created', { clip: this.db.getClip(clipId) });
+      } catch (err) {
+        console.warn(`[ZeroFrame][ClipOrganizer] retry ${attempt + 1} error: ${err instanceof Error ? err.message : String(err)}`);
+      }
+    }, delays[attempt]);
+    t.unref?.();
+  }
+
   private persistSegment(ev: {
     filePath: string;
     durationSec: number;
@@ -1244,16 +1276,25 @@ export class ControllerContext {
     const matchId = this.activeMatchId ?? this.finalizingMatchId;
     const matchStartMs = this.activeMatchId ? this.activeMatchStartedMs : this.finalizingMatchStartedMs;
     const wasFinalizing = !this.activeMatchId && Boolean(this.finalizingMatchId);
+    // Universal Capture records under the internal 'aaa_generic' OBS profile: name/file it by the session's
+    // real label ("Desktop", the app name, or a custom label) instead of "AAA_GENERIC".
+    const matchGame = matchId ? (this.db.getMatch(matchId)?.game as string | undefined) : undefined;
+    const displayGame = ev.game === 'aaa_generic' ? matchGame || 'Desktop' : ev.game;
+    const originalPath = ev.filePath;
     if (!isLibraryReadOnly() && ev.filePath && fs.existsSync(ev.filePath)) {
       ev = {
         ...ev,
         filePath: organizeSavedClipFile(ev.filePath, this.db.getSettings().clipsDir, {
-          game: ev.game,
+          game: displayGame,
           mode: 'Match',
           timestamp: new Date(ev.createdAt),
         }),
       };
     }
+    const organizePending =
+      !isLibraryReadOnly() &&
+      path.resolve(ev.filePath).toLowerCase() === path.resolve(originalPath).toLowerCase() &&
+      fs.existsSync(originalPath);
     const baseName = path.basename(ev.filePath, path.extname(ev.filePath));
     const existsOnDisk = Boolean(ev.filePath && fs.existsSync(ev.filePath));
     const realSize = existsOnDisk ? fs.statSync(ev.filePath).size : ev.sizeBytes;
@@ -1267,7 +1308,7 @@ export class ControllerContext {
       session_id: sessionId,
       match_id: matchId,
       match_offset_sec: segOffsetSec,
-      title: `${ev.game.toUpperCase()} Match — ${baseName}`,
+      title: `${ev.game === 'aaa_generic' ? displayGame : ev.game.toUpperCase()} Match — ${baseName}`,
       game: ev.game,
       source_type: 'segment',
       file_path: ev.filePath,
@@ -1279,6 +1320,11 @@ export class ControllerContext {
     });
     // Attach any pending live F10 / Laugh / Rage / Hype markers that fired during this segment
     this.db.attachPendingLiveMarkers(clip);
+    if (organizePending) {
+      // OBS often still holds the file for a moment after STOPPED, so the move into the game folder fails.
+      // Retry in the background and repoint the clip once the rename succeeds.
+      this.retryOrganizeClip(clip.id, originalPath, displayGame, ev.createdAt);
+    }
     if (wasFinalizing && matchId) {
       this.completeFinalizingMatch(matchId);
     }

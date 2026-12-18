@@ -2,6 +2,8 @@ import { useCallback, useEffect, useMemo, useState, type CSSProperties } from 'r
 import {
   addUniversalBookmark,
   deleteCustomGameProfile,
+  getCaptureDisplays,
+  type CaptureDisplay,
   getUniversalCaptureStatus,
   listUniversalWindows,
   saveCustomGameProfile,
@@ -110,6 +112,8 @@ export default function UniversalCaptureCard({ onToast }: UniversalCaptureCardPr
   const [status, setStatus] = useState<UniversalSessionStatus | null>(null);
   const [mode, setMode] = useState<UniversalCaptureMode>('focused_window');
   const [method, setMethod] = useState<UniversalCaptureMethod>('wgc');
+  const [displays, setDisplays] = useState<CaptureDisplay[]>([]);
+  const [monitorId, setMonitorId] = useState<string>('');
   const [autoStop, setAutoStop] = useState(true);
   const [label, setLabel] = useState('');
   const [windows, setWindows] = useState<CapturableWindow[]>([]);
@@ -210,6 +214,7 @@ export default function UniversalCaptureCard({ onToast }: UniversalCaptureCardPr
         method,
         hwnd: mode === 'specific_window' ? selectedWindow?.hwnd : undefined,
         processName: mode === 'specific_window' ? selectedWindow?.processName : undefined,
+        monitorId: mode === 'display_fullscreen' && monitorId ? monitorId : undefined,
         label: label.trim() || undefined,
         autoStopOnExit: autoStop,
       });
@@ -222,7 +227,23 @@ export default function UniversalCaptureCard({ onToast }: UniversalCaptureCardPr
     } finally {
       setBusy(false);
     }
-  }, [mode, method, selectedWindow, label, autoStop, applyStatus, toast]);
+  }, [mode, method, selectedWindow, label, autoStop, monitorId, applyStatus, toast]);
+
+  // Full Display: list the monitors OBS can capture so the user picks one explicitly.
+  useEffect(() => {
+    if (mode !== 'display_fullscreen') return;
+    let cancelled = false;
+    getCaptureDisplays()
+      .then((r) => {
+        if (cancelled) return;
+        setDisplays(r.displays);
+        setMonitorId((cur) => (cur && r.displays.some((d) => d.id === cur) ? cur : r.displays[0]?.id ?? ''));
+      })
+      .catch(() => !cancelled && setDisplays([]));
+    return () => {
+      cancelled = true;
+    };
+  }, [mode]);
 
   const handleStop = useCallback(async () => {
     setBusy(true);
@@ -398,6 +419,31 @@ export default function UniversalCaptureCard({ onToast }: UniversalCaptureCardPr
           ))}
         </div>
         {modeHint && <div style={{ fontSize: 12, color: 'var(--ink-muted)', marginTop: 6 }}>{modeHint}</div>}
+
+        {mode === 'display_fullscreen' && (
+          <div style={{ marginTop: 10, display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+            <span style={{ fontSize: 12, color: 'var(--ink-muted)' }}>Display</span>
+            {displays.length > 0 ? (
+              <select
+                style={{ ...input, minWidth: 260 }}
+                value={monitorId}
+                disabled={active}
+                onChange={(e) => setMonitorId(e.target.value)}
+                aria-label="Display to record"
+              >
+                {displays.map((d) => (
+                  <option key={d.id} value={d.id}>
+                    {d.name}
+                  </option>
+                ))}
+              </select>
+            ) : (
+              <span style={{ fontSize: 12, color: 'var(--ink-dim)' }}>
+                Connect OBS to list displays (primary display is used by default)
+              </span>
+            )}
+          </div>
+        )}
 
         {mode === 'specific_window' && (
           <div style={{ marginTop: 10, display: 'flex', flexDirection: 'column', gap: 8 }}>

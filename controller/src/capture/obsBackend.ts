@@ -272,6 +272,8 @@ export class ObsWebsocketBackend implements CaptureBackend {
   private policy: GameProfilePolicy;
   private replayBufferActive = false;
   private recordingActive = false;
+  /** True when the current OBS recording started in a segment-producing mode (full match / session). */
+  private recordingSegmentEligible = false;
   private streamingActive = false;
   private streamTarget: StreamTarget | null = null;
   private lastSaveDurationMs: number | null = null;
@@ -463,17 +465,28 @@ export class ObsWebsocketBackend implements CaptureBackend {
       this.recordingActive = active;
       const outputPath = data?.outputPath ? String(data.outputPath) : null;
       if (active) {
+        if (this.currentRecordingStartedAtMs === null) {
+          // New recording. Latch segment eligibility NOW: stopFullMatch() flips this.mode back to replay
+          // before OBS reports STOPPED, which used to drop the final file (it never reached Sessions).
+          // (recordingActive can't be used here: StartRecord callers set it true before this event.)
+          this.recordingSegmentEligible = this.mode === 'full_match' || this.mode === 'session_continuous';
+        }
         if (outputPath) {
           this.currentRecordingPath = outputPath;
         }
         if (this.currentRecordingStartedAtMs === null) {
           this.currentRecordingStartedAtMs = Date.now();
         }
-      } else if (this.mode === 'full_match' || this.mode === 'session_continuous') {
+      } else if (
+        this.recordingSegmentEligible ||
+        this.mode === 'full_match' ||
+        this.mode === 'session_continuous'
+      ) {
         const finalPath = this.currentRecordingPath || outputPath;
         const startedMs = this.currentRecordingStartedAtMs;
         this.currentRecordingPath = null;
         this.currentRecordingStartedAtMs = null;
+        this.recordingSegmentEligible = false;
         if (finalPath && !this.emittedSegmentPaths.has(finalPath)) {
           this.rememberEmittedSegment(finalPath);
           void this.emitSegmentFromPath(finalPath, startedMs);
@@ -490,7 +503,7 @@ export class ObsWebsocketBackend implements CaptureBackend {
         ? String((data as { newOutputPath?: string }).newOutputPath)
         : null;
       const prevStartedMs = this.currentRecordingStartedAtMs;
-      if (this.mode === 'full_match' || this.mode === 'session_continuous') {
+      if (this.recordingSegmentEligible || this.mode === 'full_match' || this.mode === 'session_continuous') {
         const completedPath = this.currentRecordingPath;
         if (completedPath && completedPath !== nextPath && !this.emittedSegmentPaths.has(completedPath)) {
           this.rememberEmittedSegment(completedPath);
@@ -2408,19 +2421,31 @@ export class ObsWebsocketBackend implements CaptureBackend {
     captureMethod: 'wgc' | 'display';
     processName?: string;
     windowTitle?: string;
+    monitorId?: string;
   }): Promise<void> {
     if (!this.connected) throw new Error('OBS WebSocket is not connected.');
     const sceneName = await this.currentSceneName();
     const useDisplay = opts.captureMethod === 'display' || opts.mode === 'display_fullscreen';
 
     if (useDisplay) {
+      // OBS 28+ ignores the legacy numeric `monitor` key: without a real `monitor_id` the source sits on
+      // "[Select a display to capture]" and records pure black. Create, then bind to a real display.
       const id = await this.ensureSceneInput(
         sceneName,
         UNIVERSAL_DISPLAY_SOURCE,
         'monitor_capture',
-        { monitor: 0, method: 0, capture_cursor: true },
+        { method: 0, capture_cursor: true },
         true,
       );
+      const displays = await this.listDisplays();
+      const chosen =
+        displays.find((d) => d.id === opts.monitorId) ?? displays.find((d) => d.primary) ?? displays[0];
+      if (!chosen) throw new Error('OBS reports no displays to capture.');
+      await this.obs.call('SetInputSettings', {
+        inputName: UNIVERSAL_DISPLAY_SOURCE,
+        inputSettings: { monitor_id: chosen.id, method: 0, capture_cursor: true },
+        overlay: true,
+      });
       await this.fitSceneItemToCanvas(sceneName, id);
       await this.setSceneItemEnabledByName(sceneName, UNIVERSAL_WINDOW_SOURCE, false);
       return;
@@ -2445,6 +2470,71 @@ export class ObsWebsocketBackend implements CaptureBackend {
     }
     await this.fitSceneItemToCanvas(sceneName, id);
     await this.setSceneItemEnabledByName(sceneName, UNIVERSAL_DISPLAY_SOURCE, false);
+  }
+
+  /** Displays OBS can capture (`monitor_id` values), primary first. Needs the display input to exist. */
+  public async listDisplays(): Promise<Array<{ id: string; name: string; primary: boolean }>> {
+    if (!this.connected) return [];
+    try {
+      await this.obs.call('GetInputSettings', { inputName: UNIVERSAL_DISPLAY_SOURCE });
+    } catch {
+      // Create it hidden so OBS can enumerate monitors for us.
+      const sceneName = await this.currentSceneName();
+      await this.obs
+        .call('CreateInput', {
+          sceneName,
+          inputName: UNIVERSAL_DISPLAY_SOURCE,
+          inputKind: 'monitor_capture',
+          inputSettings: { method: 0, capture_cursor: true },
+          sceneItemEnabled: false,
+        })
+        .catch(() => {});
+    }
+    try {
+      const res = (await this.obs.call('GetInputPropertiesListPropertyItems', {
+        inputName: UNIVERSAL_DISPLAY_SOURCE,
+        propertyName: 'monitor_id',
+      })) as { propertyItems?: Array<{ itemName?: string; itemValue?: unknown; itemEnabled?: boolean }> };
+      const out = (res.propertyItems ?? [])
+        .filter((it) => it.itemEnabled !== false && typeof it.itemValue === 'string' && it.itemValue !== 'DUMMY')
+        .map((it) => {
+          const name = String(it.itemName ?? '').trim();
+          return { id: String(it.itemValue), name, primary: /primary/i.test(name) };
+        });
+      return out.sort((a, b) => Number(b.primary) - Number(a.primary));
+    } catch {
+      return [];
+    }
+  }
+
+  /**
+   * Live preview frame of exactly what OBS is recording (`program`) or of the webcam input, as JPEG.
+   * A ~5 ms GPU readback at 640 px; Studio polls it ~1x/s only while the preview is visible.
+   */
+  public async getPreviewFrame(target: 'program' | 'webcam', width = 640): Promise<Buffer | null> {
+    if (!this.connected) return null;
+    const sourceName = target === 'webcam' ? WEBCAM_SOURCE_NAME : await this.currentSceneName();
+    if (target === 'webcam') {
+      // A hidden/closed camera renders pure black: report "no frame" instead of a misleading black image.
+      try {
+        const act = (await this.obs.call('GetSourceActive', { sourceName })) as { videoActive?: boolean };
+        if (act && act.videoActive === false) return null;
+      } catch {
+        return null; // source missing
+      }
+    }
+    try {
+      const res = (await this.obs.call('GetSourceScreenshot', {
+        sourceName,
+        imageFormat: 'jpg',
+        imageWidth: Math.max(160, Math.min(1280, Math.round(width))),
+        imageCompressionQuality: 70,
+      })) as { imageData?: string };
+      const b64 = String(res.imageData ?? '').split(',')[1];
+      return b64 ? Buffer.from(b64, 'base64') : null;
+    } catch {
+      return null;
+    }
   }
 
   /** DirectShow video devices OBS can really open (name + `video_device_id`); FFmpeg probe when OBS is offline. */

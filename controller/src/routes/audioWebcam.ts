@@ -73,6 +73,17 @@ export function createAudioWebcamRouter(services: AudioWebcamServices): Router {
     res.json({ config: services.webcam.get() });
   });
 
+  /** Live webcam JPEG for the Studio preview (204 = no frame / camera off). */
+  router.get('/webcam/preview', async (req, res) => {
+    const frame = await services.webcam.previewFrame(Number(req.query.width) || 480).catch(() => null);
+    res.setHeader('Cache-Control', 'no-store');
+    if (!frame) {
+      res.status(204).end();
+      return;
+    }
+    res.type('image/jpeg').send(frame);
+  });
+
   router.post('/webcam', async (req, res) => {
     const body = req.body;
     if (!body || typeof body !== 'object' || Array.isArray(body)) {

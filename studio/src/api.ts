@@ -1106,11 +1106,30 @@ export interface StartUniversalCaptureOptions {
   method: UniversalCaptureMethod;
   hwnd?: string;
   processName?: string;
+  /** OBS monitor_id for Full Display (omit = primary display). */
+  monitorId?: string;
   label?: string;
   autoStopOnExit?: boolean;
 }
 
 const UNIVERSAL_BASE = '/api/capture/universal';
+
+export interface CaptureDisplay {
+  id: string;
+  name: string;
+  primary: boolean;
+}
+
+/** Displays OBS can capture for Full Display recording (primary first). */
+export function getCaptureDisplays() {
+  return request<{ displays: CaptureDisplay[] }>('/api/capture/displays');
+}
+
+/** URL of a live JPEG of what OBS is recording (`program`) or of the webcam. 204 = no frame. */
+export function capturePreviewUrl(target: 'program' | 'webcam', width = 640, nonce = Date.now()) {
+  if (target === 'webcam') return `/api/capture/av/webcam/preview?width=${width}&t=${nonce}`;
+  return `/api/capture/preview?target=${target}&width=${width}&t=${nonce}`;
+}
 
 export function listUniversalWindows() {
   return request<{ windows: CapturableWindow[] }>(`${UNIVERSAL_BASE}/windows`);
@@ -1123,7 +1142,8 @@ export function getUniversalCaptureStatus() {
 export function startUniversalCapture(opts: StartUniversalCaptureOptions) {
   return request<UniversalSessionStatus>(`${UNIVERSAL_BASE}/start`, {
     method: 'POST',
-    body: JSON.stringify(opts),
+    // The controller reads `captureMethod`; keep `method` for older controllers.
+    body: JSON.stringify({ ...opts, captureMethod: opts.method }),
   });
 }
 

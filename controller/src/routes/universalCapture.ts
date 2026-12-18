@@ -73,6 +73,7 @@ export function createUniversalCaptureRouter(manager: UniversalCaptureManager): 
         captureMethod: body.captureMethod as UniversalCaptureMethod | undefined,
         processName: cleanText(body.processName, 120),
         windowTitle: cleanText(body.windowTitle, 300),
+        monitorId: cleanText(body.monitorId, 400),
         label: cleanText(body.label, 120),
         autoStopOnExit: typeof body.autoStopOnExit === 'boolean' ? body.autoStopOnExit : undefined,
       });

@@ -489,37 +489,7 @@ kbd {
   flex-shrink: 0;
 }
 
-.zf-theme-picker {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  background: var(--bg-card);
-  border: 1px solid var(--line);
-  border-radius: 999px;
-  padding: 3px 6px;
-}
 
-.zf-theme-dot {
-  width: 14px;
-  height: 14px;
-  border-radius: 50%;
-  border: 1.5px solid var(--line-btn);
-  padding: 0;
-  cursor: pointer;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  transition: transform 0.12s ease, border-color 0.12s ease;
-}
-
-.zf-theme-dot:hover {
-  transform: scale(1.12);
-}
-
-.zf-theme-dot.active {
-  border-color: var(--ink);
-  box-shadow: 0 0 0 1px var(--bg-surround), 0 0 0 2px var(--accent);
-}
 
 .zf-status-pill {
   display: inline-flex;
@@ -870,20 +840,6 @@ kbd {
   text-transform: uppercase;
 }
 
-.zf-match-game-tag {
-  position: absolute;
-  left: 3px;
-  top: 3px;
-  background: rgba(16, 17, 19, 0.86);
-  color: var(--ink-muted);
-  font-family: var(--font-mono);
-  font-size: 9px;
-  font-weight: 650;
-  padding: 0 4px;
-  border-radius: 2px;
-  line-height: 13px;
-  letter-spacing: 0.3px;
-}
 
 .zf-match-dur-tag {
   position: absolute;
@@ -1010,23 +966,7 @@ kbd {
   min-height: 15px;
 }
 
-.zf-match-counts {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  font-size: 10.5px;
-  color: var(--ink-muted);
-  overflow: hidden;
-}
 
-.zf-count-dot {
-  display: inline-flex;
-  align-items: center;
-  gap: 2px;
-  font-family: var(--font-mono);
-  font-size: 10.5px;
-  white-space: nowrap;
-}
 
 /* ---- Focused Match Drill-Down View ---- */
 .zf-focus-head {
@@ -1157,51 +1097,7 @@ kbd {
   gap: 6px;
 }
 
-.zf-focus-marker-list {
-  margin-top: 8px;
-  border-top: 1px solid var(--line);
-  padding-top: 8px;
-  display: flex;
-  flex-direction: column;
-  gap: 3px;
-}
 
-.zf-focus-marker-row {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  padding: 5px 7px;
-  border-radius: 4px;
-  background: var(--bg-card);
-  border: 1px solid transparent;
-  cursor: pointer;
-  font-size: 11px;
-  color: var(--ink-muted);
-}
-
-.zf-focus-marker-row:hover {
-  background: var(--bg-card-hover);
-  border-color: var(--line-btn);
-  color: var(--ink);
-}
-
-.zf-match-expand-btn {
-  background: transparent;
-  border: none;
-  color: var(--ink-muted);
-  width: 22px;
-  height: 22px;
-  border-radius: 4px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  flex: none;
-}
-
-.zf-match-expand-btn:hover {
-  background: #3d3f46;
-  color: var(--ink);
-}
 
 /* Inline Map/Mode Editor inside Match card */
 .zf-map-editor {
@@ -1220,15 +1116,6 @@ kbd {
   gap: 5px;
 }
 
-/* Expandable Clip-Child Tree */
-.zf-clip-children {
-  padding: 2px 6px 6px 18px;
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  border-left: 1px solid #303237;
-  margin-left: 16px;
-}
 
 .zf-clip-child {
   display: flex;
@@ -1263,20 +1150,7 @@ kbd {
   flex: none;
 }
 
-.zf-clip-child-title {
-  flex: 1;
-  min-width: 0;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
 
-.zf-clip-child-dur {
-  font-family: var(--font-mono);
-  font-size: 10.5px;
-  color: var(--ink-dim);
-  flex: none;
-}
 
 .zf-match-quick-bar {
   display: flex;
@@ -2713,44 +2587,7 @@ kbd {
   gap: 8px;
 }
 
-.zf-game-cards {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 8px;
-}
 
-.zf-game-card-btn {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 3px;
-  padding: 10px 12px;
-  border-radius: 9px;
-  background: var(--bg-input);
-  border: 1px solid var(--line);
-  text-align: left;
-  transition: all 0.14s ease;
-}
-
-.zf-game-card-btn:hover {
-  border-color: var(--line-btn);
-  background: var(--bg-hover);
-}
-
-.zf-game-card-btn.active {
-  border-color: var(--accent);
-  background: var(--bg-selected);
-}
-
-.zf-game-card-btn strong {
-  font-size: 12.5px;
-  color: var(--ink);
-}
-
-.zf-game-card-btn span {
-  font-size: 10.5px;
-  color: var(--ink-muted);
-}
 
 .zf-smooth-meter-list {
   display: flex;
@@ -2858,7 +2695,6 @@ select:focus-visible,
     grid-template-columns: 1fr;
   }
 }
-
 
 /* ============================================================================
    1024-1366px / 150% DPI overflow safety: zero horizontal page overflow
@@ -3274,4 +3110,152 @@ kbd {
 .zf-skip-chip.recorded .zf-skip-chip-state {
   background: #ff4d5e;
   color: #fff;
+}
+
+/* ---- Live capture preview (Capture tab) ---- */
+.zf-live-preview {
+  margin: 0 24px 14px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-lg);
+  background: var(--bg-card);
+  overflow: hidden;
+}
+.zf-live-preview-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 12px;
+  flex-wrap: wrap;
+}
+.zf-live-preview.collapsed .zf-live-preview-head { padding: 6px 12px; }
+.zf-live-preview-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  background: transparent;
+  border: 0;
+  color: var(--ink);
+  font-size: 13px;
+  font-weight: 700;
+  cursor: pointer;
+  padding: 2px 0;
+}
+.zf-live-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  font-weight: 600;
+  padding: 3px 10px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--line);
+  color: var(--ink-muted);
+}
+.zf-live-pill.tone-ok { color: var(--mint); border-color: color-mix(in srgb, var(--mint) 40%, var(--line)); }
+.zf-live-pill.tone-rec { color: #ff6b78; border-color: color-mix(in srgb, #ff4d5e 50%, var(--line)); }
+.zf-live-pill.tone-warn { color: #f5c451; border-color: color-mix(in srgb, #f5c451 40%, var(--line)); }
+.zf-live-pill.tone-bad { color: #fff; background: #c9303f; border-color: #c9303f; }
+.zf-rec-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #ff4d5e;
+  box-shadow: 0 0 0 0 rgba(255, 77, 94, 0.6);
+  animation: zf-rec-pulse 1.4s ease-out infinite;
+}
+@keyframes zf-rec-pulse {
+  0% { box-shadow: 0 0 0 0 rgba(255, 77, 94, 0.6); }
+  100% { box-shadow: 0 0 0 8px rgba(255, 77, 94, 0); }
+}
+.zf-live-preview-body {
+  display: grid;
+  grid-template-columns: minmax(260px, 420px) 1fr;
+  gap: 14px;
+  padding: 0 12px 12px;
+}
+@media (max-width: 900px) {
+  .zf-live-preview-body { grid-template-columns: 1fr; }
+}
+.zf-live-frame {
+  position: relative;
+  aspect-ratio: 16 / 9;
+  background: #000;
+  border-radius: var(--radius-md);
+  overflow: hidden;
+  border: 1px solid var(--line);
+}
+.zf-live-frame.is-black { border-color: #c9303f; }
+.zf-live-frame img { width: 100%; height: 100%; object-fit: contain; display: block; }
+.zf-live-frame-empty {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  font-size: 12px;
+  color: var(--ink-muted);
+}
+.zf-live-badge {
+  position: absolute;
+  top: 8px;
+  left: 8px;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  padding: 2px 8px;
+  border-radius: var(--radius-pill);
+  background: rgba(0, 0, 0, 0.7);
+  color: #fff;
+}
+.zf-live-badge.rec { color: #ff6b78; }
+.zf-live-badge.buf { color: var(--mint); }
+.zf-live-black-warn {
+  position: absolute;
+  left: 8px;
+  right: 8px;
+  bottom: 8px;
+  display: flex;
+  gap: 8px;
+  align-items: flex-start;
+  padding: 8px 10px;
+  border-radius: var(--radius-sm);
+  background: rgba(201, 48, 63, 0.92);
+  color: #fff;
+  font-size: 12px;
+}
+.zf-live-black-warn div { display: flex; flex-direction: column; gap: 2px; }
+.zf-live-checks {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  align-self: start;
+}
+.zf-live-checks li {
+  display: grid;
+  grid-template-columns: 10px 120px 1fr;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 0;
+  border-bottom: 1px solid var(--line);
+  font-size: 13px;
+}
+.zf-live-checks li:last-child { border-bottom: 0; }
+.zf-live-checks .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--ink-muted); }
+.zf-live-checks .label { color: var(--ink-muted); }
+.zf-live-checks .value { color: var(--ink); font-variant-numeric: tabular-nums; }
+.zf-live-checks li.tone-ok .dot { background: var(--mint); }
+.zf-live-checks li.tone-warn .dot { background: #f5c451; }
+.zf-live-checks li.tone-bad .dot { background: #ff4d5e; }
+.zf-live-checks li.tone-bad .value { color: #ff8a94; }
+.zf-live-checks li.zf-live-meta {
+  display: block;
+  font-size: 12px;
+  color: var(--ink-dim);
+  border-bottom: 0;
+  padding-top: 8px;
 }

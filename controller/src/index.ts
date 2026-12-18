@@ -2,7 +2,8 @@ import fs from 'node:fs';
 import http from 'node:http';
 import express from 'express';
 import path from 'node:path';
-import { execFile, spawn } from 'node:child_process';
+import { execFile } from 'node:child_process';
+import { launchDetachedWindowsApp } from './services/detachedLaunch.js';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { createApp } from './app.js';
@@ -131,12 +132,10 @@ async function main(): Promise<void> {
                 { timeout: 3000, windowsHide: true },
               );
               if (/obs64\.exe/i.test(String(stdout ?? ''))) return;
-              const child = spawn(obsPath, ['--minimize-to-tray', '--disable-shutdown-check'], {
-                cwd: path.dirname(obsPath),
-                detached: true,
-                stdio: 'ignore',
-              });
-              child.unref();
+              // Launch OBS OUTSIDE ZeroFrame's kill-on-close job so quitting ZeroFrame never hard-kills it
+              // (OBS 32+ then blocks on "Crash Detected / Safe Mode" with the WebSocket off → "Needs OBS").
+              const how = await launchDetachedWindowsApp(obsPath, ['--minimize-to-tray', '--disable-shutdown-check']);
+              console.log(`[ZeroFrame] OBS launched via ${how}.`);
               console.log(`[ZeroFrame] Auto-started OBS Studio in tray (${obsPath}).`);
               // Retry OBS WebSocket connection cleanly while OBS finishes initializing
               for (let attempt = 1; attempt <= 4; attempt += 1) {

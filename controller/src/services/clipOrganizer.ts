@@ -79,12 +79,21 @@ export function organizeSavedClipFile(
     try {
       fs.renameSync(filePath, candidate);
     } catch (err) {
-      if ((err as NodeJS.ErrnoException)?.code !== 'EXDEV') return filePath;
+      if ((err as NodeJS.ErrnoException)?.code !== 'EXDEV') {
+        const code = (err as NodeJS.ErrnoException)?.code ?? '';
+        const msg =
+          code === 'EBUSY' || code === 'EPERM'
+            ? `${path.basename(filePath)} still in use (OBS finishing the file); will retry`
+            : `Could not move ${path.basename(filePath)} into ${path.basename(path.dirname(candidate))}\\: ${code} ${(err as Error)?.message ?? err}`;
+        (code === 'EBUSY' || code === 'EPERM' ? console.log : console.warn)(`[ZeroFrame][ClipOrganizer] ${msg}`);
+        return filePath;
+      }
       fs.copyFileSync(filePath, candidate, fs.constants.COPYFILE_EXCL);
       fs.unlinkSync(filePath);
     }
     return candidate;
-  } catch {
+  } catch (err) {
+    console.warn(`[ZeroFrame][ClipOrganizer] Organize failed for ${path.basename(filePath)}: ${(err as Error)?.message ?? err}`);
     return filePath;
   }
 }

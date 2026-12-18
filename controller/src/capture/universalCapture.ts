@@ -51,6 +51,8 @@ export interface UniversalSessionState {
   captureMethod: UniversalCaptureMethod;
   targetProcess: string | null;
   targetTitle: string | null;
+  /** OBS `monitor_id` for Full Display capture (null = primary display). */
+  monitorId?: string | null;
   label: string | null;
   startedAt: string | null;
   elapsedSec: number;
@@ -354,6 +356,7 @@ export interface UniversalBackendLike {
     captureMethod: 'wgc' | 'display';
     processName?: string;
     windowTitle?: string;
+    monitorId?: string;
   }): Promise<void>;
 }
 
@@ -375,8 +378,12 @@ export function backendRecordingHooks(backend: UniversalBackendLike): UniversalR
               captureMethod: state.captureMethod,
               processName: state.targetProcess ?? undefined,
               windowTitle: state.targetTitle ?? undefined,
+              monitorId: state.monitorId ?? undefined,
             })
-            .catch(() => {});
+            .catch((err: unknown) => {
+              // Never record a black/unbound source silently: surface why the source could not be applied.
+              throw new Error(`Could not set up the capture source: ${err instanceof Error ? err.message : String(err)}`);
+            });
         }
         await backend.startFullMatch({ game: 'aaa_generic' });
         const after = await backend.getStatus();
@@ -555,6 +562,8 @@ export interface UniversalStartOptions {
   captureMethod?: UniversalCaptureMethod;
   processName?: string;
   windowTitle?: string;
+  /** OBS `monitor_id` for Full Display capture. */
+  monitorId?: string;
   label?: string;
   autoStopOnExit?: boolean;
 }
@@ -674,6 +683,7 @@ export class UniversalCaptureManager {
       captureMethod,
       targetProcess: processName,
       targetTitle: windowTitle,
+      monitorId: input.monitorId?.trim() || null,
       label,
       startedAt: new Date(this.startedMs).toISOString(),
       elapsedSec: 0,

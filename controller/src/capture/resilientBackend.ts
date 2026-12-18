@@ -389,6 +389,7 @@ export class ResilientBackendProxy implements CaptureBackend {
     captureMethod: 'wgc' | 'display';
     processName?: string;
     windowTitle?: string;
+    monitorId?: string;
   }): Promise<void> {
     const target = this.primary as CaptureBackend & {
       applyUniversalSource?: (o: typeof opts) => Promise<void>;
@@ -396,6 +397,20 @@ export class ResilientBackendProxy implements CaptureBackend {
     if (typeof target.applyUniversalSource === 'function') {
       await target.applyUniversalSource(opts);
     }
+  }
+
+  public async listDisplays(): Promise<Array<{ id: string; name: string; primary: boolean }>> {
+    const target = this.primary as CaptureBackend & {
+      listDisplays?: () => Promise<Array<{ id: string; name: string; primary: boolean }>>;
+    };
+    return typeof target.listDisplays === 'function' ? target.listDisplays() : [];
+  }
+
+  public async getPreviewFrame(target: 'program' | 'webcam', width?: number): Promise<Buffer | null> {
+    const t = this.primary as CaptureBackend & {
+      getPreviewFrame?: (x: 'program' | 'webcam', w?: number) => Promise<Buffer | null>;
+    };
+    return typeof t.getPreviewFrame === 'function' ? t.getPreviewFrame(target, width) : null;
   }
 
   public async listObsVideoDevices(): Promise<Array<{ name: string; id: string }>> {

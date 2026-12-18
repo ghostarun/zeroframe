@@ -137,6 +137,37 @@ export function createCaptureRouter(ctx: ControllerContext): Router {
     }
   });
 
+  /** Displays OBS can capture for Full Display recording (primary first). */
+  router.get('/displays', async (_req, res) => {
+    const b = ctx.backend as unknown as {
+      listDisplays?: () => Promise<Array<{ id: string; name: string; primary: boolean }>>;
+    };
+    try {
+      res.json({ displays: typeof b.listDisplays === 'function' ? await b.listDisplays() : [] });
+    } catch (err) {
+      res.status(503).json({ error: err instanceof Error ? err.message : String(err), displays: [] });
+    }
+  });
+
+  /**
+   * Live preview: a JPEG of exactly what OBS is recording right now (`target=program`, default)
+   * or of the webcam input (`target=webcam`). 204 when OBS is offline / no frame.
+   */
+  router.get('/preview', async (req, res) => {
+    const target = req.query.target === 'webcam' ? 'webcam' : 'program';
+    const width = Number(req.query.width) || 640;
+    const b = ctx.backend as unknown as {
+      getPreviewFrame?: (t: 'program' | 'webcam', w?: number) => Promise<Buffer | null>;
+    };
+    const frame = typeof b.getPreviewFrame === 'function' ? await b.getPreviewFrame(target, width).catch(() => null) : null;
+    res.setHeader('Cache-Control', 'no-store');
+    if (!frame) {
+      res.status(204).end();
+      return;
+    }
+    res.type('image/jpeg').send(frame);
+  });
+
   router.get('/video-settings', async (_req, res) => {
     try {
       const b = ctx.backend as unknown as {

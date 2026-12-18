@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type CSSProperties } from 'react';
+import { capturePreviewUrl } from '../api';
 
 type Channel = 'mic' | 'discord';
 type GatePreset = 'quiet_room' | 'wind_fan' | 'loud_keyboard' | 'custom';
@@ -189,12 +190,54 @@ function GateEditor({ channel, title, cfg, onChange }: { channel: Channel; title
 function PositionPreview({ cfg }: { cfg: WebcamConfig }) {
   const p = previewPos(cfg);
   const radius = cfg.shape === 'circle' ? '50%' : cfg.shape === 'rounded' ? 10 : 2;
+  const [frame, setFrame] = useState<string | null>(null);
+  const [noSignal, setNoSignal] = useState(false);
+  const camOn = cfg.enabled && Boolean(cfg.deviceName);
+
+  // Real camera frames straight from the OBS webcam input (~1 fps, only while this card is visible).
+  useEffect(() => {
+    if (!camOn) {
+      setFrame(null);
+      return undefined;
+    }
+    let cancelled = false;
+    let busy = false;
+    const tick = () => {
+      if (busy || document.visibilityState !== 'visible') return;
+      busy = true;
+      fetch(capturePreviewUrl('webcam', 480), { cache: 'no-store' })
+        .then(async (r) => {
+          if (cancelled) return;
+          if (r.status === 204 || !r.ok) {
+            setNoSignal(true);
+            return;
+          }
+          const url = URL.createObjectURL(await r.blob());
+          setFrame((prev) => {
+            if (prev) URL.revokeObjectURL(prev);
+            return url;
+          });
+          setNoSignal(false);
+        })
+        .catch(() => !cancelled && setNoSignal(true))
+        .finally(() => {
+          busy = false;
+        });
+    };
+    tick();
+    const id = window.setInterval(tick, 1000);
+    return () => {
+      cancelled = true;
+      window.clearInterval(id);
+    };
+  }, [camOn, cfg.deviceName]);
+
   return (
     <div
-      aria-label="Webcam position preview"
+      aria-label="Webcam live preview and position"
       style={{
         position: 'relative',
-        width: 240,
+        width: 320,
         aspectRatio: '16 / 9',
         background: 'linear-gradient(135deg, #14161f, #0b0c12)',
         border: '1px solid var(--border)',
@@ -211,18 +254,33 @@ function PositionPreview({ cfg }: { cfg: WebcamConfig }) {
           width: `${p.w}%`,
           height: `${p.h}%`,
           borderRadius: radius,
-          background: 'rgba(124,92,255,0.45)',
+          background: frame ? '#000' : 'rgba(124,92,255,0.45)',
           opacity: Math.max(0.15, cfg.opacity / 100),
           border: cfg.borderAccent ? '2px solid var(--accent)' : '1px solid rgba(255,255,255,0.25)',
           boxSizing: 'border-box',
+          overflow: 'hidden',
           display: 'grid',
           placeItems: 'center',
-          fontSize: 12,
+          fontSize: 11,
           color: 'var(--ink)',
-          transform: cfg.mirrorHorizontal ? 'scaleX(-1)' : undefined,
         }}
       >
-        <span style={{ transform: cfg.mirrorHorizontal ? 'scaleX(-1)' : undefined }}>CAM</span>
+        {frame ? (
+          <img
+            src={frame}
+            alt="Live webcam"
+            style={{
+              width: '100%',
+              height: '100%',
+              objectFit: 'cover',
+              transform: cfg.mirrorHorizontal ? 'scaleX(-1)' : undefined,
+            }}
+          />
+        ) : (
+          <span style={{ textAlign: 'center', padding: 2 }}>
+            {!camOn ? 'CAM off' : noSignal ? 'No signal' : 'CAM…'}
+          </span>
+        )}
       </div>
     </div>
   );
@@ -415,7 +473,7 @@ export default function AudioWebcamCard({ onToast }: AudioWebcamCardProps) {
           </div>
 
           <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-            <div style={label}>Live preview (16:9)</div>
+            <div style={label}>Webcam preview (live camera, on-screen position)</div>
             <PositionPreview cfg={cam} />
           </div>
         </div>

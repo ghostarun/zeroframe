@@ -177,6 +177,7 @@ export function listVideoDevices(ffmpegPath = process.env.ZEROFRAME_FFMPEG_PATH 
 /** Webcam surface of the capture backend (OBS-backed; optional on mock backends). */
 export interface WebcamBackendLike {
   listObsVideoDevices?(): Promise<Array<{ name: string; id: string }>>;
+  getPreviewFrame?(target: 'program' | 'webcam', width?: number): Promise<Buffer | null>;
   applyWebcamOverlay?(
     cfg: WebcamConfig,
     opts?: { canvas?: { width: number; height: number } },
@@ -256,6 +257,26 @@ export class WebcamOverlayService {
     this.persist();
     return { config: this.get(), obs: await this.applyToObs() };
   }
+
+  /**
+   * Live webcam frame (JPEG) for the Studio preview. If OBS lost the webcam input (e.g. OBS restarted
+   * after an unclean shutdown and rolled its scenes back), re-create it from the saved config once.
+   */
+  async previewFrame(width = 480): Promise<Buffer | null> {
+    const b = this.backend;
+    if (!b || typeof b.getPreviewFrame !== 'function') return null;
+    const first = await b.getPreviewFrame('webcam', width).catch(() => null);
+    if (first || !this.config.enabled || !this.config.deviceName) return first;
+    const now = Date.now();
+    if (now - this.lastRestoreMs < 10_000) return null; // don't hammer OBS while a camera warms up
+    this.lastRestoreMs = now;
+    const applied = await this.applyToObs();
+    if (!applied.applied) return null;
+    await new Promise((r) => setTimeout(r, 900)); // DirectShow needs a moment to deliver the first frame
+    return b.getPreviewFrame('webcam', width).catch(() => null);
+  }
+
+  private lastRestoreMs = 0;
 
   /** Best-effort: transform + visibility of the webcam scene item in the current program scene. */
   async applyToObs(): Promise<WebcamApplyResult> {

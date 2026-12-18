@@ -1,4 +1,5 @@
 import { execFile, spawn } from 'node:child_process';
+import { launchDetachedWindowsApp } from '../services/detachedLaunch.js';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -1006,7 +1007,7 @@ export function createSystemRouter(ctx: ControllerContext): Router {
   });
 
   // ---- Guided 1-Click Launchers & Installer for OBS Studio & RTSS (strictly allowlisted) ----
-  router.post('/system/launch-obs', (req, res) => {
+  router.post('/system/launch-obs', async (req, res) => {
     if (isLibraryReadOnly()) {
       res.status(403).json({ ok: false, error: 'Canary is read-only — launching OBS is disabled in Canary.', code: 'canary_read_only' });
       return;
@@ -1020,13 +1021,9 @@ export function createSystemRouter(ctx: ControllerContext): Router {
     const args = ['--disable-shutdown-check'];
     if (minimizeToTray) args.unshift('--minimize-to-tray');
     try {
-      const child = spawn(obsPath, args, {
-        cwd: path.dirname(obsPath),
-        detached: true,
-        stdio: 'ignore',
-      });
-      child.unref();
-      res.json({ ok: true, launched: obsPath, minimizeToTray });
+      // Launch outside ZeroFrame's kill-on-close job so quitting ZeroFrame never hard-kills OBS.
+      const how = await launchDetachedWindowsApp(obsPath, args);
+      res.json({ ok: true, launched: obsPath, minimizeToTray, via: how });
     } catch (err) {
       res.status(500).json({ ok: false, error: err instanceof Error ? err.message : String(err) });
     }

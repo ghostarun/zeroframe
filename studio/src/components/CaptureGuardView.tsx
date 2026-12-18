@@ -38,6 +38,7 @@ import type {
 } from '../types';
 import { GuidedSetupAndOptimizer } from './GuidedSetupAndOptimizer';
 import { GameHubPanel } from './GameHubPanel';
+import { LivePreviewPanel } from './LivePreviewPanel';
 import { ErrorBoundary } from './ErrorBoundary';
 
 const LazyUniversalCaptureCard = lazy(() => import('./UniversalCaptureCard'));
@@ -596,6 +597,9 @@ export function CaptureGuardView(props: CaptureGuardViewProps) {
       {/* ========================================================================
           DEDICATED TOP-LEVEL CAPTURE WORKSPACE (Clean Ready-to-Play Console)
          ======================================================================== */}
+      {workspace === 'capture' && (
+        <LivePreviewPanel status={props.status} matchDetector={md} />
+      )}
       {workspace === 'capture' && (
         <div className="zf-capture-subtabs" role="tablist" aria-label="Capture sections">
           <button
