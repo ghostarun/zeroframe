@@ -1313,6 +1313,28 @@ export function CaptureGuardView(props: CaptureGuardViewProps) {
                 <h2 style={{ margin: 0 }}>2nd-Monitor Widget &amp; Telemetry</h2>
               </div>
 
+              <div className="zf-setting-row">
+                <span>Show widget on 2nd monitor</span>
+                <button
+                  type="button"
+                  className={`zf-switch ${props.widgetPrefs.Visible ? '' : 'off'}`}
+                  aria-pressed={props.widgetPrefs.Visible}
+                  onClick={() => props.onUpdateWidgetPrefs?.({ Visible: !props.widgetPrefs!.Visible })}
+                />
+              </div>
+
+              <div className="zf-setting-row" style={{ marginBottom: 12 }}>
+                <span>Auto-hide when not in a game</span>
+                <button
+                  type="button"
+                  className={`zf-switch ${props.widgetPrefs.OnlyShowInGame ? '' : 'off'}`}
+                  aria-pressed={props.widgetPrefs.OnlyShowInGame}
+                  onClick={() =>
+                    props.onUpdateWidgetPrefs?.({ OnlyShowInGame: !props.widgetPrefs!.OnlyShowInGame })
+                  }
+                />
+              </div>
+
               <div className="zf-quality-grid" role="group" aria-label="Telemetry impact mode">
                 {(
                   [
@@ -1351,8 +1373,7 @@ export function CaptureGuardView(props: CaptureGuardViewProps) {
                   ? 'Ultra-light strip: shows recording status & clips count during game only — pauses RTSS FPS reads and all perf logging.'
                   : props.widgetPrefs.TelemetryMode === 'live_metrics'
                     ? 'Shows recording status, clips count & live FPS on your 2nd monitor without writing perf logs to disk.'
-                    : 'Shows live metrics, recording status & clips count, and records FPS drops & focus-steal events for post-game review.'}{' '}
-                <span style={{ color: 'var(--ink-dim)' }}>(Enable &amp; Auto-Hide toggles live on the Capture tab.)</span>
+                    : 'Shows live metrics, recording status & clips count, and records FPS drops & focus-steal events for post-game review.'}
               </div>
 
               <div className="zf-setting-row">
