@@ -13,6 +13,8 @@ import {
   createUniversalCaptureManager,
   createUniversalCaptureRouter,
 } from './routes/universalCapture.js';
+import { createAudioWebcamRouter, createAudioWebcamServices } from './routes/audioWebcam.js';
+import type { ListVideoDevicesFn } from './services/webcamOverlay.js';
 import { createAudioDeathLabRouter } from './lab/routesAudioDeath.js';
 import { createWarCrosshairLabRouter } from './lab/routesWarCrosshair.js';
 import { createCoachMapReviewLabRouter } from './lab/routesCoachMapReview.js';
@@ -42,6 +44,8 @@ function resolveGameIconCacheDir(ctx: ControllerContext): string {
 export interface CreateAppOptions {
   /** Inject Windows Integration / FPS AI services (tests: mocked registry/shortcut/PowerShell hooks). */
   windowsAndFpsAi?: WindowsAndFpsAiRouterOptions;
+  /** Inject webcam device enumeration (tests). */
+  listVideoDevices?: ListVideoDevicesFn;
 }
 
 export function createApp(ctx: ControllerContext, appOpts: CreateAppOptions = {}): Express {
@@ -128,6 +132,11 @@ export function createApp(ctx: ControllerContext, appOpts: CreateAppOptions = {}
   // Universal Capture sessions count as "game active" so background jobs pause in unsupported games too.
   ctx.gameWatcher.addExtraActiveProvider(() => universalCapture.getStatus().active === true);
   app.use('/api/capture/universal', createUniversalCaptureRouter(universalCapture));
+  // Noise Gate (Mic + Discord) and Webcam Overlay config (loopback-only; must mount before /api/capture)
+  app.use(
+    '/api/capture/av',
+    createAudioWebcamRouter(createAudioWebcamServices(ctx, { listDevices: appOpts.listVideoDevices })),
+  );
   app.use('/api/capture', createCaptureRouter(ctx));
   app.use('/api/exports', createExportsRouter(ctx));
   app.use('/api/stream', ctx.streamExtension.router);

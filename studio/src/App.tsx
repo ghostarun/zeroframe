@@ -26,7 +26,7 @@ import {
   VolumeX,
   X,
 } from 'lucide-react';
-import { api, subscribeEvents } from './api';
+import { api, subscribeEvents, getFpsAiDiagnosticsPack } from './api';
 import { AudioRack } from './components/AudioRack';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { useEscapeKey } from './useEscapeKey';
@@ -58,6 +58,7 @@ const WeeklyRecapModal = lazy(() =>
 const SquadHubView = lazy(() => import('./components/SquadHubView'));
 const WayfinderSpotlightOverlay = lazy(() => import('./components/WayfinderSpotlightOverlay'));
 const UniversalCaptureCard = lazy(() => import('./components/UniversalCaptureCard'));
+const AudioWebcamCard = lazy(() => import('./components/AudioWebcamCard'));
 const WindowsAndFpsAiCard = lazy(() => import('./components/WindowsAndFpsAiCard'));
 const WAYFINDER_TABS: readonly StudioTab[] = ['sessions', 'reels', 'capture', 'stream', 'squad', 'settings'];
 import type {
@@ -1517,6 +1518,7 @@ export function App() {
   const backend = status?.backend;
   const isRecording = Boolean(backend?.recordingActive);
   const obsConnected = Boolean(backend?.connected);
+  const isStreamingLive = obsConnected && backend?.streamingActive === true;
   const totalFavorites = useMemo(
     () => matches.reduce((sum, m) => sum + (m.favorite_count ?? 0), 0),
     [matches],
@@ -1761,6 +1763,28 @@ export function App() {
         onSelect: () => setTab('capture'),
       },
       {
+        id: 'copy-fps-ai-prompt',
+        group: 'Performance',
+        title: 'Copy FPS AI Prompt',
+        description: 'Copies the FPS Optimization AI prompt (PC specs + OBS data) to your clipboard and jumps to Settings to paste it into ChatGPT / Claude / Gemini.',
+        location: 'Settings › FPS Optimization AI',
+        keywords: 'copy fps ai prompt llm chatgpt claude gemini optimize diagnostics pack',
+        icon: 'fps',
+        onSelect: () => {
+          openSettingsSection('optimizer');
+          void getFpsAiDiagnosticsPack()
+            .then(async (res) => {
+              try {
+                await navigator.clipboard.writeText(res.markdownPrompt);
+                notify('FPS AI prompt copied — paste into ChatGPT / Claude / Gemini', 'mint');
+              } catch {
+                notify('Clipboard blocked — use “Copy Pastable AI / LLM Prompt” in Settings');
+              }
+            })
+            .catch(() => notify('Could not build FPS AI prompt — use the Settings card'));
+        },
+      },
+      {
         id: 'fps-guard-check',
         group: 'Performance',
         title: 'Run FPS Guard Health Check Now',
@@ -1783,7 +1807,7 @@ export function App() {
         },
       },
     ],
-    [selectedClip, selectedMatch, notify],
+    [selectedClip, selectedMatch, notify, openSettingsSection],
   );
 
   return (
@@ -1861,16 +1885,14 @@ export function App() {
             onClick={() => setTab('stream')}
           >
             Stream
-            <span
-              className="zf-nav-count"
-              style={
-                settings?.streamExtensionEnabled
-                  ? { color: 'var(--mint)' }
-                  : { opacity: 0.6 }
-              }
-            >
-              {settings?.streamExtensionEnabled ? 'ON' : 'OFF'}
-            </span>
+            {isStreamingLive && (
+              <span
+                className="zf-nav-count zf-nav-live"
+                title="Streaming live to your platform right now"
+              >
+                LIVE
+              </span>
+            )}
           </button>
           <button
             type="button"
@@ -2131,17 +2153,37 @@ export function App() {
 
           <button
             type="button"
-            className={`zf-status-pill ${isRecording ? 'recording' : obsConnected ? '' : 'offline'}`}
+            className={`zf-status-pill ${
+              !obsConnected
+                ? 'offline'
+                : isStreamingLive || isRecording
+                  ? 'recording'
+                  : backend?.replayBufferActive
+                    ? ''
+                    : 'warn'
+            }`}
             style={{ cursor: 'pointer', background: undefined }}
-            title={obsConnected ? 'Open Capture dashboard' : 'OBS offline — click for Quick Setup Wayfinder'}
+            title={
+              !obsConnected
+                ? 'OBS offline — click for Quick Setup Wayfinder'
+                : isStreamingLive || isRecording
+                  ? 'OBS is live / recording — open Capture dashboard'
+                  : backend?.replayBufferActive
+                    ? 'OBS connected and replay buffer armed — open Capture dashboard'
+                    : 'OBS connected but replay buffer is not armed — open Capture dashboard'
+            }
             onClick={() => (obsConnected ? setTab('capture') : setWayfinderOpen(true))}
           >
             <span className="zf-status-dot" />
-            {isRecording
-              ? 'Recording'
-              : obsConnected
-                ? 'Ready'
-                : 'OBS Offline · Setup'}
+            {!obsConnected
+              ? 'Needs OBS'
+              : isStreamingLive
+                ? 'LIVE'
+                : isRecording
+                  ? 'Recording'
+                  : backend?.replayBufferActive
+                    ? 'Ready'
+                    : 'Arm Replay'}
           </button>
         </div>
       </header>
@@ -2922,8 +2964,9 @@ export function App() {
       {tab === 'capture' && (
         <ErrorBoundary name="Universal Capture">
           <Suspense fallback={<div style={{ padding: 16, color: 'var(--ink-muted)' }}>Loading Universal Capture…</div>}>
-            <div style={{ padding: '16px 24px 0' }}>
+            <div style={{ padding: '16px 24px 0', display: 'flex', flexDirection: 'column', gap: 16 }}>
               <UniversalCaptureCard onToast={(message, tone) => notify(message, tone === 'accent' ? 'accent' : 'mint')} />
+              <AudioWebcamCard />
             </div>
           </Suspense>
         </ErrorBoundary>

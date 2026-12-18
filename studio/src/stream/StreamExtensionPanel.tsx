@@ -14,11 +14,14 @@ import {
   Monitor,
   Radio,
   RefreshCw,
+  RotateCcw,
+  Trophy,
+  Swords,
+  Flame,
   ShieldAlert,
   Smartphone,
   Sparkles,
   Tv,
-  Zap,
 } from 'lucide-react';
 
 interface StreamMacro {
@@ -84,6 +87,12 @@ export default function StreamExtensionPanel() {
   const [statusMsg, setStatusMsg] = useState<{ text: string; tone: 'ok' | 'err' } | null>(null);
   const [showBeginnerGuide, setShowBeginnerGuide] = useState(false);
   const [showAdvancedToken, setShowAdvancedToken] = useState(false);
+  const [confirmMacroId, setConfirmMacroId] = useState<string | null>(null);
+  useEffect(() => {
+    if (!confirmMacroId) return;
+    const t = setTimeout(() => setConfirmMacroId(null), 3000);
+    return () => clearTimeout(t);
+  }, [confirmMacroId]);
 
   const refresh = useCallback(async () => {
     try {
@@ -289,7 +298,7 @@ export default function StreamExtensionPanel() {
               OBS {obsOk ? 'connected' : 'not connected'}
             </span>
             {st && (
-              <span className="mono" style={{ fontSize: 11.5, color: st.lagWarning ? '#facc15' : 'var(--ink-muted)' }}>
+              <span className="mono" style={{ fontSize: 12, fontVariantNumeric: 'tabular-nums', color: st.lagWarning ? '#facc15' : 'var(--ink-muted)' }}>
                 Dropped {st.outputSkippedFrames}/{st.outputTotalFrames} · CPU {st.cpuUsagePct.toFixed(1)}%
               </span>
             )}
@@ -556,7 +565,7 @@ export default function StreamExtensionPanel() {
             overflow: 'hidden',
           }}
         >
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: 11 }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: 12 }}>
             <span
               style={{
                 display: 'inline-flex',
@@ -579,7 +588,8 @@ export default function StreamExtensionPanel() {
                 borderRadius: 6,
                 background: 'rgba(0,0,0,0.6)',
                 border: '1px solid rgba(255,255,255,0.12)',
-                fontSize: 11,
+                fontVariantNumeric: 'tabular-nums',
+                fontSize: 12,
                 fontWeight: 700,
               }}
             >
@@ -598,7 +608,7 @@ export default function StreamExtensionPanel() {
             </div>
           </div>
 
-          <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 10.5, color: '#9ca3af' }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 12, color: '#9ca3af' }}>
             <span>Theme: {THEME_OPTIONS.find((t) => t.id === state?.theme)?.label ?? 'Astra Coral'}</span>
             <span>{state?.connectedClients ?? 0} OBS source(s) live</span>
           </div>
@@ -736,9 +746,9 @@ export default function StreamExtensionPanel() {
                 >
                   <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', fontWeight: 700, fontSize: 13 }}>
                     <span>{sc.label}</span>
-                    {active && <span style={{ fontSize: 10, color: sc.badgeColor }}>ACTIVE</span>}
+                    {active && <span style={{ fontSize: 12, color: sc.badgeColor }}>ACTIVE</span>}
                   </div>
-                  <div style={{ fontSize: 11.5, color: 'var(--ink-muted)', marginTop: 3 }}>{sc.hint}</div>
+                  <div style={{ fontSize: 12, color: 'var(--ink-muted)', marginTop: 3 }}>{sc.hint}</div>
                 </button>
               );
             })}
@@ -752,10 +762,11 @@ export default function StreamExtensionPanel() {
                 alignItems: 'center',
                 gap: 6,
                 padding: '5px 10px',
-                borderRadius: 8,
+                borderRadius: 10,
                 background: 'var(--bg-card)',
                 border: '1px solid var(--border)',
                 fontSize: 12,
+                fontVariantNumeric: 'tabular-nums',
               }}
             >
               <span style={{ color: 'var(--ink-muted)' }}>Score:</span>
@@ -765,7 +776,7 @@ export default function StreamExtensionPanel() {
               <button
                 type="button"
                 className="zf-btn"
-                style={{ padding: '2px 7px', fontSize: 11 }}
+                style={{ padding: '2px 8px', fontSize: 12 }}
                 onClick={async () => {
                   try {
                     const fresh = await fetch('/api/stream/state').then((r) => r.json()).catch(() => null);
@@ -785,7 +796,7 @@ export default function StreamExtensionPanel() {
               <button
                 type="button"
                 className="zf-btn"
-                style={{ padding: '2px 7px', fontSize: 11 }}
+                style={{ padding: '2px 8px', fontSize: 12 }}
                 onClick={async () => {
                   try {
                     const fresh = await fetch('/api/stream/state').then((r) => r.json()).catch(() => null);
@@ -804,35 +815,63 @@ export default function StreamExtensionPanel() {
               </button>
             </div>
 
-            {state.macros.map((m) => (
-              <button
-                key={m.id}
-                type="button"
-                className="zf-btn"
-                style={{
-                  fontSize: 12,
-                  padding: '6px 11px',
-                  borderColor: 'rgba(255,255,255,0.16)',
-                  fontWeight: 650,
-                }}
-                title={m.description}
-                onClick={async () => {
-                  try {
-                    const res = await post(`/api/stream/macros/${encodeURIComponent(m.id)}/run`);
-                    if (res?.state) setState(res.state);
-                    setStatusMsg({ text: `Triggered "${m.name}" — ${m.description}`, tone: 'ok' });
-                  } catch (err) {
-                    setStatusMsg({
-                      text: err instanceof Error ? err.message : 'Macro failed',
-                      tone: 'err',
-                    });
-                  }
-                }}
-              >
-                <Zap size={12} style={{ color: 'var(--accent)' }} />
-                {m.shortLabel.trim().toUpperCase() === 'GO LIVE' ? 'LIVE SCENE' : m.shortLabel}
-              </button>
-            ))}
+            {state.macros.map((m) => {
+              const key = `${m.id} ${m.shortLabel}`.toLowerCase();
+              const isReset = /reset/.test(key);
+              const isLiveScene = /go.?live|live.?scene/.test(key);
+              const isClutch = /clutch|ace|highlight|hype/.test(key);
+              const confirming = isReset && confirmMacroId === m.id;
+              const MacroIcon = isReset ? RotateCcw : isLiveScene ? Radio : /ace/.test(key) ? Trophy : /clutch/.test(key) ? Flame : isClutch ? Sparkles : Swords;
+              const label = isLiveScene ? 'Live Scene' : m.shortLabel;
+              const tone = isReset ? '#fb7185' : isLiveScene ? '#34d399' : isClutch ? 'var(--accent)' : 'var(--ink-muted)';
+              return (
+                <button
+                  key={m.id}
+                  type="button"
+                  className="zf-btn"
+                  style={{
+                    fontSize: 12.5,
+                    padding: '6px 12px',
+                    borderRadius: 10,
+                    fontWeight: isLiveScene || isClutch ? 700 : 600,
+                    letterSpacing: 0,
+                    textTransform: 'none',
+                    fontVariantNumeric: 'tabular-nums',
+                    marginLeft: isReset ? 'auto' : undefined,
+                    color: confirming ? '#fff' : isReset ? '#fb7185' : undefined,
+                    background: confirming ? '#e11d48' : isLiveScene ? 'rgba(52,211,153,0.12)' : undefined,
+                    borderColor: confirming
+                      ? '#e11d48'
+                      : isReset
+                        ? 'rgba(251,113,133,0.4)'
+                        : isLiveScene
+                          ? 'rgba(52,211,153,0.5)'
+                          : 'rgba(255,255,255,0.16)',
+                  }}
+                  title={isReset ? `${m.description} (click twice to confirm)` : m.description}
+                  onClick={async () => {
+                    if (isReset && confirmMacroId !== m.id) {
+                      setConfirmMacroId(m.id);
+                      return;
+                    }
+                    setConfirmMacroId(null);
+                    try {
+                      const res = await post(`/api/stream/macros/${encodeURIComponent(m.id)}/run`);
+                      if (res?.state) setState(res.state);
+                      setStatusMsg({ text: `Triggered "${m.name}" — ${m.description}`, tone: 'ok' });
+                    } catch (err) {
+                      setStatusMsg({
+                        text: err instanceof Error ? err.message : 'Macro failed',
+                        tone: 'err',
+                      });
+                    }
+                  }}
+                >
+                  <MacroIcon size={13} style={{ color: confirming ? '#fff' : tone }} />
+                  {confirming ? 'Confirm Reset?' : label}
+                </button>
+              );
+            })}
           </div>
         </div>
       )}

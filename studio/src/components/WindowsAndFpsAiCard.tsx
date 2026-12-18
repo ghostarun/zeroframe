@@ -26,11 +26,12 @@ const card: CSSProperties = {
   flexDirection: 'column',
   gap: 14,
   color: 'var(--ink)',
+  fontVariantNumeric: 'tabular-nums',
 };
 const title: CSSProperties = { fontSize: 15, fontWeight: 700, margin: 0 };
 const sub: CSSProperties = { fontSize: 12, color: 'var(--ink-muted)', margin: '2px 0 0' };
 const sectionLabel: CSSProperties = {
-  fontSize: 11,
+  fontSize: 12,
   letterSpacing: '0.08em',
   textTransform: 'uppercase',
   color: 'var(--ink-dim)',
@@ -64,7 +65,7 @@ const row: CSSProperties = {
   borderRadius: 10,
 };
 const statusPill = (on: boolean): CSSProperties => ({
-  fontSize: 10,
+  fontSize: 12,
   fontWeight: 700,
   padding: '2px 8px',
   borderRadius: 999,

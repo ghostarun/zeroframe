@@ -57,9 +57,10 @@ const card: CSSProperties = {
   flexDirection: 'column',
   gap: 14,
   color: 'var(--ink)',
+  fontVariantNumeric: 'tabular-nums',
 };
 const sectionLabel: CSSProperties = {
-  fontSize: 11,
+  fontSize: 12,
   letterSpacing: '0.08em',
   textTransform: 'uppercase',
   color: 'var(--ink-dim)',
@@ -94,7 +95,7 @@ const input: CSSProperties = {
   fontSize: 13,
 };
 const badge = (color: string): CSSProperties => ({
-  fontSize: 10,
+  fontSize: 12,
   fontWeight: 700,
   padding: '1px 6px',
   borderRadius: 4,
@@ -457,7 +458,7 @@ export default function UniversalCaptureCard({ onToast }: UniversalCaptureCardPr
                   >
                     <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
                       {w.title || prettyName(w.processName)}
-                      <span style={{ color: 'var(--ink-dim)', marginLeft: 6, fontSize: 11 }}>{w.processName}</span>
+                      <span style={{ color: 'var(--ink-dim)', marginLeft: 6, fontSize: 12 }}>{w.processName}</span>
                     </span>
                     <span style={{ flexShrink: 0 }}>
                       {w.isFullscreen && <span style={badge('var(--accent)')}>Fullscreen</span>}

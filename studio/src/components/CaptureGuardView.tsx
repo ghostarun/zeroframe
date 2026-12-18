@@ -207,7 +207,9 @@ export function CaptureGuardView(props: CaptureGuardViewProps) {
         : activeGameId === 'the_finals'
           ? 'THE FINALS'
           : 'PC Capture';
-  const liveMapLabel = md?.detectedMapName || (isRecording ? 'Live Match' : 'Standby (0% GPU)');
+  const obsConnected = Boolean(backend?.connected);
+  const liveMapLabel =
+    md?.detectedMapName || (isRecording ? 'Live Match' : obsConnected ? 'Standby (0% GPU)' : 'Needs OBS');
 
   const audioTracks = props.status?.audioHealth?.tracks ?? [
     { track: 1, name: 'Full mix', muted: false, peakDb: null },
@@ -239,19 +241,37 @@ export function CaptureGuardView(props: CaptureGuardViewProps) {
   return (
     <div className="zf-capture-view">
       {/* Top Astra Live Band (#191A1C) */}
+      {workspace === 'capture' && (
       <div className="zf-live-band">
-        <div className={`zf-rec-dot ${isRecording ? '' : 'idle'}`} />
+        <div
+          className={`zf-rec-dot ${isRecording ? '' : 'idle'}`}
+          style={!isRecording && !obsConnected ? { background: 'var(--amber)', boxShadow: 'none' } : undefined}
+        />
         <div>
           <h1>
             {liveGameName} <span style={{ color: 'var(--ink-muted)' }}>/</span> {liveMapLabel}
           </h1>
           <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginTop: 6, flexWrap: 'wrap' }}>
-            <span className={`zf-auto-tag ${mdEnabled ? '' : 'paused'}`}>
-              ● Match Auto-Detect · {mdEnabled ? md?.state.replace(/_/g, ' ') || 'Armed' : 'Off'}
-              {mdEnabled && md?.lastOcrMode && typeof md.lastOcrMs === 'number'
-                ? ` · ${md.lastOcrMode} ${md.lastOcrMs}ms`
-                : ''}
-            </span>
+            {!obsConnected ? (
+              <span
+                className="zf-auto-tag paused"
+                style={{
+                  color: 'var(--amber)',
+                  borderColor: 'var(--amber)',
+                  background: 'rgba(250, 204, 21, 0.10)',
+                }}
+              >
+                ● Needs OBS
+              </span>
+            ) : (
+              <span className={`zf-auto-tag ${mdEnabled ? '' : 'paused'}`} style={{ fontVariantNumeric: 'tabular-nums' }}>
+                ● {mdEnabled ? 'Ready (F8)' : 'Auto-Detect Off'}
+                {mdEnabled && md?.state ? ` · ${md.state.replace(/_/g, ' ')}` : ''}
+                {mdEnabled && md?.lastOcrMode && typeof md.lastOcrMs === 'number'
+                  ? ` · ${md.lastOcrMode} ${md.lastOcrMs}ms`
+                  : ''}
+              </span>
+            )}
             <span className="mono" style={{ fontSize: 12, color: 'var(--ink-muted)' }}>
               {props.videoSettings.outputHeight}p{props.videoSettings.fps} · NVENC HEVC
               {activeGameId === 'valorant'
@@ -321,11 +341,12 @@ export function CaptureGuardView(props: CaptureGuardViewProps) {
               Save Replay (F8)
             </button>
           )}
-          <button type="button" className="zf-cta" onClick={props.onMinimizeToTray}>
+          <button type="button" className="zf-btn zf-btn-ghost" onClick={props.onMinimizeToTray}>
             Minimize to tray ↘
           </button>
         </div>
       </div>
+      )}
 
       {/* Clean 4-Tab Bar ONLY inside Settings workspace (Capture & Stream stay single-purpose and clutter-free!) */}
       {workspace === 'settings' && (
