@@ -499,6 +499,33 @@ export function CaptureGuardView(props: CaptureGuardViewProps) {
               </span>
             </div>
             <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+              <span style={{ fontSize: 11.5, color: 'var(--ink-muted)' }}>Capture mode</span>
+              <div className="zf-choice" role="group" aria-label="Capture mode">
+                <button
+                  type="button"
+                  className={mode === 'session_continuous' ? 'active' : ''}
+                  title="Recommended: records continuously from game launch to exit and locates match spans, map, and W/L offline with zero live OCR stops."
+                  onClick={() => props.onModeChange('session_continuous')}
+                >
+                  Continuous session
+                </button>
+                <button
+                  type="button"
+                  className={mode === 'full_match' ? 'active' : ''}
+                  title="Uses live HUD OCR to start/stop per match (skips menus & queues)."
+                  onClick={() => props.onModeChange('full_match')}
+                >
+                  Full match
+                </button>
+                <button
+                  type="button"
+                  className={mode === 'competitive_replay' ? 'active' : ''}
+                  title="RAM replay buffer — press F8 to save the last 2 minutes."
+                  onClick={() => props.onModeChange('competitive_replay')}
+                >
+                  Replay buffer
+                </button>
+              </div>
               {!props.preflight?.obsInstalled && props.onInstallObs && (
                 <button type="button" className="zf-cta" onClick={() => void props.onInstallObs?.()}>
                   <Download size={12} />
@@ -993,38 +1020,8 @@ export function CaptureGuardView(props: CaptureGuardViewProps) {
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
             <h2 style={{ margin: 0 }}>Advanced Capture Rules &amp; Audio Calibration</h2>
             <span style={{ fontSize: 11.5, color: 'var(--ink-muted)' }}>
-              Game Hubs &amp; video quality live in the Capture tab
+              Capture mode, Game Hubs &amp; video quality live in the Capture tab
             </span>
-          </div>
-
-          <div className="zf-setting-row">
-            <span>Capture mode</span>
-            <div className="zf-choice" role="group" aria-label="Capture mode">
-              <button
-                type="button"
-                className={mode === 'session_continuous' ? 'active' : ''}
-                title="Recommended: records continuously from game launch to exit and locates match spans, map, and W/L offline with zero live OCR stops."
-                onClick={() => props.onModeChange('session_continuous')}
-              >
-                Continuous session
-              </button>
-              <button
-                type="button"
-                className={mode === 'full_match' ? 'active' : ''}
-                title="Uses live HUD OCR to start/stop per match (skips menus & queues)."
-                onClick={() => props.onModeChange('full_match')}
-              >
-                Full match
-              </button>
-              <button
-                type="button"
-                className={mode === 'competitive_replay' ? 'active' : ''}
-                title="RAM replay buffer — press F8 to save the last 2 minutes."
-                onClick={() => props.onModeChange('competitive_replay')}
-              >
-                Replay buffer
-              </button>
-            </div>
           </div>
 
           <div className="zf-setting-row">

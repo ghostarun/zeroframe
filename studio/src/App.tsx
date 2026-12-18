@@ -2170,9 +2170,26 @@ export function App() {
                   ? 'OBS is live / recording — open Capture dashboard'
                   : backend?.replayBufferActive
                     ? 'OBS connected and replay buffer armed — open Capture dashboard'
-                    : 'OBS connected but replay buffer is not armed — open Capture dashboard'
+                    : 'OBS connected but replay buffer is not armed — click to arm Replay Buffer'
             }
-            onClick={() => (obsConnected ? setTab('capture') : setWayfinderOpen(true))}
+            onClick={async () => {
+              if (!obsConnected) {
+                setWayfinderOpen(true);
+                return;
+              }
+              if (!isStreamingLive && !isRecording && !backend?.replayBufferActive) {
+                try {
+                  await api.setCaptureMode({ mode: 'competitive_replay' });
+                  await refreshSystem();
+                  notify('Replay Buffer armed — press F8 anytime to save!', 'mint');
+                } catch (err) {
+                  notify(err instanceof Error ? err.message : 'Could not arm Replay Buffer');
+                  setTab('capture');
+                }
+                return;
+              }
+              setTab('capture');
+            }}
           >
             <span className="zf-status-dot" />
             {!obsConnected
@@ -3018,7 +3035,7 @@ export function App() {
             try {
               await api.setCaptureMode({ mode });
               await refreshSystem();
-              notify(`Capture mode set to ${mode === 'full_match' ? 'Full match' : 'Replay buffer'}`, 'mint');
+              notify(`Capture mode set to ${mode === 'full_match' ? 'Full match' : mode === 'session_continuous' ? 'Continuous session' : 'Replay buffer'}`, 'mint');
             } catch (err) {
               notify(err instanceof Error ? err.message : 'Mode change failed');
             }
