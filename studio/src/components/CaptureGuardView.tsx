@@ -7,7 +7,9 @@ import {
   FolderOpen,
   Gamepad2,
   MessageSquare,
+  Mic,
   Monitor,
+  Package,
   RefreshCw,
   ShieldCheck,
   Sliders,
@@ -35,6 +37,13 @@ import type {
 } from '../types';
 import { GuidedSetupAndOptimizer } from './GuidedSetupAndOptimizer';
 import { GameHubPanel } from './GameHubPanel';
+import { ErrorBoundary } from './ErrorBoundary';
+
+const LazyUniversalCaptureCard = lazy(() => import('./UniversalCaptureCard'));
+const LazyAudioWebcamCard = lazy(() => import('./AudioWebcamCard'));
+const LazyWindowsAndFpsAiCard = lazy(() => import('./WindowsAndFpsAiCard'));
+
+type SettingsTabId = 'obs' | 'alerts' | 'optimizer' | 'system' | 'windows_ai';
 
 // True Vite code-split lazy import: 0 KB downloaded/parsed while ZeroFrame Stream Extension is OFF!
 const LazyStreamExtensionPanel = lazy(() => import('../stream/StreamExtensionPanel'));
@@ -101,8 +110,9 @@ interface CaptureGuardViewProps {
   onOpenExternalUrl?: (url: string) => void;
   onWidgetTroubleshoot?: (action: 'test_spawn' | 'snap_secondary' | 'snap_primary' | 'reset_defaults') => void;
   onOpenWayfinder?: () => void;
-  onNavigateSettings?: (section: 'obs' | 'alerts' | 'optimizer' | 'system') => void;
-  initialSettingsTab?: 'obs' | 'alerts' | 'optimizer' | 'system';
+  onNavigateSettings?: (section: SettingsTabId) => void;
+  onToast?: (message: string, tone?: 'accent' | 'mint') => void;
+  initialSettingsTab?: SettingsTabId;
   initialSettingsTabNonce?: number;
   onToggleAlertChannels?: (patch: {
     enabled?: boolean;
@@ -151,9 +161,8 @@ const QUALITY_PRESET_ORDER = ['compact', 'balanced', 'high', 'ultra_light_0fps']
 
 export function CaptureGuardView(props: CaptureGuardViewProps) {
   const workspace = props.workspace ?? 'capture';
-  const [settingsTab, setSettingsTab] = useState<'obs' | 'alerts' | 'optimizer' | 'system'>(
-    props.initialSettingsTab ?? 'obs',
-  );
+  const [settingsTab, setSettingsTab] = useState<SettingsTabId>(props.initialSettingsTab ?? 'obs');
+  const [captureTab, setCaptureTab] = useState<'games' | 'window' | 'audio'>('games');
   const [busyAction, setBusyAction] = useState(false);
   const [backupBusy, setBackupBusy] = useState(false);
   const [backupMsg, setBackupMsg] = useState<string | null>(null);
@@ -391,6 +400,16 @@ export function CaptureGuardView(props: CaptureGuardViewProps) {
             <Sliders size={14} />
             Storage, Audio &amp; Support
           </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={settingsTab === 'windows_ai'}
+            className={`zf-capture-subtab ${settingsTab === 'windows_ai' ? 'active' : ''}`}
+            onClick={() => setSettingsTab('windows_ai')}
+          >
+            <Package size={14} />
+            Windows &amp; AI Pack
+          </button>
         </div>
       )}
 
@@ -471,6 +490,71 @@ export function CaptureGuardView(props: CaptureGuardViewProps) {
           DEDICATED TOP-LEVEL CAPTURE WORKSPACE (Clean Ready-to-Play Console)
          ======================================================================== */}
       {workspace === 'capture' && (
+        <div className="zf-capture-subtabs" role="tablist" aria-label="Capture sections">
+          <button
+            type="button"
+            role="tab"
+            aria-selected={captureTab === 'games'}
+            className={`zf-capture-subtab ${captureTab === 'games' ? 'active' : ''}`}
+            onClick={() => setCaptureTab('games')}
+          >
+            <Gamepad2 size={14} />
+            Games &amp; Mode
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={captureTab === 'window'}
+            className={`zf-capture-subtab ${captureTab === 'window' ? 'active' : ''}`}
+            onClick={() => setCaptureTab('window')}
+          >
+            <Monitor size={14} />
+            Any App / Window
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={captureTab === 'audio'}
+            className={`zf-capture-subtab ${captureTab === 'audio' ? 'active' : ''}`}
+            onClick={() => setCaptureTab('audio')}
+          >
+            <Mic size={14} />
+            Audio Gate &amp; Webcam
+          </button>
+        </div>
+      )}
+
+      {workspace === 'capture' && captureTab === 'window' && (
+        <div style={{ padding: '0 24px 20px' }}>
+          <ErrorBoundary name="Universal Capture">
+            <Suspense fallback={<div style={{ padding: 16, color: 'var(--ink-muted)' }}>Loading Universal Capture…</div>}>
+              <LazyUniversalCaptureCard onToast={props.onToast} />
+            </Suspense>
+          </ErrorBoundary>
+        </div>
+      )}
+
+      {workspace === 'capture' && captureTab === 'audio' && (
+        <div style={{ padding: '0 24px 20px' }}>
+          <ErrorBoundary name="Audio Gate & Webcam">
+            <Suspense fallback={<div style={{ padding: 16, color: 'var(--ink-muted)' }}>Loading Audio Gate &amp; Webcam…</div>}>
+              <LazyAudioWebcamCard onToast={props.onToast} />
+            </Suspense>
+          </ErrorBoundary>
+        </div>
+      )}
+
+      {workspace === 'settings' && settingsTab === 'windows_ai' && (
+        <div style={{ padding: '0 24px 20px' }}>
+          <ErrorBoundary name="Windows & FPS AI">
+            <Suspense fallback={<div style={{ padding: 16, color: 'var(--ink-muted)' }}>Loading Windows &amp; FPS AI tools…</div>}>
+              <LazyWindowsAndFpsAiCard onToast={props.onToast} />
+            </Suspense>
+          </ErrorBoundary>
+        </div>
+      )}
+
+      {workspace === 'capture' && captureTab === 'games' && (
         <>
           <div className={`zf-ready-banner ${props.preflight?.overallReady ? 'ok' : 'warn'}`}>
             <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>

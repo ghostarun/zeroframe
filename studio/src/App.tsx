@@ -58,9 +58,6 @@ const WeeklyRecapModal = lazy(() =>
 );
 const SquadHubView = lazy(() => import('./components/SquadHubView'));
 const WayfinderSpotlightOverlay = lazy(() => import('./components/WayfinderSpotlightOverlay'));
-const UniversalCaptureCard = lazy(() => import('./components/UniversalCaptureCard'));
-const AudioWebcamCard = lazy(() => import('./components/AudioWebcamCard'));
-const WindowsAndFpsAiCard = lazy(() => import('./components/WindowsAndFpsAiCard'));
 const WAYFINDER_TABS: readonly StudioTab[] = ['sessions', 'reels', 'capture', 'stream', 'squad', 'settings'];
 import type {
   ActiveInactivityCountdown,
@@ -373,14 +370,14 @@ export function App() {
   const [sessionAlertsOpen, setSessionAlertsOpen] = useState(false);
   const [wayfinderOpen, setWayfinderOpen] = useState(false);
   const wayfinderAutoCheckedRef = useRef(false);
-  const [settingsInitialTab, setSettingsInitialTab] = useState<'obs' | 'alerts' | 'optimizer' | 'system'>('obs');
+  const [settingsInitialTab, setSettingsInitialTab] = useState<'obs' | 'alerts' | 'optimizer' | 'system' | 'windows_ai'>('obs');
   const [settingsTabNonce, setSettingsTabNonce] = useState(0);
   const [widgetTroubleshootFeedback, setWidgetTroubleshootFeedback] = useState<{
     ok: boolean;
     message: string;
     ts: number;
   } | null>(null);
-  const openSettingsSection = useCallback((section: 'obs' | 'alerts' | 'optimizer' | 'system') => {
+  const openSettingsSection = useCallback((section: 'obs' | 'alerts' | 'optimizer' | 'system' | 'windows_ai') => {
     setSettingsInitialTab(section);
     setSettingsTabNonce((n) => n + 1);
     setTab('settings');
@@ -1810,7 +1807,7 @@ export function App() {
         keywords: 'copy fps ai prompt llm chatgpt claude gemini optimize diagnostics pack',
         icon: 'fps',
         onSelect: () => {
-          openSettingsSection('optimizer');
+          openSettingsSection('windows_ai');
           void getFpsAiDiagnosticsPack()
             .then(async (res) => {
               try {
@@ -3067,6 +3064,7 @@ export function App() {
           widgetTroubleshootFeedback={widgetTroubleshootFeedback}
           onOpenWayfinder={() => setWayfinderOpen(true)}
           onNavigateSettings={(section) => openSettingsSection(section)}
+          onToast={(message, tone) => notify(message, tone === 'accent' ? 'accent' : 'mint')}
           status={status}
           settings={settings}
           onToggleAlertChannels={async (patch) => {
@@ -3452,28 +3450,6 @@ export function App() {
           </Suspense>
         </ErrorBoundary>
 
-      {/* UNIVERSAL CAPTURE & AUDIO/WEBCAM (Capture tab, below Capture Mode & Game Hubs) */}
-      {tab === 'capture' && (
-        <ErrorBoundary name="Universal Capture">
-          <Suspense fallback={<div style={{ padding: 16, color: 'var(--ink-muted)' }}>Loading Universal Capture…</div>}>
-            <div style={{ padding: '0 24px 24px', display: 'flex', flexDirection: 'column', gap: 16 }}>
-              <UniversalCaptureCard onToast={(message, tone) => notify(message, tone === 'accent' ? 'accent' : 'mint')} />
-              <AudioWebcamCard />
-            </div>
-          </Suspense>
-        </ErrorBoundary>
-      )}
-
-      {/* WINDOWS LAUNCH & FPS AI PACK (Settings tab only; lazy chunk keeps App.js lean) */}
-      {tab === 'settings' && (
-        <ErrorBoundary name="Windows & FPS AI">
-          <Suspense fallback={<div style={{ padding: 16, color: 'var(--ink-muted)' }}>Loading Windows &amp; FPS AI tools…</div>}>
-            <div style={{ padding: '16px 24px 24px' }}>
-              <WindowsAndFpsAiCard onToast={(message, tone) => notify(message, tone === 'accent' ? 'accent' : 'mint')} />
-            </div>
-          </Suspense>
-        </ErrorBoundary>
-      )}
         </div>
       )}
 
