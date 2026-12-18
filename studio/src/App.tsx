@@ -2977,8 +2977,9 @@ export function App() {
         </ErrorBoundary>
       )}
 
-      {/* TAB 3 / 4 / 5: CAPTURE · STREAM · SETTINGS (Lazy-loaded Dedicated Workspaces) */}
+      {/* TAB 3 / 4 / 5: CAPTURE · STREAM · SETTINGS (Single scrollable workspace container) */}
       {(tab === 'capture' || tab === 'stream' || tab === 'settings') && (
+        <div style={{ flex: 1, minHeight: 0, overflowY: 'auto', display: 'flex', flexDirection: 'column' }}>
         <ErrorBoundary name="Workspace">
           <Suspense fallback={<div style={{ padding: 32, color: 'var(--ink-muted)' }}>Loading workspace…</div>}>
             <CaptureGuardView
@@ -3373,7 +3374,6 @@ export function App() {
         />
           </Suspense>
         </ErrorBoundary>
-      )}
 
       {/* UNIVERSAL CAPTURE & AUDIO/WEBCAM (Capture tab, below Capture Mode & Game Hubs) */}
       {tab === 'capture' && (
@@ -3396,6 +3396,8 @@ export function App() {
             </div>
           </Suspense>
         </ErrorBoundary>
+      )}
+        </div>
       )}
 
       {wayfinderOpen && (
