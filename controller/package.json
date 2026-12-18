@@ -1,6 +1,6 @@
 {
   "name": "zeroframe-controller",
-  "version": "8.1.0",
+  "version": "8.2.0",
   "description": "ZeroFrame headless capture controller daemon, SQLite store, and FFmpeg smart exporter",
   "type": "module",
   "engines": { "node": ">=22.5.0" },
