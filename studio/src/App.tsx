@@ -2977,18 +2977,6 @@ export function App() {
         </ErrorBoundary>
       )}
 
-      {/* UNIVERSAL CAPTURE (Capture tab only; lazy chunk keeps App.js lean) */}
-      {tab === 'capture' && (
-        <ErrorBoundary name="Universal Capture">
-          <Suspense fallback={<div style={{ padding: 16, color: 'var(--ink-muted)' }}>Loading Universal Capture…</div>}>
-            <div style={{ padding: '16px 24px 0', display: 'flex', flexDirection: 'column', gap: 16 }}>
-              <UniversalCaptureCard onToast={(message, tone) => notify(message, tone === 'accent' ? 'accent' : 'mint')} />
-              <AudioWebcamCard />
-            </div>
-          </Suspense>
-        </ErrorBoundary>
-      )}
-
       {/* TAB 3 / 4 / 5: CAPTURE · STREAM · SETTINGS (Lazy-loaded Dedicated Workspaces) */}
       {(tab === 'capture' || tab === 'stream' || tab === 'settings') && (
         <ErrorBoundary name="Workspace">
@@ -3383,6 +3371,18 @@ export function App() {
             }
           }}
         />
+          </Suspense>
+        </ErrorBoundary>
+      )}
+
+      {/* UNIVERSAL CAPTURE & AUDIO/WEBCAM (Capture tab, below Capture Mode & Game Hubs) */}
+      {tab === 'capture' && (
+        <ErrorBoundary name="Universal Capture">
+          <Suspense fallback={<div style={{ padding: 16, color: 'var(--ink-muted)' }}>Loading Universal Capture…</div>}>
+            <div style={{ padding: '0 24px 24px', display: 'flex', flexDirection: 'column', gap: 16 }}>
+              <UniversalCaptureCard onToast={(message, tone) => notify(message, tone === 'accent' ? 'accent' : 'mint')} />
+              <AudioWebcamCard />
+            </div>
           </Suspense>
         </ErrorBoundary>
       )}
