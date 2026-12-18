@@ -8,6 +8,8 @@ import type {
   GameId,
   GameProfilePolicy,
   ObsTelemetryStats,
+  RecordingFormat,
+  RecordingFormatResult,
   SavedReplayResult,
   StreamStartOptions,
   StreamTarget,
@@ -289,6 +291,18 @@ export class MockCaptureBackend implements CaptureBackend {
     this.policy = resolveGameProfilePolicy(game, captureMethodOverride);
     this.emit({ type: 'profile_changed', policy: this.policy });
     return this.policy;
+  }
+
+  private recordingFormat: RecordingFormat = 'mkv';
+
+  async setRecordingFormat(format: RecordingFormat): Promise<RecordingFormatResult> {
+    this.recordingFormat = format;
+    return {
+      ok: true,
+      format,
+      appliedToObs: false,
+      note: 'Mock backend: preference saved, no OBS to configure.',
+    };
   }
 
   async getAudioHealth(): Promise<AudioHealthReport> {

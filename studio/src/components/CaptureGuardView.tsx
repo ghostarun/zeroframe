@@ -164,6 +164,36 @@ export function CaptureGuardView(props: CaptureGuardViewProps) {
   const [settingsTab, setSettingsTab] = useState<SettingsTabId>(props.initialSettingsTab ?? 'obs');
   const [captureTab, setCaptureTab] = useState<'games' | 'window' | 'audio'>('games');
   const [busyAction, setBusyAction] = useState(false);
+  const [recFormat, setRecFormat] = useState<'mkv' | 'mp4'>(props.settings?.recordingFormat ?? 'mkv');
+  const [recFormatBusy, setRecFormatBusy] = useState(false);
+  useEffect(() => {
+    let cancelled = false;
+    api
+      .getRecordingFormat()
+      .then((r) => {
+        if (!cancelled) setRecFormat(r.format);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+  const changeRecFormat = async (next: 'mkv' | 'mp4') => {
+    if (next === recFormat || recFormatBusy) return;
+    const prev = recFormat;
+    setRecFormat(next);
+    setRecFormatBusy(true);
+    try {
+      const r = await api.setRecordingFormat(next);
+      const label = next === 'mkv' ? 'MKV (Crash-Safe)' : 'MP4 (Instant Share)';
+      props.onToast?.(r.appliedToObs ? `Recording format: ${label}` : `Recording format saved: ${label} — ${r.note ?? 'applies on next OBS connect'}`, 'mint');
+    } catch (err) {
+      setRecFormat(prev);
+      props.onToast?.(err instanceof Error ? err.message : 'Could not change recording format', 'accent');
+    } finally {
+      setRecFormatBusy(false);
+    }
+  };
   const [backupBusy, setBackupBusy] = useState(false);
   const [backupMsg, setBackupMsg] = useState<string | null>(null);
   const [autoAudioOn, setAutoAudioOn] = useState<boolean>(
@@ -608,6 +638,27 @@ export function CaptureGuardView(props: CaptureGuardViewProps) {
                   onClick={() => props.onModeChange('competitive_replay')}
                 >
                   Replay buffer
+                </button>
+              </div>
+              <span style={{ fontSize: 11.5, color: 'var(--ink-muted)', marginLeft: 6 }}>Recording format</span>
+              <div className="zf-choice" role="group" aria-label="Recording format">
+                <button
+                  type="button"
+                  className={recFormat === 'mkv' ? 'active' : ''}
+                  disabled={recFormatBusy}
+                  title="MKV survives crashes and power loss — recommended."
+                  onClick={() => void changeRecFormat('mkv')}
+                >
+                  MKV (Crash-Safe)
+                </button>
+                <button
+                  type="button"
+                  className={recFormat === 'mp4' ? 'active' : ''}
+                  disabled={recFormatBusy}
+                  title="Fragmented MP4 — plays and uploads anywhere instantly, still resilient to crashes."
+                  onClick={() => void changeRecFormat('mp4')}
+                >
+                  MP4 (Instant Share)
                 </button>
               </div>
               {!props.preflight?.obsInstalled && props.onInstallObs && (

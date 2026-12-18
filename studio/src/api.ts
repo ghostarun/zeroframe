@@ -529,6 +529,41 @@ export const api = {
     }>(`/api/clips/${encodeURIComponent(clipId)}/scan-audio`, { method: 'POST' }),
   getClipWaveform: (clipId: string) =>
     request<{ clipId: string; peaks: number[] }>(`/api/clips/${encodeURIComponent(clipId)}/waveform`),
+  getRecordingFormat: () => request<{ format: 'mkv' | 'mp4' }>('/api/capture/recording-format'),
+  setRecordingFormat: (format: 'mkv' | 'mp4') =>
+    request<{
+      ok: boolean;
+      format: 'mkv' | 'mp4';
+      appliedToObs: boolean;
+      obsValue?: string;
+      note?: string;
+    }>('/api/capture/recording-format', {
+      method: 'POST',
+      body: JSON.stringify({ format }),
+    }),
+  convertClip: (body: {
+    matchId: string;
+    clipId?: string;
+    targetFormat: 'mp4' | 'mkv' | 'mov';
+    replaceOriginal?: boolean;
+  }) =>
+    request<{
+      ok: boolean;
+      matchId: string;
+      clipId: string;
+      format: 'mp4' | 'mkv' | 'mov';
+      sourcePath: string;
+      outputPath: string;
+      folder: string;
+      sizeBytes: number;
+      elapsedMs: number;
+      usedFallback: boolean;
+      replaced: boolean;
+      originalDeleted: boolean;
+    }>('/api/media/convert', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
   getVideoSettings: () =>
     request<{ baseWidth: number; baseHeight: number; outputWidth: number; outputHeight: number; fps: number }>(
       '/api/capture/video-settings',

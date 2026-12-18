@@ -6,6 +6,8 @@ import type {
   GameId,
   GameProfilePolicy,
   ObsTelemetryStats,
+  RecordingFormat,
+  RecordingFormatResult,
   SavedReplayResult,
   StreamStartOptions,
 } from '../types.js';
@@ -248,6 +250,19 @@ export class ResilientBackendProxy implements CaptureBackend {
       }>;
     };
     return typeof p.getAudioRepairLog === 'function' ? p.getAudioRepairLog() : [];
+  }
+
+  public async setRecordingFormat(format: RecordingFormat): Promise<RecordingFormatResult> {
+    const p = this.primary as CaptureBackend;
+    if (typeof p.setRecordingFormat === 'function') {
+      return p.setRecordingFormat(format);
+    }
+    return {
+      ok: true,
+      format,
+      appliedToObs: false,
+      note: 'Capture backend does not manage OBS recording format; preference saved.',
+    };
   }
 
   public async getVideoSettings(): Promise<{

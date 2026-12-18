@@ -98,6 +98,7 @@ async function main(): Promise<void> {
       lanSrtPort: settings.lanSrtPort,
       mediaProbe,
     });
+    obsBackend.setPreferredRecordingFormat(settings.recordingFormat ?? 'mkv');
     const proxy = new ResilientBackendProxy({
       primary: obsBackend,
       // In full_match mode, wait for MatchDetector to confirm a live match instead of recording menu/queue on connect

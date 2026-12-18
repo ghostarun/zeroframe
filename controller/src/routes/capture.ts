@@ -2,7 +2,14 @@ import { Router } from 'express';
 import type { ControllerContext } from '../context.js';
 import { isLibraryReadOnly } from '../paths.js';
 import { validateSrtHost } from '../services/security.js';
-import type { CaptureMethod, CaptureMode, GameId, StreamTarget } from '../types.js';
+import type {
+  CaptureMethod,
+  CaptureMode,
+  GameId,
+  RecordingFormat,
+  RecordingFormatResult,
+  StreamTarget,
+} from '../types.js';
 
 const VALID_MODES = new Set<CaptureMode>(['competitive_replay', 'full_match', 'session_continuous']);
 const VALID_GAMES = new Set<GameId>(['overwatch2', 'valorant', 'the_finals', 'marvel_rivals', 'aaa_generic']);
@@ -87,6 +94,44 @@ export function createCaptureRouter(ctx: ControllerContext): Router {
       }
 
       res.json({ mode: nextMode, status, session });
+    } catch (err) {
+      res.status(500).json({ error: err instanceof Error ? err.message : String(err) });
+    }
+  });
+
+  router.get('/recording-format', (_req, res) => {
+    res.json({ format: ctx.db.getSettings().recordingFormat ?? 'mkv' });
+  });
+
+  router.post('/recording-format', async (req, res) => {
+    try {
+      const raw = typeof req.body?.format === 'string' ? req.body.format.trim().toLowerCase() : '';
+      if (raw !== 'mkv' && raw !== 'mp4') {
+        res.status(400).json({ error: "Invalid format. Expected 'mkv' or 'mp4'." });
+        return;
+      }
+      const format: RecordingFormat = raw;
+      // Always persist the preference first, even if OBS is offline/recording.
+      ctx.db.updateSettings({ recordingFormat: format });
+      const b = ctx.backend as unknown as {
+        setRecordingFormat?: (f: RecordingFormat) => Promise<RecordingFormatResult>;
+      };
+      let result: RecordingFormatResult;
+      if (typeof b.setRecordingFormat === 'function') {
+        try {
+          result = await b.setRecordingFormat(format);
+        } catch (err) {
+          result = {
+            ok: true,
+            format,
+            appliedToObs: false,
+            note: `Preference saved; OBS apply failed: ${err instanceof Error ? err.message : String(err)}`,
+          };
+        }
+      } else {
+        result = { ok: true, format, appliedToObs: false, note: 'Preference saved.' };
+      }
+      res.json(result);
     } catch (err) {
       res.status(500).json({ error: err instanceof Error ? err.message : String(err) });
     }

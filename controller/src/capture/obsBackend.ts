@@ -19,6 +19,8 @@ import type {
   GameId,
   GameProfilePolicy,
   ObsTelemetryStats,
+  RecordingFormat,
+  RecordingFormatResult,
   SavedReplayResult,
   StreamStartOptions,
   StreamTarget,
@@ -1288,6 +1290,71 @@ export class ObsWebsocketBackend implements CaptureBackend {
     return { url, password };
   }
 
+  /** Saved preference applied on every (re)connect. */
+  private preferredRecordingFormat: RecordingFormat = 'mkv';
+
+  public setPreferredRecordingFormat(format: RecordingFormat): void {
+    this.preferredRecordingFormat = format === 'mp4' ? 'mp4' : 'mkv';
+  }
+
+  private async writeObsRecordingFormat(format: RecordingFormat): Promise<string | null> {
+    const candidates = format === 'mp4' ? ['fragmented_mp4', 'mp4'] : ['mkv'];
+    const legacy = format === 'mp4' ? 'mp4' : 'mkv';
+    for (const value of candidates) {
+      let wroteAny = false;
+      for (const category of ['SimpleOutput', 'AdvOut']) {
+        try {
+          await this.obs.call('SetProfileParameter', {
+            parameterCategory: category,
+            parameterName: 'RecFormat2',
+            parameterValue: value,
+          });
+          wroteAny = true;
+          await this.obs.call('SetProfileParameter', {
+            parameterCategory: category,
+            parameterName: 'RecFormat',
+            parameterValue: legacy,
+          });
+        } catch {
+          // Category/param may be unsupported by this OBS build; judged by wroteAny below.
+        }
+      }
+      if (wroteAny) return value;
+    }
+    return null;
+  }
+
+  async setRecordingFormat(format: RecordingFormat): Promise<RecordingFormatResult> {
+    const fmt: RecordingFormat = format === 'mp4' ? 'mp4' : 'mkv';
+    this.preferredRecordingFormat = fmt;
+    if (!this.connected) {
+      return {
+        ok: true,
+        format: fmt,
+        appliedToObs: false,
+        note: 'OBS is offline — preference saved and will be applied on next connect.',
+      };
+    }
+    if (this.recordingActive) {
+      return {
+        ok: true,
+        format: fmt,
+        appliedToObs: false,
+        note: 'OBS is recording — preference saved and will apply after the current recording stops.',
+      };
+    }
+    const obsValue = await this.writeObsRecordingFormat(fmt);
+    if (!obsValue) {
+      return {
+        ok: true,
+        format: fmt,
+        appliedToObs: false,
+        note: 'OBS rejected the recording format change — preference saved and will retry on next connect.',
+      };
+    }
+    return { ok: true, format: fmt, appliedToObs: true, obsValue };
+  }
+
   async connect(): Promise<void> {
     try {
       const creds = this.resolveLocalObsCredentials();
@@ -1305,6 +1372,9 @@ export class ObsWebsocketBackend implements CaptureBackend {
       await this.syncStateFromObs(true);
       await this.pollObsStats();
       this.startStatsPolling();
+      if (!this.recordingActive) {
+        await this.writeObsRecordingFormat(this.preferredRecordingFormat).catch(() => null);
+      }
       this.emit({ type: 'connected', status: this.snapshotStatus() });
     } catch (err) {
       this.stopStatsPolling();

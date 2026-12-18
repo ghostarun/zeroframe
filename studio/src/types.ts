@@ -1063,6 +1063,7 @@ export interface ZeroFrameSettings {
   maxFpsSuspendOcrInMatch?: boolean;
   playerName?: string;
   scannerHighlightMode?: ScannerHighlightMode;
+  recordingFormat?: 'mkv' | 'mp4';
   queueAlertsEnabled?: boolean;
   queueAlertLocalChime?: boolean;
   queueAlertAutoFocus?: boolean;

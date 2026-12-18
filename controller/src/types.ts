@@ -440,8 +440,20 @@ export interface ExportRecord {
 
 export type ScannerHighlightMode = 'all' | 'personal_only' | 'weighted';
 
+export type RecordingFormat = 'mkv' | 'mp4';
+
+export interface RecordingFormatResult {
+  ok: boolean;
+  format: RecordingFormat;
+  appliedToObs: boolean;
+  /** OBS container value actually written (e.g. 'fragmented_mp4'), when applied. */
+  obsValue?: string;
+  note?: string;
+}
+
 export interface ZeroFrameSettings {
   mode: CaptureMode;
+  recordingFormat?: RecordingFormat;
   replaySeconds: number;
   maxStorageGb: number;
   obsWsUrl: string;

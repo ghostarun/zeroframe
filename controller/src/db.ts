@@ -85,6 +85,7 @@ export function getDefaultSettings(): ZeroFrameSettings {
     process.env.ZEROFRAME_CLIPS_DIR || path.join(os.homedir(), 'Videos', 'ZeroFrame');
   return {
     mode: 'competitive_replay',
+    recordingFormat: 'mkv',
     replaySeconds: 120,
     maxStorageGb: 30,
     obsWsUrl: process.env.OBS_WS_URL || 'ws://127.0.0.1:4455',
@@ -684,6 +685,7 @@ export class ZeroFrameDB {
 
     return {
       mode: (str('mode', defaults.mode) as CaptureMode) || 'competitive_replay',
+      recordingFormat: str('recordingFormat', defaults.recordingFormat ?? 'mkv') === 'mp4' ? 'mp4' : 'mkv',
       replaySeconds: num('replaySeconds', defaults.replaySeconds),
       maxStorageGb: num('maxStorageGb', defaults.maxStorageGb),
       obsWsUrl: str('obsWsUrl', defaults.obsWsUrl),

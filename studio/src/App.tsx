@@ -12,6 +12,7 @@ import {
   Eye,
   Film,
   FolderOpen,
+  Repeat,
   Palette,
   Pause,
   Pencil,
@@ -34,6 +35,7 @@ import { useEscapeKey } from './useEscapeKey';
 import { PlayerTelestrator } from './components/PlayerTelestrator';
 import { ALERTS_PROMPT_SUPPRESS_KEY, SessionAlertsPrompt } from './components/SessionAlertsPrompt';
 import { MatchSidebar } from './components/MatchSidebar';
+import { ConvertClipModal } from './components/ConvertClipModal';
 import { PrecisionTimeline } from './components/PrecisionTimeline';
 import { TiltChip } from './components/TiltChip';
 import { WayfinderPalette, type WayfinderAction } from './components/WayfinderPalette';
@@ -340,6 +342,7 @@ export function App() {
   const [filmstripStatus, setFilmstripStatus] = useState<'loading' | 'ready' | 'deferred_game_active' | 'unavailable'>('loading');
   const [videoProxyClipId, setVideoProxyClipId] = useState<string | null>(null);
   const [renamingActiveClip, setRenamingActiveClip] = useState(false);
+  const [convertOpen, setConvertOpen] = useState(false);
   const [draftActiveClipTitle, setDraftActiveClipTitle] = useState('');
 
   // Audio Rack & Export state
@@ -2493,8 +2496,17 @@ export function App() {
                           <button
                             type="button"
                             className="zf-btn zf-btn-ghost"
-                            title={selectedClip.pinned ? 'Unpin clip' : 'Pin clip'}
-                            style={selectedClip.pinned ? { color: 'var(--accent)' } : undefined}
+                            title="Convert this video to MP4 / MKV / MOV"
+                            disabled={!selectedMatch}
+                            onClick={() => setConvertOpen(true)}
+                          >
+                            <Repeat size={12} />
+                            Convert Format
+                          </button>
+                          <button
+                            type="button"
+                            className="zf-btn zf-btn-ghost"
+                            title={selectedClip.pinned ? 'Unpin clip' : 'Pin clip'}                            style={selectedClip.pinned ? { color: 'var(--accent)' } : undefined}
                             onClick={() => void handleTogglePin()}
                           >
                             <Pin size={12} />
@@ -3456,8 +3468,19 @@ export function App() {
       {wayfinderOpen && (
         <ErrorBoundary name="Setup Wayfinder">
         <Suspense fallback={null}>
-          <SetupWayfinderModal
-        open={wayfinderOpen}
+          <ConvertClipModal
+            open={convertOpen && Boolean(selectedMatch && selectedClip)}
+            matchId={selectedMatch?.id ?? ''}
+            clipId={selectedClip?.id}
+            filePath={selectedClip?.file_path ?? ''}
+            onClose={() => setConvertOpen(false)}
+            onRevealFolder={handleRevealFile}
+            onConverted={(r) => {
+              notify(`Converted to ${r.format.toUpperCase()}`, 'mint');
+              void refreshMatches();
+            }}
+          />
+          <SetupWayfinderModal        open={wayfinderOpen}
         preflight={preflight}
         optimizer={optimizer}
         fpsGuard={fpsGuard}

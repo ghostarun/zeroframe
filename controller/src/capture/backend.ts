@@ -7,6 +7,8 @@ import type {
   GameId,
   GameProfilePolicy,
   ObsTelemetryStats,
+  RecordingFormat,
+  RecordingFormatResult,
   SavedReplayResult,
   StreamStartOptions,
 } from '../types.js';
@@ -61,6 +63,10 @@ export interface CaptureBackend {
   ): Promise<GameProfilePolicy>;
   getAudioHealth(): Promise<AudioHealthReport>;
   getObsStats?(): Promise<ObsTelemetryStats | null>;
+  /** Select OBS recording container (mkv crash-safe / mp4 instant share). */
+  setRecordingFormat?(format: RecordingFormat): Promise<RecordingFormatResult>;
+  /** Persist-friendly container selection for OBS recordings (mkv crash-safe / mp4 instant share). */
+  setRecordingFormat?(format: RecordingFormat): Promise<RecordingFormatResult>;
   getCurrentRecordingPath?(): string | null;
   getLiveDiscordCorrelation?(windowMs?: number): LiveDiscordMeterCorrelation;
   startStream(opts?: StreamStartOptions): Promise<CaptureStatus>;

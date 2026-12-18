@@ -19,6 +19,11 @@ import {
 } from '../services/quota.js';
 import { getCacheRoot, isLibraryReadOnly } from '../paths.js';
 import { isPathInsideRoot } from '../services/security.js';
+import {
+  ClipConvertError,
+  convertMatchClip,
+  isConvertTargetFormat,
+} from '../services/clipConverter.js';
 import { deleteLabRowsForClip } from '../lab/labDb.js';
 import { detectLongVodChapters } from '../services/vodTailScanner.js';
 
@@ -692,6 +697,48 @@ export function createMediaRouter(ctx: ControllerContext): Router {
       preservedSharedClips: result.preservedSharedClipIds?.length ?? 0,
       filesDeleted,
     });
+  });
+
+  router.post('/media/convert', async (req, res) => {
+    if (isLibraryReadOnly()) {
+      res.status(403).json({
+        error: 'Canary is read-only — converting clips is disabled.',
+        code: 'canary_read_only',
+      });
+      return;
+    }
+    const matchId = typeof req.body?.matchId === 'string' ? req.body.matchId.trim() : '';
+    const targetFormat = typeof req.body?.targetFormat === 'string' ? req.body.targetFormat.trim().toLowerCase() : '';
+    if (!matchId) {
+      res.status(400).json({ error: 'matchId is required.' });
+      return;
+    }
+    if (!isConvertTargetFormat(targetFormat)) {
+      res.status(400).json({ error: "targetFormat must be 'mp4', 'mkv', or 'mov'." });
+      return;
+    }
+    try {
+      const result = await convertMatchClip({
+        db: ctx.db,
+        clipsDir: ctx.db.getSettings().clipsDir,
+        matchId,
+        clipId: typeof req.body?.clipId === 'string' ? req.body.clipId : undefined,
+        targetFormat,
+        replaceOriginal: req.body?.replaceOriginal === true,
+      });
+      if (result.replaced) {
+        const updated = ctx.db.getMatchSummary(matchId);
+        if (updated) ctx.sse.broadcast('match.updated', { match: updated });
+        ctx.sse.broadcast('clip.updated', { clipId: result.clipId });
+      }
+      res.json({ ok: true, ...result });
+    } catch (err) {
+      if (err instanceof ClipConvertError) {
+        res.status(err.status).json({ error: err.message, code: err.code });
+      } else {
+        res.status(500).json({ error: err instanceof Error ? err.message : String(err) });
+      }
+    }
   });
 
   router.post('/matches/:id/merge', (req, res) => {
