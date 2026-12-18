@@ -29,7 +29,8 @@ import {
 } from './services/valorantLogWatcher.js';
 import type { CaptureMode, ClipRecord, GameId, SessionRecord } from './types.js';
 import { SquadService, defaultSquadStateDir, type SquadServiceOptions } from './squad/squadService.js';
-import { getOutputRoot } from './paths.js';
+import { getOutputRoot, isLibraryReadOnly } from './paths.js';
+import { organizeSavedClipFile } from './services/clipOrganizer.js';
 
 export interface ControllerContextOptions {
   db: ZeroFrameDB;
@@ -813,6 +814,14 @@ export class ControllerContext {
     if (saved.filePath) {
       this.rememberHandledReplayPath(saved.filePath);
     }
+    if (!isLibraryReadOnly()) {
+      finalPath = organizeSavedClipFile(finalPath, this.db.getSettings().clipsDir, {
+        game: status.game,
+        mode: 'Replay',
+        timestamp: new Date(saved.createdAt),
+      });
+      this.rememberHandledReplayPath(finalPath);
+    }
 
     const baseName = path.basename(finalPath, path.extname(finalPath));
     const replayOffsetSec =
@@ -1163,7 +1172,7 @@ export class ControllerContext {
     }
   }
 
-  private beginMatchFinalizing(matchId: string, startedMs: number | null, sessionId: string | null): void {
+  public beginMatchFinalizing(matchId: string, startedMs: number | null, sessionId: string | null): void {
     if (this.finalizingTimer) {
       clearTimeout(this.finalizingTimer);
       this.finalizingTimer = null;
@@ -1230,6 +1239,16 @@ export class ControllerContext {
     const matchId = this.activeMatchId ?? this.finalizingMatchId;
     const matchStartMs = this.activeMatchId ? this.activeMatchStartedMs : this.finalizingMatchStartedMs;
     const wasFinalizing = !this.activeMatchId && Boolean(this.finalizingMatchId);
+    if (!isLibraryReadOnly() && ev.filePath && fs.existsSync(ev.filePath)) {
+      ev = {
+        ...ev,
+        filePath: organizeSavedClipFile(ev.filePath, this.db.getSettings().clipsDir, {
+          game: ev.game,
+          mode: 'Match',
+          timestamp: new Date(ev.createdAt),
+        }),
+      };
+    }
     const baseName = path.basename(ev.filePath, path.extname(ev.filePath));
     const existsOnDisk = Boolean(ev.filePath && fs.existsSync(ev.filePath));
     const realSize = existsOnDisk ? fs.statSync(ev.filePath).size : ev.sizeBytes;

@@ -10,7 +10,9 @@ import {
   UniversalCaptureError,
   UniversalCaptureManager,
   backendRecordingHooks,
+  createContextSessionCatalog,
   type UniversalBackendLike,
+  type UniversalCatalogContext,
   type UniversalCaptureMethod,
   type UniversalCaptureMode,
 } from '../capture/universalCapture.js';
@@ -34,6 +36,7 @@ export function createUniversalCaptureManager(ctx: ControllerContext): Universal
   const dbPath = ctx.db.dbPath;
   return new UniversalCaptureManager({
     events: ctx.sse,
+    catalog: createContextSessionCatalog(ctx as unknown as UniversalCatalogContext),
     hooks: backendRecordingHooks(ctx.backend as unknown as UniversalBackendLike),
     profilesPath:
       dbPath && dbPath !== ':memory:'

@@ -6,6 +6,7 @@ import { execFile } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import type { CaptureMode, GameId } from '../types.js';
 
 export type UniversalCaptureMode = 'focused_window' | 'specific_window' | 'display_fullscreen';
 export type UniversalCaptureMethod = 'wgc' | 'display';
@@ -347,17 +348,35 @@ export interface UniversalBackendLike {
   getStatus(): Promise<{ connected: boolean; recordingActive: boolean }>;
   startFullMatch(opts?: { game?: 'aaa_generic' }): Promise<unknown>;
   stopFullMatch(): Promise<unknown>;
-  applyUniversalSource?(source: UniversalObsSource): Promise<void>;
+  switchGameProfile?(game: 'aaa_generic'): Promise<unknown>;
+  applyUniversalSource?(opts: {
+    mode: string;
+    captureMethod: 'wgc' | 'display';
+    processName?: string;
+    windowTitle?: string;
+  }): Promise<void>;
 }
 
 export function backendRecordingHooks(backend: UniversalBackendLike): UniversalRecordingHooks {
   return {
-    async startRecording(source) {
+    async startRecording(_source, state) {
       try {
         const st = await backend.getStatus();
         if (!st.connected) return false;
+        // Land on the generic scene FIRST so the universal source is added to the scene that will record.
+        if (typeof backend.switchGameProfile === 'function') {
+          await backend.switchGameProfile('aaa_generic').catch(() => {});
+        }
         if (typeof backend.applyUniversalSource === 'function') {
-          await backend.applyUniversalSource(source).catch(() => {});
+          // Real OBS source switching: monitor_capture for Full Display, WGC window_capture otherwise.
+          await backend
+            .applyUniversalSource({
+              mode: state.mode,
+              captureMethod: state.captureMethod,
+              processName: state.targetProcess ?? undefined,
+              windowTitle: state.targetTitle ?? undefined,
+            })
+            .catch(() => {});
         }
         await backend.startFullMatch({ game: 'aaa_generic' });
         const after = await backend.getStatus();
@@ -381,9 +400,147 @@ export function backendRecordingHooks(backend: UniversalBackendLike): UniversalR
   };
 }
 
+/**
+ * Persists a universal session as a real Sessions-tab session + match so the recording is visible
+ * in the library the moment it stops. Optional: omit for in-memory/test managers.
+ */
+export interface UniversalSessionCatalog {
+  /** Recording actually started: create session + match rows (status `recording`). */
+  onStarted(state: UniversalSessionState): Promise<void> | void;
+  /** About to stop recording: finalize the match and attach bookmarks as markers. */
+  onFinalizing(ending: UniversalSessionState, summary: UniversalSessionSummary): Promise<void> | void;
+}
+
+/** Structural slice of ControllerContext used by the catalog (keeps this module test-friendly). */
+export interface UniversalCatalogContext {
+  db: {
+    createSession(input: { game: GameId; mode: CaptureMode; obsProfile: string }): { id: string };
+    updateSession(id: string, patch: { status?: 'active' | 'completed' | 'aborted'; ended_at?: string }): unknown;
+    createMatch(input: {
+      session_id?: string | null;
+      game: GameId;
+      started_at?: string;
+      status?: 'recording';
+      label_source?: 'inferred';
+    }): { id: string };
+    createMarker(input: {
+      session_id?: string | null;
+      match_id?: string | null;
+      timestamp_sec: number;
+      kind: 'bookmark';
+      label: string;
+      confidence?: number;
+      source: 'manual';
+    }): unknown;
+    updateMatch(id: string, patch: { status?: 'completed'; ended_at?: string }): unknown;
+    getMatch(id: string): unknown;
+  };
+  sse: UniversalEventSink;
+  backend: { getStatus(): Promise<{ obsProfile?: string }> };
+  activeSessionId: string | null;
+  activeMatchId: string | null;
+  activeMatchStartedMs: number | null;
+  beginMatchFinalizing?(matchId: string, startedMs: number | null, sessionId: string | null): void;
+}
+
+export function createContextSessionCatalog(ctx: UniversalCatalogContext): UniversalSessionCatalog {
+  let sessionId: string | null = null;
+  let matchId: string | null = null;
+  let startedMs: number | null = null;
+  // True when this catalog owns ctx.activeSessionId/activeMatchId (so it must release them).
+  let owned = false;
+  return {
+    async onStarted(state) {
+      // A game-watcher match is already recording: never open a duplicate parent.
+      if (ctx.activeMatchId) {
+        owned = false;
+        return;
+      }
+      let obsProfile = 'ZeroFrame-Competitive';
+      try {
+        obsProfile = (await ctx.backend.getStatus()).obsProfile || obsProfile;
+      } catch {
+        // keep default
+      }
+      const game = (state.label || (state.targetProcess || state.targetTitle
+        ? normalizeAppDisplayName(state.targetProcess ?? '', state.targetTitle ?? undefined)
+        : 'Desktop')) as GameId;
+      const startedAt = state.startedAt ?? new Date().toISOString();
+      const session = ctx.db.createSession({ game, mode: 'full_match', obsProfile });
+      const match = ctx.db.createMatch({
+        session_id: session.id,
+        game,
+        started_at: startedAt,
+        status: 'recording',
+        label_source: 'inferred',
+      });
+      sessionId = session.id;
+      matchId = match.id;
+      startedMs = Date.parse(startedAt);
+      owned = true;
+      ctx.activeSessionId = session.id;
+      ctx.activeMatchId = match.id;
+      ctx.activeMatchStartedMs = startedMs;
+      try {
+        ctx.sse.broadcast('match.created', { match: ctx.db.getMatch(match.id) ?? match });
+      } catch {
+        // never break capture on a broadcast failure
+      }
+    },
+    onFinalizing(ending) {
+      if (!owned || !matchId) return;
+      const mId = matchId;
+      const sId = sessionId;
+      const sMs = startedMs;
+      matchId = null;
+      sessionId = null;
+      startedMs = null;
+      owned = false;
+      for (const b of ending.bookmarks) {
+        try {
+          ctx.db.createMarker({
+            session_id: sId,
+            match_id: mId,
+            timestamp_sec: b.offsetSec,
+            kind: 'bookmark',
+            label: b.label,
+            confidence: 1,
+            source: 'manual',
+          });
+        } catch {
+          // best-effort
+        }
+      }
+      // Release the active pointers; persistSegment then attaches the final segment to the finalizing match.
+      ctx.activeMatchId = null;
+      ctx.activeMatchStartedMs = null;
+      ctx.activeSessionId = null;
+      if (sId) {
+        try {
+          ctx.db.updateSession(sId, { status: 'completed', ended_at: new Date().toISOString() });
+        } catch {
+          // best-effort
+        }
+      }
+      if (typeof ctx.beginMatchFinalizing === 'function') {
+        ctx.beginMatchFinalizing(mId, sMs, sId);
+      } else {
+        ctx.db.updateMatch(mId, { status: 'completed', ended_at: new Date().toISOString() });
+      }
+      try {
+        ctx.sse.broadcast('match.updated', { match: ctx.db.getMatch(mId) });
+      } catch {
+        // ignore
+      }
+    },
+  };
+}
+
 export interface UniversalCaptureManagerOptions {
   events?: UniversalEventSink;
   hooks?: UniversalRecordingHooks;
+  /** Creates/finalizes the real Sessions-tab match for each universal recording. */
+  catalog?: UniversalSessionCatalog;
   /** JSON file for custom profiles. Omit for in-memory only (tests). */
   profilesPath?: string;
   windowListRunner?: WindowListRunner;
@@ -541,6 +698,14 @@ export class UniversalCaptureManager {
       throw new UniversalCaptureError(`OBS failed to start recording: ${reason}`, 502);
     }
 
+    if (this.recordingStarted && this.opts.catalog) {
+      try {
+        await this.opts.catalog.onStarted({ ...this.state, bookmarks: [] });
+      } catch {
+        // Library bookkeeping must never abort a live recording.
+      }
+    }
+
     if (autoStopOnExit) this.armExitWatch();
 
     const snapshot = { ...this.state, recording: this.recordingStarted };
@@ -583,6 +748,14 @@ export class UniversalCaptureManager {
     const wasRecording = this.recordingStarted;
     this.recordingStarted = false;
     if (wasRecording) {
+      // Open the finalizing window BEFORE OBS flushes so the final segment attaches to this match.
+      if (this.opts.catalog) {
+        try {
+          await this.opts.catalog.onFinalizing(ending, summary);
+        } catch {
+          // best-effort
+        }
+      }
       try {
         await this.hooks.stopRecording(ending);
       } catch {

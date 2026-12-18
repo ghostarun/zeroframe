@@ -14,6 +14,7 @@ import type {
   CaptureBackendEvent,
   CaptureEventListener,
 } from './backend.js';
+import type { WebcamConfig } from '../services/webcamOverlay.js';
 
 export interface ResilientBackendOptions {
   primary: CaptureBackend;
@@ -364,6 +365,43 @@ export class ResilientBackendProxy implements CaptureBackend {
     };
     if (typeof target.setBrowserSourceOverlayVisible === 'function') {
       return target.setBrowserSourceOverlayVisible(visible, sourceName);
+    }
+    return false;
+  }
+
+  public async applyUniversalSource(opts: {
+    mode: string;
+    captureMethod: 'wgc' | 'display';
+    processName?: string;
+    windowTitle?: string;
+  }): Promise<void> {
+    const target = this.primary as CaptureBackend & {
+      applyUniversalSource?: (o: typeof opts) => Promise<void>;
+    };
+    if (typeof target.applyUniversalSource === 'function') {
+      await target.applyUniversalSource(opts);
+    }
+  }
+
+  public async listObsVideoDevices(): Promise<Array<{ name: string; id: string }>> {
+    const target = this.primary as CaptureBackend & {
+      listObsVideoDevices?: () => Promise<Array<{ name: string; id: string }>>;
+    };
+    if (typeof target.listObsVideoDevices === 'function') {
+      return target.listObsVideoDevices();
+    }
+    return [];
+  }
+
+  public async applyWebcamOverlay(
+    cfg: WebcamConfig,
+    opts?: { canvas?: { width: number; height: number } },
+  ): Promise<boolean> {
+    const target = this.primary as CaptureBackend & {
+      applyWebcamOverlay?: (c: WebcamConfig, o?: { canvas?: { width: number; height: number } }) => Promise<boolean>;
+    };
+    if (typeof target.applyWebcamOverlay === 'function') {
+      return target.applyWebcamOverlay(cfg, opts);
     }
     return false;
   }

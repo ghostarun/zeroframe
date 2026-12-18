@@ -3,6 +3,13 @@ import path from 'node:path';
 import OBSWebSocket, { EventSubscription } from 'obs-websocket-js';
 import { MediaProbeService } from '../services/mediaProbe.js';
 import { validateSrtHost } from '../services/security.js';
+import {
+  WEBCAM_SOURCE_NAME,
+  buildObsWebcamTransform,
+  listVideoDevices,
+  type WebcamConfig,
+} from '../services/webcamOverlay.js';
+import { buildObsUniversalSource, type UniversalCaptureMode } from './universalCapture.js';
 import type {
   AudioHealthReport,
   AudioTrackHealth,
@@ -23,6 +30,9 @@ import {
   DEFAULT_FOUR_TRACK_AUDIO,
   resolveGameProfilePolicy,
 } from './backend.js';
+
+export const UNIVERSAL_DISPLAY_SOURCE = 'ZeroFrame Universal Display';
+export const UNIVERSAL_WINDOW_SOURCE = 'ZeroFrame Universal Window';
 
 /** Capture quality presets. `ultra_light_0fps` is the v8.0.1 competitive 0-FPS-loss preset. */
 export type CaptureQualityPreset = 'compact' | 'balanced' | 'high' | 'ultra_light_0fps';
@@ -2216,6 +2226,234 @@ export class ObsWebsocketBackend implements CaptureBackend {
     const status = this.snapshotStatus();
     this.emit({ type: 'stream_changed', streamingActive: false, status });
     return status;
+  }
+
+  private async currentSceneName(): Promise<string> {
+    const cur = (await this.obs.call('GetCurrentProgramScene')) as { currentProgramSceneName?: string };
+    const name = cur?.currentProgramSceneName || this.policy.obsScene;
+    if (!name) throw new Error('No current OBS scene.');
+    return name;
+  }
+
+  private async findSceneItemId(sceneName: string, sourceName: string): Promise<number | null> {
+    try {
+      const r = (await this.obs.call('GetSceneItemId', { sceneName, sourceName })) as { sceneItemId?: number };
+      return typeof r?.sceneItemId === 'number' ? r.sceneItemId : null;
+    } catch {
+      return null;
+    }
+  }
+
+  /**
+   * Ensures `inputName` (of `inputKind`) is a scene item of `sceneName` with `settings` applied.
+   * Reuses an existing input (even if it lives in another scene), creating it only when missing.
+   */
+  private async ensureSceneInput(
+    sceneName: string,
+    inputName: string,
+    inputKind: string,
+    settings: Record<string, unknown>,
+    enabled: boolean,
+  ): Promise<number> {
+    let itemId = await this.findSceneItemId(sceneName, inputName);
+    if (itemId !== null) {
+      await this.obs.call('SetInputSettings', { inputName, inputSettings: settings, overlay: true });
+    } else {
+      let inputExists = false;
+      try {
+        const list = (await this.obs.call('GetInputList', { inputKind })) as {
+          inputs?: Array<{ inputName?: string }>;
+        };
+        inputExists = (list?.inputs ?? []).some((i) => i.inputName === inputName);
+      } catch {
+        inputExists = false;
+      }
+      if (inputExists) {
+        await this.obs.call('SetInputSettings', { inputName, inputSettings: settings, overlay: true });
+        const added = (await this.obs.call('CreateSceneItem', {
+          sceneName,
+          sourceName: inputName,
+          sceneItemEnabled: enabled,
+        })) as { sceneItemId?: number };
+        itemId = typeof added?.sceneItemId === 'number' ? added.sceneItemId : null;
+      } else {
+        const created = (await this.obs.call('CreateInput', {
+          sceneName,
+          inputName,
+          inputKind,
+          inputSettings: settings,
+          sceneItemEnabled: enabled,
+        })) as { sceneItemId?: number };
+        itemId = typeof created?.sceneItemId === 'number' ? created.sceneItemId : null;
+      }
+      if (itemId === null) itemId = await this.findSceneItemId(sceneName, inputName);
+    }
+    if (itemId === null) throw new Error(`Could not add OBS input "${inputName}" to scene "${sceneName}".`);
+    await this.obs.call('SetSceneItemEnabled', { sceneName, sceneItemId: itemId, sceneItemEnabled: enabled });
+    return itemId;
+  }
+
+  private async setSceneItemEnabledByName(sceneName: string, sourceName: string, enabled: boolean): Promise<void> {
+    const id = await this.findSceneItemId(sceneName, sourceName);
+    if (id === null) return;
+    await this.obs
+      .call('SetSceneItemEnabled', { sceneName, sceneItemId: id, sceneItemEnabled: enabled })
+      .catch(() => {});
+  }
+
+  private async fitSceneItemToCanvas(sceneName: string, sceneItemId: number): Promise<void> {
+    let baseWidth = 1920;
+    let baseHeight = 1080;
+    try {
+      const vid = await this.getVideoSettings();
+      baseWidth = vid.baseWidth || 1920;
+      baseHeight = vid.baseHeight || 1080;
+    } catch {
+      // keep 1920x1080
+    }
+    await this.obs
+      .call('SetSceneItemTransform', {
+        sceneName,
+        sceneItemId,
+        sceneItemTransform: {
+          alignment: 5,
+          positionX: 0,
+          positionY: 0,
+          boundsType: 'OBS_BOUNDS_SCALE_INNER',
+          boundsAlignment: 0,
+          boundsWidth: baseWidth,
+          boundsHeight: baseHeight,
+        },
+      })
+      .catch(() => {});
+  }
+
+  /**
+   * Real OBS source switching for Universal Capture: Full Display records a `monitor_capture`
+   * (never the black Game Capture scene); window modes record a WGC `window_capture`. The inactive
+   * universal source is disabled so only one is ever visible.
+   */
+  public async applyUniversalSource(opts: {
+    mode: string;
+    captureMethod: 'wgc' | 'display';
+    processName?: string;
+    windowTitle?: string;
+  }): Promise<void> {
+    if (!this.connected) throw new Error('OBS WebSocket is not connected.');
+    const sceneName = await this.currentSceneName();
+    const useDisplay = opts.captureMethod === 'display' || opts.mode === 'display_fullscreen';
+
+    if (useDisplay) {
+      const id = await this.ensureSceneInput(
+        sceneName,
+        UNIVERSAL_DISPLAY_SOURCE,
+        'monitor_capture',
+        { monitor: 0, method: 0, capture_cursor: true },
+        true,
+      );
+      await this.fitSceneItemToCanvas(sceneName, id);
+      await this.setSceneItemEnabledByName(sceneName, UNIVERSAL_WINDOW_SOURCE, false);
+      return;
+    }
+
+    const built = buildObsUniversalSource({
+      mode: opts.mode as UniversalCaptureMode,
+      captureMethod: 'wgc',
+      processName: opts.processName,
+      windowTitle: opts.windowTitle,
+    });
+    const settings: Record<string, unknown> = { ...built.settings, method: 2 };
+    if (!settings.window) delete settings.window;
+    const id = await this.ensureSceneInput(sceneName, UNIVERSAL_WINDOW_SOURCE, 'window_capture', settings, true);
+    // Bind to the exact live window string OBS enumerates (survives title/class drift)
+    if (opts.processName) {
+      const exe = `${opts.processName.replace(/\.exe$/i, '')}.exe`;
+      await this.autoBindLiveObsWindow(
+        [UNIVERSAL_WINDOW_SOURCE],
+        new RegExp(exe.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i'),
+      );
+    }
+    await this.fitSceneItemToCanvas(sceneName, id);
+    await this.setSceneItemEnabledByName(sceneName, UNIVERSAL_DISPLAY_SOURCE, false);
+  }
+
+  /** DirectShow video devices OBS can really open (name + `video_device_id`); FFmpeg probe when OBS is offline. */
+  public async listObsVideoDevices(): Promise<Array<{ name: string; id: string }>> {
+    if (this.connected) {
+      try {
+        const sceneName = await this.currentSceneName();
+        // Property list needs the input to exist; keep it hidden until the overlay is enabled.
+        if ((await this.findSceneItemId(sceneName, WEBCAM_SOURCE_NAME)) === null) {
+          try {
+            await this.obs.call('CreateInput', {
+              sceneName,
+              inputName: WEBCAM_SOURCE_NAME,
+              inputKind: 'dshow_input',
+              inputSettings: {},
+              sceneItemEnabled: false,
+            });
+          } catch {
+            // may already exist in another scene
+          }
+        }
+        const props = (await this.obs.call('GetInputPropertiesListPropertyItems', {
+          inputName: WEBCAM_SOURCE_NAME,
+          propertyName: 'video_device_id',
+        })) as { propertyItems?: Array<{ itemName?: string; itemValue?: unknown }> };
+        const out: Array<{ name: string; id: string }> = [];
+        for (const it of props?.propertyItems ?? []) {
+          const name = String(it.itemName ?? '').trim();
+          const id = typeof it.itemValue === 'string' ? it.itemValue : '';
+          if (name && id && !out.some((d) => d.id === id)) out.push({ name, id });
+        }
+        if (out.length > 0) return out;
+      } catch {
+        // fall through to FFmpeg
+      }
+    }
+    return (await listVideoDevices()).map((name) => ({ name, id: name }));
+  }
+
+  /** Apply device, transform and visibility of the webcam overlay on the current OBS scene. */
+  public async applyWebcamOverlay(
+    cfg: WebcamConfig,
+    opts: { canvas?: { width: number; height: number } } = {},
+  ): Promise<boolean> {
+    if (!this.connected) return false;
+    const sceneName = await this.currentSceneName();
+    const wantOn = cfg.enabled && Boolean(cfg.deviceName);
+    let itemId = await this.findSceneItemId(sceneName, WEBCAM_SOURCE_NAME);
+    if (itemId === null && !wantOn) return true;
+
+    let deviceId = cfg.deviceName ?? '';
+    if (cfg.deviceName) {
+      const devices = await this.listObsVideoDevices();
+      const hit = devices.find((d) => d.id === cfg.deviceName || d.name === cfg.deviceName);
+      if (hit) deviceId = hit.id;
+    }
+    const settings = deviceId ? { video_device_id: deviceId } : {};
+    itemId = await this.ensureSceneInput(sceneName, WEBCAM_SOURCE_NAME, 'dshow_input', settings, wantOn);
+
+    let canvas = opts.canvas;
+    if (!canvas) {
+      try {
+        const vid = await this.getVideoSettings();
+        canvas = { width: vid.baseWidth || 1920, height: vid.baseHeight || 1080 };
+      } catch {
+        canvas = { width: 1920, height: 1080 };
+      }
+    }
+    await this.obs.call('SetSceneItemTransform', {
+      sceneName,
+      sceneItemId: itemId,
+      sceneItemTransform: {
+        alignment: 5,
+        boundsAlignment: 0,
+        ...buildObsWebcamTransform(cfg, canvas.width, canvas.height),
+      },
+    });
+    await this.obs.call('SetSceneItemEnabled', { sceneName, sceneItemId: itemId, sceneItemEnabled: wantOn });
+    return true;
   }
 
   /**

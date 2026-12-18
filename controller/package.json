@@ -1,6 +1,6 @@
 {
   "name": "zeroframe-controller",
-  "version": "8.2.0",
+  "version": "8.2.1",
   "description": "ZeroFrame headless capture controller daemon, SQLite store, and FFmpeg smart exporter",
   "type": "module",
   "engines": { "node": ">=22.5.0" },
@@ -10,7 +10,7 @@
     "start": "node dist/src/index.js",
     "dev": "tsx watch src/index.ts",
     "eval:detectors": "npm run build && node dist/src/tools/evalDetectors.js",
-    "test": "npm run build && node --test dist/test/controller.test.js dist/test/lab-sonar-deathcourt.test.js dist/test/lab-war-crosshair.test.js dist/test/lab-coach-map-review.test.js dist/test/lab-factory-squad.test.js dist/test/lab-hardening.test.js dist/test/canary-inculcation.test.js dist/test/dual-audio-match-reels.test.js dist/test/squad-hub-db-vault.test.js dist/test/squad-hub-server.test.js dist/test/squad-cloudflared.test.js dist/test/squad-client.test.js dist/test/squad-integration.test.js dist/test/squad-phase2-stack.test.js dist/test/squad-phase2-multipov.test.js dist/test/squad-phase2-puller.test.js dist/test/squad-phase3-review.test.js dist/test/squad-phase3-browser-proxy.test.js dist/test/wayfinder-api.test.js dist/test/universal-capture.test.js dist/test/game-authenticity.test.js dist/test/local-game-icons.test.js dist/test/windows-and-fps-ai.test.js dist/test/v801-ultralight-dc.test.js dist/test/v810-zero-fps-metadata.test.js dist/test/stream-tab-contract.test.js dist/test/audio-webcam.test.js"
+    "test": "npm run build && node --test dist/test/controller.test.js dist/test/lab-sonar-deathcourt.test.js dist/test/lab-war-crosshair.test.js dist/test/lab-coach-map-review.test.js dist/test/lab-factory-squad.test.js dist/test/lab-hardening.test.js dist/test/canary-inculcation.test.js dist/test/dual-audio-match-reels.test.js dist/test/squad-hub-db-vault.test.js dist/test/squad-hub-server.test.js dist/test/squad-cloudflared.test.js dist/test/squad-client.test.js dist/test/squad-integration.test.js dist/test/squad-phase2-stack.test.js dist/test/squad-phase2-multipov.test.js dist/test/squad-phase2-puller.test.js dist/test/squad-phase3-review.test.js dist/test/squad-phase3-browser-proxy.test.js dist/test/wayfinder-api.test.js dist/test/universal-capture.test.js dist/test/game-authenticity.test.js dist/test/local-game-icons.test.js dist/test/windows-and-fps-ai.test.js dist/test/v801-ultralight-dc.test.js dist/test/v810-zero-fps-metadata.test.js dist/test/stream-tab-contract.test.js dist/test/audio-webcam.test.js dist/test/clip-organizer.test.js"
   },
   "dependencies": {
     "cors": "^2.8.5",

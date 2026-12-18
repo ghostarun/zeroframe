@@ -2,7 +2,6 @@
 import { execFile } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
-import type { ObsResolver } from './audioNoiseGate.js';
 
 export type WebcamCorner = 'bottom_right' | 'bottom_left' | 'top_right' | 'top_left' | 'custom';
 export type WebcamShape = 'rounded' | 'rect' | 'circle';
@@ -175,9 +174,18 @@ export function listVideoDevices(ffmpegPath = process.env.ZEROFRAME_FFMPEG_PATH 
   });
 }
 
+/** Webcam surface of the capture backend (OBS-backed; optional on mock backends). */
+export interface WebcamBackendLike {
+  listObsVideoDevices?(): Promise<Array<{ name: string; id: string }>>;
+  applyWebcamOverlay?(
+    cfg: WebcamConfig,
+    opts?: { canvas?: { width: number; height: number } },
+  ): Promise<boolean>;
+}
+
 export interface WebcamOverlayOptions {
   stateDir?: string;
-  obs?: ObsResolver;
+  backend?: WebcamBackendLike;
   listDevices?: ListVideoDevicesFn;
   canvas?: { width: number; height: number };
 }
@@ -190,14 +198,28 @@ export interface WebcamApplyResult {
 export class WebcamOverlayService {
   private config: WebcamConfig;
   private readonly file: string | null;
-  private readonly obs: ObsResolver;
+  private readonly backend: WebcamBackendLike | null;
   private readonly listDevicesFn: ListVideoDevicesFn;
   private readonly canvas: { width: number; height: number };
 
   constructor(opts: WebcamOverlayOptions = {}) {
     this.file = opts.stateDir ? path.join(opts.stateDir, 'webcam-overlay.json') : null;
-    this.obs = opts.obs ?? (async () => null);
-    this.listDevicesFn = opts.listDevices ?? (() => listVideoDevices());
+    this.backend = opts.backend ?? null;
+    this.listDevicesFn =
+      opts.listDevices ??
+      (async () => {
+        // Prefer the exact devices OBS can open; fall back to the FFmpeg dshow probe.
+        if (this.backend && typeof this.backend.listObsVideoDevices === 'function') {
+          try {
+            const devs = await this.backend.listObsVideoDevices();
+            const names = devs.map((d) => d.name).filter(Boolean);
+            if (names.length > 0) return names;
+          } catch {
+            // fall through
+          }
+        }
+        return listVideoDevices();
+      });
     this.canvas = opts.canvas ?? { width: 1920, height: 1080 };
     this.config = this.load();
   }
@@ -238,39 +260,11 @@ export class WebcamOverlayService {
   /** Best-effort: transform + visibility of the webcam scene item in the current program scene. */
   async applyToObs(): Promise<WebcamApplyResult> {
     try {
-      const obs = await this.obs();
-      if (!obs) return { applied: false, error: 'OBS not connected' };
-      const cur = (await obs.call('GetCurrentProgramScene')) as { currentProgramSceneName?: string };
-      const sceneName = cur.currentProgramSceneName;
-      if (!sceneName) return { applied: false, error: 'No current OBS scene' };
-      const cfg = this.config;
-      let sceneItemId: number | undefined;
-      try {
-        const r = (await obs.call('GetSceneItemId', { sceneName, sourceName: WEBCAM_SOURCE_NAME })) as { sceneItemId?: number };
-        sceneItemId = r.sceneItemId;
-      } catch {
-        if (!cfg.enabled || !cfg.deviceName) return { applied: true };
-        await obs.call('CreateInput', {
-          sceneName,
-          inputName: WEBCAM_SOURCE_NAME,
-          inputKind: 'dshow_input',
-          inputSettings: { video_device_id: cfg.deviceName },
-          sceneItemEnabled: true,
-        });
-        const r = (await obs.call('GetSceneItemId', { sceneName, sourceName: WEBCAM_SOURCE_NAME })) as { sceneItemId?: number };
-        sceneItemId = r.sceneItemId;
+      if (!this.backend || typeof this.backend.applyWebcamOverlay !== 'function') {
+        return { applied: false, error: 'OBS not connected' };
       }
-      if (sceneItemId === undefined) return { applied: false, error: 'Webcam scene item not found' };
-      if (cfg.deviceName) {
-        await obs.call('SetInputSettings', { inputName: WEBCAM_SOURCE_NAME, inputSettings: { video_device_id: cfg.deviceName }, overlay: true });
-      }
-      await obs.call('SetSceneItemTransform', {
-        sceneName,
-        sceneItemId,
-        sceneItemTransform: buildObsWebcamTransform(cfg, this.canvas.width, this.canvas.height),
-      });
-      await obs.call('SetSceneItemEnabled', { sceneName, sceneItemId, sceneItemEnabled: cfg.enabled && Boolean(cfg.deviceName) });
-      return { applied: true };
+      const ok = await this.backend.applyWebcamOverlay(this.config, { canvas: this.canvas });
+      return ok ? { applied: true } : { applied: false, error: 'OBS not connected' };
     } catch (err) {
       return { applied: false, error: err instanceof Error ? err.message : String(err) };
     }

@@ -4,7 +4,7 @@ import path from 'node:path';
 import { Router } from 'express';
 import type { ControllerContext } from '../context.js';
 import { AudioNoiseGateService, type ObsCaller, type ObsResolver } from '../services/audioNoiseGate.js';
-import { WebcamOverlayService, type ListVideoDevicesFn } from '../services/webcamOverlay.js';
+import { WebcamOverlayService, type ListVideoDevicesFn, type WebcamBackendLike } from '../services/webcamOverlay.js';
 
 export interface AudioWebcamServices {
   noiseGate: AudioNoiseGateService;
@@ -34,7 +34,11 @@ export function createAudioWebcamServices(
   const obs = obsResolverFromBackend(ctx);
   return {
     noiseGate: new AudioNoiseGateService({ stateDir, obs }),
-    webcam: new WebcamOverlayService({ stateDir, obs, listDevices: opts.listDevices }),
+    webcam: new WebcamOverlayService({
+      stateDir,
+      backend: ctx.backend as unknown as WebcamBackendLike,
+      listDevices: opts.listDevices,
+    }),
   };
 }
 
