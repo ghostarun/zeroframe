@@ -44,6 +44,8 @@ export { UNIVERSAL_SCENE_NAME } from './universalCapture.js';
 export const UNIVERSAL_DISPLAY_SOURCE = 'ZeroFrame Universal Display';
 export const UNIVERSAL_WINDOW_SOURCE = 'ZeroFrame Universal Window';
 
+import { recommendBitrateKbps } from './recordingSize.js';
+
 /** Capture quality presets. `ultra_light_0fps` is the v8.0.1 competitive 0-FPS-loss preset. */
 export type CaptureQualityPreset = 'compact' | 'balanced' | 'high' | 'ultra_light_0fps';
 
@@ -1328,12 +1330,8 @@ export class ObsWebsocketBackend implements CaptureBackend {
           }
         }
       } else if (opts.qualityPreset) {
-        const vbrMap: Record<string, { bitrate: number; max_bitrate: number }> = {
-          compact: { bitrate: 4000, max_bitrate: 5500 },
-          balanced: { bitrate: 6500, max_bitrate: 9000 },
-          high: { bitrate: 12000, max_bitrate: 16000 },
-        };
-        const chosen = vbrMap[opts.qualityPreset] ?? vbrMap.balanced;
+        // Scale bitrate with resolution & FPS so QHD/4K at 60–120 FPS are not starved at 1080p60 rates.
+        const chosen = recommendBitrateKbps(opts.outputWidth, opts.outputHeight, opts.fps, opts.qualityPreset);
         const encPath = path.join(profDir, 'recordEncoder.json');
         let encPayload: Record<string, unknown> = {
           rate_control: 'VBR',

@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import type { ControllerContext } from '../context.js';
 import { isLibraryReadOnly } from '../paths.js';
+import { estimateRecordingSize, type RecordingQualityPreset } from '../capture/recordingSize.js';
 import { validateSrtHost } from '../services/security.js';
 import type {
   CaptureMethod,
@@ -187,12 +188,17 @@ export function createCaptureRouter(ctx: ControllerContext): Router {
           fps: number;
         }>;
       };
-      if (typeof b.getVideoSettings !== 'function') {
-        res.json({ baseWidth: 1920, baseHeight: 1080, outputWidth: 1920, outputHeight: 1080, fps: 60 });
-        return;
-      }
-      const video = await b.getVideoSettings();
-      res.json(video);
+      const q = typeof _req.query?.qualityPreset === 'string' ? _req.query.qualityPreset : undefined;
+      const preset: RecordingQualityPreset =
+        q === 'compact' || q === 'balanced' || q === 'high' || q === 'ultra_light_0fps' ? q : 'balanced';
+      const video =
+        typeof b.getVideoSettings !== 'function'
+          ? { baseWidth: 1920, baseHeight: 1080, outputWidth: 1920, outputHeight: 1080, fps: 60 }
+          : await b.getVideoSettings();
+      res.json({
+        ...video,
+        estimate: estimateRecordingSize(video.outputWidth, video.outputHeight, video.fps, preset),
+      });
     } catch (err) {
       res.status(503).json({ error: err instanceof Error ? err.message : String(err) });
     }
@@ -250,7 +256,13 @@ export function createCaptureRouter(ctx: ControllerContext): Router {
 
       const video = await b.setVideoSettings({ outputWidth, outputHeight, fps, qualityPreset });
       ctx.sse.broadcast('status.changed', { status: await ctx.backend.getStatus() });
-      res.json({ ok: true, video });
+      const estimate = estimateRecordingSize(
+        video.outputWidth,
+        video.outputHeight,
+        video.fps,
+        qualityPreset ?? 'balanced',
+      );
+      res.json({ ok: true, video: { ...video, estimate }, estimate });
     } catch (err) {
       res.status(500).json({ error: err instanceof Error ? err.message : String(err) });
     }

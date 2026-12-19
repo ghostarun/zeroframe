@@ -173,7 +173,27 @@ const QUALITY_SPECS: Record<
   },
 };
 
-const QUALITY_PRESET_ORDER = ['compact', 'balanced', 'high', 'ultra_light_0fps'] as const;
+/** Mirrors controller/src/capture/recordingSize.ts (1080p60 anchors scaled by pixels^0.9 × fps^0.75). */
+const SIZE_BASE_KBPS = { compact: 4000, balanced: 6500, high: 12000, ultra_light_0fps: 8000 } as const;
+function estimateRecordingSize(
+  width: number,
+  height: number,
+  fps: number,
+  preset: keyof typeof SIZE_BASE_KBPS,
+): { mbPerMin: number; gbPerHour: number; bitrateMbps: number } {
+  const kbps = Math.min(
+    150000,
+    Math.round(
+      (SIZE_BASE_KBPS[preset] * Math.pow(Math.max(1, width * height) / (1920 * 1080), 0.9) * Math.pow(Math.max(1, fps) / 60, 0.75)) /
+        100,
+    ) * 100,
+  );
+  const mbps = kbps / 1000;
+  const mbPerMin = (mbps * 60) / 8;
+  return { mbPerMin, gbPerHour: (mbPerMin * 60) / 1000, bitrateMbps: mbps };
+}
+
+const QUALITY_PRESET_ORDER =['compact', 'balanced', 'high', 'ultra_light_0fps'] as const;
 
 const SKIP_PHASES: Array<{ key: 'skipMenus' | 'skipQueue' | 'skipPractice'; label: string; hint: string }> = [
   { key: 'skipMenus', label: 'Menus & lobby', hint: 'Main menu, hero select lobby, post-match screens' },
@@ -354,6 +374,12 @@ export function CaptureGuardView(props: CaptureGuardViewProps) {
   }, [guard?.history]);
 
   const resValue = `${props.videoSettings.outputWidth}x${props.videoSettings.outputHeight}`;
+  const sizeEst = estimateRecordingSize(
+    props.videoSettings.outputWidth,
+    props.videoSettings.outputHeight,
+    props.videoSettings.fps,
+    props.qualityPreset,
+  );
 
   const renderGuided = (section: 'setup' | 'optimizer') => (
       <GuidedSetupAndOptimizer
@@ -1125,8 +1151,9 @@ export function CaptureGuardView(props: CaptureGuardViewProps) {
                       props.onVideoChange(w, h, props.videoSettings.fps, props.qualityPreset);
                     }}
                   >
-                    <option value="2560x1440">1440p (QHD)</option>
-                    <option value="1920x1080">1080p</option>
+                    <option value="3840x2160">4K UHD (3840×2160)</option>
+                    <option value="2560x1440">1440p QHD (2560×1440)</option>
+                    <option value="1920x1080">1080p FHD (1920×1080)</option>
                     <option value="1280x720">720p</option>
                   </select>
                   <select
@@ -1142,6 +1169,8 @@ export function CaptureGuardView(props: CaptureGuardViewProps) {
                       )
                     }
                   >
+                    <option value="120">120 fps</option>
+                    <option value="90">90 fps</option>
                     <option value="60">60 fps</option>
                     <option value="30">30 fps</option>
                   </select>
@@ -1167,6 +1196,19 @@ export function CaptureGuardView(props: CaptureGuardViewProps) {
                     ))}
                   </div>
                 </div>
+              </div>
+              <div
+                className="mono"
+                data-testid="approx-file-size"
+                style={{ fontSize: 12, color: 'var(--ink-muted)', display: 'flex', flexWrap: 'wrap', gap: 8 }}
+              >
+                <span>
+                  Approx file size: <strong style={{ color: 'var(--mint)' }}>~{sizeEst.mbPerMin.toFixed(0)} MB/min · ~{sizeEst.gbPerHour.toFixed(1)} GB/hr</strong>
+                </span>
+                <span>(~{sizeEst.bitrateMbps.toFixed(1)} Mbps)</span>
+                {props.videoSettings.outputWidth >= 3840 && props.videoSettings.fps >= 120 && (
+                  <span>· 4K 120 FPS: high NVENC &amp; SSD bandwidth — NVMe SSD recommended</span>
+                )}
               </div>
           </section>
 
