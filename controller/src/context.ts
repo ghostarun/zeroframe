@@ -779,7 +779,8 @@ export class ControllerContext {
     let finalAudioTracks = saved.audioTracks;
 
     // If backend wrote a real file on disk without already trimming/probing, apply mediaProbe
-    if (finalPath && fs.existsSync(finalPath) && !saved.probed) {
+    const deferReplayProbe = Boolean(finalPath) && !saved.probed && this.gameWatcher.isGameActive();
+    if (finalPath && fs.existsSync(finalPath) && !saved.probed && !deferReplayProbe) {
       if (
         opts?.trimSec &&
         Number.isFinite(opts.trimSec) &&
@@ -853,6 +854,10 @@ export class ControllerContext {
       reviewed: false,
       created_at: saved.createdAt,
     });
+
+    if (deferReplayProbe && fs.existsSync(finalPath)) {
+      this.deferredProbeClipIds.add(clip.id);
+    }
 
     const reason = opts?.reason ?? 'manual';
     this.quota.enforceQuotaIfAutoEnabled();

@@ -154,6 +154,14 @@ export function createCaptureRouter(ctx: ControllerContext): Router {
    * or of the webcam input (`target=webcam`). 204 when OBS is offline / no frame.
    */
   router.get('/preview', async (req, res) => {
+    // Zero-FPS-tax: never issue an OBS GetSourceScreenshot (GPU readback) during competitive gameplay,
+    // even if Studio or a stray browser tab keeps polling.
+    if (ctx.gameWatcher.isGameActive()) {
+      res.setHeader('Cache-Control', 'no-store');
+      res.setHeader('X-ZeroFrame-Preview-Paused', 'game_active');
+      res.status(204).end();
+      return;
+    }
     const target = req.query.target === 'webcam' ? 'webcam' : 'program';
     const width = Number(req.query.width) || 640;
     const b = ctx.backend as unknown as {

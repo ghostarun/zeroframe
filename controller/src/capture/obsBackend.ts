@@ -784,14 +784,27 @@ export class ObsWebsocketBackend implements CaptureBackend {
       diskBytes = 0;
     }
 
-    const probedInfo = await this.mediaProbe.probeFile(finalPath, {
-      durationSec: targetDurationSec,
-      sizeBytes: diskBytes,
-      width: 1920,
-      height: 1080,
-      fps: 60,
-      codec: 'hevc',
-    });
+    // Zero-FPS-tax: never spawn ffprobe mid-match; use stat size + configured replaySeconds estimate and
+    // let the controller queue the clip for deferred idle probing (probed=false).
+    const probedInfo = this.isGameActiveFn?.()
+      ? {
+          durationSec: targetDurationSec,
+          sizeBytes: diskBytes,
+          width: 1920,
+          height: 1080,
+          fps: 60,
+          codec: 'hevc',
+          audioTracks: undefined,
+          probed: false,
+        }
+      : await this.mediaProbe.probeFile(finalPath, {
+          durationSec: targetDurationSec,
+          sizeBytes: diskBytes,
+          width: 1920,
+          height: 1080,
+          fps: 60,
+          codec: 'hevc',
+        });
 
     const result: SavedReplayResult = {
       filePath: finalPath,
