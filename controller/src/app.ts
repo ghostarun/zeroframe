@@ -13,6 +13,7 @@ import {
   createUniversalCaptureManager,
   createUniversalCaptureRouter,
 } from './routes/universalCapture.js';
+import { createAudioCuesRouter } from './routes/audioCues.js';
 import { createAudioWebcamRouter, createAudioWebcamServices } from './routes/audioWebcam.js';
 import type { ListVideoDevicesFn } from './services/webcamOverlay.js';
 import { createAudioDeathLabRouter } from './lab/routesAudioDeath.js';
@@ -137,6 +138,7 @@ export function createApp(ctx: ControllerContext, appOpts: CreateAppOptions = {}
     '/api/capture/av',
     createAudioWebcamRouter(createAudioWebcamServices(ctx, { listDevices: appOpts.listVideoDevices })),
   );
+  app.use('/api/audio-cues', createAudioCuesRouter(ctx));
   app.use('/api/capture', createCaptureRouter(ctx));
   app.use('/api/exports', createExportsRouter(ctx));
   app.use('/api/stream', ctx.streamExtension.router);

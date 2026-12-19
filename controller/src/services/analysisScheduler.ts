@@ -10,6 +10,7 @@ import type { ScannerBridgeService } from './scannerBridge.js';
 import type { SseHub } from './sse.js';
 import { MATCH_INDEXER_VERSION, scanClipTailForEvents } from './vodTailScanner.js';
 import { APP_VERSION } from '../version.js';
+import { applyAudioCueMarkersToClip, cueStateDirForDb } from './gameAudioCueDetector.js';
 
 export interface AnalysisSchedulerOptions {
   db: ZeroFrameDB;
@@ -350,6 +351,25 @@ export class AnalysisSchedulerService {
             return { markersAdded: totalMarkersAdded };
           }
           totalMarkersAdded += res.markersAdded;
+        }
+      }
+    }
+
+    // 1b. Additive Track 2 SFX audio cues (only when templates are trained for the clip's game; dedupes vs existing markers ±2s)
+    if (runEventScan) {
+      for (const clip of targetClips) {
+        if (signal.aborted || !this.canRunAnalysis()) return { markersAdded: totalMarkersAdded };
+        try {
+          const cueRes = await applyAudioCueMarkersToClip({
+            db: this.opts.db,
+            clip,
+            stateDir: cueStateDirForDb(this.opts.db.dbPath),
+            isGameActive: () => !this.canRunAnalysis(),
+            signal,
+          });
+          totalMarkersAdded += cueRes.markersAdded;
+        } catch {
+          // audio cues are best-effort and never fail the job
         }
       }
     }

@@ -1,0 +1,63 @@
+// Track 2 game-audio SFX cue templates — loopback API mounted at /api/audio-cues.
+import { Router } from 'express';
+import type { ControllerContext } from '../context.js';
+import { isLibraryReadOnly } from '../paths.js';
+import type { GameId } from '../types.js';
+import {
+  cueStateDirForDb,
+  loadCueTemplateStore,
+  summarizeCueTemplates,
+  trainCueTemplatesFromLibrary,
+  type extractTrack2Pcm,
+} from '../services/gameAudioCueDetector.js';
+
+const GAMES: readonly GameId[] = ['overwatch2', 'valorant', 'the_finals', 'marvel_rivals', 'aaa_generic'];
+
+export function createAudioCuesRouter(
+  ctx: ControllerContext,
+  opts: { extract?: typeof extractTrack2Pcm } = {},
+): Router {
+  const router = Router();
+  const stateDir = () => cueStateDirForDb(ctx.db.dbPath);
+
+  router.get('/status', (_req, res) => {
+    const store = loadCueTemplateStore(stateDir());
+    res.json({ ...summarizeCueTemplates(store), persisted: Boolean(stateDir()), readOnly: isLibraryReadOnly() });
+  });
+
+  router.post('/train', async (req, res) => {
+    if (isLibraryReadOnly()) {
+      res.status(403).json({ error: 'Canary is read-only — train audio cues from stable ZeroFrame.', code: 'canary_read_only' });
+      return;
+    }
+    if (ctx.gameWatcher.isGameActive()) {
+      res.status(409).json({ error: 'A game is active — audio cue training is idle-only.', code: 'game_active' });
+      return;
+    }
+    const game = String((req.body as { game?: unknown } | undefined)?.game ?? 'overwatch2') as GameId;
+    if (!GAMES.includes(game)) {
+      res.status(400).json({ error: `Unknown game '${game}'.` });
+      return;
+    }
+    try {
+      const r = await trainCueTemplatesFromLibrary({
+        db: ctx.db,
+        game,
+        stateDir: stateDir(),
+        isGameActive: () => ctx.gameWatcher.isGameActive(),
+        extract: opts.extract,
+      });
+      res.json({
+        game,
+        clipsUsed: r.clipsUsed,
+        clipsSkipped: r.clipsSkipped,
+        labelsUsed: r.labelsUsed,
+        ...summarizeCueTemplates(r.store),
+      });
+    } catch (err) {
+      res.status(500).json({ error: err instanceof Error ? err.message : String(err) });
+    }
+  });
+
+  return router;
+}

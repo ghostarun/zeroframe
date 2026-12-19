@@ -51,7 +51,8 @@ export type MarkerSource =
   | 'ow2_event_ocr'
   | 'the_finals_event_scan'
   | 'valorant_scanner'
-  | 'match_detector';
+  | 'match_detector'
+  | 'audio_cue';
 
 export type MarkerReviewState = 'suggested' | 'accepted' | 'rejected';
 
