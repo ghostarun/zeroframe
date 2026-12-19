@@ -1315,6 +1315,162 @@ export function fpsAiPackDownloadUrl(format: 'md' | 'json') {
   return `${FPS_AI_PACK_URL}?download=1&format=${format}`;
 }
 
+// ── Diagnostic Watch ("Monitor Next Match / Session") ──
+export type DiagnosticWatchGame = 'overwatch2' | 'the_finals' | 'valorant';
+export type DiagnosticWatchScope = 'next_match' | 'next_session';
+export type DiagnosticWatchVerdictKind = 'fixable_culprits' | 'hardware_ceiling' | 'mixed' | 'insufficient_evidence';
+
+export interface DiagnosticWatchStatus {
+  state: 'idle' | 'armed' | 'recording' | 'analyzing' | string;
+  game?: DiagnosticWatchGame | null;
+  scope?: DiagnosticWatchScope | null;
+  armedAt?: string | null;
+  message?: string | null;
+  lastReportId?: string | null;
+}
+
+export interface DiagnosticWatchReportSummary {
+  id: string;
+  createdAt: string;
+  game?: DiagnosticWatchGame | string | null;
+  scope?: DiagnosticWatchScope | string | null;
+  verdict?: DiagnosticWatchVerdictKind | string | null;
+  confidence?: 'low' | 'medium' | 'high' | string | null;
+  headline?: string | null;
+  avgFps?: number | null;
+}
+
+export interface DiagnosticWatchCulprit {
+  id?: string;
+  title: string;
+  severity?: 'high' | 'medium' | 'low' | string;
+  observed?: string | null;
+  action?: string | null;
+  retest?: string | null;
+}
+
+export interface DiagnosticWatchSpike {
+  atSec?: number | null;
+  fps?: number | null;
+  durationMs?: number | null;
+  processes?: string[] | null;
+  note?: string | null;
+}
+
+export interface DiagnosticWatchReport extends DiagnosticWatchReportSummary {
+  explanation?: string | null;
+  summary?: {
+    avgFps?: number | null;
+    onePercentLowFps?: number | null;
+    recordingPenaltyPct?: number | null;
+    obsRenderLagPct?: number | null;
+    obsEncodeLagPct?: number | null;
+    displayHz?: number | null;
+  } | null;
+  culprits?: DiagnosticWatchCulprit[] | null;
+  hardwareCeiling?: {
+    cpu?: string | null;
+    gpu?: string | null;
+    evidence?: string[] | null;
+    missingSensors?: string[] | null;
+  } | null;
+  spikes?: DiagnosticWatchSpike[] | null;
+  aiPrompt?: string | null;
+}
+
+export function getDiagnosticWatchStatus() {
+  return request<DiagnosticWatchStatus>('/api/diagnostic-watch/status');
+}
+
+export function armDiagnosticWatch(opts: { game: DiagnosticWatchGame; scope: DiagnosticWatchScope }) {
+  return request<DiagnosticWatchStatus>('/api/diagnostic-watch/arm', { method: 'POST', body: JSON.stringify(opts) });
+}
+
+export function cancelDiagnosticWatch() {
+  return request<DiagnosticWatchStatus>('/api/diagnostic-watch/cancel', { method: 'POST', body: '{}' });
+}
+
+function mapVerdictKind(k: unknown): DiagnosticWatchVerdictKind | null {
+  if (k === 'fixable' || k === 'fixable_culprits') return 'fixable_culprits';
+  if (k === 'hardware_ceiling') return 'hardware_ceiling';
+  if (k === 'mixed') return 'mixed';
+  if (k === 'unknown' || k === 'insufficient_evidence') return 'insufficient_evidence';
+  return null;
+}
+
+export async function listDiagnosticWatchReports(): Promise<{ reports: DiagnosticWatchReportSummary[] }> {
+  const raw = await request<{ reports?: Array<Record<string, unknown>> } | Array<Record<string, unknown>>>('/api/diagnostic-watch/reports');
+  const arr = Array.isArray(raw) ? raw : Array.isArray(raw?.reports) ? raw.reports : [];
+  return {
+    reports: arr.map((r) => ({
+      id: String(r.id ?? r.watchId ?? ''),
+      game: (r.game ?? r.armedForGame) as DiagnosticWatchGame | undefined,
+      scope: r.scope as DiagnosticWatchScope | undefined,
+      createdAt: String(r.createdAt ?? r.endedAt ?? r.startedAt ?? ''),
+      verdict: mapVerdictKind(r.verdict ?? r.verdictKind),
+      confidence: (r.confidence ?? null) as string | null,
+      headline: (r.headline ?? null) as string | null,
+      avgFps: (r.avgFps ?? null) as number | null,
+    })),
+  };
+}
+
+export async function getDiagnosticWatchReport(id: string): Promise<DiagnosticWatchReport> {
+  const r = await request<Record<string, unknown>>(`/api/diagnostic-watch/reports/${encodeURIComponent(id)}`);
+  // Normalize controller DiagnosticWatchReport (schemaVersion 1) into the UI shape
+  if (r && typeof r.verdict === 'object' && r.verdict !== null) {
+    const v = r.verdict as Record<string, unknown>;
+    const perf = (r.performance ?? {}) as Record<string, unknown>;
+    const hw = (r.hardware ?? {}) as Record<string, unknown>;
+    const findings = Array.isArray(r.findings) ? (r.findings as Array<Record<string, unknown>>) : [];
+    const spikesObj = (r.spikes ?? {}) as { events?: Array<Record<string, unknown>> };
+    const spikeEvents = Array.isArray(spikesObj.events) ? spikesObj.events : [];
+    return {
+      id: String(r.watchId ?? r.id ?? id),
+      game: (r.armedForGame ?? r.game) as DiagnosticWatchGame | undefined,
+      scope: r.scope as DiagnosticWatchScope | undefined,
+      createdAt: String(r.endedAt ?? r.startedAt ?? r.armedAt ?? ''),
+      verdict: mapVerdictKind(v.kind),
+      confidence: (v.confidence ?? null) as string | null,
+      headline: (v.headline ?? null) as string | null,
+      explanation: (v.explanation ?? null) as string | null,
+      summary: {
+        avgFps: (perf.avgFps ?? null) as number | null,
+        onePercentLowFps: (perf.low1PctFps ?? perf.onePercentLowFps ?? null) as number | null,
+        recordingPenaltyPct: (perf.recordingDeltaPct ?? perf.recordingPenaltyPct ?? null) as number | null,
+        obsRenderLagPct: (perf.obsRenderLagPct ?? null) as number | null,
+        obsEncodeLagPct: (perf.obsEncodeLagPct ?? null) as number | null,
+        displayHz: (hw.displayRefreshHz ?? hw.refreshHz ?? null) as number | null,
+      },
+      culprits: findings.map((f) => ({
+        id: String(f.id ?? f.ruleId ?? ''),
+        title: String(f.title ?? f.ruleId ?? 'Finding'),
+        severity: (f.severity ?? 'medium') as string,
+        observed: (f.observed ?? f.detail ?? null) as string | null,
+        action: (f.action ?? f.recommendation ?? null) as string | null,
+        retest: (f.retest ?? f.verification ?? null) as string | null,
+      })),
+      hardwareCeiling: {
+        cpu: (hw.cpu ?? hw.cpuModel ?? null) as string | null,
+        gpu: (hw.gpu ?? hw.gpuModel ?? null) as string | null,
+        evidence: Array.isArray(v.evidence) ? (v.evidence as string[]) : null,
+        missingSensors: Array.isArray(v.missingEvidence) ? (v.missingEvidence as string[]) : null,
+      },
+      spikes: spikeEvents.map((e) => ({
+        atSec: (e.offsetSec ?? e.atSec ?? null) as number | null,
+        fps: (e.minFps ?? e.fps ?? null) as number | null,
+        durationMs: (e.durationMs ?? null) as number | null,
+        processes: Array.isArray(e.processes) ? (e.processes as string[]) : null,
+        note: (e.note ?? e.reason ?? null) as string | null,
+      })),
+    };
+  }
+  return r as unknown as DiagnosticWatchReport;
+}
+
+export function exportDiagnosticWatchUrl(id: string, format: 'json' | 'zip' | 'prompt' | 'verdict') {
+  return `/api/diagnostic-watch/reports/${encodeURIComponent(id)}/export?format=${format}`;
+}
 export const SSE_EVENT_TYPES = [
   'connected',
   'status.changed',

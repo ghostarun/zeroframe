@@ -25,6 +25,8 @@ import {
   createWindowsAndFpsAiRouter,
   type WindowsAndFpsAiRouterOptions,
 } from './routes/windowsAndFpsAi.js';
+import { createDiagnosticWatchRouter } from './routes/diagnosticWatch.js';
+import type { DiagnosticWatchService } from './services/diagnosticWatch.js';
 import { listGameSpecs } from './games/gameRegistry.js';
 import { extractLocalGameIconPng, isIconGameId } from './games/localGameIcons.js';
 import {
@@ -47,6 +49,8 @@ export interface CreateAppOptions {
   windowsAndFpsAi?: WindowsAndFpsAiRouterOptions;
   /** Inject webcam device enumeration (tests). */
   listVideoDevices?: ListVideoDevicesFn;
+  /** Inject Diagnostic Watch service (tests). */
+  diagnosticWatch?: DiagnosticWatchService;
 }
 
 export function createApp(ctx: ControllerContext, appOpts: CreateAppOptions = {}): Express {
@@ -219,6 +223,8 @@ export function createApp(ctx: ControllerContext, appOpts: CreateAppOptions = {}
   app.use('/api/lab', createFactorySquadLabRouter(ctx));
   // Windows Integration toggles + FPS Optimization AI Diagnostic Pack (loopback-only)
   app.use('/api', createWindowsAndFpsAiRouter(ctx, appOpts.windowsAndFpsAi));
+  // Diagnostic Watch: Monitor Next Match / Session (zero live tax; loopback-only)
+  app.use('/api/diagnostic-watch', createDiagnosticWatchRouter(ctx, appOpts.diagnosticWatch));
   app.use('/api', createMediaRouter(ctx));
   app.use('/api', createSystemRouter(ctx));
 

@@ -23,9 +23,19 @@ const HOP_SEC = AUDIO_CUE_HOP / AUDIO_CUE_SAMPLE_RATE;
 const SILENCE_POWER = 1e-9;
 const MAX_PCM_SECONDS = 1800;
 
-export type AudioCueKind = 'kill' | 'death' | 'victory' | 'defeat' | 'match_found' | 'match_start';
+export type AudioCueKind =
+  | 'kill'
+  | 'multikill'
+  | 'team_wipe'
+  | 'death'
+  | 'victory'
+  | 'defeat'
+  | 'match_found'
+  | 'match_start';
 export const AUDIO_CUE_KINDS: readonly AudioCueKind[] = [
   'kill',
+  'multikill',
+  'team_wipe',
   'death',
   'victory',
   'defeat',
@@ -35,6 +45,8 @@ export const AUDIO_CUE_KINDS: readonly AudioCueKind[] = [
 
 export const CUE_WINDOW_SEC: Record<AudioCueKind, number> = {
   kill: 0.6,
+  multikill: 1.2,
+  team_wipe: 1.2,
   death: 0.6,
   victory: 1.5,
   defeat: 1.5,
@@ -43,6 +55,8 @@ export const CUE_WINDOW_SEC: Record<AudioCueKind, number> = {
 };
 export const CUE_THRESHOLD: Record<AudioCueKind, number> = {
   kill: 0.8,
+  multikill: 0.78,
+  team_wipe: 0.78,
   death: 0.8,
   victory: 0.78,
   defeat: 0.78,
@@ -51,6 +65,8 @@ export const CUE_THRESHOLD: Record<AudioCueKind, number> = {
 };
 export const CUE_COOLDOWN_SEC: Record<AudioCueKind, number> = {
   kill: 0.8,
+  multikill: 3,
+  team_wipe: 8,
   death: 3,
   victory: 20,
   defeat: 20,
@@ -61,6 +77,8 @@ export const CUE_COOLDOWN_SEC: Record<AudioCueKind, number> = {
 /** Marker kinds that can be learned from / emitted to the markers table. */
 const MARKER_TO_CUE: Partial<Record<MarkerKind, AudioCueKind>> = {
   kill: 'kill',
+  multikill: 'multikill',
+  team_wipe: 'team_wipe',
   death: 'death',
   victory: 'victory',
   defeat: 'defeat',
@@ -68,6 +86,8 @@ const MARKER_TO_CUE: Partial<Record<MarkerKind, AudioCueKind>> = {
 };
 const CUE_TO_MARKER: Partial<Record<AudioCueKind, MarkerKind>> = {
   kill: 'kill',
+  multikill: 'multikill',
+  team_wipe: 'team_wipe',
   death: 'death',
   victory: 'victory',
   defeat: 'defeat',
