@@ -1827,6 +1827,12 @@ export class ObsWebsocketBackend implements CaptureBackend {
       // 3b. Ensure game capture sources are unlocked & auto-fit to the live OBS canvas (fixes QHD/4K zoom-crop)
       if (matchedSceneInCurrent) {
         await this.autoFitGameCaptureItems(matchedSceneInCurrent).catch(() => {});
+        // Hide Universal Display/Window sources when on a dedicated game scene so a prior Full Display
+        // recording never sits on top of Game Capture and records the desktop / alt-tabs.
+        if (policy.game !== 'aaa_generic') {
+          await this.setSceneItemEnabledByName(matchedSceneInCurrent, UNIVERSAL_DISPLAY_SOURCE, false);
+          await this.setSceneItemEnabledByName(matchedSceneInCurrent, UNIVERSAL_WINDOW_SOURCE, false);
+        }
       }
 
       await this.refreshAudioInputsFromObs(true);
