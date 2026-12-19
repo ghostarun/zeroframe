@@ -968,6 +968,32 @@ export function App() {
     }
   }, [volumePct, muted, auditioning, selectedClip?.id, videoProxyClipId]);
 
+  // Auto-pause clip playback when minimized/hidden OR when focusing into an active game
+  // so clip audio never bleeds into Overwatch 2 / VALORANT / THE FINALS while playing.
+  useEffect(() => {
+    const pauseAllMedia = () => {
+      if (videoRef.current && !videoRef.current.paused) {
+        videoRef.current.pause();
+      }
+      document.querySelectorAll('video, audio').forEach((el) => {
+        const media = el as HTMLMediaElement;
+        if (!media.paused) media.pause();
+      });
+    };
+    const onVisibility = () => {
+      if (document.hidden) pauseAllMedia();
+    };
+    const onBlur = () => {
+      if (status?.gameWatcher?.state === 'GAME_ACTIVE') pauseAllMedia();
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+    window.addEventListener('blur', onBlur);
+    return () => {
+      document.removeEventListener('visibilitychange', onVisibility);
+      window.removeEventListener('blur', onBlur);
+    };
+  }, [status?.gameWatcher?.state]);
+
   // VOD Review Keyboard Shortcuts in Sessions tab (v7.3.0)
   useEffect(() => {
     if (tab !== 'sessions') return;
