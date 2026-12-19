@@ -1,3 +1,4 @@
+import { execFile } from 'node:child_process';
 import type { ZeroFrameDB } from '../db.js';
 import type {
   AnalysisJobKind,
@@ -12,6 +13,36 @@ import { MATCH_INDEXER_VERSION, scanClipTailForEvents } from './vodTailScanner.j
 import { APP_VERSION } from '../version.js';
 import { applyAudioCueMarkersToClip, cueStateDirForDb } from './gameAudioCueDetector.js';
 
+/**
+ * Queue-time execution gate.
+ * - `IDLE`: no game running — all background analysis allowed.
+ * - `MENU_QUEUE`: game open but confirmed in menu/queue — only finalized-match indexing / OCR / kills /
+ *   Track 2 audio cues, one low-priority worker at a time.
+ * - `GAMEPLAY`: zero background analysis.
+ */
+export type AnalysisGate = 'IDLE' | 'MENU_QUEUE' | 'GAMEPLAY';
+
+/** Continuous confirmed `menu_or_queue` required before the MENU_QUEUE gate opens. */
+export const MENU_QUEUE_DWELL_MS = 5000;
+
+/** Job kinds allowed in MENU_QUEUE (everything except heavy audio-emotion DSP). */
+const MENU_QUEUE_JOB_KINDS: ReadonlySet<AnalysisJobKind> = new Set<AnalysisJobKind>([
+  'full_match_events',
+  'ow2_killfeed',
+  'ow2_tail_ocr',
+  'valorant_events',
+]);
+
+export interface TrackedWorker {
+  pid?: number;
+  kill(signal?: NodeJS.Signals | number): boolean;
+}
+
+export interface AnalysisJobTools {
+  /** Registers a spawned worker so it is killed immediately when the gate closes. Returns an untrack fn. */
+  trackWorker(worker: TrackedWorker): () => void;
+}
+
 export interface AnalysisSchedulerOptions {
   db: ZeroFrameDB;
   sse: SseHub;
@@ -21,8 +52,14 @@ export interface AnalysisSchedulerOptions {
   isGameActive: () => boolean;
   isRecordingActive: () => boolean;
   isFinalizing: () => boolean;
+  /** Continuous menu/queue dwell before MENU_QUEUE opens. Default {@link MENU_QUEUE_DWELL_MS}. */
+  menuQueueDwellMs?: number;
   /** Optional override used in deterministic unit tests */
-  customJobRunner?: (job: AnalysisJobRecord, signal: AbortSignal) => Promise<{ markersAdded: number }>;
+  customJobRunner?: (
+    job: AnalysisJobRecord,
+    signal: AbortSignal,
+    tools: AnalysisJobTools,
+  ) => Promise<{ markersAdded: number }>;
 }
 
 export interface AnalysisSchedulerStatus {
@@ -30,6 +67,23 @@ export interface AnalysisSchedulerStatus {
   activeJobId: string | null;
   queuedCount: number;
   pausedForGame: boolean;
+  gate: AnalysisGate;
+}
+
+function killWorkerTree(worker: TrackedWorker): void {
+  try {
+    worker.kill('SIGKILL');
+  } catch {
+    // already gone
+  }
+  const pid = worker.pid;
+  if (pid && process.platform === 'win32') {
+    try {
+      execFile('taskkill', ['/PID', String(pid), '/T', '/F'], { windowsHide: true, timeout: 5000 }, () => {});
+    } catch {
+      // best-effort
+    }
+  }
 }
 
 /**
@@ -48,20 +102,59 @@ export class AnalysisSchedulerService {
   private disposed = false;
   private pumping = false;
 
+  // Queue-time gate state
+  private gameplayLatched = false;
+  private menuQueueOpen = false;
+  private menuSinceMs: number | null = null;
+  private menuTimer: NodeJS.Timeout | null = null;
+  private readonly menuDwellMs: number;
+  private readonly trackedWorkers = new Set<TrackedWorker>();
+
   constructor(opts: AnalysisSchedulerOptions) {
     this.opts = opts;
+    this.menuDwellMs = Math.max(0, opts.menuQueueDwellMs ?? MENU_QUEUE_DWELL_MS);
+  }
+
+  /** Effective execution gate right now. */
+  public getGate(): AnalysisGate {
+    if (this.gameplayLatched) return 'GAMEPLAY';
+    let gameActive = true;
+    try {
+      gameActive = this.opts.isGameActive();
+    } catch {
+      gameActive = true; // fail closed
+    }
+    if (!gameActive) return 'IDLE';
+    return this.menuQueueOpen ? 'MENU_QUEUE' : 'GAMEPLAY';
+  }
+
+  /** True while the gate is MENU_QUEUE (game process open but confirmed in menu/queue). */
+  public isMenuQueueOpen(): boolean {
+    return this.getGate() === 'MENU_QUEUE';
   }
 
   public canRunAnalysis(): boolean {
     if (this.disposed || !this.opts.db.isOpen()) return false;
     try {
-      return (
-        !this.opts.isGameActive() &&
-        !this.opts.isRecordingActive() &&
-        !this.opts.isFinalizing()
-      );
+      if (this.opts.isRecordingActive() || this.opts.isFinalizing()) return false;
+      return this.getGate() !== 'GAMEPLAY';
     } catch {
       // Fail closed if game/recording state is uncertain
+      return false;
+    }
+  }
+
+  /** Whether `job` may run under the current gate (MENU_QUEUE: finalized-match indexing only). */
+  private isJobAllowedNow(jobId: string): boolean {
+    if (!this.canRunAnalysis()) return false;
+    if (this.getGate() !== 'MENU_QUEUE') return true;
+    try {
+      const job = this.opts.db.getAnalysisJob(jobId);
+      if (!job) return true; // pump loop discards missing jobs
+      if (!MENU_QUEUE_JOB_KINDS.has(job.kind)) return false;
+      const match = job.match_id ? this.opts.db.getMatch(job.match_id) : null;
+      return !match || match.status === 'completed';
+    } catch {
       return false;
     }
   }
@@ -72,7 +165,108 @@ export class AnalysisSchedulerService {
       activeJobId: this.activeJobId,
       queuedCount: this.queue.length,
       pausedForGame: this.pausedForGame,
+      gate: this.getGate(),
     };
+  }
+
+  /**
+   * Fed synchronously by MatchDetector with every confirmed classification.
+   * - `match_start` / `in_match`: closes the gate NOW, aborts the active job + kills workers, requeues.
+   * - `menu_or_queue`: opens MENU_QUEUE after {@link MENU_QUEUE_DWELL_MS} of continuous confirmation
+   *   with no active/finalizing recording.
+   * - anything else breaks the menu streak.
+   */
+  public onMatchClassification(classification: string): void {
+    if (this.disposed) return;
+    if (classification === 'match_start' || classification === 'in_match') {
+      this.clearMenuTimer();
+      this.menuSinceMs = null;
+      this.menuQueueOpen = false;
+      this.gameplayLatched = true;
+      this.preemptActiveJob('Preempted immediately: match started.');
+      return;
+    }
+    if (classification === 'menu_or_queue') {
+      if (this.menuQueueOpen) return;
+      if (this.menuSinceMs === null) {
+        this.menuSinceMs = Date.now();
+        this.armMenuTimer(this.menuDwellMs);
+      } else {
+        this.evaluateMenuDwell();
+      }
+      return;
+    }
+    // match_end / practice_range / unknown: streak broken, gate closes until menu is re-confirmed.
+    this.clearMenuTimer();
+    this.menuSinceMs = null;
+    if (this.menuQueueOpen) {
+      this.menuQueueOpen = false;
+      this.preemptActiveJob('Preempted: left menu/queue.');
+    }
+  }
+
+  private armMenuTimer(ms: number): void {
+    this.clearMenuTimer();
+    this.menuTimer = setTimeout(() => {
+      this.menuTimer = null;
+      this.evaluateMenuDwell();
+    }, ms);
+    this.menuTimer.unref?.();
+  }
+
+  private clearMenuTimer(): void {
+    if (this.menuTimer) {
+      clearTimeout(this.menuTimer);
+      this.menuTimer = null;
+    }
+  }
+
+  private evaluateMenuDwell(): void {
+    if (this.disposed || this.menuSinceMs === null || this.menuQueueOpen) return;
+    const elapsed = Date.now() - this.menuSinceMs;
+    if (elapsed < this.menuDwellMs) {
+      if (!this.menuTimer) this.armMenuTimer(this.menuDwellMs - elapsed);
+      return;
+    }
+    let recording = true;
+    try {
+      recording = this.opts.isRecordingActive() || this.opts.isFinalizing();
+    } catch {
+      recording = true;
+    }
+    if (recording) {
+      // Still recording/finalizing: keep the streak and re-check shortly.
+      this.armMenuTimer(Math.max(250, Math.min(1000, this.menuDwellMs)));
+      return;
+    }
+    this.gameplayLatched = false;
+    this.menuQueueOpen = true;
+    this.requeuePendingFromDb();
+    this.kick();
+  }
+
+  /** Aborts the active job's controller, kills spawned workers, checkpoints and requeues it. */
+  private preemptActiveJob(reason: string): void {
+    for (const w of [...this.trackedWorkers]) {
+      killWorkerTree(w);
+    }
+    this.trackedWorkers.clear();
+    if (this.activeJobId && this.activeAbort) {
+      const jobId = this.activeJobId;
+      this.activeAbort.abort();
+      if (this.opts.db.isOpen()) {
+        const updated = this.opts.db.updateAnalysisJob(jobId, {
+          status: 'deferred_game_active',
+          error: reason,
+        });
+        if (updated) {
+          this.opts.sse.broadcast('analysis.deferred', { job: updated });
+        }
+      }
+      if (!this.queue.includes(jobId)) {
+        this.queue.unshift(jobId);
+      }
+    }
   }
 
   /**
@@ -83,25 +277,18 @@ export class AnalysisSchedulerService {
   public onGameActiveChanged(gameActive: boolean): void {
     this.pausedForGame = gameActive;
     if (gameActive) {
-      if (this.activeJobId && this.activeAbort) {
-        const jobId = this.activeJobId;
-        this.activeAbort.abort();
-        if (this.opts.db.isOpen()) {
-          const updated = this.opts.db.updateAnalysisJob(jobId, {
-            status: 'deferred_game_active',
-            error: 'Preempted immediately on competitive game launch.',
-          });
-          if (updated) {
-            this.opts.sse.broadcast('analysis.deferred', { job: updated });
-          }
-        }
-        if (!this.queue.includes(jobId)) {
-          this.queue.unshift(jobId);
-        }
-      }
+      this.menuQueueOpen = false;
+      this.menuSinceMs = null;
+      this.clearMenuTimer();
+      this.preemptActiveJob('Preempted immediately on competitive game launch.');
       return;
     }
 
+    // Game exited: gate resets to IDLE
+    this.gameplayLatched = false;
+    this.menuQueueOpen = false;
+    this.menuSinceMs = null;
+    this.clearMenuTimer();
     // Idle returned — resume any deferred jobs persisted in SQLite
     this.requeuePendingFromDb();
   }
@@ -218,7 +405,10 @@ export class AnalysisSchedulerService {
 
   private async pumpLoop(): Promise<void> {
     while (!this.disposed && this.queue.length > 0 && this.canRunAnalysis()) {
-      const nextId = this.queue.shift()!;
+      // Single low-priority slot; under MENU_QUEUE skip jobs the gate does not allow (they stay queued).
+      const pickIdx = this.queue.findIndex((id) => this.isJobAllowedNow(id));
+      if (pickIdx < 0) break;
+      const [nextId] = this.queue.splice(pickIdx, 1) as [string];
       if (!this.opts.db.isOpen()) break;
       const job = this.opts.db.getAnalysisJob(nextId);
       if (!job || job.status === 'cancelled' || job.status === 'completed') continue;
@@ -248,8 +438,16 @@ export class AnalysisSchedulerService {
       const markersBefore = countScopedMarkers();
 
       try {
+        const tools: AnalysisJobTools = {
+          trackWorker: (worker) => {
+            this.trackedWorkers.add(worker);
+            return () => {
+              this.trackedWorkers.delete(worker);
+            };
+          },
+        };
         const result = this.opts.customJobRunner
-          ? await this.opts.customJobRunner(running, controller.signal)
+          ? await this.opts.customJobRunner(running, controller.signal, tools)
           : await this.executeJob(running, controller.signal);
 
         if (this.disposed || !this.opts.db.isOpen()) break;
@@ -337,9 +535,11 @@ export class AnalysisSchedulerService {
     const runTailOcr = job.kind === 'full_match_events' || job.kind === 'ow2_tail_ocr';
     // v7.0: Automatic heuristic RMS Laugh/Hype/Rage labeling is OFF by default!
     // Only runs when explicitly requested (`audio_emotion`) OR user explicitly enabled `autoAudioHighlightsEnabled`.
+    // MENU_QUEUE never runs heavy audio-emotion DSP (indexing / OCR / kills / Track 2 cues only).
     const runAudio =
-      job.kind === 'audio_emotion' ||
-      (job.kind === 'full_match_events' && Boolean(settings.autoAudioHighlightsEnabled));
+      this.getGate() !== 'MENU_QUEUE' &&
+      (job.kind === 'audio_emotion' ||
+        (job.kind === 'full_match_events' && Boolean(settings.autoAudioHighlightsEnabled)));
 
     // 1. Per-clip event scan (Python-free Node + FFmpeg for OW2, Valorant, and THE FINALS)
     if (runEventScan) {
@@ -417,6 +617,9 @@ export class AnalysisSchedulerService {
 
   public dispose(): void {
     this.disposed = true;
+    this.clearMenuTimer();
+    for (const w of [...this.trackedWorkers]) killWorkerTree(w);
+    this.trackedWorkers.clear();
     this.queue.length = 0;
     if (this.activeAbort) {
       this.activeAbort.abort();

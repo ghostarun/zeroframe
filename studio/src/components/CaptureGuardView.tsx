@@ -9,12 +9,9 @@ import {
   MessageSquare,
   Mic,
   Monitor,
-  Package,
   RefreshCw,
   ShieldCheck,
-  Sliders,
   Smartphone,
-  Sparkles,
   Wrench,
   ArrowLeft,
 } from 'lucide-react';
@@ -44,8 +41,20 @@ import { ErrorBoundary } from './ErrorBoundary';
 const LazyUniversalCaptureCard = lazy(() => import('./UniversalCaptureCard'));
 const LazyAudioWebcamCard = lazy(() => import('./AudioWebcamCard'));
 const LazyWindowsAndFpsAiCard = lazy(() => import('./WindowsAndFpsAiCard'));
+const LazyDiagnosticWatchCard = lazy(() => import('./DiagnosticWatchCard'));
 
-type SettingsTabId = 'obs' | 'alerts' | 'optimizer' | 'system' | 'windows_ai';
+type SettingsTabId = 'obs' | 'performance' | 'alerts' | 'storage' | 'windows';
+/** Accepts legacy ids still passed by older Wayfinder / command-palette links. */
+type SettingsTabInput = SettingsTabId | 'optimizer' | 'system' | 'windows_ai';
+const LEGACY_SETTINGS_TABS: Record<'optimizer' | 'system' | 'windows_ai', SettingsTabId> = {
+  optimizer: 'performance',
+  system: 'storage',
+  windows_ai: 'performance',
+};
+function normalizeSettingsTab(tab?: SettingsTabInput): SettingsTabId {
+  if (!tab) return 'obs';
+  return tab in LEGACY_SETTINGS_TABS ? LEGACY_SETTINGS_TABS[tab as keyof typeof LEGACY_SETTINGS_TABS] : (tab as SettingsTabId);
+}
 
 // True Vite code-split lazy import: 0 KB downloaded/parsed while ZeroFrame Stream Extension is OFF!
 const LazyStreamExtensionPanel = lazy(() => import('../stream/StreamExtensionPanel'));
@@ -112,14 +121,14 @@ interface CaptureGuardViewProps {
   onOpenExternalUrl?: (url: string) => void;
   onWidgetTroubleshoot?: (action: 'test_spawn' | 'snap_secondary' | 'snap_primary' | 'reset_defaults') => void;
   onOpenWayfinder?: () => void;
-  onNavigateSettings?: (section: SettingsTabId) => void;
+  onNavigateSettings?: (section: SettingsTabInput) => void;
   /** Label of the page the user jumped to Settings from; renders a "← Back to …" bar when set. */
   settingsBackLabel?: string;
   onSettingsBack?: () => void;
   /** Persist capture-rule settings (skip phases etc.). */
   onUpdateCaptureRules?: (patch: Partial<ZeroFrameSettings>, message: string) => Promise<void> | void;
   onToast?: (message: string, tone?: 'accent' | 'mint') => void;
-  initialSettingsTab?: SettingsTabId;
+  initialSettingsTab?: SettingsTabInput;
   initialSettingsTabNonce?: number;
   onToggleAlertChannels?: (patch: {
     enabled?: boolean;
@@ -230,7 +239,7 @@ function SkipPhaseControls(props: {
 
 export function CaptureGuardView(props: CaptureGuardViewProps) {
   const workspace = props.workspace ?? 'capture';
-  const [settingsTab, setSettingsTab] = useState<SettingsTabId>(props.initialSettingsTab ?? 'obs');
+  const [settingsTab, setSettingsTab] = useState<SettingsTabId>(normalizeSettingsTab(props.initialSettingsTab));
   const [captureTab, setCaptureTab] = useState<'games' | 'window' | 'audio'>('games');
   const [busyAction, setBusyAction] = useState(false);
   const [recFormat, setRecFormat] = useState<'mkv' | 'mp4'>(props.settings?.recordingFormat ?? 'mkv');
@@ -288,7 +297,7 @@ export function CaptureGuardView(props: CaptureGuardViewProps) {
 
   useEffect(() => {
     if (props.initialSettingsTab) {
-      setSettingsTab(props.initialSettingsTab);
+      setSettingsTab(normalizeSettingsTab(props.initialSettingsTab));
     }
   }, [props.initialSettingsTab, props.initialSettingsTabNonce]);
   const [ntfyUrlDraft, setNtfyUrlDraft] = useState('');
@@ -345,6 +354,55 @@ export function CaptureGuardView(props: CaptureGuardViewProps) {
   }, [guard?.history]);
 
   const resValue = `${props.videoSettings.outputWidth}x${props.videoSettings.outputHeight}`;
+
+  const renderGuided = (section: 'setup' | 'optimizer') => (
+      <GuidedSetupAndOptimizer
+        section={section}
+        preflight={props.preflight ?? null}
+        optimizer={props.optimizer ?? null}
+        updateInfo={props.updateInfo ?? null}
+        settings={props.settings}
+        onInstallObs={async () => {
+          await props.onInstallObs?.();
+        }}
+        onLaunchObs={async () => {
+          await props.onLaunchObs?.();
+        }}
+        onToggleAutoStartObs={async (enabled) => {
+          await props.onToggleAutoStartObs?.(enabled);
+        }}
+        onLaunchRtss={async () => {
+          await props.onLaunchRtss?.();
+        }}
+        onReconnectObs={async () => {
+          await props.onReconnectObs();
+        }}
+        onSaveObsPassword={async (pw) => {
+          await props.onSaveObsPassword?.(pw);
+        }}
+        onInstallObsProfile={async () => {
+          await props.onInstallObsProfile();
+        }}
+        onRefreshAll={async () => {
+          await props.onRefreshPreflight?.();
+        }}
+        onApplyOptimizer={async (opts) => {
+          return await props.onApplyOptimizer?.(opts);
+        }}
+        onRollbackOptimizer={async () => {
+          await props.onRollbackOptimizer?.();
+        }}
+        onCheckUpdates={async () => {
+          await props.onCheckUpdates?.();
+        }}
+        onDownloadUpdate={async () => {
+          await props.onDownloadUpdate?.();
+        }}
+        onOpenExternalUrl={(url) => {
+          props.onOpenExternalUrl?.(url);
+        }}
+      />
+  );
 
   return (
     <div className="zf-capture-view">
@@ -476,7 +534,17 @@ export function CaptureGuardView(props: CaptureGuardViewProps) {
             onClick={() => setSettingsTab('obs')}
           >
             <Wrench size={14} />
-            OBS &amp; Setup
+            OBS &amp; Encoder
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={settingsTab === 'performance'}
+            className={`zf-capture-subtab ${settingsTab === 'performance' ? 'active' : ''}`}
+            onClick={() => setSettingsTab('performance')}
+          >
+            <Activity size={14} />
+            Performance &amp; Diagnostics
           </button>
           <button
             type="button"
@@ -486,37 +554,27 @@ export function CaptureGuardView(props: CaptureGuardViewProps) {
             onClick={() => setSettingsTab('alerts')}
           >
             <Bell size={14} />
-            Alerts (ntfy &amp; Discord)
+            Alerts
           </button>
           <button
             type="button"
             role="tab"
-            aria-selected={settingsTab === 'optimizer'}
-            className={`zf-capture-subtab ${settingsTab === 'optimizer' ? 'active' : ''}`}
-            onClick={() => setSettingsTab('optimizer')}
+            aria-selected={settingsTab === 'storage'}
+            className={`zf-capture-subtab ${settingsTab === 'storage' ? 'active' : ''}`}
+            onClick={() => setSettingsTab('storage')}
           >
-            <Sparkles size={14} />
-            PC Optimizer
+            <FolderOpen size={14} />
+            Storage &amp; Folders
           </button>
           <button
             type="button"
             role="tab"
-            aria-selected={settingsTab === 'system'}
-            className={`zf-capture-subtab ${settingsTab === 'system' ? 'active' : ''}`}
-            onClick={() => setSettingsTab('system')}
+            aria-selected={settingsTab === 'windows'}
+            className={`zf-capture-subtab ${settingsTab === 'windows' ? 'active' : ''}`}
+            onClick={() => setSettingsTab('windows')}
           >
-            <Sliders size={14} />
-            Storage, Audio &amp; Support
-          </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={settingsTab === 'windows_ai'}
-            className={`zf-capture-subtab ${settingsTab === 'windows_ai' ? 'active' : ''}`}
-            onClick={() => setSettingsTab('windows_ai')}
-          >
-            <Package size={14} />
-            Windows &amp; AI Pack
+            <Monitor size={14} />
+            Windows &amp; Startup
           </button>
         </div>
       )}
@@ -610,7 +668,7 @@ export function CaptureGuardView(props: CaptureGuardViewProps) {
             onClick={() => setCaptureTab('games')}
           >
             <Gamepad2 size={14} />
-            Games &amp; Mode
+            Game Capture
           </button>
           <button
             type="button"
@@ -620,7 +678,7 @@ export function CaptureGuardView(props: CaptureGuardViewProps) {
             onClick={() => setCaptureTab('window')}
           >
             <Monitor size={14} />
-            Any App / Window
+            Any App / Display
           </button>
           <button
             type="button"
@@ -630,13 +688,35 @@ export function CaptureGuardView(props: CaptureGuardViewProps) {
             onClick={() => setCaptureTab('audio')}
           >
             <Mic size={14} />
-            Audio Gate &amp; Webcam
+            Audio &amp; Webcam
           </button>
         </div>
       )}
 
+
       {workspace === 'capture' && captureTab === 'window' && (
         <div style={{ padding: '0 24px 20px' }}>
+          {backend?.captureMethod === 'desktop_duplication' && (
+            <div
+              role="status"
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                gap: 8,
+                marginBottom: 12,
+                padding: '9px 12px',
+                borderRadius: 8,
+                fontSize: 12.5,
+                fontWeight: 600,
+                color: 'var(--amber)',
+                border: '1px solid var(--amber)',
+                background: 'rgba(250, 204, 21, 0.08)',
+              }}
+            >
+              <Monitor size={14} />
+              Full Display recording active · Automatic game switching paused.
+            </div>
+          )}
           <ErrorBoundary name="Universal Capture">
             <Suspense fallback={<div style={{ padding: 16, color: 'var(--ink-muted)' }}>Loading Universal Capture…</div>}>
               <LazyUniversalCaptureCard onToast={props.onToast} />
@@ -646,22 +726,94 @@ export function CaptureGuardView(props: CaptureGuardViewProps) {
       )}
 
       {workspace === 'capture' && captureTab === 'audio' && (
-        <div style={{ padding: '0 24px 20px' }}>
+        <div style={{ padding: '0 24px 20px', display: 'flex', flexDirection: 'column', gap: 14 }}>
           <ErrorBoundary name="Audio Gate & Webcam">
             <Suspense fallback={<div style={{ padding: 16, color: 'var(--ink-muted)' }}>Loading Audio Gate &amp; Webcam…</div>}>
               <LazyAudioWebcamCard onToast={props.onToast} />
             </Suspense>
           </ErrorBoundary>
+          <article className="zf-panel-col">
+          <div className="zf-setting-row">
+            <span>Vocal trigger threshold (Laugh / Rage)</span>
+            <select
+              className="zf-select"
+              value={String(props.settings?.hypeThresholdDb ?? 12)}
+              onChange={(e) => props.onUpdateThresholdDb(Number(e.target.value))}
+            >
+              <option value="9">Sensitive (+9 dB)</option>
+              <option value="12">Balanced (+12 dB)</option>
+              <option value="15">Loud only (+15 dB)</option>
+            </select>
+          </div>
+
+          {/* 48-Segment LED 4-Track Input Levels */}
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: 18, marginBottom: 8 }}>
+            <h2 style={{ margin: 0 }}>Input levels (48 kHz Calibration)</h2>
+            <span style={{ fontSize: 12, color: 'var(--ink-muted)' }}>48 kHz &nbsp;/&nbsp; dBFS</span>
+          </div>
+
+          {audioTracks.slice(0, 4).map((t) => {
+            const lit = dbToLitCount(t.peakDb, t.muted);
+            const label =
+              t.track === 1
+                ? 'Full mix'
+                : t.track === 2
+                  ? 'Game'
+                  : t.track === 3
+                    ? 'Discord'
+                    : 'Mic';
+            const dbTxt =
+              t.muted
+                ? 'MUTE'
+                : t.peakDb !== null && Number.isFinite(t.peakDb)
+                  ? `${Math.round(t.peakDb)}`
+                  : '—';
+            return (
+              <div key={t.track} className="zf-meter-row">
+                <span className="zf-meter-name">{label}</span>
+                <div className="zf-meter-led" aria-label={`${label} level ${dbTxt} dBFS`}>
+                  {Array.from({ length: LED_COUNT }, (_, idx) => (
+                    <i
+                      key={idx}
+                      className={
+                        idx < lit ? (idx >= LED_COUNT - 6 ? 'lit hot' : 'lit') : ''
+                      }
+                    />
+                  ))}
+                </div>
+                <span className="zf-meter-val">{dbTxt}</span>
+              </div>
+            );
+          })}
+          </article>
         </div>
       )}
 
-      {workspace === 'settings' && settingsTab === 'windows_ai' && (
-        <div style={{ padding: '0 24px 20px' }}>
-          <ErrorBoundary name="Windows & FPS AI">
-            <Suspense fallback={<div style={{ padding: 16, color: 'var(--ink-muted)' }}>Loading Windows &amp; FPS AI tools…</div>}>
-              <LazyWindowsAndFpsAiCard onToast={props.onToast} />
+      {workspace === 'settings' && settingsTab === 'windows' && (
+        <div style={{ padding: '0 24px 20px', display: 'flex', flexDirection: 'column', gap: 14 }}>
+          <ErrorBoundary name="Windows Startup">
+            <Suspense fallback={<div style={{ padding: 16, color: 'var(--ink-muted)' }}>Loading Windows &amp; Startup…</div>}>
+              <LazyWindowsAndFpsAiCard section="windows" onToast={props.onToast} />
             </Suspense>
           </ErrorBoundary>
+          {props.settings && props.onToggleAutoStartObs && (
+            <article className="zf-panel-col">
+              <div className="zf-setting-row">
+                <div>
+                  <div style={{ fontWeight: 600 }}>Auto-Start OBS with ZeroFrame</div>
+                  <div style={{ fontSize: 11.5, color: 'var(--ink-muted)' }}>
+                    Launches OBS minimized to tray automatically when ZeroFrame starts
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  className={`zf-switch ${props.settings.autoStartObs ? '' : 'off'}`}
+                  aria-pressed={Boolean(props.settings.autoStartObs)}
+                  onClick={() => void props.onToggleAutoStartObs?.(!props.settings?.autoStartObs)}
+                />
+              </div>
+            </article>
+          )}
         </div>
       )}
 
@@ -702,7 +854,7 @@ export function CaptureGuardView(props: CaptureGuardViewProps) {
                   title="Recommended: records continuously from game launch to exit and locates match spans, map, and W/L offline with zero live OCR stops."
                   onClick={() => props.onModeChange('session_continuous')}
                 >
-                  Continuous session
+                  Continuous
                 </button>
                 <button
                   type="button"
@@ -710,7 +862,7 @@ export function CaptureGuardView(props: CaptureGuardViewProps) {
                   title="Uses live HUD OCR to start/stop per match (skips menus & queues)."
                   onClick={() => props.onModeChange('full_match')}
                 >
-                  Full match
+                  Auto Match
                 </button>
                 <button
                   type="button"
@@ -718,7 +870,7 @@ export function CaptureGuardView(props: CaptureGuardViewProps) {
                   title="RAM replay buffer — press F8 to save the last 2 minutes."
                   onClick={() => props.onModeChange('competitive_replay')}
                 >
-                  Replay buffer
+                  Replay (F8)
                 </button>
               </div>
               <span style={{ fontSize: 11.5, color: 'var(--ink-muted)', marginLeft: 6 }}>Recording format</span>
@@ -758,29 +910,65 @@ export function CaptureGuardView(props: CaptureGuardViewProps) {
                   Open Setup Wayfinder →
                 </button>
               )}
-              {props.onNavigateSettings && (
-                <button
-                  type="button"
-                  className="zf-btn"
-                  onClick={() => props.onNavigateSettings?.('optimizer')}
-                >
-                  <Sparkles size={12} />
-                  PC Optimizer
-                </button>
-              )}
             </div>
           </div>
 
-          {(mode === 'full_match' || mdEnabled) && (
-            <div style={{ padding: '0 24px 12px' }}>
-              <SkipPhaseControls
-                settings={props.settings}
-                compact
-                disabled={!mdEnabled}
-                onUpdate={props.onUpdateCaptureRules}
-              />
+          <div style={{ padding: '0 24px 12px' }}>
+            <section className="zf-bench-card" style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+              <h2 style={{ margin: '0 0 6px', fontSize: 15 }}>Capture Automation</h2>
+          <div className="zf-setting-row" style={{ alignItems: 'flex-start' }}>
+            <div>
+              <span>Record live matches only</span>
+              <div style={{ fontSize: 11.5, color: 'var(--ink-muted)' }}>
+                Uses on-screen match detection to start and stop recording automatically
+              </div>
             </div>
-          )}
+            <button
+              type="button"
+              className={`zf-switch ${mdEnabled ? '' : 'off'}`}
+              aria-pressed={mdEnabled}
+              onClick={() => props.onToggleMatchDetector(!mdEnabled)}
+            />
+          </div>
+
+          <SkipPhaseControls
+            settings={props.settings}
+            disabled={!mdEnabled}
+            onUpdate={props.onUpdateCaptureRules}
+          />
+
+          <div className="zf-setting-row">
+            <div>
+              <span>Max-FPS: pause OCR mid-match</span>
+              <div style={{ fontSize: 11.5, color: 'var(--ink-muted)' }}>
+                Suspends HUD screenshots once a live match starts; recording still stops cleanly on game exit or F9
+              </div>
+            </div>
+            <button
+              type="button"
+              className={`zf-switch ${suspendOcrInMatch ? '' : 'off'}`}
+              aria-pressed={suspendOcrInMatch}
+              title="Suspends HUD screenshots once a live match starts; recording still stops cleanly on game exit or F9"
+              onClick={() => props.onToggleSuspendOcrInMatch(!suspendOcrInMatch)}
+            />
+          </div>
+
+          <div className="zf-setting-row">
+            <div>
+              <span>Auto-arm on game launch</span>
+              <div style={{ fontSize: 11.5, color: 'var(--ink-muted)' }}>
+                Automatically arms Replay Buffer or Match Recording when a supported game opens
+              </div>
+            </div>
+            <button
+              type="button"
+              className={`zf-switch ${gwEnabled ? '' : 'off'}`}
+              aria-pressed={gwEnabled}
+              onClick={() => props.onToggleGameWatcher(!gwEnabled)}
+            />
+          </div>
+            </section>
+          </div>
 
           <div style={{ padding: '0 24px' }}>
             <GameHubPanel
@@ -800,400 +988,58 @@ export function CaptureGuardView(props: CaptureGuardViewProps) {
             />
           </div>
 
-          <div className="zf-normie-grid">
-            {/* Left Normie Card: Recording Style, Video Quality & 4-Track Audio */}
-            <section className="zf-normie-card">
-              <div className="zf-normie-card-head">
-                <h2>
-                  <Gamepad2 size={16} style={{ color: 'var(--accent)' }} />
-                  Recording Quality &amp; 4-Track Audio
-                </h2>
-                <span className="zf-mini-badge ok">NVENC HEVC · Zero Lag</span>
+          <div style={{ padding: '12px 24px 0', display: 'flex', flexDirection: 'column', gap: 10 }}>
+  {props.channel !== 'canary' ? (
+    <div className="zf-shortcut-strip">
+      <div className="zf-shortcut-tile">
+        <kbd>F8</kbd> <span>Save clip</span>
+      </div>
+      <div className="zf-shortcut-tile">
+        <kbd>F9</kbd> <span>Rec on/off</span>
+      </div>
+      <div className="zf-shortcut-tile">
+        <kbd>F10</kbd> <span>Bookmark</span>
+      </div>
+    </div>
+  ) : (
+    <div style={{ fontSize: 11, color: 'var(--ink-muted)' }}>
+      Global hotkeys (F8/F9/F10) are intentionally disabled in Canary so they never conflict with Stable.
+    </div>
+  )}
+            {props.onNavigateSettings && (
+              <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+            <button
+              type="button"
+              className="zf-btn zf-btn-ghost"
+              style={{ color: 'var(--accent)', fontSize: 12 }}
+              onClick={() => props.onNavigateSettings?.('obs')}
+            >
+              Configure encoder → OBS &amp; Encoder
+            </button>
+            <button
+              type="button"
+              className="zf-btn zf-btn-ghost"
+              style={{ color: 'var(--accent)', fontSize: 12 }}
+              onClick={() => props.onNavigateSettings?.('performance')}
+            >
+              Diagnose FPS drops &amp; Widget → Performance &amp; Diagnostics
+            </button>
+            <button
+              type="button"
+              className="zf-btn zf-btn-ghost"
+              style={{ color: 'var(--accent)', fontSize: 12 }}
+              onClick={() => props.onNavigateSettings?.('storage')}
+            >
+              Change recording folder → Storage &amp; Folders
+            </button>
               </div>
-
-              <div className="zf-setting-row">
-                <span>Capture style</span>
-                <div className="zf-choice" role="group" aria-label="Capture style">
-                  <button
-                    type="button"
-                    className={mode === 'session_continuous' ? 'active' : ''}
-                    title="Recommended: records continuously from launch to exit and splits matches offline"
-                    onClick={() => props.onModeChange('session_continuous')}
-                  >
-                    Continuous
-                  </button>
-                  <button
-                    type="button"
-                    className={mode === 'full_match' ? 'active' : ''}
-                    onClick={() => props.onModeChange('full_match')}
-                  >
-                    Auto Match
-                  </button>
-                  <button
-                    type="button"
-                    className={mode === 'competitive_replay' ? 'active' : ''}
-                    onClick={() => props.onModeChange('competitive_replay')}
-                  >
-                    Replay (F8)
-                  </button>
-                </div>
-              </div>
-
-              <div className="zf-setting-row">
-                <span>Video quality</span>
-                <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
-                  <select
-                    className="zf-select"
-                    aria-label="Resolution"
-                    value={resValue}
-                    onChange={(e) => {
-                      const [w, h] = e.target.value.split('x').map(Number);
-                      props.onVideoChange(w, h, props.videoSettings.fps, props.qualityPreset);
-                    }}
-                  >
-                    <option value="2560x1440">1440p (QHD)</option>
-                    <option value="1920x1080">1080p</option>
-                    <option value="1280x720">720p</option>
-                  </select>
-                  <select
-                    className="zf-select"
-                    aria-label="FPS"
-                    value={String(props.videoSettings.fps)}
-                    onChange={(e) =>
-                      props.onVideoChange(
-                        props.videoSettings.outputWidth,
-                        props.videoSettings.outputHeight,
-                        Number(e.target.value),
-                        props.qualityPreset,
-                      )
-                    }
-                  >
-                    <option value="60">60 fps</option>
-                    <option value="30">30 fps</option>
-                  </select>
-                  <div className="zf-choice">
-                    {QUALITY_PRESET_ORDER.map((q) => (
-                      <button
-                        key={q}
-                        type="button"
-                        title={QUALITY_SPECS[q].detail}
-                        aria-pressed={props.qualityPreset === q}
-                        className={props.qualityPreset === q ? 'active' : ''}
-                        onClick={() =>
-                          props.onVideoChange(
-                            props.videoSettings.outputWidth,
-                            props.videoSettings.outputHeight,
-                            q === 'ultra_light_0fps' ? 60 : props.videoSettings.fps,
-                            q,
-                          )
-                        }
-                      >
-                        {QUALITY_SPECS[q].label}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-              </div>
-
-              <div style={{ paddingTop: 6, borderTop: '1px solid var(--line)' }}>
-                <div style={{ fontSize: 11.5, color: 'var(--ink-muted)', marginBottom: 8, display: 'flex', justifyContent: 'space-between' }}>
-                  <span>Live 4-track audio</span>
-                  <span className="mono">Game · Discord · Mic separated</span>
-                </div>
-                <div className="zf-smooth-meter-list">
-                  {audioTracks.map((t) => {
-                    const pct = t.muted || t.peakDb === null || !Number.isFinite(t.peakDb)
-                      ? 0
-                      : Math.round(Math.max(0, Math.min(1, (t.peakDb + 60) / 60)) * 100);
-                    return (
-                      <div key={t.track} className="zf-smooth-meter-row">
-                        <span style={{ color: 'var(--ink)' }}>{t.name.replace(/^Track \d+\s*/i, '')}</span>
-                        <div className="zf-smooth-meter-track">
-                          <div className="zf-smooth-meter-fill" style={{ width: `${pct}%` }} />
-                        </div>
-                        <span className="mono" style={{ textAlign: 'right', color: 'var(--ink-muted)', fontSize: 11 }}>
-                          {t.muted ? 'Muted' : t.peakDb !== null ? `${Math.round(t.peakDb)} dB` : '—'}
-                        </span>
-                      </div>
-                    );
-                  })}
-                </div>
-              </div>
-            </section>
-
-            {/* Right Normie Card: Session Notifications, Widget & Shortcuts */}
-            <section className="zf-normie-card">
-              <div className="zf-normie-card-head">
-                <h2>
-                  <Bell size={16} style={{ color: 'var(--accent)' }} />
-                  Session Notifications
-                </h2>
-                <button
-                  type="button"
-                  className="zf-btn zf-btn-ghost"
-                  style={{ fontSize: 11.5, padding: '3px 8px' }}
-                  onClick={() => props.onNavigateSettings?.('alerts')}
-                >
-                  Configure →
-                </button>
-              </div>
-
-              {props.settings && (
-                <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-                  <div className="zf-setting-row">
-                    <div>
-                      <div style={{ fontWeight: 600 }}>Phone Push (ntfy.sh)</div>
-                      <div style={{ fontSize: 11.5, color: 'var(--ink-muted)' }}>
-                        {props.settings.queueAlertNtfyUrlSet ? 'Topic saved · instant toggle' : 'Not configured yet'}
-                      </div>
-                    </div>
-                    {props.settings.queueAlertNtfyUrlSet ? (
-                      <button
-                        type="button"
-                        className={`zf-switch ${
-                          props.settings.queueAlertsEnabled && (props.settings.queueAlertNtfyEnabled ?? true) ? '' : 'off'
-                        }`}
-                        aria-pressed={Boolean(
-                          props.settings.queueAlertsEnabled && (props.settings.queueAlertNtfyEnabled ?? true),
-                        )}
-                        onClick={() => {
-                          const next = !(
-                            props.settings?.queueAlertsEnabled && (props.settings?.queueAlertNtfyEnabled ?? true)
-                          );
-                          void props.onToggleAlertChannels?.({ ntfyEnabled: next });
-                        }}
-                      />
-                    ) : (
-                      <button
-                        type="button"
-                        className="zf-btn"
-                        style={{ fontSize: 11.5, padding: '3px 9px' }}
-                        onClick={() => props.onNavigateSettings?.('alerts')}
-                      >
-                        Set Up →
-                      </button>
-                    )}
-                  </div>
-
-                  <div className="zf-setting-row">
-                    <div>
-                      <div style={{ fontWeight: 600 }}>Discord Channel Alerts</div>
-                      <div style={{ fontSize: 11.5, color: 'var(--ink-muted)' }}>
-                        {props.settings.queueAlertDiscordWebhookSet
-                          ? props.settings.queueAlertDiscordMention
-                            ? `Webhook saved · pings ${props.settings.queueAlertDiscordMention}`
-                            : 'Webhook saved · instant toggle'
-                          : 'Not configured yet'}
-                      </div>
-                    </div>
-                    {props.settings.queueAlertDiscordWebhookSet ? (
-                      <button
-                        type="button"
-                        className={`zf-switch ${
-                          props.settings.queueAlertsEnabled && (props.settings.queueAlertDiscordEnabled ?? true) ? '' : 'off'
-                        }`}
-                        aria-pressed={Boolean(
-                          props.settings.queueAlertsEnabled && (props.settings.queueAlertDiscordEnabled ?? true),
-                        )}
-                        onClick={() => {
-                          const next = !(
-                            props.settings?.queueAlertsEnabled && (props.settings?.queueAlertDiscordEnabled ?? true)
-                          );
-                          void props.onToggleAlertChannels?.({ discordEnabled: next });
-                        }}
-                      />
-                    ) : (
-                      <button
-                        type="button"
-                        className="zf-btn"
-                        style={{ fontSize: 11.5, padding: '3px 9px' }}
-                        onClick={() => props.onNavigateSettings?.('alerts')}
-                      >
-                        Set Up →
-                      </button>
-                    )}
-                  </div>
-
-                  <div className="zf-setting-row">
-                    <span>Match Found sound chime</span>
-                    <button
-                      type="button"
-                      className={`zf-switch ${(props.settings.queueAlertLocalChime ?? true) ? '' : 'off'}`}
-                      aria-pressed={Boolean(props.settings.queueAlertLocalChime ?? true)}
-                      onClick={() =>
-                        void props.onUpdateAlertSettings?.({
-                          queueAlertLocalChime: !(props.settings?.queueAlertLocalChime ?? true),
-                        })
-                      }
-                    />
-                  </div>
-                </div>
-              )}
-
-              {props.settings && props.onToggleAutoStartObs && (
-                <div style={{ paddingTop: 10, borderTop: '1px solid var(--line)', display: 'flex', flexDirection: 'column', gap: 6 }}>
-                  <div className="zf-setting-row">
-                    <div>
-                      <div style={{ fontWeight: 600 }}>Auto-Start OBS with ZeroFrame</div>
-                      <div style={{ fontSize: 11, color: 'var(--ink-dim)' }}>
-                        Launches OBS minimized to tray automatically when ZeroFrame starts
-                      </div>
-                    </div>
-                    <button
-                      type="button"
-                      className={`zf-switch ${props.settings.autoStartObs ? '' : 'off'}`}
-                      aria-pressed={Boolean(props.settings.autoStartObs)}
-                      onClick={() => void props.onToggleAutoStartObs?.(!props.settings?.autoStartObs)}
-                    />
-                  </div>
-                </div>
-              )}
-
-              {props.widgetPrefs && props.onUpdateWidgetPrefs && (
-                <div style={{ paddingTop: 10, borderTop: '1px solid var(--line)', display: 'flex', flexDirection: 'column', gap: 8 }}>
-                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 7, fontWeight: 600, fontSize: 13 }}>
-                      <Monitor size={14} style={{ color: 'var(--mint)' }} />
-                      2nd-Monitor Companion Widget
-                    </div>
-                    {props.onNavigateSettings && (
-                      <button
-                        type="button"
-                        className="zf-btn zf-btn-ghost"
-                        style={{ padding: '2px 6px', fontSize: 11.5, color: 'var(--accent)', height: 'auto' }}
-                        onClick={() => {
-                          props.onNavigateSettings?.('system');
-                          setTimeout(() => {
-                            document.getElementById('zf-widget-settings')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-                          }, 80);
-                        }}
-                      >
-                        Advanced widget settings →
-                      </button>
-                    )}
-                  </div>
-                  <div className="zf-setting-row">
-                    <span>Show widget on 2nd monitor</span>
-                    <button
-                      type="button"
-                      className={`zf-switch ${props.widgetPrefs.Visible ? '' : 'off'}`}
-                      aria-pressed={props.widgetPrefs.Visible}
-                      onClick={() => props.onUpdateWidgetPrefs?.({ Visible: !props.widgetPrefs?.Visible })}
-                    />
-                  </div>
-                  <div className="zf-setting-row">
-                    <span>Auto-hide when not in a game</span>
-                    <button
-                      type="button"
-                      className={`zf-switch ${props.widgetPrefs.OnlyShowInGame ? '' : 'off'}`}
-                      aria-pressed={props.widgetPrefs.OnlyShowInGame}
-                      onClick={() =>
-                        props.onUpdateWidgetPrefs?.({ OnlyShowInGame: !props.widgetPrefs?.OnlyShowInGame })
-                      }
-                    />
-                  </div>
-                  <div className="zf-setting-row">
-                    <span>Compact layout (off = Detailed)</span>
-                    <button
-                      type="button"
-                      className={`zf-switch ${props.widgetPrefs.CompactMode ? '' : 'off'}`}
-                      aria-pressed={props.widgetPrefs.CompactMode}
-                      onClick={() =>
-                        props.onUpdateWidgetPrefs?.({ CompactMode: !props.widgetPrefs?.CompactMode })
-                      }
-                    />
-                  </div>
-                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }}>
-                    <span style={{ fontSize: 12, color: 'var(--ink-muted)' }}>FPS &amp; Telemetry</span>
-                    <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap' }} role="group" aria-label="Widget telemetry mode">
-                      {(
-                        [
-                          { id: 'zero_impact' as TelemetryImpactMode, label: 'Zero Impact' },
-                          { id: 'live_metrics' as TelemetryImpactMode, label: 'Live FPS' },
-                          { id: 'monitor_and_store' as TelemetryImpactMode, label: 'Record FPS' },
-                        ] as const
-                      ).map((m) => (
-                        <button
-                          key={m.id}
-                          type="button"
-                          className={`zf-btn ${props.widgetPrefs?.TelemetryMode === m.id ? 'zf-btn-primary' : ''}`}
-                          style={{ padding: '3px 8px', fontSize: 11 }}
-                          aria-pressed={props.widgetPrefs?.TelemetryMode === m.id}
-                          onClick={() => props.onUpdateWidgetPrefs?.({ TelemetryMode: m.id })}
-                        >
-                          {m.label}
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-                </div>
-              )}
-
-              <div style={{ paddingTop: 10, borderTop: '1px solid var(--line)', marginTop: 'auto' }}>
-                {props.channel !== 'canary' ? (
-                  <div className="zf-shortcut-strip">
-                    <div className="zf-shortcut-tile">
-                      <kbd>F8</kbd> <span>Save clip</span>
-                    </div>
-                    <div className="zf-shortcut-tile">
-                      <kbd>F9</kbd> <span>Rec on/off</span>
-                    </div>
-                    <div className="zf-shortcut-tile">
-                      <kbd>F10</kbd> <span>Bookmark</span>
-                    </div>
-                  </div>
-                ) : (
-                  <div style={{ fontSize: 11, color: 'var(--ink-muted)' }}>
-                    Global hotkeys (F8/F9/F10) are intentionally disabled in Canary so they never conflict with Stable.
-                  </div>
-                )}
-                <div style={{ display: 'flex', gap: 8, marginTop: 10, flexWrap: 'wrap' }}>
-                  <button type="button" className="zf-btn" onClick={props.onPickClipsFolder}>
-                    <FolderOpen size={12} />
-                    Clips Folder
-                  </button>
-                  <button
-                    type="button"
-                    className="zf-btn"
-                    disabled={props.exportingDiagnostics}
-                    onClick={() => props.onExportDiagnostics?.()}
-                  >
-                    <Download size={12} />
-                    {props.exportingDiagnostics ? 'Packing ZIP…' : 'Support Diagnostics ZIP'}
-                  </button>
-                  {props.onNavigateSettings && (
-                    <>
-                      <button
-                        type="button"
-                        className="zf-btn zf-btn-ghost"
-                        style={{ color: 'var(--accent)', fontSize: 12 }}
-                        onClick={() => props.onNavigateSettings?.('obs')}
-                      >
-                        OBS &amp; Encoder Settings →
-                      </button>
-                      <button
-                        type="button"
-                        className="zf-btn zf-btn-ghost"
-                        style={{ color: 'var(--accent)', fontSize: 12 }}
-                        onClick={() => props.onNavigateSettings?.('system')}
-                      >
-                        Storage &amp; Audio Settings →
-                      </button>
-                    </>
-                  )}
-                </div>
-              </div>
-            </section>
+            )}
           </div>
         </>
       )}
 
-      {/* ========================================================================
-          SETTINGS TAB 1 & 3: OBS & SETUP  /  PC OPTIMIZER
-         ======================================================================== */}
-      {workspace === 'settings' && (settingsTab === 'obs' || settingsTab === 'optimizer') && (
+      {workspace === 'settings' && settingsTab === 'obs' && (
         <div style={{ padding: '0 24px 20px' }}>
-      {/* Compact System Readiness Strip (deduplicated — OBS 1→2→3→4 Wizard lives directly below!) */}
       {settingsTab === 'obs' && props.preflight && (
         <div
           className="zf-bench-card"
@@ -1260,235 +1106,144 @@ export function CaptureGuardView(props: CaptureGuardViewProps) {
         </div>
       )}
 
-      {/* Guided OBS & RTSS Setup Wizard (OBS tab) OR Deterministic Auto PC FPS Optimizer (Optimizer tab) */}
-      <GuidedSetupAndOptimizer
-        section={settingsTab === 'optimizer' ? 'optimizer' : 'setup'}
-        preflight={props.preflight ?? null}
-        optimizer={props.optimizer ?? null}
-        updateInfo={props.updateInfo ?? null}
-        settings={props.settings}
-        onInstallObs={async () => {
-          await props.onInstallObs?.();
-        }}
-        onLaunchObs={async () => {
-          await props.onLaunchObs?.();
-        }}
-        onToggleAutoStartObs={async (enabled) => {
-          await props.onToggleAutoStartObs?.(enabled);
-        }}
-        onLaunchRtss={async () => {
-          await props.onLaunchRtss?.();
-        }}
-        onReconnectObs={async () => {
-          await props.onReconnectObs();
-        }}
-        onSaveObsPassword={async (pw) => {
-          await props.onSaveObsPassword?.(pw);
-        }}
-        onInstallObsProfile={async () => {
-          await props.onInstallObsProfile();
-        }}
-        onRefreshAll={async () => {
-          await props.onRefreshPreflight?.();
-        }}
-        onApplyOptimizer={async (opts) => {
-          return await props.onApplyOptimizer?.(opts);
-        }}
-        onRollbackOptimizer={async () => {
-          await props.onRollbackOptimizer?.();
-        }}
-        onCheckUpdates={async () => {
-          await props.onCheckUpdates?.();
-        }}
-        onDownloadUpdate={async () => {
-          await props.onDownloadUpdate?.();
-        }}
-        onOpenExternalUrl={(url) => {
-          props.onOpenExternalUrl?.(url);
-        }}
-      />
+          <section className="zf-bench-card" style={{ marginBottom: 12, display: 'flex', flexDirection: 'column', gap: 6 }}>
+            <div className="zf-normie-card-head">
+              <h2 style={{ margin: 0, fontSize: 15 }}>
+                <Gamepad2 size={16} style={{ color: 'var(--accent)' }} /> Encoder, Resolution &amp; Quality
+              </h2>
+              <span className="zf-mini-badge ok">NVENC HEVC · Zero Lag</span>
+            </div>
+              <div className="zf-setting-row">
+                <span>Video quality</span>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                  <select
+                    className="zf-select"
+                    aria-label="Resolution"
+                    value={resValue}
+                    onChange={(e) => {
+                      const [w, h] = e.target.value.split('x').map(Number);
+                      props.onVideoChange(w, h, props.videoSettings.fps, props.qualityPreset);
+                    }}
+                  >
+                    <option value="2560x1440">1440p (QHD)</option>
+                    <option value="1920x1080">1080p</option>
+                    <option value="1280x720">720p</option>
+                  </select>
+                  <select
+                    className="zf-select"
+                    aria-label="FPS"
+                    value={String(props.videoSettings.fps)}
+                    onChange={(e) =>
+                      props.onVideoChange(
+                        props.videoSettings.outputWidth,
+                        props.videoSettings.outputHeight,
+                        Number(e.target.value),
+                        props.qualityPreset,
+                      )
+                    }
+                  >
+                    <option value="60">60 fps</option>
+                    <option value="30">30 fps</option>
+                  </select>
+                  <div className="zf-choice">
+                    {QUALITY_PRESET_ORDER.map((q) => (
+                      <button
+                        key={q}
+                        type="button"
+                        title={QUALITY_SPECS[q].detail}
+                        aria-pressed={props.qualityPreset === q}
+                        className={props.qualityPreset === q ? 'active' : ''}
+                        onClick={() =>
+                          props.onVideoChange(
+                            props.videoSettings.outputWidth,
+                            props.videoSettings.outputHeight,
+                            q === 'ultra_light_0fps' ? 60 : props.videoSettings.fps,
+                            q,
+                          )
+                        }
+                      >
+                        {QUALITY_SPECS[q].label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              </div>
+          </section>
+
+          {renderGuided('setup')}
+
+          {/* Collapsible Setup & Diagnostics Disclosure */}
+          <details className="zf-disclosure">
+            <summary>
+              <Wrench size={12} style={{ display: 'inline', marginRight: 6, verticalAlign: '-2px' }} />
+              Setup &amp; Diagnostics ({props.setup?.obsConnected ? 'OBS Connected' : 'OBS Offline'})
+            </summary>
+            <div className="zf-disclosure-body">
+              <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 12 }}>
+                <span style={{ color: 'var(--ink-muted)' }}>OBS WebSocket</span>
+                <span style={{ color: props.setup?.obsConnected ? 'var(--mint)' : 'var(--accent)' }}>
+                  {props.setup?.obsConnected ? 'Connected' : props.setup?.obsLastError || 'Disconnected'}
+                </span>
+              </div>
+              <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 12 }}>
+                <span style={{ color: 'var(--ink-muted)' }}>FFmpeg / FFprobe</span>
+                <span style={{ color: props.setup?.ffmpegPath ? 'var(--mint)' : 'var(--accent)' }}>
+                  {props.setup?.ffmpegPath ? 'Installed' : 'Missing'}
+                </span>
+              </div>
+              <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 12 }}>
+                <span style={{ color: 'var(--ink-muted)' }}>Valorant WGC Scene (Vanguard-Safe)</span>
+                <span style={{ color: props.setup?.valorantSceneInstalled ? 'var(--mint)' : 'var(--accent)' }}>
+                  {props.setup?.valorantSceneInstalled ? 'Installed' : 'Click Install OBS Profile'}
+                </span>
+              </div>
+              <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 12 }}>
+                <span style={{ color: 'var(--ink-muted)' }}>Clips folder</span>
+                <span className="mono" style={{ fontSize: 11, maxWidth: 230, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                  {props.setup?.clipsDir || props.settings?.clipsDir || '—'}
+                </span>
+              </div>
+              <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginTop: 4 }}>
+                <button
+                  type="button"
+                  className="zf-btn"
+                  disabled={busyAction}
+                  onClick={async () => {
+                    setBusyAction(true);
+                    try {
+                      await props.onReconnectObs();
+                    } finally {
+                      setBusyAction(false);
+                    }
+                  }}
+                >
+                  Reconnect OBS
+                </button>
+                <button type="button" className="zf-btn" onClick={props.onInstallObsProfile}>
+                  Install ZeroFrame OBS Profile
+                </button>
+              </div>
+            </div>
+          </details>
         </div>
       )}
 
-      {/* SETTINGS TAB 2 & 4: ALERTS (ntfy & Discord)  /  STORAGE, AUDIO & SUPPORT */}
-      {workspace === 'settings' && (settingsTab === 'alerts' || settingsTab === 'system') && (
-      <div className="zf-panel-grid">
-        {settingsTab === 'system' && (
-        <article className="zf-panel-col" style={{ gridColumn: '1 / -1' }}>
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
-            <h2 style={{ margin: 0 }}>Capture Automation &amp; Rules</h2>
-            <span style={{ fontSize: 11.5, color: 'var(--ink-muted)' }}>
-              Capture mode, format &amp; Game Hubs live in the Capture tab
-            </span>
-          </div>
-
-          <div className="zf-setting-row" style={{ alignItems: 'flex-start' }}>
-            <div>
-              <span>Record live matches only</span>
-              <div style={{ fontSize: 11.5, color: 'var(--ink-muted)' }}>
-                Uses on-screen match detection to start and stop recording automatically
-              </div>
-            </div>
-            <button
-              type="button"
-              className={`zf-switch ${mdEnabled ? '' : 'off'}`}
-              aria-pressed={mdEnabled}
-              onClick={() => props.onToggleMatchDetector(!mdEnabled)}
-            />
-          </div>
-
-          <SkipPhaseControls
-            settings={props.settings}
-            disabled={!mdEnabled}
-            onUpdate={props.onUpdateCaptureRules}
-          />
-
-          <div className="zf-setting-row">
-            <div>
-              <span>Max-FPS: pause OCR mid-match</span>
-              <div style={{ fontSize: 11.5, color: 'var(--ink-muted)' }}>
-                Suspends HUD screenshots once a live match starts; recording still stops cleanly on game exit or F9
-              </div>
-            </div>
-            <button
-              type="button"
-              className={`zf-switch ${suspendOcrInMatch ? '' : 'off'}`}
-              aria-pressed={suspendOcrInMatch}
-              title="Suspends HUD screenshots once a live match starts; recording still stops cleanly on game exit or F9"
-              onClick={() => props.onToggleSuspendOcrInMatch(!suspendOcrInMatch)}
-            />
-          </div>
-
-          <div className="zf-setting-row">
-            <div>
-              <span>Auto-arm on game launch</span>
-              <div style={{ fontSize: 11.5, color: 'var(--ink-muted)' }}>
-                Automatically arms Replay Buffer or Match Recording when a supported game opens
-              </div>
-            </div>
-            <button
-              type="button"
-              className={`zf-switch ${gwEnabled ? '' : 'off'}`}
-              aria-pressed={gwEnabled}
-              onClick={() => props.onToggleGameWatcher(!gwEnabled)}
-            />
-          </div>
-
-          <div style={{ marginTop: 22, paddingTop: 16, borderTop: '1px solid var(--line)', marginBottom: 6 }}>
-            <h2 style={{ margin: 0 }}>Notifications &amp; Audio Feedback</h2>
-          </div>
-
-          <div className="zf-setting-row">
-            <div>
-              <span>In-game capture chimes</span>
-              <div style={{ fontSize: 11.5, color: 'var(--ink-muted)' }}>
-                Subtle audio ping when match recording starts/stops, F8/F10 saves, or OBS disconnects
-              </div>
-            </div>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-              <button
-                type="button"
-                className="zf-btn"
-                style={{ fontSize: 11, padding: '4px 8px' }}
-                title="Preview the subtle recording-started audio chime"
-                onClick={() => {
-                  void fetch('/api/alerts/test-capture-chime', {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ style: 'rec_start' }),
-                  });
-                }}
-              >
-                Test chime
-              </button>
-              <button
-                type="button"
-                className={`zf-switch ${(props.settings?.captureFeedbackChimes ?? true) ? '' : 'off'}`}
-                aria-pressed={props.settings?.captureFeedbackChimes ?? true}
-                onClick={() =>
-                  props.onUpdateAlertSettings?.({
-                    captureFeedbackChimes: !(props.settings?.captureFeedbackChimes ?? true),
-                  })
-                }
-              />
-            </div>
-          </div>
-
-          <div className="zf-setting-row">
-            <div>
-              <span>Tray status notifications</span>
-              <div style={{ fontSize: 11.5, color: 'var(--ink-muted)' }}>
-                Non-focus-stealing Windows tray popups confirming recording &amp; clipping status
-              </div>
-            </div>
-            <button
-              type="button"
-              className={`zf-switch ${(props.settings?.captureFeedbackToasts ?? true) ? '' : 'off'}`}
-              aria-pressed={props.settings?.captureFeedbackToasts ?? true}
-              onClick={() =>
-                props.onUpdateAlertSettings?.({
-                  captureFeedbackToasts: !(props.settings?.captureFeedbackToasts ?? true),
-                })
-              }
-            />
-          </div>
-
-          <div className="zf-setting-row">
-            <span>Vocal trigger threshold (Laugh / Rage)</span>
-            <select
-              className="zf-select"
-              value={String(props.settings?.hypeThresholdDb ?? 12)}
-              onChange={(e) => props.onUpdateThresholdDb(Number(e.target.value))}
-            >
-              <option value="9">Sensitive (+9 dB)</option>
-              <option value="12">Balanced (+12 dB)</option>
-              <option value="15">Loud only (+15 dB)</option>
-            </select>
-          </div>
-
-          {/* 48-Segment LED 4-Track Input Levels */}
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: 18, marginBottom: 8 }}>
-            <h2 style={{ margin: 0 }}>Input levels (48 kHz Calibration)</h2>
-            <span style={{ fontSize: 12, color: 'var(--ink-muted)' }}>48 kHz &nbsp;/&nbsp; dBFS</span>
-          </div>
-
-          {audioTracks.slice(0, 4).map((t) => {
-            const lit = dbToLitCount(t.peakDb, t.muted);
-            const label =
-              t.track === 1
-                ? 'Full mix'
-                : t.track === 2
-                  ? 'Game'
-                  : t.track === 3
-                    ? 'Discord'
-                    : 'Mic';
-            const dbTxt =
-              t.muted
-                ? 'MUTE'
-                : t.peakDb !== null && Number.isFinite(t.peakDb)
-                  ? `${Math.round(t.peakDb)}`
-                  : '—';
-            return (
-              <div key={t.track} className="zf-meter-row">
-                <span className="zf-meter-name">{label}</span>
-                <div className="zf-meter-led" aria-label={`${label} level ${dbTxt} dBFS`}>
-                  {Array.from({ length: LED_COUNT }, (_, idx) => (
-                    <i
-                      key={idx}
-                      className={
-                        idx < lit ? (idx >= LED_COUNT - 6 ? 'lit hot' : 'lit') : ''
-                      }
-                    />
-                  ))}
-                </div>
-                <span className="zf-meter-val">{dbTxt}</span>
-              </div>
-            );
-          })}
-
-          {/* 2nd-Monitor Widget & Telemetry Impact Configuration */}
+      {workspace === 'settings' && settingsTab === 'performance' && (
+        <div style={{ padding: '0 24px 20px', display: 'flex', flexDirection: 'column', gap: 14 }}>
+          <ErrorBoundary name="Diagnostic Watch">
+            <Suspense fallback={<div style={{ padding: 16, color: 'var(--ink-muted)' }}>Loading Diagnostic Watch…</div>}>
+              <LazyDiagnosticWatchCard onToast={props.onToast} />
+            </Suspense>
+          </ErrorBoundary>
+          <ErrorBoundary name="FPS AI Pack">
+            <Suspense fallback={<div style={{ padding: 16, color: 'var(--ink-muted)' }}>Loading FPS AI Pack…</div>}>
+              <LazyWindowsAndFpsAiCard section="fpsai" onToast={props.onToast} />
+            </Suspense>
+          </ErrorBoundary>
           {props.widgetPrefs && props.onUpdateWidgetPrefs && (
-            <div id="zf-widget-settings" style={{ marginTop: 26, paddingTop: 18, borderTop: '1px solid var(--line)' }}>
+            <article className="zf-panel-col">
+          {props.widgetPrefs && props.onUpdateWidgetPrefs && (
+            <div id="zf-widget-settings" style={{ marginTop: 0 }}>
               <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 10 }}>
                 <Monitor size={15} style={{ color: 'var(--accent)' }} />
                 <h2 style={{ margin: 0 }}>2nd-Monitor Widget &amp; Telemetry</h2>
@@ -1611,11 +1366,250 @@ export function CaptureGuardView(props: CaptureGuardViewProps) {
               </div>
             </div>
           )}
+            </article>
+          )}
+          <article className="zf-panel-col alt">
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 8 }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+              <Activity size={17} style={{ color: 'var(--mint)' }} />
+              <h2 style={{ margin: 0 }}>FPS Guard</h2>
+            </div>
+            <div style={{ display: 'flex', gap: 6 }}>
+              <button
+                type="button"
+                className="zf-btn"
+                disabled={props.samplingFps}
+                onClick={props.onSampleFps}
+              >
+                <RefreshCw size={12} />
+                {props.samplingFps ? 'Sampling…' : 'Sample Now'}
+              </button>
+              <button
+                type="button"
+                className="zf-btn"
+                disabled={props.optimizingFps}
+                onClick={props.onOptimizeFps}
+              >
+                <ShieldCheck size={12} />
+                {props.optimizingFps ? 'Optimizing…' : 'Optimize'}
+              </button>
+            </div>
+          </div>
 
-        </article>
-        )}
+          <div className="zf-grade-row">
+            <span className={`zf-grade ${grade === 'A+' || grade === 'N/A' ? '' : 'warn'}`}>{grade}</span>
+            <div>
+              <b>{obsSm.toFixed(1)}% OBS GPU 3D</b>
+              <div style={{ fontSize: 12, color: 'var(--ink-muted)', marginTop: 2 }}>
+                {guard?.gradeLabel || 'On-demand telemetry · zero polling while gaming'}
+              </div>
+            </div>
+          </div>
 
-        {/* Dedicated Settings -> Alerts (ntfy & Discord) Panel with Clickable Guides */}
+          {sparklinePath ? (
+            <svg viewBox="0 0 480 126" style={{ width: '100%', height: 112, display: 'block', margin: '8px 0' }}>
+              <path d="M0 10H440" stroke="#424448" />
+              <text x="450" y="14" fill="#a6a8af" fontSize="11">4%</text>
+              <path d="M0 60H440" stroke="#424448" />
+              <text x="450" y="64" fill="#a6a8af" fontSize="11">2%</text>
+              <path d="M0 110H440" stroke="#424448" />
+              <text x="450" y="114" fill="#a6a8af" fontSize="11">0%</text>
+              <path d={sparklinePath} stroke="#89cfaa" strokeWidth="2" fill="none" />
+            </svg>
+          ) : (
+            <div
+              style={{
+                padding: '14px 12px',
+                border: '1px dashed var(--line)',
+                borderRadius: 6,
+                fontSize: 12,
+                color: 'var(--ink-muted)',
+                margin: '10px 0',
+              }}
+            >
+              No GPU samples captured this session yet. Click <b>Sample Now</b> to measure live OBS GPU 3D & NVENC cost.
+            </div>
+          )}
+
+          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginTop: 10 }}>
+            <span className="zf-tag">
+              OBS 3D <b className="mono">{obsSm.toFixed(1)}%</b>
+            </span>
+            <span className="zf-tag">
+              NVENC <b className="mono">{(guard?.latest?.obsEncPct ?? 0).toFixed(1)}%</b>
+            </span>
+            <span className="zf-tag">
+              Render skip <b className="mono">{(guard?.latest?.obsRenderLagPct ?? 0).toFixed(3)}%</b>
+            </span>
+          </div>
+
+          {/* Read-Only Competitive Config Audit (OW2 + Valorant) */}
+          {props.configAudit && props.configAudit.findings.length > 0 && (
+            <div className="zf-bench-card" style={{ marginTop: 14 }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
+                <h2 style={{ margin: 0, fontSize: 15 }}>Game Config Audit (Read-Only)</h2>
+                <span style={{ fontSize: 11.5, color: 'var(--ink-muted)' }}>
+                  OW2 · Valorant WGC
+                </span>
+              </div>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                {props.configAudit.findings.map((f) => (
+                  <div
+                    key={f.id}
+                    style={{
+                      padding: '8px 10px',
+                      borderRadius: 6,
+                      border: `1px solid ${f.severity === 'high' ? 'var(--accent)' : f.severity === 'ok' ? 'var(--line)' : 'var(--line)'}`,
+                      background: 'var(--bg-elevated)',
+                      fontSize: 12,
+                    }}
+                  >
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontWeight: 600 }}>
+                      <span
+                        style={{
+                          color:
+                            f.severity === 'ok'
+                              ? 'var(--mint)'
+                              : f.severity === 'high'
+                                ? 'var(--accent)'
+                                : 'var(--pin-laugh)',
+                        }}
+                      >
+                        {f.severity === 'ok' ? '●' : '▲'}
+                      </span>
+                      <span>{f.title}</span>
+                    </div>
+                    <div style={{ color: 'var(--ink-muted)', marginTop: 3, lineHeight: 1.4 }}>
+                      {f.recommendation}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {/* Real Match FPS History Table (Recording ON vs OFF) */}
+          <div className="zf-bench-card">
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+              <h2 style={{ margin: 0, fontSize: 15 }}>Match FPS History (Rec ON vs OFF)</h2>
+              <span style={{ fontSize: 11.5, color: 'var(--ink-muted)' }}>
+                {props.fpsSessions.length > 0 ? `${props.fpsSessions.length} matches` : 'RTSS / OBS'}
+              </span>
+            </div>
+
+            {props.fpsSessions.length === 0 ? (
+              <p style={{ marginTop: 10, fontSize: 12, color: 'var(--ink-muted)', lineHeight: 1.5 }}>
+                No recorded FPS sessions yet. Play a match with the 2nd-monitor widget open and ZeroFrame will log real Recording ON vs OFF averages here.
+              </p>
+            ) : (
+              <table className="zf-bench-table">
+                <thead>
+                  <tr>
+                    <th>Match</th>
+                    <th>Rec OFF</th>
+                    <th className="mint-col">Rec ON</th>
+                    <th>1% Low</th>
+                    <th className="mint-col">Delta</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {props.fpsSessions.slice(0, 6).map((s) => (
+                    <tr key={s.id}>
+                      <td>
+                        {s.game === 'overwatch2' ? 'OW2' : s.game} ·{' '}
+                        <span style={{ color: 'var(--ink-muted)' }}>{s.source}</span>
+                      </td>
+                      <td className="mono">
+                        {s.recOffAvgFps !== null ? `${s.recOffAvgFps.toFixed(0)} fps` : '—'}
+                      </td>
+                      <td className="mono mint-col">{s.recOnAvgFps.toFixed(0)} fps</td>
+                      <td className="mono">{s.low1PctFps.toFixed(0)} fps</td>
+                      <td className="mono mint-col">
+                        {s.deltaPct !== null
+                          ? `${s.deltaPct >= 0 ? '+' : ''}${s.deltaPct.toFixed(1)}%`
+                          : '—'}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            )}
+          </div>
+
+          {/* Zero-FPS-Tax Native C# Background Match Performance Logger & Drop Autopsy */}
+          <div className="zf-bench-card">
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+              <h2 style={{ margin: 0, fontSize: 15 }}>Background FPS Logger (0% FPS Tax)</h2>
+              <button
+                type="button"
+                className="zf-btn"
+                style={{ padding: '3px 8px', fontSize: 11 }}
+                onClick={() => props.perfLogs?.LogDir && props.onOpenPerfLogs(props.perfLogs.LogDir)}
+              >
+                <FolderOpen size={11} />
+                Open Logs
+              </button>
+            </div>
+            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginTop: 8, fontSize: 11.5, color: 'var(--ink-muted)' }}>
+              <span className={`zf-auto-tag ${props.perfLogs?.Active ? '' : 'paused'}`}>
+                ● {props.perfLogs?.Active ? `Logging ${props.perfLogs.ActiveGame || 'Game'} · 1 Hz Native` : 'Armed · Sleeps when idle'}
+              </span>
+              <span className="mono">
+                {props.perfLogs?.SamplesLogged ?? 0} samples · {props.perfLogs?.DropCount ?? 0} drops ·{' '}
+                {props.perfLogs?.FocusStealCount ?? 0} focus steals
+              </span>
+              {props.perfLogs?.SysCpuPct ? (
+                <span className="mono">
+                  CPU {props.perfLogs.SysCpuPct.toFixed(0)}% · RAM {props.perfLogs.RamUsedPct.toFixed(0)}%
+                </span>
+              ) : null}
+            </div>
+
+            {props.perfLogs && props.perfLogs.RecentDrops.length > 0 ? (
+              <table className="zf-bench-table">
+                <thead>
+                  <tr>
+                    <th>Time</th>
+                    <th>FPS Drop</th>
+                    <th>Rec</th>
+                    <th>Top Culprit</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {props.perfLogs.RecentDrops.slice(0, 5).map((d, idx) => {
+                    const top = d.TopCulprits?.[0];
+                    const ts = new Date(d.Timestamp);
+                    const clock = Number.isFinite(ts.getTime())
+                      ? ts.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })
+                      : '';
+                    return (
+                      <tr key={`${d.Timestamp}_${idx}`}>
+                        <td className="mono">{clock}</td>
+                        <td className="mono" style={{ color: 'var(--accent)' }}>
+                          {d.BaselineFps.toFixed(0)}→{d.DropFps.toFixed(0)} ({d.FrameTimeMs.toFixed(0)}ms)
+                        </td>
+                        <td>{d.RecordingActive ? 'ON' : 'OFF'}</td>
+                        <td style={{ color: 'var(--ink)' }}>
+                          {top ? `${top.Name} (${top.CpuPct.toFixed(0)}% CPU)` : 'System / GPU'}
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            ) : (
+              <p style={{ marginTop: 8, fontSize: 12, color: 'var(--ink-muted)', lineHeight: 1.5 }}>
+                Native C# Win32 + RTSS logger automatically records 1 Hz frametimes and flags any ≥22% FPS drop with the exact culprit process — zero subprocesses, zero GPU hooks.
+              </p>
+            )}
+          </div>
+          </article>
+          {renderGuided('optimizer')}
+        </div>
+      )}
+
+      {workspace === 'settings' && settingsTab === 'alerts' && (
+      <div className="zf-panel-grid">
         {settingsTab === 'alerts' && (
         <article className="zf-panel-col" style={{ gridColumn: '1 / -1' }}>
           {/* 100% Read-Only Match Found & Queue Alerts (OW2 + Valorant) */}
@@ -2073,303 +2067,99 @@ export function CaptureGuardView(props: CaptureGuardViewProps) {
           )}
         </article>
         )}
-
-        {/* Storage, Audio, FPS Guard, Perf Logs & Diagnostics */}
-        {settingsTab === 'system' && (
-        <article className="zf-panel-col alt" style={{ gridColumn: '1 / -1' }}>
-          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 8 }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-              <Activity size={17} style={{ color: 'var(--mint)' }} />
-              <h2 style={{ margin: 0 }}>FPS Guard</h2>
-            </div>
-            <div style={{ display: 'flex', gap: 6 }}>
-              <button
-                type="button"
-                className="zf-btn"
-                disabled={props.samplingFps}
-                onClick={props.onSampleFps}
-              >
-                <RefreshCw size={12} />
-                {props.samplingFps ? 'Sampling…' : 'Sample Now'}
-              </button>
-              <button
-                type="button"
-                className="zf-btn"
-                disabled={props.optimizingFps}
-                onClick={props.onOptimizeFps}
-              >
-                <ShieldCheck size={12} />
-                {props.optimizingFps ? 'Optimizing…' : 'Optimize'}
-              </button>
-            </div>
-          </div>
-
-          <div className="zf-grade-row">
-            <span className={`zf-grade ${grade === 'A+' || grade === 'N/A' ? '' : 'warn'}`}>{grade}</span>
+        <article className="zf-panel-col" style={{ gridColumn: '1 / -1' }}>
+          <h2 style={{ margin: '0 0 8px' }}>In-Game Capture Feedback</h2>
+          <div className="zf-setting-row">
             <div>
-              <b>{obsSm.toFixed(1)}% OBS GPU 3D</b>
-              <div style={{ fontSize: 12, color: 'var(--ink-muted)', marginTop: 2 }}>
-                {guard?.gradeLabel || 'On-demand telemetry · zero polling while gaming'}
+              <span>In-game capture chimes</span>
+              <div style={{ fontSize: 11.5, color: 'var(--ink-muted)' }}>
+                Subtle audio ping when match recording starts/stops, F8/F10 saves, or OBS disconnects
               </div>
             </div>
-          </div>
-
-          {sparklinePath ? (
-            <svg viewBox="0 0 480 126" style={{ width: '100%', height: 112, display: 'block', margin: '8px 0' }}>
-              <path d="M0 10H440" stroke="#424448" />
-              <text x="450" y="14" fill="#a6a8af" fontSize="11">4%</text>
-              <path d="M0 60H440" stroke="#424448" />
-              <text x="450" y="64" fill="#a6a8af" fontSize="11">2%</text>
-              <path d="M0 110H440" stroke="#424448" />
-              <text x="450" y="114" fill="#a6a8af" fontSize="11">0%</text>
-              <path d={sparklinePath} stroke="#89cfaa" strokeWidth="2" fill="none" />
-            </svg>
-          ) : (
-            <div
-              style={{
-                padding: '14px 12px',
-                border: '1px dashed var(--line)',
-                borderRadius: 6,
-                fontSize: 12,
-                color: 'var(--ink-muted)',
-                margin: '10px 0',
-              }}
-            >
-              No GPU samples captured this session yet. Click <b>Sample Now</b> to measure live OBS GPU 3D & NVENC cost.
-            </div>
-          )}
-
-          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginTop: 10 }}>
-            <span className="zf-tag">
-              OBS 3D <b className="mono">{obsSm.toFixed(1)}%</b>
-            </span>
-            <span className="zf-tag">
-              NVENC <b className="mono">{(guard?.latest?.obsEncPct ?? 0).toFixed(1)}%</b>
-            </span>
-            <span className="zf-tag">
-              Render skip <b className="mono">{(guard?.latest?.obsRenderLagPct ?? 0).toFixed(3)}%</b>
-            </span>
-          </div>
-
-          {/* Read-Only Competitive Config Audit (OW2 + Valorant) */}
-          {props.configAudit && props.configAudit.findings.length > 0 && (
-            <div className="zf-bench-card" style={{ marginTop: 14 }}>
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
-                <h2 style={{ margin: 0, fontSize: 15 }}>Game Config Audit (Read-Only)</h2>
-                <span style={{ fontSize: 11.5, color: 'var(--ink-muted)' }}>
-                  OW2 · Valorant WGC
-                </span>
-              </div>
-              <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-                {props.configAudit.findings.map((f) => (
-                  <div
-                    key={f.id}
-                    style={{
-                      padding: '8px 10px',
-                      borderRadius: 6,
-                      border: `1px solid ${f.severity === 'high' ? 'var(--accent)' : f.severity === 'ok' ? 'var(--line)' : 'var(--line)'}`,
-                      background: 'var(--bg-elevated)',
-                      fontSize: 12,
-                    }}
-                  >
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontWeight: 600 }}>
-                      <span
-                        style={{
-                          color:
-                            f.severity === 'ok'
-                              ? 'var(--mint)'
-                              : f.severity === 'high'
-                                ? 'var(--accent)'
-                                : 'var(--pin-laugh)',
-                        }}
-                      >
-                        {f.severity === 'ok' ? '●' : '▲'}
-                      </span>
-                      <span>{f.title}</span>
-                    </div>
-                    <div style={{ color: 'var(--ink-muted)', marginTop: 3, lineHeight: 1.4 }}>
-                      {f.recommendation}
-                    </div>
-                  </div>
-                ))}
-              </div>
-            </div>
-          )}
-
-          {/* Real Match FPS History Table (Recording ON vs OFF) */}
-          <div className="zf-bench-card">
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-              <h2 style={{ margin: 0, fontSize: 15 }}>Match FPS History (Rec ON vs OFF)</h2>
-              <span style={{ fontSize: 11.5, color: 'var(--ink-muted)' }}>
-                {props.fpsSessions.length > 0 ? `${props.fpsSessions.length} matches` : 'RTSS / OBS'}
-              </span>
-            </div>
-
-            {props.fpsSessions.length === 0 ? (
-              <p style={{ marginTop: 10, fontSize: 12, color: 'var(--ink-muted)', lineHeight: 1.5 }}>
-                No recorded FPS sessions yet. Play a match with the 2nd-monitor widget open and ZeroFrame will log real Recording ON vs OFF averages here.
-              </p>
-            ) : (
-              <table className="zf-bench-table">
-                <thead>
-                  <tr>
-                    <th>Match</th>
-                    <th>Rec OFF</th>
-                    <th className="mint-col">Rec ON</th>
-                    <th>1% Low</th>
-                    <th className="mint-col">Delta</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {props.fpsSessions.slice(0, 6).map((s) => (
-                    <tr key={s.id}>
-                      <td>
-                        {s.game === 'overwatch2' ? 'OW2' : s.game} ·{' '}
-                        <span style={{ color: 'var(--ink-muted)' }}>{s.source}</span>
-                      </td>
-                      <td className="mono">
-                        {s.recOffAvgFps !== null ? `${s.recOffAvgFps.toFixed(0)} fps` : '—'}
-                      </td>
-                      <td className="mono mint-col">{s.recOnAvgFps.toFixed(0)} fps</td>
-                      <td className="mono">{s.low1PctFps.toFixed(0)} fps</td>
-                      <td className="mono mint-col">
-                        {s.deltaPct !== null
-                          ? `${s.deltaPct >= 0 ? '+' : ''}${s.deltaPct.toFixed(1)}%`
-                          : '—'}
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            )}
-          </div>
-
-          {/* Zero-FPS-Tax Native C# Background Match Performance Logger & Drop Autopsy */}
-          <div className="zf-bench-card">
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
-              <h2 style={{ margin: 0, fontSize: 15 }}>Background FPS Logger (0% FPS Tax)</h2>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
               <button
                 type="button"
                 className="zf-btn"
-                style={{ padding: '3px 8px', fontSize: 11 }}
-                onClick={() => props.perfLogs?.LogDir && props.onOpenPerfLogs(props.perfLogs.LogDir)}
+                style={{ fontSize: 11, padding: '4px 8px' }}
+                title="Preview the subtle recording-started audio chime"
+                onClick={() => {
+                  void fetch('/api/alerts/test-capture-chime', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ style: 'rec_start' }),
+                  });
+                }}
               >
-                <FolderOpen size={11} />
-                Open Logs
+                Test chime
               </button>
+              <button
+                type="button"
+                className={`zf-switch ${(props.settings?.captureFeedbackChimes ?? true) ? '' : 'off'}`}
+                aria-pressed={props.settings?.captureFeedbackChimes ?? true}
+                onClick={() =>
+                  props.onUpdateAlertSettings?.({
+                    captureFeedbackChimes: !(props.settings?.captureFeedbackChimes ?? true),
+                  })
+                }
+              />
             </div>
-            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginTop: 8, fontSize: 11.5, color: 'var(--ink-muted)' }}>
-              <span className={`zf-auto-tag ${props.perfLogs?.Active ? '' : 'paused'}`}>
-                ● {props.perfLogs?.Active ? `Logging ${props.perfLogs.ActiveGame || 'Game'} · 1 Hz Native` : 'Armed · Sleeps when idle'}
-              </span>
-              <span className="mono">
-                {props.perfLogs?.SamplesLogged ?? 0} samples · {props.perfLogs?.DropCount ?? 0} drops ·{' '}
-                {props.perfLogs?.FocusStealCount ?? 0} focus steals
-              </span>
-              {props.perfLogs?.SysCpuPct ? (
-                <span className="mono">
-                  CPU {props.perfLogs.SysCpuPct.toFixed(0)}% · RAM {props.perfLogs.RamUsedPct.toFixed(0)}%
-                </span>
-              ) : null}
-            </div>
-
-            {props.perfLogs && props.perfLogs.RecentDrops.length > 0 ? (
-              <table className="zf-bench-table">
-                <thead>
-                  <tr>
-                    <th>Time</th>
-                    <th>FPS Drop</th>
-                    <th>Rec</th>
-                    <th>Top Culprit</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {props.perfLogs.RecentDrops.slice(0, 5).map((d, idx) => {
-                    const top = d.TopCulprits?.[0];
-                    const ts = new Date(d.Timestamp);
-                    const clock = Number.isFinite(ts.getTime())
-                      ? ts.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })
-                      : '';
-                    return (
-                      <tr key={`${d.Timestamp}_${idx}`}>
-                        <td className="mono">{clock}</td>
-                        <td className="mono" style={{ color: 'var(--accent)' }}>
-                          {d.BaselineFps.toFixed(0)}→{d.DropFps.toFixed(0)} ({d.FrameTimeMs.toFixed(0)}ms)
-                        </td>
-                        <td>{d.RecordingActive ? 'ON' : 'OFF'}</td>
-                        <td style={{ color: 'var(--ink)' }}>
-                          {top ? `${top.Name} (${top.CpuPct.toFixed(0)}% CPU)` : 'System / GPU'}
-                        </td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
-            ) : (
-              <p style={{ marginTop: 8, fontSize: 12, color: 'var(--ink-muted)', lineHeight: 1.5 }}>
-                Native C# Win32 + RTSS logger automatically records 1 Hz frametimes and flags any ≥22% FPS drop with the exact culprit process — zero subprocesses, zero GPU hooks.
-              </p>
-            )}
           </div>
 
-          {/* Collapsible Setup & Diagnostics Disclosure */}
-          <details className="zf-disclosure">
-            <summary>
-              <Wrench size={12} style={{ display: 'inline', marginRight: 6, verticalAlign: '-2px' }} />
-              Setup &amp; Diagnostics ({props.setup?.obsConnected ? 'OBS Connected' : 'OBS Offline'})
-            </summary>
-            <div className="zf-disclosure-body">
-              <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 12 }}>
-                <span style={{ color: 'var(--ink-muted)' }}>OBS WebSocket</span>
-                <span style={{ color: props.setup?.obsConnected ? 'var(--mint)' : 'var(--accent)' }}>
-                  {props.setup?.obsConnected ? 'Connected' : props.setup?.obsLastError || 'Disconnected'}
-                </span>
-              </div>
-              <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 12 }}>
-                <span style={{ color: 'var(--ink-muted)' }}>FFmpeg / FFprobe</span>
-                <span style={{ color: props.setup?.ffmpegPath ? 'var(--mint)' : 'var(--accent)' }}>
-                  {props.setup?.ffmpegPath ? 'Installed' : 'Missing'}
-                </span>
-              </div>
-              <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 12 }}>
-                <span style={{ color: 'var(--ink-muted)' }}>Valorant WGC Scene (Vanguard-Safe)</span>
-                <span style={{ color: props.setup?.valorantSceneInstalled ? 'var(--mint)' : 'var(--accent)' }}>
-                  {props.setup?.valorantSceneInstalled ? 'Installed' : 'Click Install OBS Profile'}
-                </span>
-              </div>
-              <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 12 }}>
-                <span style={{ color: 'var(--ink-muted)' }}>Clips folder</span>
-                <span className="mono" style={{ fontSize: 11, maxWidth: 230, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                  {props.setup?.clipsDir || props.settings?.clipsDir || '—'}
-                </span>
-              </div>
-              <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginTop: 4 }}>
-                <button
-                  type="button"
-                  className="zf-btn"
-                  disabled={busyAction}
-                  onClick={async () => {
-                    setBusyAction(true);
-                    try {
-                      await props.onReconnectObs();
-                    } finally {
-                      setBusyAction(false);
-                    }
-                  }}
-                >
-                  Reconnect OBS
-                </button>
-                <button type="button" className="zf-btn" onClick={props.onInstallObsProfile}>
-                  Install ZeroFrame OBS Profile
-                </button>
-                <button type="button" className="zf-btn" onClick={props.onPickClipsFolder}>
-                  <FolderOpen size={12} />
-                  Change Folder
-                </button>
+          <div className="zf-setting-row">
+            <div>
+              <span>Tray status notifications</span>
+              <div style={{ fontSize: 11.5, color: 'var(--ink-muted)' }}>
+                Non-focus-stealing Windows tray popups confirming recording &amp; clipping status
               </div>
             </div>
-          </details>
+            <button
+              type="button"
+              className={`zf-switch ${(props.settings?.captureFeedbackToasts ?? true) ? '' : 'off'}`}
+              aria-pressed={props.settings?.captureFeedbackToasts ?? true}
+              onClick={() =>
+                props.onUpdateAlertSettings?.({
+                  captureFeedbackToasts: !(props.settings?.captureFeedbackToasts ?? true),
+                })
+              }
+            />
+          </div>
+        </article>
+      </div>
+      )}
 
+      {workspace === 'settings' && settingsTab === 'storage' && (
+      <div className="zf-panel-grid">
+        <article className="zf-panel-col alt" style={{ gridColumn: '1 / -1' }}>
+          <h2 style={{ margin: '0 0 8px' }}>Clips Folder &amp; Support</h2>
+          <div className="zf-setting-row">
+            <div>
+              <span>Clips folder</span>
+              <div className="mono" style={{ fontSize: 11, color: 'var(--ink-muted)', wordBreak: 'break-all' }}>
+                {props.setup?.clipsDir || props.settings?.clipsDir || '—'}
+              </div>
+            </div>
+            <button type="button" className="zf-btn" onClick={props.onPickClipsFolder}>
+              <FolderOpen size={12} />
+              Change Folder
+            </button>
+          </div>
+          <div className="zf-setting-row">
+            <div>
+              <span>Support diagnostics ZIP</span>
+              <div style={{ fontSize: 11.5, color: 'var(--ink-muted)' }}>
+                Logs, settings &amp; system info for troubleshooting (tokens and webhooks are stripped)
+              </div>
+            </div>
+            <button
+              type="button"
+              className="zf-btn"
+              disabled={props.exportingDiagnostics}
+              onClick={() => props.onExportDiagnostics?.()}
+            >
+              <Download size={12} />
+              {props.exportingDiagnostics ? 'Packing ZIP…' : 'Support Diagnostics ZIP'}
+            </button>
+          </div>
           {/* v7.0 Smart Storage Protection, Audio Scan Opt-in & Online SQLite Backup */}
           <div
             style={{
@@ -2466,9 +2256,7 @@ export function CaptureGuardView(props: CaptureGuardViewProps) {
               )}
             </div>
           </div>
-
         </article>
-        )}
       </div>
       )}
 

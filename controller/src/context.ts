@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import type { CaptureBackend } from './capture/backend.js';
+import { isManualCaptureOwner, type CaptureOwner } from './capture/universalCapture.js';
 import type { ZeroFrameDB } from './db.js';
 import { AnalysisSchedulerService } from './services/analysisScheduler.js';
 import { AudioEmotionScannerService } from './services/audioEmotionScanner.js';
@@ -31,6 +32,8 @@ import type { CaptureMode, ClipRecord, GameId, SessionRecord } from './types.js'
 import { SquadService, defaultSquadStateDir, type SquadServiceOptions } from './squad/squadService.js';
 import { getOutputRoot, isLibraryReadOnly } from './paths.js';
 import { organizeSavedClipFile } from './services/clipOrganizer.js';
+
+export type { CaptureOwner } from './capture/universalCapture.js';
 
 export interface ControllerContextOptions {
   db: ZeroFrameDB;
@@ -97,6 +100,21 @@ export class ControllerContext {
   private readonly unsubscribeBackend: () => void;
   /** Serializes async VALORANT log handling so start/end never interleave. */
   private valorantLogChain: Promise<void> = Promise.resolve();
+
+  /** Current OBS capture owner (`none` when the backend has no ownership model, e.g. mock). */
+  public getCaptureOwner(): CaptureOwner {
+    const b = this.backend as unknown as { getCaptureOwner?: () => CaptureOwner };
+    try {
+      return typeof b.getCaptureOwner === 'function' ? b.getCaptureOwner() : 'none';
+    } catch {
+      return 'none';
+    }
+  }
+
+  /** True while Universal Capture holds manual ownership of OBS (auto game control must stand down). */
+  public isManualCaptureOwned(): boolean {
+    return isManualCaptureOwner(this.getCaptureOwner());
+  }
 
   constructor(opts: ControllerContextOptions) {
     this.db = opts.db;
@@ -174,7 +192,14 @@ export class ControllerContext {
           mode: settings.mode,
           forcedCaptureMethod: forcedCaptureMethod ?? null,
         });
+        // While manual Universal Capture owns OBS this is recorded as pending only (no scene/recording changes).
         await this.backend.switchGameProfile(game, forcedCaptureMethod);
+        if (this.isManualCaptureOwned()) {
+          this.logLifecycle('GameWatcher', `Game ${game} detected during manual Universal Capture — auto capture deferred`, {
+            owner: this.getCaptureOwner(),
+          });
+          return;
+        }
         const obsStatus = await this.backend.getStatus();
         if (!obsStatus.connected && obsStatus.backendType === 'obs') {
           this.queueAlerts.notifyCaptureFeedback({
@@ -250,6 +275,13 @@ export class ControllerContext {
           activeMatchId: this.activeMatchId,
         });
         this.valorantLogWatcher.stop();
+        if (this.isManualCaptureOwned()) {
+          // The active session/match belongs to Universal Capture: never finalize or stop OBS here.
+          this.logLifecycle('GameWatcher', `Game ${game} exited during manual Universal Capture — left untouched`, {
+            owner: this.getCaptureOwner(),
+          });
+          return false;
+        }
         const endedSessionId = this.activeSessionId;
         const endedMatchId = this.activeMatchId;
         // P0-1 & P0-2: Hold finalizing match/session IDs across OBS StopRecord flush so final segment & pending markers attach cleanly!
@@ -360,7 +392,8 @@ export class ControllerContext {
       this.sse,
       opts.scannerScriptPath,
       this.streamKit,
-      () => this.gameWatcher.isGameActive(),
+      // MENU_QUEUE gate: the scheduler may run finalized-match analysis while the game process is open.
+      () => this.gameWatcher.isGameActive() && !this.analysisScheduler?.isMenuQueueOpen(),
     );
 
     this.audioScanner = new AudioEmotionScannerService(
@@ -394,6 +427,10 @@ export class ControllerContext {
         practice: initialSettings.skipPractice ?? true,
       },
       getActiveGame: () => this.gameWatcher.getStatus().activeGame,
+      // Synchronous: closes the queue-time analysis gate the instant a match is detected.
+      onClassification: (classification) => {
+        this.analysisScheduler.onMatchClassification(classification);
+      },
       captureScreenshot: async () => {
         const cap = this.backend as unknown as {
           captureSourceScreenshot?: (s?: string, small?: boolean) => Promise<Buffer | null>;
@@ -456,6 +493,9 @@ export class ControllerContext {
         if (settings.mode !== 'full_match') {
           return;
         }
+        if (this.isManualCaptureOwned()) {
+          return; // telemetry only: manual Universal Capture owns recording
+        }
         const activeGame: GameId = this.gameWatcher.getStatus().activeGame ?? 'aaa_generic';
         if (activeGame === 'valorant' && this.activeMatchId && this.valorantLogWatcher.isRunning()) {
           // ShooterGame.log already started this VALORANT match; don't open a duplicate
@@ -515,6 +555,9 @@ export class ControllerContext {
         }
       },
       onMatchEnded: async (_reason, meta) => {
+        if (this.isManualCaptureOwned()) {
+          return; // telemetry only: never finalize/stop the Universal Capture recording
+        }
         // P0-1: Capture finalizing match BEFORE stopping OBS so the delayed final segment_created attaches to this labeled match!
         const finishedId = this.activeMatchId;
         const finishedStartedMs = this.activeMatchStartedMs;
@@ -1072,6 +1115,16 @@ export class ControllerContext {
     const logState = this.valorantLogWatcher.getState();
     const mapName = ev.mapName ?? logState.mapName;
     const gameMode = ev.gameMode ?? logState.gameMode;
+
+    // Zero-Live-Tax: a real VALORANT match boundary closes the queue-time analysis gate synchronously.
+    if ((ev.kind === 'match_started' || ev.kind === 'map_loaded') && mapName !== 'The Range') {
+      this.analysisScheduler.onMatchClassification('match_start');
+    }
+    // Manual Universal Capture owns OBS: telemetry may observe, but never start/stop automatic recording.
+    if (this.isManualCaptureOwned()) {
+      this.logLifecycle('ValorantLog', 'Ignored (manual Universal Capture owns OBS)', { kind: ev.kind });
+      return;
+    }
 
     if (ev.kind === 'match_started' || ev.kind === 'map_loaded') {
       if (this.activeMatchId) {

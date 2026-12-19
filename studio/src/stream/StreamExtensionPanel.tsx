@@ -196,6 +196,49 @@ export default function StreamExtensionPanel() {
     }
   };
 
+  // 1-Click Go Live + Record (shared NVENC encoder)
+  const [comboArmed, setComboArmed] = useState(false);
+  const [comboBusy, setComboBusy] = useState(false);
+  const [comboMsg, setComboMsg] = useState<{ text: string; tone: 'ok' | 'err' } | null>(null);
+  useEffect(() => {
+    if (!comboArmed) return;
+    const t = setTimeout(() => setComboArmed(false), 4000);
+    return () => clearTimeout(t);
+  }, [comboArmed]);
+  useEffect(() => {
+    if (!comboMsg) return;
+    const t = setTimeout(() => setComboMsg(null), 5000);
+    return () => clearTimeout(t);
+  }, [comboMsg]);
+
+  const handleGoLiveRecord = async () => {
+    const both = Boolean(capture?.streamingActive) && Boolean(capture?.recordingActive);
+    if (!comboArmed) {
+      setComboArmed(true);
+      return;
+    }
+    setComboArmed(false);
+    setComboBusy(true);
+    setComboMsg(null);
+    try {
+      const res = await post(`/api/capture/stream-and-record/${both ? 'stop' : 'start'}`);
+      if (res?.status) {
+        setCapture((prev) => ({ ...(prev as CaptureStatus), ...res.status, obsStats: prev?.obsStats ?? null }));
+      }
+      setComboMsg({
+        text: both ? 'Stopped live stream and recording.' : 'Live + recording started on one shared encoder.',
+        tone: 'ok',
+      });
+    } catch (err) {
+      setComboMsg({
+        text: err instanceof Error ? err.message : 'Go Live + Record failed',
+        tone: 'err',
+      });
+    } finally {
+      setComboBusy(false);
+    }
+  };
+
   const saveLabels = async (body: { streamTitle?: string; gameTitle?: string }) => {
     try {
       const res = await patchState(body);
@@ -322,6 +365,53 @@ export default function StreamExtensionPanel() {
                   ? live ? 'Click again to STOP' : 'Click again to GO LIVE'
                   : live ? 'Stop OBS Stream' : 'Start OBS Stream'}
             </button>
+            {(() => {
+              const rec = Boolean(capture?.recordingActive);
+              const both = live && rec;
+              return (
+                <>
+                  <button
+                    type="button"
+                    className="zf-btn"
+                    disabled={comboBusy || broadcastBusy || !obsOk}
+                    title="Starts stream and recording together on one shared NVENC encoder"
+                    style={{
+                      padding: '8px 16px',
+                      fontSize: 13,
+                      fontWeight: 700,
+                      background: both ? '#ef4444' : undefined,
+                      color: both ? '#fff' : undefined,
+                    }}
+                    onClick={() => void handleGoLiveRecord()}
+                  >
+                    {both ? <Square size={13} /> : <Play size={13} />}
+                    {comboBusy
+                      ? 'Working…'
+                      : comboArmed
+                        ? both ? 'Click again to STOP BOTH' : 'Click again to GO LIVE + REC'
+                        : both ? 'Stop Live + Rec' : 'Go Live + Record'}
+                  </button>
+                  <span style={{ fontSize: 11, color: 'var(--ink-dim)', whiteSpace: 'nowrap' }}>
+                    Shared Encoder · 0 Dual-Encode Tax
+                  </span>
+                  {both && (
+                    <>
+                      <span style={{ padding: '3px 10px', borderRadius: 999, fontWeight: 800, fontSize: 11, background: '#ef4444', color: '#fff' }}>
+                        ● LIVE
+                      </span>
+                      <span style={{ padding: '3px 10px', borderRadius: 999, fontWeight: 800, fontSize: 11, background: '#f97316', color: '#fff' }}>
+                        ● REC
+                      </span>
+                    </>
+                  )}
+                  {comboMsg && (
+                    <div style={{ flexBasis: '100%', fontSize: 12, color: comboMsg.tone === 'ok' ? '#34d399' : '#fca5a5' }}>
+                      {comboMsg.text}
+                    </div>
+                  )}
+                </>
+              );
+            })()}
             {(broadcastErr || (!live && capture?.lastError)) && (
               <div style={{ flexBasis: '100%', fontSize: 12, color: '#fca5a5' }}>
                 {broadcastErr ?? capture?.lastError}

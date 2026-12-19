@@ -9,7 +9,13 @@ import {
   listVideoDevices,
   type WebcamConfig,
 } from '../services/webcamOverlay.js';
-import { buildObsUniversalSource, type UniversalCaptureMode } from './universalCapture.js';
+import {
+  buildObsUniversalSource,
+  isManualCaptureOwner,
+  UNIVERSAL_SCENE_NAME,
+  type CaptureOwner,
+  type UniversalCaptureMode,
+} from './universalCapture.js';
 import type {
   AudioHealthReport,
   AudioTrackHealth,
@@ -33,6 +39,8 @@ import {
   resolveGameProfilePolicy,
 } from './backend.js';
 
+export type { CaptureOwner } from './universalCapture.js';
+export { UNIVERSAL_SCENE_NAME } from './universalCapture.js';
 export const UNIVERSAL_DISPLAY_SOURCE = 'ZeroFrame Universal Display';
 export const UNIVERSAL_WINDOW_SOURCE = 'ZeroFrame Universal Window';
 
@@ -365,6 +373,125 @@ export class ObsWebsocketBackend implements CaptureBackend {
 
   public setGameActiveProvider(fn: () => boolean): void {
     this.isGameActiveFn = fn;
+  }
+
+  // ---- Capture ownership (Universal Capture vs automatic game control) -------------------------
+  private captureOwner: CaptureOwner = 'none';
+  /** Last automatic game profile request that was refused while a manual owner held OBS. */
+  private pendingAutoProfile: { game: GameId; captureMethodOverride?: CaptureMethod } | null = null;
+
+  public getCaptureOwner(): CaptureOwner {
+    return this.captureOwner;
+  }
+
+  public isManualCaptureOwned(): boolean {
+    return isManualCaptureOwner(this.captureOwner);
+  }
+
+  public acquireManualCaptureOwner(owner: 'manual_universal_window' | 'manual_universal_display'): void {
+    this.captureOwner = owner;
+  }
+
+  /** Releases manual ownership and restores the currently running game's profile, if any. */
+  public async releaseManualCaptureOwner(): Promise<void> {
+    if (!isManualCaptureOwner(this.captureOwner)) return;
+    this.captureOwner = 'none';
+    const pending = this.pendingAutoProfile;
+    this.pendingAutoProfile = null;
+    let gameRunning = false;
+    try {
+      gameRunning = Boolean(this.isGameActiveFn?.());
+    } catch {
+      gameRunning = false;
+    }
+    if (pending && gameRunning && this.connected) {
+      this.captureOwner = 'automatic_game';
+      try {
+        await this.switchGameProfile(pending.game, pending.captureMethodOverride);
+      } catch {
+        // best-effort restore
+      }
+    }
+  }
+
+  /** Makes sure the dedicated `ZeroFrame Universal` scene exists (and optionally is the program scene). */
+  private async ensureUniversalScene(activate: boolean): Promise<string> {
+    let exists = false;
+    let current = '';
+    try {
+      const list = (await this.obs.call('GetSceneList')) as {
+        currentProgramSceneName?: string;
+        scenes?: Array<Record<string, unknown>>;
+      };
+      current = String(list?.currentProgramSceneName ?? '');
+      exists = (list?.scenes ?? []).some((s) => String(s.sceneName ?? '') === UNIVERSAL_SCENE_NAME);
+    } catch {
+      exists = false;
+    }
+    if (!exists) {
+      try {
+        await this.obs.call('CreateScene', { sceneName: UNIVERSAL_SCENE_NAME });
+      } catch {
+        // already exists
+      }
+    }
+    if (activate && current !== UNIVERSAL_SCENE_NAME) {
+      await this.obs.call('SetCurrentProgramScene', { sceneName: UNIVERSAL_SCENE_NAME });
+    }
+    return UNIVERSAL_SCENE_NAME;
+  }
+
+  // ---- Shared stream/record encoder (zero dual-encode GPU tax) ----------------------------------
+  private savedRecEncoder: { category: 'AdvOut' | 'SimpleOutput'; name: string; value: string } | null = null;
+
+  /**
+   * Best-effort: makes OBS recording reuse the stream encoder. Only touches the profile while no output
+   * is running. Returns true when the share was applied (or already in effect).
+   */
+  public async shareStreamEncoderForRecording(): Promise<boolean> {
+    if (!this.connected || this.recordingActive || this.streamingActive) return false;
+    try {
+      const modeResp = (await this.obs.call('GetProfileParameter', {
+        parameterCategory: 'Output',
+        parameterName: 'Mode',
+      })) as { parameterValue?: string | null; defaultParameterValue?: string | null };
+      const outMode = String(modeResp?.parameterValue ?? modeResp?.defaultParameterValue ?? 'Simple');
+      const advanced = /^advanced$/i.test(outMode);
+      const category = advanced ? 'AdvOut' : 'SimpleOutput';
+      const name = advanced ? 'RecEncoder' : 'RecQuality';
+      const target = advanced ? 'none' : 'Stream';
+      const cur = (await this.obs.call('GetProfileParameter', {
+        parameterCategory: category,
+        parameterName: name,
+      })) as { parameterValue?: string | null };
+      const prev = String(cur?.parameterValue ?? '');
+      if (prev === target) return true;
+      await this.obs.call('SetProfileParameter', {
+        parameterCategory: category,
+        parameterName: name,
+        parameterValue: target,
+      });
+      this.savedRecEncoder = { category, name, value: prev };
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  /** Restores the recording encoder replaced by {@link shareStreamEncoderForRecording} (best-effort). */
+  public async restoreRecordingEncoder(): Promise<void> {
+    const saved = this.savedRecEncoder;
+    if (!saved || !this.connected || this.recordingActive || this.streamingActive) return;
+    this.savedRecEncoder = null;
+    try {
+      await this.obs.call('SetProfileParameter', {
+        parameterCategory: saved.category,
+        parameterName: saved.name,
+        parameterValue: saved.value,
+      });
+    } catch {
+      // best-effort
+    }
   }
 
   public getAudioRepairLog(): Array<{
@@ -1047,6 +1174,8 @@ export class ObsWebsocketBackend implements CaptureBackend {
 
   public async enterIdleStandby(): Promise<void> {
     if (!this.connected) return;
+    // Manual Universal Capture owns the recording: automatic idle standby must never stop it.
+    if (isManualCaptureOwner(this.captureOwner)) return;
     // Only stop OBS outputs that ZeroFrame itself started — NEVER kill a user's manual OBS recording or replay buffer!
     if (this.recordingActive && this.startedRecordingByZeroFrame) {
       try {
@@ -1726,7 +1855,28 @@ export class ObsWebsocketBackend implements CaptureBackend {
     captureMethodOverride?: CaptureMethod,
   ): Promise<GameProfilePolicy> {
     const policy = resolveGameProfilePolicy(game, captureMethodOverride);
+
+    if (isManualCaptureOwner(this.captureOwner)) {
+      if (game !== 'aaa_generic') {
+        // Universal Capture owns OBS: remember the detected game, never touch scenes/sources/recording.
+        this.pendingAutoProfile = { game, captureMethodOverride };
+        return this.policy;
+      }
+      // Universal's own generic profile: stay on the dedicated `ZeroFrame Universal` scene.
+      this.policy = policy;
+      if (this.connected) {
+        try {
+          await this.ensureUniversalScene(true);
+        } catch (err) {
+          this.lastError = err instanceof Error ? err.message : String(err);
+        }
+      }
+      this.emit({ type: 'profile_changed', policy });
+      return policy;
+    }
+
     this.policy = policy;
+    this.captureOwner = game === 'aaa_generic' ? 'none' : 'automatic_game';
 
     if (this.connected) {
       // 1. Ensure target OBS profile (ZeroFrame-Competitive or game-specific profile)
@@ -2443,7 +2593,8 @@ export class ObsWebsocketBackend implements CaptureBackend {
     monitorId?: string;
   }): Promise<void> {
     if (!this.connected) throw new Error('OBS WebSocket is not connected.');
-    const sceneName = await this.currentSceneName();
+    // Dedicated scene: never collides with ZeroFrame OW2 / Valorant / THE FINALS.
+    const sceneName = await this.ensureUniversalScene(true);
     const useDisplay = opts.captureMethod === 'display' || opts.mode === 'display_fullscreen';
 
     if (useDisplay) {

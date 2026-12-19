@@ -345,9 +345,27 @@ export interface UniversalRecordingHooks {
   stopRecording(state: UniversalSessionState): Promise<void>;
 }
 
+/**
+ * Who currently owns OBS scene/recording control.
+ * - `none`: idle.
+ * - `automatic_game`: GameWatcher / MatchDetector drive profile + recording.
+ * - `manual_universal_window` / `manual_universal_display`: Universal Capture owns OBS; automatic
+ *   game switching must not touch scenes, Universal sources or recording until released.
+ */
+export type CaptureOwner = 'none' | 'automatic_game' | 'manual_universal_window' | 'manual_universal_display';
+
+export function isManualCaptureOwner(owner: CaptureOwner | null | undefined): boolean {
+  return owner === 'manual_universal_window' || owner === 'manual_universal_display';
+}
+
+/** Dedicated OBS scene for Universal Capture; never shared with the per-game scenes. */
+export const UNIVERSAL_SCENE_NAME = 'ZeroFrame Universal';
+
 /** Minimal backend surface used for best-effort OBS control (duck-typed for the optional pieces). */
 export interface UniversalBackendLike {
   getStatus(): Promise<{ connected: boolean; recordingActive: boolean }>;
+  acquireManualCaptureOwner?(owner: 'manual_universal_window' | 'manual_universal_display'): void;
+  releaseManualCaptureOwner?(): Promise<void> | void;
   startFullMatch(opts?: { game?: 'aaa_generic' }): Promise<unknown>;
   stopFullMatch(): Promise<unknown>;
   switchGameProfile?(game: 'aaa_generic'): Promise<unknown>;
@@ -366,6 +384,14 @@ export function backendRecordingHooks(backend: UniversalBackendLike): UniversalR
       try {
         const st = await backend.getStatus();
         if (!st.connected) return false;
+        // Take manual ownership BEFORE touching OBS so game auto-switching can never race this session.
+        if (typeof backend.acquireManualCaptureOwner === 'function') {
+          backend.acquireManualCaptureOwner(
+            state.mode === 'display_fullscreen' || state.captureMethod === 'display'
+              ? 'manual_universal_display'
+              : 'manual_universal_window',
+          );
+        }
         // Land on the generic scene FIRST so the universal source is added to the scene that will record.
         if (typeof backend.switchGameProfile === 'function') {
           await backend.switchGameProfile('aaa_generic').catch(() => {});
@@ -392,6 +418,12 @@ export function backendRecordingHooks(backend: UniversalBackendLike): UniversalR
         }
         return true;
       } catch (err) {
+        // Failed start: hand OBS back to automatic game control.
+        try {
+          await backend.releaseManualCaptureOwner?.();
+        } catch {
+          // best-effort
+        }
         // OBS is connected (or unreadable): surface the real failure, never fake an active session.
         throw err instanceof Error ? err : new Error(String(err));
       }
@@ -402,6 +434,13 @@ export function backendRecordingHooks(backend: UniversalBackendLike): UniversalR
         if (st.connected && st.recordingActive) await backend.stopFullMatch();
       } catch {
         // best-effort
+      } finally {
+        try {
+          // Release manual ownership and restore the detected game profile (if a game is running).
+          await backend.releaseManualCaptureOwner?.();
+        } catch {
+          // best-effort
+        }
       }
     },
   };

@@ -676,6 +676,11 @@ export interface MatchDetectorOptions {
   captureScreenshot: () => Promise<Buffer | null>;
   isEligibleToPoll: () => boolean;
   getActiveGame?: () => GameId | null;
+  /**
+   * Fired synchronously with every confirmed screen classification, BEFORE any async match handling.
+   * Drives the queue-time analysis gate (IDLE / MENU_QUEUE / GAMEPLAY).
+   */
+  onClassification?: (classification: Ow2ScreenClassification, reason: string) => void;
   onMatchStarted: (reason: string, meta?: ExtractedOw2Meta) => Promise<void>;
   onMatchFound?: (reason: string, meta?: ExtractedOw2Meta) => Promise<void> | void;
   onInactivityWarning?: (info: {
@@ -1258,6 +1263,11 @@ export class MatchDetectorService {
     metaChanged = false,
     searchHit: boolean | null = null,
   ): Promise<void> {
+    try {
+      this.opts.onClassification?.(classification, reason);
+    } catch {
+      // a gate listener must never break match detection
+    }
     const prevState = this.state;
     const recordablePhase = this.isRecordablePhase(classification, searchHit);
     if (recordablePhase) {

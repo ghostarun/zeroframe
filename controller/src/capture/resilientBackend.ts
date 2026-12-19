@@ -399,6 +399,31 @@ export class ResilientBackendProxy implements CaptureBackend {
     }
   }
 
+  public getCaptureOwner(): 'none' | 'automatic_game' | 'manual_universal_window' | 'manual_universal_display' {
+    const t = this.primary as unknown as { getCaptureOwner?: () => 'none' | 'automatic_game' | 'manual_universal_window' | 'manual_universal_display' };
+    return typeof t.getCaptureOwner === 'function' ? t.getCaptureOwner() : 'none';
+  }
+
+  public acquireManualCaptureOwner(owner: 'manual_universal_window' | 'manual_universal_display'): void {
+    const t = this.primary as unknown as { acquireManualCaptureOwner?: (o: typeof owner) => void };
+    if (typeof t.acquireManualCaptureOwner === 'function') t.acquireManualCaptureOwner(owner);
+  }
+
+  public async releaseManualCaptureOwner(): Promise<void> {
+    const t = this.primary as unknown as { releaseManualCaptureOwner?: () => Promise<void> };
+    if (typeof t.releaseManualCaptureOwner === 'function') await t.releaseManualCaptureOwner();
+  }
+
+  public async shareStreamEncoderForRecording(): Promise<boolean> {
+    const t = this.primary as unknown as { shareStreamEncoderForRecording?: () => Promise<boolean> };
+    return typeof t.shareStreamEncoderForRecording === 'function' ? t.shareStreamEncoderForRecording() : false;
+  }
+
+  public async restoreRecordingEncoder(): Promise<void> {
+    const t = this.primary as unknown as { restoreRecordingEncoder?: () => Promise<void> };
+    if (typeof t.restoreRecordingEncoder === 'function') await t.restoreRecordingEncoder();
+  }
+
   public async listDisplays(): Promise<Array<{ id: string; name: string; primary: boolean }>> {
     const target = this.primary as CaptureBackend & {
       listDisplays?: () => Promise<Array<{ id: string; name: string; primary: boolean }>>;

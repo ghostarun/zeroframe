@@ -14,6 +14,8 @@ import {
 type Tone = 'mint' | 'accent';
 
 export interface WindowsAndFpsAiCardProps {
+  /** Which half to render: Windows startup, the FPS AI Pack, or both (default). */
+  section?: 'all' | 'windows' | 'fpsai';
   onToast?: (message: string, tone?: Tone) => void;
 }
 
@@ -196,7 +198,9 @@ function cpuText(specs: FpsAiPcSpecs | undefined): string {
   return fmt(specs.cpuModel) + (parts.length ? ` · ${parts.join(' / ')}` : '');
 }
 
-export default function WindowsAndFpsAiCard({ onToast }: WindowsAndFpsAiCardProps) {
+export default function WindowsAndFpsAiCard({ onToast, section = 'all' }: WindowsAndFpsAiCardProps) {
+  const showWindows = section !== 'fpsai';
+  const showFpsAi = section !== 'windows';
   const toast = useCallback((m: string, t: Tone = 'mint') => onToast?.(m, t), [onToast]);
 
   // ── Windows integration ──
@@ -350,6 +354,7 @@ export default function WindowsAndFpsAiCard({ onToast }: WindowsAndFpsAiCardProp
   return (
     <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(360px, 1fr))', gap: 16 }}>
       {/* Card 1 — Windows Launch & Auto-Start */}
+      {showWindows && (
       <section style={card} data-wayfinder="settings-windows-integration">
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 8 }}>
           <div>
@@ -425,8 +430,10 @@ export default function WindowsAndFpsAiCard({ onToast }: WindowsAndFpsAiCardProp
           <div style={mono}>{win ? win.exePath || 'Not resolved (running from source?)' : winError ? 'Unavailable' : 'Loading…'}</div>
         </div>
       </section>
+      )}
 
       {/* Card 2 — FPS Optimization AI Pack */}
+      {showFpsAi && (
       <section style={card} data-wayfinder="settings-fps-ai-pack">
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 8 }}>
           <div>
@@ -531,6 +538,7 @@ export default function WindowsAndFpsAiCard({ onToast }: WindowsAndFpsAiCardProp
           </button>
         </div>
       </section>
+      )}
     </div>
   );
 }

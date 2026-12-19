@@ -552,6 +552,81 @@ export function createCaptureRouter(ctx: ControllerContext): Router {
     }
   });
 
+  // 1-Click Stream + Record: one NVENC session feeds both outputs (no dual-encode GPU tax).
+  router.post('/stream-and-record/start', async (req, res) => {
+    try {
+      const body = (req.body ?? {}) as { target?: StreamTarget; bitrateKbps?: number };
+      const settings = ctx.db.getSettings();
+      const target = body.target ?? settings.streamTarget;
+      const obs = ctx.backend as unknown as {
+        shareStreamEncoderForRecording?: () => Promise<boolean>;
+      };
+
+      const before = await ctx.backend.getStatus();
+      let sharedEncoder = false;
+      if (before.connected && typeof obs.shareStreamEncoderForRecording === 'function') {
+        // Must happen while neither output runs; best-effort (falls back to dual encode).
+        sharedEncoder = await obs.shareStreamEncoderForRecording().catch(() => false);
+      }
+
+      let afterStream = before;
+      if (!before.streamingActive) {
+        afterStream = await ctx.backend.startStream({
+          target,
+          sharedEncoder,
+          bitrateKbps: body.bitrateKbps ?? settings.lanSrtBitrateKbps,
+        });
+      }
+      let afterRecord = afterStream;
+      if (!afterStream.recordingActive) {
+        afterRecord = await ctx.backend.setMode('full_match'); // StartRecord
+      }
+      const final = await ctx.backend.getStatus().catch(() => afterRecord);
+      res.json({
+        ok: true,
+        streamingActive: Boolean(final.streamingActive),
+        recordingActive: Boolean(final.recordingActive),
+        sharedEncoder,
+        status: final,
+      });
+    } catch (err) {
+      res.status(500).json({ error: err instanceof Error ? err.message : String(err) });
+    }
+  });
+
+  router.post('/stream-and-record/stop', async (_req, res) => {
+    try {
+      const obs = ctx.backend as unknown as { restoreRecordingEncoder?: () => Promise<void> };
+      let streamError: string | null = null;
+      try {
+        await ctx.backend.stopStream();
+      } catch (err) {
+        streamError = err instanceof Error ? err.message : String(err);
+      }
+      let recordError: string | null = null;
+      try {
+        await ctx.backend.stopFullMatch(); // StopRecord (re-arms replay buffer)
+      } catch (err) {
+        recordError = err instanceof Error ? err.message : String(err);
+      }
+      if (typeof obs.restoreRecordingEncoder === 'function') {
+        await obs.restoreRecordingEncoder().catch(() => {});
+      }
+      const final = await ctx.backend.getStatus();
+      const ok = !streamError && !recordError;
+      res.status(ok ? 200 : 500).json({
+        ok,
+        streamingActive: Boolean(final.streamingActive),
+        recordingActive: Boolean(final.recordingActive),
+        ...(streamError ? { streamError } : {}),
+        ...(recordError ? { recordError } : {}),
+        status: final,
+      });
+    } catch (err) {
+      res.status(500).json({ error: err instanceof Error ? err.message : String(err) });
+    }
+  });
+
   router.get('/game-watcher', (_req, res) => {
     res.json(ctx.gameWatcher.getStatus());
   });

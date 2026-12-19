@@ -157,6 +157,11 @@ const THEME_PROFILES: Array<{ id: ThemeProfileId; label: string; swatch: string;
   { id: 'cobalt-contrast', label: 'Cobalt Contrast', swatch: '#0c1322', ring: '#38bdf8' },
 ];
 
+type SettingsSection = 'obs' | 'performance' | 'alerts' | 'storage' | 'windows';
+/** Legacy ids from older Wayfinder / command links map onto the 5 clean Settings tabs. */
+const LEGACY_SETTINGS_SECTIONS = { optimizer: 'performance', system: 'storage', windows_ai: 'performance' } as const;
+type SettingsSectionInput = SettingsSection | keyof typeof LEGACY_SETTINGS_SECTIONS;
+
 const STUDIO_TAB_LABELS: Record<StudioTab, string> = {
   sessions: 'Sessions',
   reels: 'Reels',
@@ -382,7 +387,7 @@ export function App() {
   const [sessionAlertsOpen, setSessionAlertsOpen] = useState(false);
   const [wayfinderOpen, setWayfinderOpen] = useState(false);
   const wayfinderAutoCheckedRef = useRef(false);
-  const [settingsInitialTab, setSettingsInitialTab] = useState<'obs' | 'alerts' | 'optimizer' | 'system' | 'windows_ai'>('obs');
+  const [settingsInitialTab, setSettingsInitialTab] = useState<SettingsSection>('obs');
   const [settingsTabNonce, setSettingsTabNonce] = useState(0);
   const [settingsReturn, setSettingsReturn] = useState<{ tab: StudioTab; scrollTop: number } | null>(null);
   const workspaceScrollRef = useRef<HTMLDivElement | null>(null);
@@ -397,7 +402,8 @@ export function App() {
     message: string;
     ts: number;
   } | null>(null);
-  const openSettingsSection = useCallback((section: 'obs' | 'alerts' | 'optimizer' | 'system' | 'windows_ai') => {
+  const openSettingsSection = useCallback((input: SettingsSectionInput) => {
+    const section: SettingsSection = LEGACY_SETTINGS_SECTIONS[input as keyof typeof LEGACY_SETTINGS_SECTIONS] ?? (input as SettingsSection);
     // Remember where the user jumped from so Settings can offer a "← Back to …" button.
     const fromTab = tabRef.current;
     if (fromTab !== 'settings') {
@@ -1837,7 +1843,7 @@ export function App() {
         location: 'Settings › PC Optimizer',
         keywords: 'fps optimizer lag stutter performance ini settings',
         icon: 'fps',
-        onSelect: () => openSettingsSection('optimizer'),
+        onSelect: () => openSettingsSection('performance'),
       },
       {
         id: 'game-hubs-fps',
@@ -1858,7 +1864,7 @@ export function App() {
         keywords: 'copy fps ai prompt llm chatgpt claude gemini optimize diagnostics pack',
         icon: 'fps',
         onSelect: () => {
-          openSettingsSection('windows_ai');
+          openSettingsSection('performance');
           void getFpsAiDiagnosticsPack()
             .then(async (res) => {
               try {
