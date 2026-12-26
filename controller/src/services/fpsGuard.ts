@@ -1,8 +1,10 @@
 import { execFile } from 'node:child_process';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
 import type { CaptureStatus, ObsTelemetryStats } from '../types.js';
+import { diffSettings, mergeEdits, readJsonSettings, undoEdits, writeUndoList, type SettingEdit, type SettingsFileUndo } from './settingsUndo.js';
 import type { SseHub } from './sse.js';
 
 const execFileAsync = promisify(execFile);
@@ -165,7 +167,7 @@ export function evaluateFpsGuard(params: {
     });
   }
 
-  if ((obsStats?.renderLagPct ?? 0) >= 0.1 || (obsStats?.encodeLagPct ?? 0) >= 0.1) {
+  if (obsStats?.lagWarning) {
     culprits.push({
       id: 'obs_lag',
       severity: 'high',
@@ -200,7 +202,7 @@ export function evaluateFpsGuard(params: {
       id: 'xbox_gamebar',
       severity: 'info',
       title: 'Xbox Game Bar widget active on GPU',
-      detail: 'Game Bar overlays can force DWM composition on 320 Hz monitors.',
+      detail: 'An open Game Bar overlay can cost some FPS in games.',
       action: 'Windows Settings → Gaming → Captures → turn OFF background recording.',
     });
   }
@@ -238,6 +240,168 @@ export function evaluateFpsGuard(params: {
   return { grade: 'A+', gradeLabel: 'Measured Low Overhead', culprits };
 }
 
+/** One OBS file the optimizer would change, and what that means in words. */
+export interface ObsFileChange {
+  path: string;
+  before: string;
+  after: string;
+  summary: string;
+}
+
+const ENCODER_TARGET: Array<[key: string, value: unknown, label: string]> = [
+  ['rate_control', 'VBR', 'rate control'],
+  ['bitrate', 6500, 'bitrate in kbps'],
+  ['max_bitrate', 9000, 'highest bitrate in kbps'],
+  ['cqp', undefined, 'fixed quality'],
+  ['preset', 'p1', 'preset'],
+  ['preset2', 'p1', 'second preset'],
+  ['bf', 0, 'B-frames'],
+  ['lookahead', false, 'look-ahead'],
+  ['psycho_aq', false, 'psycho visual tuning'],
+  ['adaptive_quantization', false, 'adaptive quality'],
+  ['multipass', 'disabled', 'multipass'],
+];
+
+function showValue(value: unknown): string {
+  if (value === undefined || value === null) return 'not set';
+  if (typeof value === 'boolean') return value ? 'on' : 'off';
+  return String(value);
+}
+
+function withPreviewOff(ini: string): string {
+  if (/^PreviewEnabled=/im.test(ini)) return ini.replace(/^PreviewEnabled=.*/gim, 'PreviewEnabled=false');
+  if (/^\[BasicWindow\]/im.test(ini)) return ini.replace(/^\[BasicWindow\]/im, '[BasicWindow]\nPreviewEnabled=false');
+  return `${ini.replace(/\s*$/, '')}\n\n[BasicWindow]\nPreviewEnabled=false\n`;
+}
+
+/** Works out what "optimize" would change in the OBS files. Writes nothing. */
+export function planObsFpsChanges(obsDir: string, gpuVendor: string): ObsFileChange[] {
+  const profileDir = path.join(obsDir, 'basic', 'profiles', 'ZeroFrame-Competitive');
+  const changes: ObsFileChange[] = [];
+
+  for (const file of [path.join(obsDir, 'user.ini'), path.join(profileDir, 'basic.ini')]) {
+    if (!fs.existsSync(file)) continue;
+    const before = fs.readFileSync(file, 'utf8');
+    const after = withPreviewOff(before);
+
+    if (after === before) continue;
+    const old = /^PreviewEnabled=(.*)/im.exec(before)?.[1]?.trim();
+    changes.push({
+      path: file,
+      before,
+      after,
+      summary: `OBS preview window: ${old === 'true' ? 'on' : (old ?? 'not set')} -> off (${path.basename(file)})`,
+    });
+  }
+
+  // These values are for NVIDIA cards only.
+  const encoderFile = path.join(profileDir, 'recordEncoder.json');
+  if (gpuVendor === 'nvidia' && fs.existsSync(encoderFile)) {
+    const before = fs.readFileSync(encoderFile, 'utf8');
+    const encoder = JSON.parse(before) as Record<string, unknown>;
+    const parts: string[] = [];
+    for (const [key, value, label] of ENCODER_TARGET) {
+      if (encoder[key] === value) continue;
+      parts.push(`${label} ${showValue(encoder[key])} -> ${showValue(value)}`);
+      if (value === undefined) delete encoder[key];
+      else encoder[key] = value;
+    }
+    if (parts.length > 0) {
+      changes.push({
+        path: encoderFile,
+        before,
+        after: JSON.stringify(encoder, null, 2),
+        summary: `Recording settings: ${parts.join(', ')} (${path.basename(encoderFile)})`,
+      });
+    }
+  }
+  return changes;
+}
+
+interface ObsFilesBackup {
+  createdAt: string;
+  /** Up to 9.0.0 the whole old file was kept, as `content`. */
+  files: Array<SettingsFileUndo & { content?: string }>;
+}
+
+function obsFilesBackupPath(): string {
+  return path.join(process.env.LOCALAPPDATA || os.tmpdir(), 'ZeroFrame', 'fps-guard-backup.json');
+}
+
+const PREVIEW_KEY = 'PreviewEnabled';
+
+/** What "optimize" had changed, worked out from the old file: it always sets the same values. */
+function editsFromOldFile(file: string, content: string): SettingEdit[] {
+  if (file.toLowerCase().endsWith('.json')) {
+    const old = readJsonSettings(content) ?? {};
+    return ENCODER_TARGET.filter(([key, value]) => old[key] !== value).map(([key, value]) => ({ key, before: old[key], after: value }));
+  }
+  return diffSettings(file, content, withPreviewOff(content));
+}
+
+function readObsFilesBackup(): ObsFilesBackup | null {
+  try {
+    const parsed = JSON.parse(fs.readFileSync(obsFilesBackupPath(), 'utf8')) as ObsFilesBackup;
+    if (!Array.isArray(parsed.files) || parsed.files.length === 0) return null;
+    return {
+      createdAt: parsed.createdAt,
+      files: parsed.files.map((f) => ({ path: f.path, edits: f.edits ?? editsFromOldFile(f.path, f.content ?? '') })),
+    };
+  } catch {
+    return null;
+  }
+}
+
+export function hasObsFilesBackup(): boolean {
+  return readObsFilesBackup() !== null;
+}
+
+/** Saves the old values first; without them nothing is changed. */
+export function applyObsFileChanges(changes: ObsFileChange[]): void {
+  if (changes.length === 0) return;
+  const saved = readObsFilesBackup()?.files ?? [];
+  const backup: ObsFilesBackup = {
+    createdAt: new Date().toISOString(),
+    files: [
+      ...saved.filter((f) => !changes.some((c) => c.path === f.path)),
+      ...changes.map((c) => ({
+        path: c.path,
+        edits: mergeEdits(saved.find((f) => f.path === c.path)?.edits ?? [], diffSettings(c.path, c.before, c.after)),
+      })),
+    ],
+  };
+  writeUndoList(obsFilesBackupPath(), backup);
+  for (const change of changes) fs.writeFileSync(change.path, change.after, 'utf8');
+}
+
+export interface ObsFilesUndo {
+  /** Names of the files that were looked through. */
+  restored: string[];
+  /** Values the player (or OBS) changed since, in words. They stay. */
+  changedSince: string[];
+}
+
+/** Puts the changed values back, and only those. Null when there is nothing to undo. */
+export function undoObsFileChanges(): ObsFilesUndo | null {
+  const backup = readObsFilesBackup();
+  if (!backup) return null;
+  const result: ObsFilesUndo = { restored: [], changedSince: [] };
+  for (const file of backup.files) {
+    if (!fs.existsSync(file.path)) continue; // the OBS profile was removed since
+    const text = fs.readFileSync(file.path, 'utf8');
+    const undone = undoEdits(file.path, text, file.edits);
+    if (undone.text !== text) fs.writeFileSync(file.path, undone.text, 'utf8');
+    result.restored.push(path.basename(file.path));
+    for (const edit of undone.changedSince) {
+      const label = edit.key.toLowerCase() === PREVIEW_KEY.toLowerCase() ? 'preview window' : (ENCODER_TARGET.find(([key]) => key === edit.key)?.[2] ?? edit.key);
+      const now = edit.now === 'true' ? 'on' : edit.now === 'false' ? 'off' : showValue(edit.now);
+      const text = `${label} (now ${now})`;
+      if (!result.changedSince.includes(text)) result.changedSince.push(text);
+    }
+  }
+  fs.rmSync(obsFilesBackupPath(), { force: true });
+  return result;
+}
 export interface FpsGuardOptions {
   sse: SseHub;
   pollIntervalMs?: number;

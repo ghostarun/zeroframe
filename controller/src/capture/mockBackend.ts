@@ -8,6 +8,8 @@ import type {
   GameId,
   GameProfilePolicy,
   ObsTelemetryStats,
+  RecordingFormat,
+  RecordingFormatResult,
   SavedReplayResult,
   StreamStartOptions,
   StreamTarget,
@@ -16,6 +18,7 @@ import {
   type CaptureBackend,
   type CaptureBackendEvent,
   type CaptureEventListener,
+  type RecordHealth,
   resolveGameProfilePolicy,
 } from './backend.js';
 
@@ -274,6 +277,20 @@ export class MockCaptureBackend implements CaptureBackend {
     return this.setMode('competitive_replay');
   }
 
+  setModePreference(mode: CaptureMode): void {
+    this.mode = mode;
+  }
+
+  async getRecordHealth(): Promise<RecordHealth | null> {
+    if (!this.connected) return null;
+    return { active: this.recordingActive, paused: false, bytes: null, owned: this.recordingActive };
+  }
+
+  async stopOwnedRecording(): Promise<boolean> {
+    this.recordingActive = false;
+    return true;
+  }
+
   async enterIdleStandby(): Promise<CaptureStatus> {
     this.recordingActive = false;
     this.replayBufferActive = false;
@@ -289,6 +306,18 @@ export class MockCaptureBackend implements CaptureBackend {
     this.policy = resolveGameProfilePolicy(game, captureMethodOverride);
     this.emit({ type: 'profile_changed', policy: this.policy });
     return this.policy;
+  }
+
+  private recordingFormat: RecordingFormat = 'mkv';
+
+  async setRecordingFormat(format: RecordingFormat): Promise<RecordingFormatResult> {
+    this.recordingFormat = format;
+    return {
+      ok: true,
+      format,
+      appliedToObs: false,
+      note: 'Mock backend: preference saved, no OBS to configure.',
+    };
   }
 
   async getAudioHealth(): Promise<AudioHealthReport> {

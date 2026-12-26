@@ -11,7 +11,10 @@ $OutputEncoding = [System.Text.UTF8Encoding]::new($false)
 # so background OCR never preempts OW2's main game threads on Ryzen 5 5600 (6C/12T).
 try {
     $selfProc = [System.Diagnostics.Process]::GetCurrentProcess()
-    $selfProc.PriorityClass = [System.Diagnostics.ProcessPriorityClass]::BelowNormal
+    # The live reader gets its priority from ZeroFrame: a busy PC must not keep it from seeing the match start.
+    if ($env:ZEROFRAME_OCR_LIVE -ne '1') {
+        $selfProc.PriorityClass = [System.Diagnostics.ProcessPriorityClass]::BelowNormal
+    }
     $cpuCount = [Environment]::ProcessorCount
     if ($cpuCount -ge 6 -and $cpuCount -le 64) {
         $mask = ([int64]1 -shl ($cpuCount - 1)) -bor ([int64]1 -shl ($cpuCount - 2))
@@ -76,7 +79,8 @@ function Invoke-OcrRegion {
         [uint32]$CropY,
         [uint32]$CropW,
         [uint32]$CropH,
-        $OutLines
+        $OutLines,
+        [bool]$WithWords = $false
     )
     if ($CropW -lt 16 -or $CropH -lt 16) { return }
     $transform = New-Object Windows.Graphics.Imaging.BitmapTransform
@@ -104,7 +108,12 @@ function Invoke-OcrRegion {
         $fullH = [double]$ScaledH
         foreach ($ocrLine in $res.Lines) {
             $firstWord = $null
-            foreach ($wd in $ocrLine.Words) { $firstWord = $wd; break }
+            $maxH = 0.0
+            foreach ($wd in $ocrLine.Words) {
+                if ($null -eq $firstWord) { $firstWord = $wd }
+                $wh = [double]$wd.BoundingRect.Height
+                if ($wh -gt $maxH) { $maxH = $wh }
+            }
             $xPct = 0.0
             $yPct = 0.0
             if ($null -ne $firstWord) {
@@ -112,12 +121,29 @@ function Invoke-OcrRegion {
                 $xPct = [math]::Round((([double]$CropX + [double]$rect.X) / $fullW) * 100.0, 1)
                 $yPct = [math]::Round((([double]$CropY + [double]$rect.Y) / $fullH) * 100.0, 1)
             }
+            $hPct = [math]::Round(([double]$maxH / $fullH) * 100.0, 1)
             $cleanText = ([string]$ocrLine.Text) -replace '[\x00-\x1F]', ' '
-            $OutLines.Add(@{
+            $entry = @{
                 text = $cleanText
                 xPct = $xPct
                 yPct = $yPct
-            })
+                hPct = $hPct
+            }
+            if ($WithWords) {
+                # Offline kill feed reader: left (x), right (r) and top (y) edge of every word
+                $words = New-Object System.Collections.Generic.List[object]
+                foreach ($wd in $ocrLine.Words) {
+                    $wr = $wd.BoundingRect
+                    $words.Add(@{
+                        t = (([string]$wd.Text) -replace '[\x00-\x1F]', ' ')
+                        x = [math]::Round((([double]$CropX + [double]$wr.X) / $fullW) * 100.0, 2)
+                        r = [math]::Round((([double]$CropX + [double]$wr.X + [double]$wr.Width) / $fullW) * 100.0, 2)
+                        y = [math]::Round((([double]$CropY + [double]$wr.Y) / $fullH) * 100.0, 2)
+                    })
+                }
+                $entry.words = $words.ToArray()
+            }
+            $OutLines.Add($entry)
         }
     }
     finally {
@@ -169,26 +195,42 @@ while ($true) {
             if ($srcW -le 0) { $srcW = 800 }
             if ($srcH -le 0) { $srcH = 450 }
 
-            # In-match modes ("match" / "full1x") run strictly at 1x native resolution (no 2x CPU upscale!).
-            # Pre-match / offline tail & start indexing ("pre" / "tail" / "start" / "full") upscales <1280px 2x
-            # so 9px OW2/Valorant/THE FINALS HUD text and italic arena headers read cleanly.
-            $scale = if ($mode -eq 'match' -or $mode -eq 'full1x') { 1 } elseif ($srcW -lt 1280) { 2 } else { 1 }
-            $scaledW = [uint32]($srcW * $scale)
-            $scaledH = [uint32]($srcH * $scale)
+            # Safety-net "full1x" runs strictly at 1x native resolution (no 2x CPU upscale).
+            # "match" (3 safe ROIs), "pre", offline "tail"/"start", and "full" upscale <1280px 2x
+            # so stylized OW2/Valorant/THE FINALS HUD text, banners, and italic arena headers read cleanly
+            # (real OW2 800x450 MKV replay: 1x returned 0/20 OCR lines vs 2x at ~65 ms avg below-normal CPU).
+            # Judged by height as well: a 4:3 or 5:4 game is under 1280 wide at 900 lines and needs no enlarging.
+            $scale = 1.0
+            if ($mode -ne 'full1x' -and $mode -ne 'words' -and $srcW -lt 1280 -and $srcH -lt 700) { $scale = 2.0 }
+            # The engine refuses pictures beyond its limit (2600 px on some Windows builds; 32:9 games are wider).
+            $maxDim = [double][Windows.Media.Ocr.OcrEngine]::MaxImageDimension
+            if ($maxDim -gt 0) {
+                $longSide = [math]::Max([double]$srcW, [double]$srcH) * $scale
+                if ($longSide -gt $maxDim) { $scale = $scale * $maxDim / $longSide }
+            }
+            $scaledW = [uint32][math]::Floor($srcW * $scale)
+            $scaledH = [uint32][math]::Floor($srcH * $scale)
 
             $outLines = New-Object System.Collections.Generic.List[object]
 
             if ($mode -eq 'match') {
-                # 1) Top strip (y 0..20%): top nav menu, queue banner, objective timer
-                $topH = [uint32][math]::Max(16, [math]::Floor($scaledH * 0.20))
-                Invoke-OcrRegion -Decoder $decoder -ScaledW $scaledW -ScaledH $scaledH -CropX 0 -CropY 0 -CropW $scaledW -CropH $topH -OutLines $outLines
-
-                # 2) Center band (y 32..68%, x 10..90%): VICTORY / DEFEAT / POTG / MATCH COMPLETE / QUEUE
-                $midX = [uint32][math]::Floor($scaledW * 0.10)
-                $midY = [uint32][math]::Floor($scaledH * 0.32)
-                $midW = [uint32][math]::Max(16, [math]::Floor($scaledW * 0.80))
-                $midH = [uint32][math]::Max(16, [math]::Floor($scaledH * 0.36))
+                # 1) Center banner (x 15..85%, y 28..66%): VICTORY / DEFEAT / DRAW / POTG / MATCH COMPLETE
+                $midX = [uint32][math]::Floor($scaledW * 0.15)
+                $midY = [uint32][math]::Floor($scaledH * 0.28)
+                $midW = [uint32][math]::Max(16, [math]::Floor($scaledW * 0.70))
+                $midH = [uint32][math]::Max(16, [math]::Floor($scaledH * 0.38))
                 Invoke-OcrRegion -Decoder $decoder -ScaledW $scaledW -ScaledH $scaledH -CropX $midX -CropY $midY -CropW $midW -CropH $midH -OutLines $outLines
+
+                # 2) Top strip (x 0..72%, y 0..22%): queue banner, objective timer (excludes top-right kill feed!)
+                $topW = [uint32][math]::Max(16, [math]::Floor($scaledW * 0.72))
+                $topH = [uint32][math]::Max(16, [math]::Floor($scaledH * 0.22))
+                Invoke-OcrRegion -Decoder $decoder -ScaledW $scaledW -ScaledH $scaledH -CropX 0 -CropY 0 -CropW $topW -CropH $topH -OutLines $outLines
+
+                # 3) Left nav rail (x 0..24%, y 15..80%): main menu nav (excludes bottom-left chat box below y=80%)
+                $leftY = [uint32][math]::Floor($scaledH * 0.15)
+                $leftW = [uint32][math]::Max(16, [math]::Floor($scaledW * 0.24))
+                $leftH = [uint32][math]::Max(16, [math]::Floor($scaledH * 0.65))
+                Invoke-OcrRegion -Decoder $decoder -ScaledW $scaledW -ScaledH $scaledH -CropX 0 -CropY $leftY -CropW $leftW -CropH $leftH -OutLines $outLines
             }
             elseif ($mode -eq 'tail' -or $mode -eq 'start') {
                 # Offline Match Indexer mode (v7.2.0): full frame at 2x (<1280px) in a single WinRT decode pass
@@ -200,19 +242,27 @@ while ($true) {
                 $topH = [uint32][math]::Max(16, [math]::Floor($scaledH * 0.24))
                 Invoke-OcrRegion -Decoder $decoder -ScaledW $scaledW -ScaledH $scaledH -CropX 0 -CropY 0 -CropW $scaledW -CropH $topH -OutLines $outLines
 
-                # 2) Left navigation rail (x 0..24%, y 24..68%): Valorant main menu (PLAY / PREMIER / CAREER / AGENTS / STORE)
-                $leftW = [uint32][math]::Max(16, [math]::Floor($scaledW * 0.24))
-                $leftH = [uint32][math]::Max(16, [math]::Floor($scaledH * 0.44))
-                Invoke-OcrRegion -Decoder $decoder -ScaledW $scaledW -ScaledH $scaledH -CropX 0 -CropY $topH -CropW $leftW -CropH $leftH -OutLines $outLines
+                # 2) Center band (x 15..85%, y 28..68%): catches MATCH FOUND / Hero Select / Loading!
+                $midX = [uint32][math]::Floor($scaledW * 0.15)
+                $midY = [uint32][math]::Floor($scaledH * 0.28)
+                $midW = [uint32][math]::Max(16, [math]::Floor($scaledW * 0.70))
+                $midH = [uint32][math]::Max(16, [math]::Floor($scaledH * 0.40))
+                Invoke-OcrRegion -Decoder $decoder -ScaledW $scaledW -ScaledH $scaledH -CropX $midX -CropY $midY -CropW $midW -CropH $midH -OutLines $outLines
 
-                # 3) Bottom full-width HUD (y 68..100%, x 0..100%): OW2 HP/Ult + Valorant LOCK IN / FIND MATCH / bottom-right ammo
-                $botY = [uint32][math]::Floor($scaledH * 0.68)
+                # 3) Left nav rail (x 0..26%, y 20..85%): main menu navigation rail
+                $leftY = [uint32][math]::Floor($scaledH * 0.20)
+                $leftW = [uint32][math]::Max(16, [math]::Floor($scaledW * 0.26))
+                $leftH = [uint32][math]::Max(16, [math]::Floor($scaledH * 0.65))
+                Invoke-OcrRegion -Decoder $decoder -ScaledW $scaledW -ScaledH $scaledH -CropX 0 -CropY $leftY -CropW $leftW -CropH $leftH -OutLines $outLines
+
+                # 4) Bottom strip (y 72..100%, x 0..100%): OW2 HP/Ult + Valorant LOCK IN / FIND MATCH / bottom-right ammo
+                $botY = [uint32][math]::Floor($scaledH * 0.72)
                 $botH = [uint32][math]::Max(16, $scaledH - $botY)
                 Invoke-OcrRegion -Decoder $decoder -ScaledW $scaledW -ScaledH $scaledH -CropX 0 -CropY $botY -CropW $scaledW -CropH $botH -OutLines $outLines
             }
             else {
                 # Full frame ("full1x" at 1x safety net, or legacy "full")
-                Invoke-OcrRegion -Decoder $decoder -ScaledW $scaledW -ScaledH $scaledH -CropX 0 -CropY 0 -CropW $scaledW -CropH $scaledH -OutLines $outLines
+                Invoke-OcrRegion -Decoder $decoder -ScaledW $scaledW -ScaledH $scaledH -CropX 0 -CropY 0 -CropW $scaledW -CropH $scaledH -OutLines $outLines -WithWords ($mode -eq 'words')
             }
 
             $sw.Stop()
@@ -223,7 +273,7 @@ while ($true) {
                 pid = $PID
                 ocrMs = [int]$sw.ElapsedMilliseconds
                 lines = $outLines
-            } | ConvertTo-Json -Compress -Depth 4
+            } | ConvertTo-Json -Compress -Depth 6
             [Console]::Out.WriteLine($json)
             [Console]::Out.Flush()
         }

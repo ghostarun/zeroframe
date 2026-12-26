@@ -39,6 +39,8 @@ const MAX_MACROS = 20;
 interface StreamSseClient {
   id: number;
   res: Response;
+  /** An overlay page inside OBS (its browser names OBS), not Studio's own page or the phone deck. */
+  isObsSource: boolean;
   stalledWrites: number;
   stalledSinceMs: number | null;
 }
@@ -111,18 +113,17 @@ export function createBuiltInStreamMacros(now = Date.now()): StreamMacro[] {
       id: 'clutch_popoff',
       name: 'Clutch Pop-Off',
       shortLabel: 'CLUTCH',
-      description: '+1 Win + Clutch alert + SFX + crimson/mint edge pulse',
+      description: 'Clutch alert + SFX + crimson/mint edge pulse (W/L counted by the match result)',
       accent: 'crimson',
       builtIn: true,
       createdAt: now,
       actions: [
-        { kind: 'counter', target: 'wins', delta: 1 },
         { kind: 'sound', cue: 'clutch' },
         {
           kind: 'alert',
           alertType: 'clutch',
-          title: 'CLUTCH WIN',
-          subtitle: '+1 SESSION WIN · CLEAN FINISH',
+          title: 'CLUTCH PLAY',
+          subtitle: 'CLEAN FINISH · LOCKED IN',
           durationMs: 4400,
           sound: 'clutch',
         },
@@ -327,7 +328,8 @@ export class StreamStateStore {
 
   private state: StreamState;
 
-  constructor(initialGame = 'THE FINALS') {
+  /** The game label stays empty until a match is seen or the streamer types one. */
+  constructor(initialGame = '') {
     const now = Date.now();
     this.state = {
       activeScene: 'live_gameplay',
@@ -381,7 +383,7 @@ export class StreamStateStore {
   public getState(): StreamState {
     return {
       ...this.state,
-      connectedClients: this.clients.size,
+      connectedClients: Array.from(this.clients.values()).filter((c) => c.isObsSource).length,
       goal: { ...this.state.goal },
       alertQueue: this.state.alertQueue.map((a) => ({ ...a })),
       chatMessages: this.state.chatMessages.map((m) => ({ ...m })),
@@ -410,7 +412,8 @@ export class StreamStateStore {
     res.flushHeaders?.();
 
     const id = this.nextClientId++;
-    const client: StreamSseClient = { id, res, stalledWrites: 0, stalledSinceMs: null };
+    const isObsSource = /OBS\//i.test(String(res.req?.headers?.['user-agent'] ?? ''));
+    const client: StreamSseClient = { id, res, isObsSource, stalledWrites: 0, stalledSinceMs: null };
     this.clients.set(id, client);
 
     res.on('drain', () => {
@@ -419,12 +422,15 @@ export class StreamStateStore {
     });
     res.on('close', () => {
       this.clients.delete(id);
+      if (isObsSource) this.broadcast('state', this.getState());
     });
     res.on('error', () => {
       this.clients.delete(id);
     });
 
     this.writeEventToClient(client, 'snapshot', this.getState());
+    // Studio shows how many OBS sources are connected, so tell it about the new one.
+    if (isObsSource) this.broadcast('state', this.getState());
     return id;
   }
 
@@ -496,7 +502,17 @@ export class StreamStateStore {
     }>,
   ): StreamState {
     if (patch.activeScene && VALID_SCENES.has(patch.activeScene)) {
+      const changed = this.state.activeScene !== patch.activeScene;
       this.state.activeScene = patch.activeScene;
+      // Entering Starting Soon / BRB starts a live countdown (default 5:00 unless countdownSeconds is supplied).
+      if (
+        (changed || typeof patch.countdownSeconds === 'number') &&
+        (patch.activeScene === 'starting' || patch.activeScene === 'brb')
+      ) {
+        const hasCustom = typeof patch.countdownSeconds === 'number' && Number.isFinite(patch.countdownSeconds);
+        this.state.countdownSeconds = hasCustom ? Math.max(0, Math.min(7200, Math.round(patch.countdownSeconds!))) : 300;
+        this.state.countdownRunning = this.state.countdownSeconds > 0 && patch.countdownRunning !== false;
+      }
     }
     if (patch.layoutMode && VALID_LAYOUTS.has(patch.layoutMode)) {
       this.state.layoutMode = patch.layoutMode;

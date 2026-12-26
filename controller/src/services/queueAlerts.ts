@@ -69,6 +69,8 @@ export interface QueueAlertDispatchResult {
 export type AlertFetchFn = typeof fetch;
 
 export const QUEUE_ALERT_HTTP_TIMEOUT_MS = 3000;
+/** ZeroFrame can stay open for days in the tray, so a forgotten "mute this session" must end by itself. */
+export const SESSION_MUTE_MAX_MS = 12 * 60 * 60 * 1000;
 
 export function formatDiscordMention(raw: string | undefined | null): string {
   const trimmed = String(raw ?? '')
@@ -83,7 +85,7 @@ export function formatDiscordMention(raw: string | undefined | null): string {
   if (/^<@[!&]?\d{17,20}>$/.test(trimmed)) {
     return trimmed;
   }
-  // Plain handle fallback (e.g. ghostarun -> @ghostarun)
+  // Plain handle fallback (e.g. yourname -> @yourname)
   const cleanHandle = trimmed.replace(/^@+/, '').replace(/[\r\n]/g, '').slice(0, 64);
   return cleanHandle ? `@${cleanHandle}` : '';
 }
@@ -129,11 +131,31 @@ export class QueueAlertService {
   private activeInactivity: ActiveInactivityCountdown | null = null;
   private lastInactivitySentMs = 0;
   private readonly lastCaptureFeedbackMs = new Map<string, number>();
+  private sessionMutedAtMs: number | null = null;
 
   constructor(opts: { db: ZeroFrameDB; sse: SseHub; fetchFn?: AlertFetchFn }) {
     this.db = opts.db;
     this.sse = opts.sse;
     this.fetchFn = opts.fetchFn ?? globalThis.fetch.bind(globalThis);
+  }
+
+  /**
+   * No phone or Discord alerts for the rest of this session. Kept in memory on purpose: the saved settings stay as
+   * they are, so the alerts are back after ZeroFrame restarts, and after SESSION_MUTE_MAX_MS at the latest.
+   */
+  public muteForSession(): void {
+    this.sessionMutedAtMs = Date.now();
+  }
+
+  public clearSessionMute(): void {
+    this.sessionMutedAtMs = null;
+  }
+
+  public isMutedForSession(): boolean {
+    if (this.sessionMutedAtMs !== null && Date.now() - this.sessionMutedAtMs >= SESSION_MUTE_MAX_MS) {
+      this.sessionMutedAtMs = null;
+    }
+    return this.sessionMutedAtMs !== null;
   }
 
   public getLatestDesktopAlert(): DesktopQueueAlertEvent | null {
@@ -166,6 +188,7 @@ export class QueueAlertService {
    * Subtle in-game capture status chime & non-focus-stealing Windows tray notification
    * confirming when recording starts/stops, clips/bookmarks save, or OBS drops out mid-game.
    * Respects `captureFeedbackChimes` and `captureFeedbackToasts` independently (can be muted anytime).
+   * Failure warnings (`capture_warning`) ignore both switches: a recording problem must always be heard and seen.
    */
   public notifyCaptureFeedback(input: {
     kind: 'recording_started' | 'recording_stopped' | 'clip_saved' | 'capture_warning';
@@ -176,8 +199,9 @@ export class QueueAlertService {
     force?: boolean;
   }): DesktopQueueAlertEvent | null {
     const settings = this.db.getSettings();
-    const playChime = input.force ? true : Boolean(settings.captureFeedbackChimes ?? true);
-    const showToast = input.force ? true : Boolean(settings.captureFeedbackToasts ?? true);
+    const always = input.force === true || input.kind === 'capture_warning';
+    const playChime = always || Boolean(settings.captureFeedbackChimes ?? true);
+    const showToast = always || Boolean(settings.captureFeedbackToasts ?? true);
     if (!playChime && !showToast) {
       return null;
     }
@@ -209,33 +233,33 @@ export class QueueAlertService {
     const labels: Record<DesktopChimeStyle, { title: string; body: string; kind: 'recording_started' | 'recording_stopped' | 'clip_saved' | 'capture_warning' }> = {
       rec_start: {
         kind: 'recording_started',
-        title: 'ZeroFrame — Recording Active',
-        body: 'Test chime: subtle rising tone confirms match recording started.',
+        title: 'Recording started',
+        body: 'This is how the start of a recording sounds.',
       },
       rec_stop: {
         kind: 'recording_stopped',
-        title: 'ZeroFrame — Recording Saved',
-        body: 'Test chime: gentle falling tone confirms match recording stopped & saved.',
+        title: 'Recording ended',
+        body: 'This is how the end of a recording sounds.',
       },
       clip_saved: {
         kind: 'clip_saved',
-        title: 'ZeroFrame — Clip / Bookmark Saved',
-        body: 'Test chime: bright double-ping confirms F8 clip or F10 bookmark saved.',
+        title: 'Clip or bookmark saved',
+        body: 'This is how a saved clip sounds.',
       },
       warning: {
         kind: 'capture_warning',
-        title: 'ZeroFrame — Capture Warning',
-        body: 'Test chime: low alert warns if OBS disconnects or recording fails mid-game.',
+        title: 'Recording problem',
+        body: 'This is how a recording problem sounds.',
       },
       match_found: {
         kind: 'recording_started',
-        title: 'ZeroFrame — Match Found Chime',
-        body: 'Test chime: Match Found tone.',
+        title: 'Match found',
+        body: 'This is how a found match sounds.',
       },
       urgent: {
         kind: 'capture_warning',
-        title: 'ZeroFrame — Urgent Alert Chime',
-        body: 'Test chime: urgent AFK countdown tone.',
+        title: 'Move now',
+        body: 'This is how the warning before you are removed sounds.',
       },
     };
     const meta = labels[style] ?? labels.rec_start;
@@ -279,6 +303,9 @@ export class QueueAlertService {
       autoFocus: Boolean(settings.queueAlertAutoFocus ?? false),
     });
 
+    void event;
+    if (this.isMutedForSession()) return;
+
     // Fire-and-forget async webhooks (strict 3s timeout, zero blocking on OCR loop)
     if (settings.queueAlertNtfyUrl && (settings.queueAlertNtfyEnabled ?? true)) {
       void this.postNtfy({
@@ -305,8 +332,6 @@ export class QueueAlertService {
         ],
       }).catch(() => {});
     }
-
-    void event;
   }
 
   public notifyInactivityWarning(input: {
@@ -382,7 +407,8 @@ export class QueueAlertService {
       kickAtIso,
     });
 
-    if (settings.queueAlertNtfyUrl && (settings.queueAlertNtfyEnabled ?? true)) {
+    const muted = this.isMutedForSession();
+    if (!muted && settings.queueAlertNtfyUrl && (settings.queueAlertNtfyEnabled ?? true)) {
       void this.postNtfy({
         rawUrl: settings.queueAlertNtfyUrl,
         token: settings.queueAlertNtfyToken,
@@ -393,7 +419,7 @@ export class QueueAlertService {
       }).catch(() => {});
     }
 
-    if (settings.queueAlertDiscordWebhookUrl && (settings.queueAlertDiscordEnabled ?? true)) {
+    if (!muted && settings.queueAlertDiscordWebhookUrl && (settings.queueAlertDiscordEnabled ?? true)) {
       void this.postDiscordEmbed({
         webhookUrl: settings.queueAlertDiscordWebhookUrl,
         mention: settings.queueAlertDiscordMention,
@@ -422,6 +448,7 @@ export class QueueAlertService {
     const settings = this.db.getSettings();
     if (
       !settings.queueAlertsEnabled ||
+      this.isMutedForSession() ||
       !(settings.queueAlertDiscordEnabled ?? true) ||
       !settings.queueAlertDiscordMatchSummary ||
       !settings.queueAlertDiscordWebhookUrl

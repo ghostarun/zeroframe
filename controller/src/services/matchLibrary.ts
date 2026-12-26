@@ -1,8 +1,20 @@
 import path from 'node:path';
-import type { ClipRecord, GameId, MarkerKind, MarkerRecord } from '../types.js';
+import type { ClipRecord, GameId, LocalPlayerStats, MarkerKind, MarkerRecord, MatchStats } from '../types.js';
 import type { OcrHudLine } from './matchDetector.js';
+import { GAME_EVENT_WEIGHTS } from '../games/gameEventTaxonomy.js';
+import { isChatArea, readMatchOutcome } from './endScreen.js';
+import { isTrustedMarker } from './markerTrust.js';
 
-export type Ow2GameMode = 'escort' | 'hybrid' | 'control' | 'push' | 'flashpoint' | 'clash';
+/**
+ * A scoreboard that says nothing about the match: everything on it is still 0, or it is from the first minute of a
+ * match that went on. `playedSec` and `leftSec` are null when they are not known.
+ */
+export function isStartBoard(values: LocalPlayerStats, playedSec: number | null, leftSec: number | null): boolean {
+  const known = Object.values(values).filter((v) => typeof v === 'number');
+  return known.every((v) => v === 0) || (playedSec !== null && playedSec < 60 && leftSec !== null && leftSec > 60);
+}
+
+export type Ow2GameMode = 'escort' | 'hybrid' | 'control' | 'push' | 'flashpoint' | 'clash' | 'stadium';
 
 export type ValorantGameMode =
   | 'competitive'
@@ -37,15 +49,17 @@ export const THE_FINALS_MAP_CATALOG: readonly TheFinalsMapEntry[] = [
   { canonical: 'Monaco', aliases: ['MONACO'] },
   { canonical: 'Seoul', aliases: ['SEOUL'] },
   { canonical: 'Skyway Stadium', aliases: ['SKYWAY STADIUM', 'SKYWAY'] },
-  { canonical: 'Las Vegas', aliases: ['LAS VEGAS', 'LAS VEGAS STADIUM', 'VEGAS'] },
+  { canonical: 'Las Vegas', aliases: ['LAS VEGAS', 'VEGAS'] },
+  { canonical: 'Las Vegas Stadium', aliases: ['LAS VEGAS STADIUM'] },
   { canonical: 'SYS$HORIZON', aliases: ['SYS HORIZON', 'SYSHORIZON', 'SYS$HORIZON', 'HORIZON'] },
   { canonical: 'Kyoto', aliases: ['KYOTO', 'KYOTO 1568'] },
   { canonical: 'Fortune Stadium', aliases: ['FORTUNE STADIUM'] },
   { canonical: 'Bernal', aliases: ['BERNAL'] },
   { canonical: 'P.E.A.C.E. Center', aliases: ['PEACE CENTER', 'P E A C E CENTER'] },
-  { canonical: 'Nozomi / Citadel', aliases: ['NOZOMI CITADEL', 'NOZOMI', 'CITADEL'] },
+  { canonical: 'NOZOMI / CITADEL', aliases: ['NOZOMI CITADEL', 'NOZOMI', 'CITADEL'] },
   { canonical: 'Starlight Hollow', aliases: ['STARLIGHT HOLLOW'] },
   { canonical: 'Fangwai City', aliases: ['FANGWAI CITY', 'FANGWAI'] },
+  { canonical: 'Galaxy Estates', aliases: ['GALAXY ESTATES', 'GALAXY'] },
 ];
 
 export const THE_FINALS_MAP_NAMES: readonly string[] = THE_FINALS_MAP_CATALOG.map((m) => m.canonical);
@@ -220,6 +234,63 @@ export interface ExtractedOw2Meta {
 
 export type ExtractedMatchMeta = ExtractedOw2Meta;
 
+/** Closest OW2 map for one piece of screen text, or null. */
+export function matchOw2MapText(text: string): { entry: Ow2MapEntry; distance: number } | null {
+  let best: { entry: Ow2MapEntry; distance: number } | null = null;
+  for (const seg of [text, ...text.split(/[|·•\-]+/)]) {
+    const norm = normalizeOcrText(seg);
+    if (norm.length < 4 || norm.length > 28) continue;
+    const folded = foldOcrAmbiguous(norm);
+    for (const entry of OW2_MAP_CATALOG) {
+      for (const alias of entry.aliases) {
+        const target = normalizeOcrText(alias);
+        const maxDist = target.length <= 6 ? 1 : 2;
+        if (Math.abs(norm.length - target.length) > maxDist) continue;
+        const d1 = levenshtein(norm, target);
+        const d2 = target.includes('66') ? d1 : levenshtein(folded, foldOcrAmbiguous(target));
+        const d = Math.min(d1, d2);
+        if (d <= maxDist && (!best || d < best.distance)) best = { entry, distance: d };
+      }
+    }
+  }
+  return best;
+}
+
+/** v9.0.0: the loading screen prints its map bottom-right, where extractOw2MatchMeta ignores text (ammo, abilities). */
+export function extractOw2LoadingScreenMap(lines: OcrHudLine[]): ExtractedOw2Meta {
+  let best: { entry: Ow2MapEntry; distance: number } | null = null;
+  for (const line of lines) {
+    if (line.yPct < 75 || line.xPct < 45) continue;
+    const hit = matchOw2MapText(line.text);
+    if (hit && (!best || hit.distance < best.distance)) best = hit;
+  }
+  return best ? { mapName: best.entry.canonical, gameMode: best.entry.mode, distance: best.distance } : {};
+}
+
+/**
+ * v9.0.0: the map vote shows its candidates side by side. Lists of maps (replays, custom games) run top to bottom,
+ * so two different maps on one row are the vote, whatever its title says or in which language.
+ */
+export function hasOw2MapVoteRow(lines: OcrHudLine[]): boolean {
+  const hits: Array<{ name: string; x: number; y: number }> = [];
+  for (const line of lines) {
+    const hit = matchOw2MapText(line.text);
+    if (hit) hits.push({ name: hit.entry.canonical, x: line.xPct, y: line.yPct });
+    else {
+      // The OCR can join the whole row into one line.
+      const norm = normalizeOcrText(line.text);
+      const names = new Set<string>();
+      for (const entry of OW2_MAP_CATALOG) {
+        if (entry.aliases.some((a) => normalizeOcrText(a).length >= 5 && norm.includes(normalizeOcrText(a)))) {
+          names.add(entry.canonical);
+        }
+      }
+      if (names.size >= 2) return true;
+    }
+  }
+  return hits.some((a) => hits.some((b) => a.name !== b.name && Math.abs(a.y - b.y) <= 5 && Math.abs(a.x - b.x) >= 12));
+}
+
 /**
  * Pure zero-latency OW2 map / mode / result extractor operating on existing OCR HUD lines.
  * Uses whole-line normalized Levenshtein matching against the closed OW2 map catalog
@@ -231,13 +302,21 @@ export function extractOw2MatchMeta(lines: OcrHudLine[]): ExtractedOw2Meta {
   const fullText = lines.map((l) => l.text).join(' | ');
   const out: ExtractedOw2Meta = {};
 
-  if (/\bVICTORY\b/i.test(fullText)) out.result = 'victory';
-  else if (/\bDEFEAT\b/i.test(fullText)) out.result = 'defeat';
+  const outcome = readMatchOutcome('overwatch2', lines);
+  if (outcome) out.result = outcome;
 
-  if (/\bCOMPETITIVE\b/i.test(fullText)) out.queueType = 'competitive';
-  else if (/\bQUICK\s+PLAY\b|\bUNRANKED\b/i.test(fullText)) out.queueType = 'quick_play';
-  else if (/\bARCADE\b/i.test(fullText)) out.queueType = 'arcade';
-  else if (/\bCUSTOM\s+GAME\b/i.test(fullText)) out.queueType = 'custom';
+  // Chat can say anything, and the Play menu lists every type at once: neither tells which one is being played.
+  const queueText = lines.filter((l) => !isChatArea(l)).map((l) => l.text).join(' | ');
+  // The small scoreboard header comes out as "COMPETff1VE" now and then.
+  const competitive = /\bCOMPET[A-Z0-9]{1,6}VE\b/i.test(queueText);
+  const quickPlay = /\bQUICK\s+PLAY\b/i.test(queueText);
+  const arcade = /\bARCADE\b/i.test(queueText);
+  if (Number(competitive) + Number(quickPlay) + Number(arcade) <= 1) {
+    if (competitive) out.queueType = 'competitive';
+    else if (quickPlay || /\bUNRANKED\b/i.test(queueText)) out.queueType = 'quick_play';
+    else if (arcade) out.queueType = 'arcade';
+    else if (/\bCUSTOM\s+GAME\b/i.test(queueText)) out.queueType = 'custom';
+  }
 
   let bestEntry: Ow2MapEntry | null = null;
   let bestDist = 99;
@@ -247,7 +326,7 @@ export function extractOw2MatchMeta(lines: OcrHudLine[]): ExtractedOw2Meta {
     // v7.4.1: Allow top-right OW2 TAB scoreboard header ("ESCORT - COMPETITIVE | DORADO") when delimited by "|" or mode keywords!
     const isTabHeaderCandidate =
       /[|]/.test(line.text) ||
-      /\b(?:ESCORT|HYBRID|CONTROL|PUSH|FLASHPOINT|CLASH|COMPETITIVE|QUICK\s+PLAY|UNRANKED)\b/i.test(line.text);
+      /\b(?:ESCORT|HYBRID|CONTROL|PUSH|FLASHPOINT|CLASH|STADIUM|COMPETITIVE|QUICK\s+PLAY|UNRANKED)\b/i.test(line.text);
     if (line.yPct > 72 && line.xPct > 45) continue;
     if (line.xPct > 65 && line.yPct < 30 && !isTabHeaderCandidate) continue;
     if (line.xPct < 30 && line.yPct > 60) continue;
@@ -293,9 +372,8 @@ export function extractValorantMatchMeta(lines: OcrHudLine[]): ExtractedMatchMet
   const fullText = lines.map((l) => l.text).join(' | ');
   const out: ExtractedMatchMeta = {};
 
-  if (/\bVICTORY\b/i.test(fullText)) out.result = 'victory';
-  else if (/\bDEFEAT\b/i.test(fullText)) out.result = 'defeat';
-  else if (/\bDRAW\b/i.test(fullText)) out.result = 'draw';
+  const outcome = readMatchOutcome('valorant', lines);
+  if (outcome) out.result = outcome;
 
   if (/\bTEAM\s+DEATHMATCH\b/i.test(fullText)) {
     out.gameMode = 'team_deathmatch';
@@ -366,6 +444,9 @@ export function extractValorantMatchMeta(lines: OcrHudLine[]): ExtractedMatchMet
   return out;
 }
 
+/** "5TH PLACE IN THE TOURNAMENT", which OCR reads as "5THPUCf1NWfTOURNAMfNT". Group 1 is the place. */
+export const THE_FINALS_TOURNAMENT_PLACE_RE = /^\W*(\d)\s*(?:ST|ND|RD|TH)\s*P.*T[O0]URNAM/i;
+
 /**
  * Fuzzy-matches THE FINALS end-of-match italic placement headers (e.g. "SECOND PLACE" often OCRs as
  * "SftONDPUCf" / "SECONDPLACE" / "2ND PLACE" in WinRT OCR).
@@ -384,6 +465,8 @@ export function matchTheFinalsPlacement(
   for (const line of lines) {
     const raw = line.text.trim();
     if (!raw) continue;
+    const place = THE_FINALS_TOURNAMENT_PLACE_RE.exec(raw)?.[1];
+    if (place) return { label: `Place ${place}`, result: place === '1' ? 'victory' : 'defeat' };
     if (/\b(?:1ST\s+PLACE|FIRST\s+PLACE)\b/i.test(raw)) return { label: 'First Place', result: 'victory' };
     if (/\b(?:2ND\s+PLACE|SECOND\s+PLACE)\b/i.test(raw)) return { label: 'Second Place', result: 'defeat' };
     if (/\b(?:3RD\s+PLACE|THIRD\s+PLACE)\b/i.test(raw)) return { label: 'Third Place', result: 'defeat' };
@@ -417,15 +500,17 @@ export function extractTheFinalsMatchMeta(lines: OcrHudLine[]): ExtractedMatchMe
   const fullText = lines.map((l) => l.text).join(' | ');
   const out: ExtractedMatchMeta = {};
 
-  const fuzzyPlacement = matchTheFinalsPlacement(lines);
+  const ownLines = lines.filter((l) => !isChatArea(l));
+  const ownText = ownLines.map((l) => l.text).join(' | ');
+  const fuzzyPlacement = matchTheFinalsPlacement(ownLines);
   if (
     fuzzyPlacement?.result === 'victory' ||
-    /\b(?:VICTORY|WINNERS?|TOURNAMENT\s+WIN|YOU\s+WIN)\b/i.test(fullText)
+    /\b(?:VICTORY|WINNERS?|TOURNAMENT\s+WIN|YOU\s+WIN)\b/i.test(ownText)
   ) {
     out.result = 'victory';
   } else if (
     fuzzyPlacement?.result === 'defeat' ||
-    /\b(?:DEFEAT(?:ED)?|KNOCKED\s+OUT|ELIMINATED(?:\s+FROM\s+TOURNAMENT)?)\b/i.test(fullText)
+    /\b(?:DEFEAT(?:ED)?|KNOCKED\s+OUT|ELIMINATED(?:\s+FROM\s+TOURNAMENT)?)\b/i.test(ownText)
   ) {
     out.result = 'defeat';
   }
@@ -460,7 +545,7 @@ export function extractTheFinalsMatchMeta(lines: OcrHudLine[]): ExtractedMatchMe
   } else if (/\bPRIVATE\s+MATCH\b/i.test(fullText)) {
     out.gameMode = 'custom';
     out.queueType = 'custom';
-  } else if (/\bCASHOUT\b/i.test(fullText)) {
+  } else if (/\bCA[S5]HOUT\b/i.test(fullText)) {
     out.gameMode = 'cashout';
   }
 
@@ -513,14 +598,26 @@ export function extractMatchMetaForGame(game: GameId, lines: OcrHudLine[]): Extr
   if (game === 'the_finals') {
     return extractTheFinalsMatchMeta(lines);
   }
-  return extractOw2MatchMeta(lines);
+  return game === 'overwatch2' ? extractOw2MatchMeta(lines) : {};
 }
 
+/** Files ZeroFrame filed itself before v9.0.0, e.g. `2026-12-20_21-14-03_Overwatch_2_Match_full.mkv`. */
+const LEGACY_ORGANIZED_NAME_RE = /^\d{4}-\d{2}-\d{2}_\d{2}-\d{2}-\d{2}_.+_(?:Match|Replay|Clip)(?:-\d+)?(_full)?/;
+const OBS_SPLIT_SEC = 300;
+
 /**
- * Parses local OBS filename start time (`YYYY-MM-DD HH-MM-SS` or `Replay YYYY-MM-DD HH-MM-SS`).
- * Falls back cleanly to `created_at - duration_sec` when filename has no OBS timestamp.
+ * When the first frame of a clip was recorded.
+ * 1. `started_at` (v9.0.0+) is exact.
+ * 2. The local time in the filename: OBS names files by their START.
+ * 3. `created_at - duration_sec` (created_at is the moment the file was finished).
+ * Before v9.0.0 ZeroFrame renamed files to the time they were FINISHED, so a stamp equal to created_at is an end
+ * time: reading it as a start made every old match look one segment (5 min) late.
  */
-export function resolveClipStartMs(clip: Pick<ClipRecord, 'file_path' | 'created_at' | 'duration_sec'>): number {
+export function resolveClipStartMs(
+  clip: Pick<ClipRecord, 'file_path' | 'created_at' | 'duration_sec'> & { started_at?: string | null },
+): number {
+  const exactMs = clip.started_at ? Date.parse(clip.started_at) : Number.NaN;
+  if (Number.isFinite(exactMs)) return exactMs;
   const base = path.basename(clip.file_path || '');
   const m = /(\d{4})-(\d{2})-(\d{2})[ _](\d{2})-(\d{2})-(\d{2})/.exec(base);
   if (m) {
@@ -533,6 +630,13 @@ export function resolveClipStartMs(clip: Pick<ClipRecord, 'file_path' | 'created
       Number(m[6]),
     );
     if (Number.isFinite(dt.getTime())) {
+      const legacy = LEGACY_ORGANIZED_NAME_RE.exec(base);
+      const finishedMs = Date.parse(clip.created_at || '');
+      if (legacy && Number.isFinite(finishedMs) && Math.abs(finishedMs - dt.getTime()) <= 3_000) {
+        // A stitched `_full` file carries the end of its FIRST segment, and OBS splits every 5 minutes.
+        const durSec = Math.max(0, Number(clip.duration_sec || 0));
+        return finishedMs - (legacy[1] ? Math.min(durSec, OBS_SPLIT_SEC) : durSec) * 1000;
+      }
       return dt.getTime();
     }
   }
@@ -542,6 +646,17 @@ export function resolveClipStartMs(clip: Pick<ClipRecord, 'file_path' | 'created
     return Math.max(0, createdMs - durMs);
   }
   return Date.now();
+}
+
+/**
+ * When a video found in the clips folder begins. The time in its name counts: trimming, joining, converting and copying
+ * all change the time of the file. Replays are named after the moment they were saved, which is their end.
+ */
+export function foundFileStartMs(filePath: string, mtimeMs: number, durationSec: number, replay: boolean): number {
+  const lengthMs = Math.max(0, durationSec) * 1000;
+  if (!/\d{4}-\d{2}-\d{2}[ _]\d{2}-\d{2}-\d{2}/.test(path.basename(filePath))) return mtimeMs - lengthMs;
+  if (replay) return resolveClipStartMs({ file_path: filePath, created_at: '', duration_sec: durationSec }) - lengthMs;
+  return resolveClipStartMs({ file_path: filePath, created_at: new Date(mtimeMs).toISOString(), duration_sec: durationSec });
 }
 
 export interface MatchClusterDraft {
@@ -561,7 +676,11 @@ export interface MatchClusterDraft {
  *   or clusters standalone replays with gap <= 6m and total span <= 35m.
  */
 export function clusterOrphanClips(
-  clips: Array<Pick<ClipRecord, 'id' | 'game' | 'session_id' | 'source_type' | 'file_path' | 'created_at' | 'duration_sec'>>,
+  clips: Array<
+    Pick<ClipRecord, 'id' | 'game' | 'session_id' | 'source_type' | 'file_path' | 'created_at' | 'duration_sec'> & {
+      started_at?: string | null;
+    }
+  >,
 ): MatchClusterDraft[] {
   if (clips.length === 0) return [];
 
@@ -710,7 +829,42 @@ const MARKER_WINDOW_SPEC: Record<MarkerKind, { pre: number; post: number; weight
   kill: { pre: 7, post: 3, weight: 1.5 },
   death: { pre: 12, post: 4, weight: 0.6 },
   round_start: { pre: 2, post: 6, weight: 0.5 },
+  objective_banner: { pre: 0, post: 0, weight: 0 },
+  // Game-specific highlights (weights mirror GAME_EVENT_WEIGHTS in src/games/gameEventTaxonomy.ts)
+  team_wipe: { pre: 10, post: 4, weight: GAME_EVENT_WEIGHTS.team_wipe },
+  cashout_steal: { pre: 12, post: 4, weight: GAME_EVENT_WEIGHTS.cashout_steal },
+  spike_defuse: { pre: 10, post: 4, weight: GAME_EVENT_WEIGHTS.spike_defuse },
+  cashout_complete: { pre: 10, post: 4, weight: GAME_EVENT_WEIGHTS.cashout_complete },
+  ultimate: { pre: 3, post: 7, weight: GAME_EVENT_WEIGHTS.ultimate },
 };
+
+const KILL_KINDS: ReadonlySet<MarkerKind> = new Set<MarkerKind>(['kill', 'multikill', 'ace', 'clutch', 'team_wipe']);
+
+/**
+ * Where the picture of a match comes from: the first kill that is certain and not seen from a death screen, else the
+ * middle of the play. The start (hero select) and the end (menu) of a recording say nothing about the match.
+ */
+export function pickHeroMoment(
+  clips: ClipRecord[],
+  stats?: MatchStats | null,
+): { clipId: string; sec: number } | null {
+  if (clips.length === 0) return null;
+  const recordings = clips.filter((c) => c.source_type === 'segment');
+  for (const clip of [...recordings, ...clips.filter((c) => c.source_type !== 'segment')]) {
+    const marks = (clip.markers ?? []).filter(isTrustedMarker);
+    const deaths = marks.filter((m) => m.kind === 'death').map((m) => m.timestamp_sec);
+    const kill = marks
+      .filter((m) => KILL_KINDS.has(m.kind) && !deaths.some((d) => m.timestamp_sec >= d && m.timestamp_sec - d < 8))
+      .sort((a, b) => a.timestamp_sec - b.timestamp_sec)[0];
+    if (kill) return { clipId: clip.id, sec: Number(Math.max(0.5, kill.timestamp_sec).toFixed(1)) };
+  }
+  const clip = (recordings.length ? recordings : clips).reduce((a, b) => (b.duration_sec > a.duration_sec ? b : a));
+  const from = clip.span_in_sec ?? 0;
+  const to = clip.span_out_sec ?? clip.duration_sec;
+  const start = recordings.length === 1 ? Math.max(from, stats?.trueMatchStartSec ?? from) : from;
+  const end = recordings.length === 1 ? Math.min(to, stats?.trueMatchEndSec ?? to) : to;
+  return { clipId: clip.id, sec: Number(Math.max(0, end > start ? (start + end) / 2 : to / 2).toFixed(1)) };
+}
 
 /**
  * Pure server-side highlight moment builder:
@@ -738,9 +892,9 @@ export function buildReelCandidates(
     const validMarkers = entry.markers
       .filter((m) => {
         if (m.dismissed || m.review_state === 'rejected') return false;
-        if (suppressLegacyAudio && m.source === 'hype_audio' && m.review_state !== 'accepted') {
-          return false;
-        }
+        // Colour guesses of older versions were mostly wrong; audio suggestions are only offered, unless switched off.
+        const audio = m.source === 'hype_audio' || m.source === 'lab_sonar';
+        if (!isTrustedMarker(m) && (!audio || (suppressLegacyAudio && m.source === 'hype_audio'))) return false;
         if (!opts?.includeDeaths && m.kind === 'death') return false;
         if (!allowedKinds && m.kind === 'round_start') return false;
         if (allowedKinds && !allowedKinds.has(m.kind)) return false;

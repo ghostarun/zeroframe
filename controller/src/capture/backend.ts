@@ -7,6 +7,8 @@ import type {
   GameId,
   GameProfilePolicy,
   ObsTelemetryStats,
+  RecordingFormat,
+  RecordingFormatResult,
   SavedReplayResult,
   StreamStartOptions,
 } from '../types.js';
@@ -23,13 +25,25 @@ export type CaptureBackendEvent =
       durationSec: number;
       sizeBytes: number;
       game: GameId;
+      /** When the file was finished (its END time). */
       createdAt: string;
+      /** v9.0.0: when the first frame of this file was recorded (its START time), when known. */
+      startedAt?: string;
+      /** v9.0.0: true when the file was picked up after an OBS crash / lost connection. */
+      recovered?: boolean;
+      /** v9.0.0: false when the player started this recording in OBS; such a file is never moved or changed. */
+      owned?: boolean;
     }
+  /** v9.0.0: OBS opened a recording file (new recording, or the next split file). */
+  | { type: 'recording_file_opened'; filePath: string; startedAt: string; owned: boolean }
+  /** v9.0.0: OBS announced a normal exit (user closed it), so the disconnect that follows is not a crash. */
+  | { type: 'obs_exiting' }
   | { type: 'audio_health_changed'; health: AudioHealthReport }
   | { type: 'obs_stats_updated'; stats: ObsTelemetryStats }
   | { type: 'stream_changed'; streamingActive: boolean; status: CaptureStatus }
   | { type: 'profile_changed'; policy: GameProfilePolicy }
-  | { type: 'capture_error'; action: string; message: string };
+  | { type: 'capture_error'; action: string; message: string }
+  | { type: 'recording_stopped_externally'; status: CaptureStatus };
 
 export type CaptureEventListener = (event: CaptureBackendEvent) => void;
 
@@ -39,10 +53,56 @@ export type CaptureEventListener = (event: CaptureBackendEvent) => void;
  * a future native C++20/NVENC backend can drop in behind this exact contract
  * without modifying a single line of the controller, SQLite layer, or Clip Studio.
  */
+export interface LiveDiscordMeterCorrelation {
+  correlated: boolean;
+  peakDb: number | null;
+  baselineDb: number | null;
+  deltaDb: number | null;
+  sampleCount: number;
+}
+
+/** v9.0.0: live truth about the OBS recording output, read straight from OBS (never from cached flags). */
+export interface RecordHealth {
+  active: boolean;
+  paused: boolean;
+  /** Bytes written so far; null when OBS did not report it. */
+  bytes: number | null;
+  /** True when ZeroFrame started (or re-adopted) this recording. */
+  owned: boolean;
+}
+
+/** v9.0.0: the recording folder of the player's own OBS profile, and the one ZeroFrame set for the moment. */
+export interface PlayerRecordFolder {
+  profile: string;
+  folder: string;
+  ours: string;
+  /** OBS keeps one folder for its simple and one for its advanced output mode, and changes both at once. */
+  simple?: string | null;
+  advanced?: string | null;
+}
+
+/** v9.0.0: what the player had chosen in OBS before ZeroFrame switched to its own profile and scene. */
+export interface PlayerObsSetup {
+  profile: string | null;
+  collection: string | null;
+  scene: string | null;
+}
+
+export interface PlayerSetupStore {
+  load(): PlayerObsSetup | null;
+  save(setup: PlayerObsSetup | null): void;
+}
+
+export interface PlayerFolderStore {
+  load(): PlayerRecordFolder | null;
+  save(folder: PlayerRecordFolder | null): void;
+}
+
 export interface CaptureBackend {
   connect(): Promise<void>;
   disconnect(): Promise<void>;
-  getStatus(): Promise<CaptureStatus>;
+  /** `maxWaitMs`: answer with the last known state when OBS takes longer than that. */
+  getStatus(opts?: { maxWaitMs?: number }): Promise<CaptureStatus>;
   setMode(mode: CaptureMode): Promise<CaptureStatus>;
   saveReplay(opts?: { reason?: string; trimSec?: number }): Promise<SavedReplayResult>;
   startFullMatch(opts?: { game?: GameId }): Promise<CaptureStatus>;
@@ -51,9 +111,43 @@ export interface CaptureBackend {
     game: GameId,
     captureMethodOverride?: CaptureMethod,
   ): Promise<GameProfilePolicy>;
-  getAudioHealth(): Promise<AudioHealthReport>;
+  getAudioHealth(opts?: { maxWaitMs?: number }): Promise<AudioHealthReport>;
   getObsStats?(): Promise<ObsTelemetryStats | null>;
+  /** Select OBS recording container (mkv crash-safe / mp4 instant share). */
+  setRecordingFormat?(format: RecordingFormat): Promise<RecordingFormatResult>;
   getCurrentRecordingPath?(): string | null;
+  /** v9.0.0: asks OBS whether it is really recording; null = unknown (offline / request failed). */
+  getRecordHealth?(): Promise<RecordHealth | null>;
+  /** v9.0.0: verified stop of a ZeroFrame-owned recording. Resolves true once OBS confirms it stopped. */
+  stopOwnedRecording?(): Promise<boolean>;
+  /** v9.0.0: make OBS write into this folder. True when it was changed. */
+  syncRecordDirectory?(dir: string): Promise<boolean>;
+  /** v9.0.0: where the player's own OBS folder is kept while ZeroFrame records in the player's own profile. */
+  usePlayerFolderStore?(store: PlayerFolderStore): void;
+  /** v9.0.0: where the player's own profile and scene are kept, so they also come back after a crash. */
+  usePlayerSetupStore?(store: PlayerSetupStore): void;
+  /** v9.0.0: gives OBS back its own profile and scene, unless something is on air. */
+  restoreUserSetup?(): Promise<boolean>;
+  /** v9.0.0: OBS cannot record with the current encoder; switch ZeroFrame's own profile to the next one. */
+  switchToNextEncoder?(available: string[] | null): Promise<string | null>;
+  /** v9.0.0: re-adopt a recording ZeroFrame started before a controller restart. */
+  claimRecordingOwnership?(info?: { path?: string | null; startedAtMs?: number | null; owned?: boolean }): void;
+  /** v9.0.1: whether ZeroFrame started the recording being written; null when nothing is recorded. */
+  isCurrentRecordingOurs?(): boolean | null;
+  /** v9.0.0: start recording without touching the capture mode. */
+  startRecordOnly?(): Promise<CaptureStatus>;
+  stopRecordOnly?(): Promise<CaptureStatus>;
+  enterIdleStandby?(): Promise<unknown>;
+  /** v9.0.0: set the capture mode preference WITHOUT starting or stopping any OBS output. */
+  setModePreference?(mode: CaptureMode): void;
+  getLiveDiscordCorrelation?(windowMs?: number): LiveDiscordMeterCorrelation;
+  /** v8.7.0: re-bind the active game's capture source (OW2 refresh -> WGC fallback; WGC window rebind). */
+  rebindActiveGameCapture?(
+    game?: GameId,
+    opts?: { preferWgc?: boolean },
+  ): Promise<{ rebound: boolean; switchedToWgc: boolean; reason: string }>;
+  /** v8.7.0: pure in-memory read of whether the webcam scene item is actually live in the output. */
+  getWebcamSceneState?(): { connected: boolean; sceneEnabled: boolean; actuallyActive: boolean };
   startStream(opts?: StreamStartOptions): Promise<CaptureStatus>;
   stopStream(): Promise<CaptureStatus>;
   onEvent(listener: CaptureEventListener): () => void;

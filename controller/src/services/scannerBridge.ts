@@ -34,6 +34,7 @@ function runPythonWithTreeTimeout(
   args: string[],
   timeoutMs: number,
   signal?: AbortSignal,
+  stopWhen?: () => boolean,
 ): Promise<{ stdout: string; stderr: string; aborted?: boolean }> {
   return new Promise((resolve, reject) => {
     if (signal?.aborted) {
@@ -76,6 +77,11 @@ function runPythonWithTreeTimeout(
       reject(new Error(`Scanner timed out after ${timeoutMs} ms (terminated python + ffmpeg process tree).`));
     }, timeoutMs);
     timer.unref?.();
+    const watch = setInterval(() => {
+      if (stopWhen?.()) onAbort();
+    }, 500);
+    child.once('close', () => clearInterval(watch));
+    child.once('error', () => clearInterval(watch));
 
     child.stdout.on('data', (chunk) => {
       stdout += String(chunk);
@@ -137,6 +143,7 @@ export class ScannerBridgeService {
     scannerScriptPath?: string,
     private readonly streamKit?: StreamKitBridgeService,
     private readonly isGameActiveFn?: () => boolean,
+    private readonly ocrWorkerScriptPath: string = path.join(process.cwd(), 'scripts', 'ow2-ocr-worker.ps1'),
   ) {
     const currentDir = path.dirname(fileURLToPath(import.meta.url));
     // dist/src/services -> zeroframe/scanner/ow2_killfeed_scanner.py
@@ -243,8 +250,10 @@ export class ScannerBridgeService {
       const nodeRes = await scanClipWithNodeEventScanner({
         db: this.db,
         clip,
+        ocrWorkerScriptPath: this.ocrWorkerScriptPath,
         isGameActive: () => Boolean(this.isGameActiveFn?.()),
         signal: opts?.signal,
+        playerName: opts?.playerName,
       });
 
       this.state = {
@@ -303,7 +312,7 @@ export class ScannerBridgeService {
     const py = detectPythonRuntime();
     if (!py.available || !py.command) {
       const detail =
-        'Optional Python 3 killfeed scanner is not installed on this PC — core capture, F8/F9/F10 clips, Vocal Hype, and Windows OCR still work.';
+        'Optional Python 3 killfeed scanner is not installed on this PC — core capture, clips by shortcut, Vocal Hype, and Windows OCR still work.';
       this.state = {
         running: false,
         idleOnlyEnforced: true,
@@ -353,7 +362,7 @@ export class ScannerBridgeService {
     }
 
     try {
-      const { stdout } = await runPythonWithTreeTimeout(py.command, args, 120_000, opts?.signal);
+      const { stdout } = await runPythonWithTreeTimeout(py.command, args, 120_000, opts?.signal, this.isGameActiveFn);
 
       const parsed = this.parseJsonLine(stdout);
       const status = String(parsed.status ?? 'COMPLETED');
@@ -489,7 +498,7 @@ export class ScannerBridgeService {
     const py = detectPythonRuntime();
     if (!py.available || !py.command) {
       const detail =
-        'Optional Python 3 Valorant event scanner is not installed on this PC — core WGC capture, F8/F9/F10 clips, Vocal Hype, and Windows OCR still work.';
+        'Optional Python 3 Valorant event scanner is not installed on this PC — core WGC capture, clips by shortcut, Vocal Hype, and Windows OCR still work.';
       this.state = {
         running: false,
         idleOnlyEnforced: true,
@@ -526,7 +535,7 @@ export class ScannerBridgeService {
     if (this.db.dbPath !== ':memory:') args.push(`--db=${this.db.dbPath}`);
 
     try {
-      const { stdout } = await runPythonWithTreeTimeout(py.command, args, 120_000, opts?.signal);
+      const { stdout } = await runPythonWithTreeTimeout(py.command, args, 120_000, opts?.signal, this.isGameActiveFn);
       const parsed = this.parseJsonLine(stdout);
       const status = String(parsed.status ?? 'COMPLETED');
 

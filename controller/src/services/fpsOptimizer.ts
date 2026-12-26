@@ -1,10 +1,20 @@
 import { execFile } from 'node:child_process';
+import { obsConfigDir } from './obsConfigDir.js';
+import { encoderCandidates, readAvailableObsEncoders } from './obsEncoders.js';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
 import type { ControllerContext } from '../context.js';
 import { getAppVersion } from '../version.js';
+import {
+  diffSettings,
+  mergeEdits,
+  undoEdits,
+  writeSettingsFile,
+  writeUndoList,
+  type SettingsFileUndo,
+} from './settingsUndo.js';
 
 const execFileAsync = promisify(execFile);
 
@@ -25,6 +35,8 @@ export interface OptimalObsEncoderPlan {
   recordEncoderJson: Record<string, unknown>;
   recommendedRes: string;
   recommendedFps: number;
+  /** v9.0.0: false when neither Windows nor OBS could tell which graphics card this is. The plan is then a guess. */
+  known: boolean;
 }
 
 export interface FpsOptimizerItem {
@@ -35,7 +47,10 @@ export interface FpsOptimizerItem {
     | 'win_mouse_accel'
     | 'obs_gpu_encoder'
     | 'ow2_ini_safe'
-    | 'val_ini_safe';
+    | 'val_ini_safe'
+    | 'spotify_hw_accel'
+    | 'browser_hw_accel_bg'
+    | 'wallpaper_engine_gpu';
   category: 'windows' | 'obs' | 'game';
   title: string;
   status: 'optimal' | 'needs_fix' | 'skipped';
@@ -76,17 +91,32 @@ export interface FpsOptimizerReport {
   backupCreatedAt: string | null;
 }
 
+export interface RegistryValue {
+  type: string;
+  data: string;
+}
+
+/** null = the value does not exist. */
+interface SavedRegistryValue {
+  key: string;
+  name: string;
+  before: RegistryValue | null;
+  after: RegistryValue;
+}
+
 export interface FpsOptimizerBackup {
   createdAt: string;
   appVersion: string;
+  registryValues?: SavedRegistryValue[];
+  powerPlan?: { before: string; after: string } | null;
+  files?: SettingsFileUndo[];
+  /** The rest was written up to 9.0.0 and is still understood, see `upgradeBackup`. */
   registry?: {
     gameDvrEnabled?: number | null;
     appCaptureEnabled?: number | null;
     historicalCaptureEnabled?: number | null;
     autoGameModeEnabled?: number | null;
     mouseSpeed?: string | null;
-    mouseThreshold1?: string | null;
-    mouseThreshold2?: string | null;
   };
   powerPlanGuid?: string | null;
   obsBasicIniPath?: string | null;
@@ -99,6 +129,17 @@ export interface FpsOptimizerBackup {
   valIniBackupPath?: string | null;
 }
 
+/** Everything in Windows itself that the optimizer changes; tests put a fake here. */
+export interface OptimizerHost {
+  readValue(key: string, name: string): Promise<RegistryValue | null>;
+  writeValue(key: string, name: string, value: RegistryValue): Promise<void>;
+  removeValue(key: string, name: string): Promise<void>;
+  activePowerPlan(): Promise<string | null>;
+  powerPlanExists(guid: string): Promise<boolean>;
+  activatePowerPlan(guid: string): Promise<void>;
+  /** Returns the plan that is active afterwards. */
+  activateHighPerformance(): Promise<string>;
+}
 export function classifyGpuVendor(name: string): GpuVendor {
   const n = String(name || '').toLowerCase();
   if (/\bnvidia\b|\bgeforce\b|\brtx\b|\bgtx\b|\bquadro\b/.test(n)) return 'nvidia';
@@ -111,7 +152,33 @@ export function classifyGpuVendor(name: string): GpuVendor {
  * Pure, deterministic, zero-LLM GPU -> OBS hardware encoder selector.
  * Picks the lowest-latency zero-FPS-loss hardware encoder for NVIDIA, AMD Radeon, or Intel Arc/QSV.
  */
-export function selectOptimalObsEncoder(gpus: DetectedGpuInfo[]): OptimalObsEncoderPlan {
+export function selectOptimalObsEncoder(
+  gpus: DetectedGpuInfo[],
+  available: readonly string[] | null = null,
+): OptimalObsEncoderPlan {
+  const plan: OptimalObsEncoderPlan = { ...planEncoderByBrand(gpus), known: gpus.length > 0 };
+  if (available === null || (plan.vendor !== 'software' && available.includes(plan.recEncoder))) return plan;
+  // The brand's usual encoder is not in this PC's OBS (older GPU, older OBS, second GPU of a laptop), or Windows
+  // did not name a card (check failed or skipped). OBS only lists what the installed drivers really offer.
+  const best = encoderCandidates(plan.vendor, available)[0]!;
+  return {
+    ...plan,
+    known: true,
+    vendor: plan.vendor === 'software' ? best.vendor : plan.vendor,
+    gpuName:
+      plan.vendor === 'software' && best.vendor !== 'software' ? VENDOR_CARD_NAME[best.vendor] : plan.gpuName,
+    recEncoder: best.id,
+    encoderLabel: best.label,
+    recordEncoderJson: { ...best.settings },
+    ...(best.vendor === 'software'
+      ? { recommendedRes: '1280x720', recommendedFps: 60 }
+      : { recommendedRes: '1920x1080', recommendedFps: 60 }),
+  };
+}
+
+const VENDOR_CARD_NAME = { nvidia: 'NVIDIA graphics card', amd: 'AMD graphics card', intel: 'Intel graphics' } as const;
+
+function planEncoderByBrand(gpus: DetectedGpuInfo[]): Omit<OptimalObsEncoderPlan, 'known'> {
   const filtered = gpus.filter(
     (g) => g.name && !/microsoft basic|parsec|virtual|remote|spacedesk|citrix/i.test(g.name),
   );
@@ -128,14 +195,14 @@ export function selectOptimalObsEncoder(gpus: DetectedGpuInfo[]): OptimalObsEnco
   }
 
   const vendor = primary?.vendor ?? 'software';
-  const gpuName = primary?.name ?? 'Generic GPU';
+  const gpuName = primary?.name ?? 'No graphics card found';
 
   if (vendor === 'nvidia') {
     return {
       vendor: 'nvidia',
       gpuName,
       recEncoder: 'obs_nvenc_hevc_tex',
-      encoderLabel: 'NVIDIA NVENC HEVC · P1 · bf=0 (Zero-FPS-Loss)',
+      encoderLabel: 'NVIDIA NVENC HEVC',
       recordEncoderJson: {
         rate_control: 'VBR',
         bitrate: 6500,
@@ -162,7 +229,7 @@ export function selectOptimalObsEncoder(gpus: DetectedGpuInfo[]): OptimalObsEnco
       vendor: 'amd',
       gpuName,
       recEncoder: 'h265_texture_amf',
-      encoderLabel: 'AMD AMF HEVC · Speed · bf=0 (Zero-FPS-Loss)',
+      encoderLabel: 'AMD AMF HEVC',
       recordEncoderJson: {
         rate_control: 'VBR',
         bitrate: 6500,
@@ -182,7 +249,7 @@ export function selectOptimalObsEncoder(gpus: DetectedGpuInfo[]): OptimalObsEnco
       vendor: 'intel',
       gpuName,
       recEncoder: 'obs_qsv11_hevc',
-      encoderLabel: 'Intel QuickSync HEVC · TU7 · bf=0 (Zero-FPS-Loss)',
+      encoderLabel: 'Intel Quick Sync HEVC',
       recordEncoderJson: {
         rate_control: 'VBR',
         bitrate: 6500,
@@ -201,7 +268,7 @@ export function selectOptimalObsEncoder(gpus: DetectedGpuInfo[]): OptimalObsEnco
     vendor: 'software',
     gpuName,
     recEncoder: 'obs_x264',
-    encoderLabel: 'x264 Ultrafast Fallback (720p60 recommended)',
+    encoderLabel: 'Processor (720p60 recommended)',
     recordEncoderJson: {
       rate_control: 'VBR',
       bitrate: 5000,
@@ -512,18 +579,245 @@ export function detectOverlayConflicts(runningProcesses: string[]): OverlayConfl
   return conflicts;
 }
 
+export function inspectSpotifyHardwareAccel(appData = process.env.APPDATA || ''): FpsOptimizerItem | null {
+  if (!appData) return null;
+  const prefsPath = path.join(appData, 'Spotify', 'prefs');
+  if (!fs.existsSync(prefsPath)) return null;
+  try {
+    const txt = fs.readFileSync(prefsPath, 'utf8');
+    const disabled = /^\s*ui\.hardware_acceleration\s*=\s*false\s*$/im.test(txt);
+    return {
+      id: 'spotify_hw_accel',
+      category: 'windows',
+      title: 'Spotify Hardware Acceleration',
+      status: disabled ? 'optimal' : 'needs_fix',
+      severity: 'medium',
+      currentValue: disabled ? 'Disabled (false)' : 'Enabled (default or true)',
+      recommendedValue: 'ui.hardware_acceleration=false',
+      detail:
+        'Spotify uses Chromium GPU compositing in the background; disable Settings → Display → Hardware Acceleration to free GPU cycles.',
+      canAutoFix: false,
+      reversible: false,
+    };
+  } catch {
+    return null;
+  }
+}
+
+export interface BrowserStealerFinding {
+  browser: string;
+  localStatePath: string;
+  hwAccelEnabled: boolean;
+  backgroundModeEnabled: boolean;
+}
+
+export function inspectBrowserStealers(env?: {
+  LOCALAPPDATA?: string;
+  APPDATA?: string;
+}): { checked: number; flagged: BrowserStealerFinding[]; item: FpsOptimizerItem | null } {
+  const localAppData = env?.LOCALAPPDATA ?? process.env.LOCALAPPDATA ?? '';
+  const appData = env?.APPDATA ?? process.env.APPDATA ?? '';
+  const candidates: Array<{ browser: string; localStatePath: string }> = [
+    ...(localAppData
+      ? [
+          { browser: 'Chrome', localStatePath: path.join(localAppData, 'Google', 'Chrome', 'User Data', 'Local State') },
+          { browser: 'Edge', localStatePath: path.join(localAppData, 'Microsoft', 'Edge', 'User Data', 'Local State') },
+        ]
+      : []),
+    ...(appData
+      ? [
+          { browser: 'Opera', localStatePath: path.join(appData, 'Opera Software', 'Opera Stable', 'Local State') },
+          { browser: 'Opera GX', localStatePath: path.join(appData, 'Opera Software', 'Opera GX Stable', 'Local State') },
+        ]
+      : []),
+  ];
+
+  let checked = 0;
+  const flagged: BrowserStealerFinding[] = [];
+  for (const cand of candidates) {
+    if (!fs.existsSync(cand.localStatePath)) continue;
+    checked += 1;
+    try {
+      const parsed = JSON.parse(fs.readFileSync(cand.localStatePath, 'utf8')) as {
+        hardware_acceleration_mode?: { enabled?: boolean };
+        background_mode?: { enabled?: boolean };
+      };
+      const hwAccelEnabled = parsed?.hardware_acceleration_mode?.enabled !== false;
+      const backgroundModeEnabled = parsed?.background_mode?.enabled !== false;
+      if (hwAccelEnabled || backgroundModeEnabled) {
+        flagged.push({
+          browser: cand.browser,
+          localStatePath: cand.localStatePath,
+          hwAccelEnabled,
+          backgroundModeEnabled,
+        });
+      }
+    } catch {
+      // ignore unreadable browser state
+    }
+  }
+
+  if (checked === 0) {
+    return { checked: 0, flagged: [], item: null };
+  }
+
+  const summary = flagged
+    .map((f) => {
+      const flags = [
+        f.hwAccelEnabled ? 'HW Accel' : null,
+        f.backgroundModeEnabled ? 'Background Apps' : null,
+      ].filter(Boolean);
+      return `${f.browser} (${flags.join(', ')})`;
+    })
+    .join('; ');
+
+  const item: FpsOptimizerItem = {
+    id: 'browser_hw_accel_bg',
+    category: 'windows',
+    title: 'Browser Hardware Acceleration & Background Apps',
+    status: flagged.length > 0 ? 'needs_fix' : 'optimal',
+    severity: 'medium',
+    currentValue: flagged.length > 0 ? summary : 'Disabled on all detected browsers',
+    recommendedValue: 'HW Accel OFF · Background Apps OFF',
+    detail:
+      'Chromium browsers (Chrome, Edge, Opera / Opera GX) steal GPU & CPU cycles via hardware acceleration and background apps/plugins.',
+    canAutoFix: false,
+    reversible: false,
+  };
+  return { checked, flagged, item };
+}
+
+function findWallpaperEnginePauseSettings(node: unknown): {
+  found: boolean;
+  fullscreenSetting: string | null;
+  otherAppSetting: string | null;
+} {
+  let fullscreenSetting: string | null = null;
+  let otherAppSetting: string | null = null;
+  const visited = new Set<object>();
+  const stack: unknown[] = [node];
+
+  while (stack.length > 0) {
+    const cur = stack.pop();
+    if (!cur || typeof cur !== 'object' || visited.has(cur as object)) continue;
+    visited.add(cur as object);
+    const obj = cur as Record<string, unknown>;
+    if (typeof obj.playbackfullscreen === 'string' && fullscreenSetting === null) {
+      fullscreenSetting = obj.playbackfullscreen.trim().toLowerCase();
+    }
+    if (typeof obj.playbackmaximized === 'string' && otherAppSetting === null) {
+      otherAppSetting = obj.playbackmaximized.trim().toLowerCase();
+    }
+    if (typeof obj.playbackfocus === 'string' && otherAppSetting === null) {
+      otherAppSetting = obj.playbackfocus.trim().toLowerCase();
+    }
+    if (fullscreenSetting !== null && otherAppSetting !== null) break;
+    for (const val of Object.values(obj)) {
+      if (val && typeof val === 'object') stack.push(val);
+    }
+  }
+
+  return {
+    found: fullscreenSetting !== null || otherAppSetting !== null,
+    fullscreenSetting,
+    otherAppSetting,
+  };
+}
+
+function isPauseOrStopSetting(val: string | null): boolean {
+  if (!val) return false;
+  return val === 'pause' || val === 'stop' || val === 'kill';
+}
+
+export function inspectWallpaperEngineSteal(
+  runningProcesses: string[],
+  opts?: { configPaths?: string[] },
+): FpsOptimizerItem | null {
+  const running = runningProcesses.some((p) => /^wallpaper(?:32|64)(?:\.exe)?$/i.test(p.trim()));
+  const candidates =
+    opts?.configPaths ??
+    ['C', 'D', 'E', 'F', 'G'].flatMap((drive) => [
+      `${drive}:\\Program Files (x86)\\Steam\\steamapps\\common\\wallpaper_engine\\config.json`,
+      `${drive}:\\Program Files\\Steam\\steamapps\\common\\wallpaper_engine\\config.json`,
+      `${drive}:\\SteamLibrary\\steamapps\\common\\wallpaper_engine\\config.json`,
+    ]);
+
+  const configPath = candidates.find((p) => fs.existsSync(p)) ?? null;
+  if (!running && !configPath) return null;
+
+  let configReadable = false;
+  let pausedFullscreen = false;
+  let fullscreenVal: string | null = null;
+  let otherVal: string | null = null;
+  if (configPath) {
+    try {
+      const parsed = JSON.parse(fs.readFileSync(configPath, 'utf8')) as unknown;
+      const settings = findWallpaperEnginePauseSettings(parsed);
+      configReadable = settings.found;
+      fullscreenVal = settings.fullscreenSetting;
+      otherVal = settings.otherAppSetting;
+      pausedFullscreen = isPauseOrStopSetting(settings.fullscreenSetting);
+    } catch {
+      configReadable = false;
+    }
+  }
+
+  const optimal = configReadable && pausedFullscreen;
+  const runLabel = running ? 'Running' : 'Not running';
+  let currentValue: string;
+  if (optimal) {
+    currentValue = `${runLabel} (fullscreen: ${fullscreenVal}${otherVal ? `, other: ${otherVal}` : ''})`;
+  } else if (configReadable) {
+    currentValue = `${runLabel} (fullscreen: ${fullscreenVal ?? 'unset'}${otherVal ? `, other: ${otherVal}` : ''} — not paused)`;
+  } else {
+    currentValue = `${runLabel} (config.json pause settings not found)`;
+  }
+
+  return {
+    id: 'wallpaper_engine_gpu',
+    category: 'windows',
+    title: 'Wallpaper Engine GPU Steal',
+    status: optimal ? 'optimal' : 'needs_fix',
+    severity: running && !optimal ? 'high' : 'medium',
+    currentValue,
+    recommendedValue: 'Pause or Stop on fullscreen apps',
+    detail:
+      'Animated desktop wallpapers consume GPU 3D shaders during games unless set to Pause or Stop when another application is fullscreen.',
+    canAutoFix: false,
+    reversible: false,
+  };
+}
+
+export function detectStealerOptimizerItems(opts: {
+  runningProcesses: string[];
+  appData?: string;
+  localAppData?: string;
+  wallpaperConfigPaths?: string[];
+}): FpsOptimizerItem[] {
+  const out: FpsOptimizerItem[] = [];
+  const spotify = inspectSpotifyHardwareAccel(opts.appData);
+  if (spotify) out.push(spotify);
+  const browser = inspectBrowserStealers({ LOCALAPPDATA: opts.localAppData, APPDATA: opts.appData });
+  if (browser.item) out.push(browser.item);
+  const wallpaper = inspectWallpaperEngineSteal(opts.runningProcesses, {
+    configPaths: opts.wallpaperConfigPaths,
+  });
+  if (wallpaper) out.push(wallpaper);
+  return out;
+}
+
 export async function runFpsOptimizerAudit(
   ctx: ControllerContext,
-  opts?: { forceRefresh?: boolean; skipHostProbe?: boolean },
+  opts?: { forceRefresh?: boolean; skipHostProbe?: boolean; evenInGame?: boolean },
 ): Promise<FpsOptimizerReport> {
-  const gameActive = ctx.gameWatcher.isGameActive();
+  const gameActive = ctx.gameWatcher.isAnyGameOpen();
   const probe =
-    !opts?.skipHostProbe && !gameActive
+    !opts?.skipHostProbe && (!gameActive || opts?.evenInGame)
       ? await probeHostOptimizerState(Boolean(opts?.forceRefresh))
       : cachedOptimizerProbe;
 
   const gpus = probe?.gpus ?? [];
-  const obsEncoderPlan = selectOptimalObsEncoder(gpus);
+  const obsEncoderPlan = selectOptimalObsEncoder(gpus, readAvailableObsEncoders());
   const primaryGpu: DetectedGpuInfo =
     gpus.find((g) => g.name === obsEncoderPlan.gpuName) ?? {
       name: obsEncoderPlan.gpuName,
@@ -533,6 +827,8 @@ export async function runFpsOptimizerAudit(
     };
 
   const items: FpsOptimizerItem[] = [];
+  // Without a game open, a missing probe means the check itself failed (often blocked by an antivirus).
+  const notChecked = gameActive ? 'Paused while gaming' : 'Could not check';
 
   // 1. Xbox Game Bar / GameDVR
   const dvrOn = probe
@@ -544,7 +840,7 @@ export async function runFpsOptimizerAudit(
     title: 'Windows GameDVR / Background Recording',
     status: !probe ? 'skipped' : dvrOn ? 'needs_fix' : 'optimal',
     severity: 'high',
-    currentValue: !probe ? 'Paused while gaming' : dvrOn ? 'Enabled' : 'Disabled',
+    currentValue: !probe ? notChecked : dvrOn ? 'Enabled' : 'Disabled',
     recommendedValue: 'Disabled (0)',
     detail: 'Windows GameDVR hooks DXGI capture and adds frame pacing jitter when OBS is already recording.',
     canAutoFix: true,
@@ -559,7 +855,7 @@ export async function runFpsOptimizerAudit(
     title: 'Windows Game Mode',
     status: !probe ? 'skipped' : gameModeOff ? 'needs_fix' : 'optimal',
     severity: 'medium',
-    currentValue: !probe ? 'Paused while gaming' : gameModeOff ? 'OFF' : 'ON',
+    currentValue: !probe ? notChecked : gameModeOff ? 'OFF' : 'ON',
     recommendedValue: 'ON (1)',
     detail: 'Prevents Windows Update & background scheduler spikes during competitive matches.',
     canAutoFix: true,
@@ -568,8 +864,10 @@ export async function runFpsOptimizerAudit(
 
   // 3. High Performance Power Plan (Desktop ONLY)
   const isLaptop = Boolean(probe?.isLaptop);
+  // The name is translated by Windows, the id is not.
   const isHighPerf = Boolean(
-    probe?.powerPlanName && /high performance|ultimate performance/i.test(probe.powerPlanName),
+    [HIGH_PERF_PLAN, HIGH_PERF_COPY].includes(probe?.powerPlanGuid?.toLowerCase() ?? '') ||
+      (probe?.powerPlanName && /high performance|ultimate performance/i.test(probe.powerPlanName)),
   );
   items.push({
     id: 'win_power_plan',
@@ -578,7 +876,7 @@ export async function runFpsOptimizerAudit(
     status: !probe || isLaptop ? 'skipped' : isHighPerf ? 'optimal' : 'needs_fix',
     severity: 'medium',
     currentValue: !probe
-      ? 'Paused while gaming'
+      ? notChecked
       : isLaptop
         ? `${probe.powerPlanName || 'Laptop'} (kept safe on laptop)`
         : probe.powerPlanName || 'Balanced',
@@ -598,7 +896,7 @@ export async function runFpsOptimizerAudit(
     title: 'Mouse Acceleration (Enhance Pointer Precision)',
     status: !probe ? 'skipped' : accelOn ? 'needs_fix' : 'optimal',
     severity: 'low',
-    currentValue: !probe ? 'Paused while gaming' : accelOn ? 'ON' : 'OFF',
+    currentValue: !probe ? notChecked : accelOn ? 'ON' : 'OFF',
     recommendedValue: 'OFF (0)',
     detail: 'Disables Windows cursor acceleration for consistent flicks and menu cursor tracking.',
     canAutoFix: true,
@@ -607,7 +905,7 @@ export async function runFpsOptimizerAudit(
 
   // 5. OBS Hardware Encoder & Preview Check
   const appData = process.env.APPDATA || '';
-  const basicIniPath = path.join(appData, 'obs-studio', 'basic', 'profiles', 'ZeroFrame-Competitive', 'basic.ini');
+  const basicIniPath = path.join(obsConfigDir(), 'basic', 'profiles', 'ZeroFrame-Competitive', 'basic.ini');
   let obsOptimal = false;
   let obsCur = 'Not installed';
   if (appData && fs.existsSync(basicIniPath)) {
@@ -617,7 +915,8 @@ export async function runFpsOptimizerAudit(
       const curEnc = encMatch ? encMatch[1]!.trim() : 'unknown';
       const previewOff = /^PreviewEnabled=false$/im.test(txt);
       obsCur = `${curEnc}${previewOff ? ' · Preview OFF' : ' · Preview ON'}`;
-      obsOptimal = curEnc === obsEncoderPlan.recEncoder && previewOff;
+      // Card not recognised: any working encoder is fine, never "fix" it to a guess.
+      obsOptimal = (!obsEncoderPlan.known || curEnc === obsEncoderPlan.recEncoder) && previewOff;
     } catch {
       obsCur = 'Unreadable';
     }
@@ -629,7 +928,7 @@ export async function runFpsOptimizerAudit(
     status: obsOptimal ? 'optimal' : 'needs_fix',
     severity: 'high',
     currentValue: obsCur,
-    recommendedValue: `${obsEncoderPlan.recEncoder} · Preview OFF`,
+    recommendedValue: obsEncoderPlan.known ? `${obsEncoderPlan.recEncoder} · Preview OFF` : 'Preview OFF',
     detail: `Matches your detected ${obsEncoderPlan.gpuName} (${obsEncoderPlan.encoderLabel}) with Preview disabled.`,
     canAutoFix: true,
     reversible: true,
@@ -656,7 +955,7 @@ export async function runFpsOptimizerAudit(
               .join(' · ')
           : 'Aligned (SDR · No Reflex conflict)',
         recommendedValue: 'HDR=0 · Reduce Buffering OFF with Reflex',
-        detail: 'Eliminates OBS HDR→SDR tone-mapping overhead and CPU↔GPU sync stalls (auto-backs up Settings_v0.ini first).',
+        detail: 'Changes the Overwatch 2 settings file: HDR off, and Reduce Buffering off when Reflex is on. A copy of the file is saved first.',
         canAutoFix: true,
         reversible: true,
       });
@@ -681,15 +980,26 @@ export async function runFpsOptimizerAudit(
         severity: 'high',
         currentValue: needsValFix
           ? [vsyncOn ? 'VSync=ON' : null, dynResOn ? 'DynRes=ON' : null].filter(Boolean).join(' · ')
-          : 'Aligned (VSync OFF · WGC Vanguard-Safe)',
+          : 'Aligned (VSync OFF · Dynamic Res OFF)',
         recommendedValue: 'VSync OFF · Dynamic Res OFF',
-        detail: 'Removes VSync frame latency cap while keeping WGC capture 100% Riot Vanguard-safe (backs up INI first).',
+        detail: 'Changes the Valorant settings file: VSync and dynamic resolution off. A copy of the file is saved first.',
         canAutoFix: true,
         reversible: true,
       });
     } catch {
       // ignore
     }
+  }
+
+  // 8. Read-only GPU/CPU stealer detections (Spotify HW Accel, Browser HW Accel & Background Apps, Wallpaper Engine)
+  if (!opts?.skipHostProbe && !gameActive) {
+    items.push(
+      ...detectStealerOptimizerItems({
+        runningProcesses: probe?.runningProcesses ?? [],
+        appData: process.env.APPDATA,
+        localAppData: process.env.LOCALAPPDATA,
+      }),
+    );
   }
 
   const scorable = items.filter((i) => i.status !== 'skipped');
@@ -718,50 +1028,191 @@ export async function runFpsOptimizerAudit(
   };
 }
 
-async function setWindowsRegValue(
-  keyPath: string,
-  valueName: string,
-  regType: 'REG_DWORD' | 'REG_SZ',
-  data: string | number,
-): Promise<void> {
-  if (process.platform !== 'win32') return;
-  // Atomic native reg.exe add: NEVER deletes sibling values or child subkeys (unlike PowerShell New-Item -Force!).
-  await execFileAsync(
-    'reg.exe',
-    ['add', keyPath, '/v', valueName, '/t', regType, '/d', String(data), '/f'],
-    { timeout: 6_000, windowsHide: true },
-  );
+async function powercfg(...args: string[]): Promise<string> {
+  const { stdout } = await execFileAsync('powercfg.exe', args, { timeout: 6_000, windowsHide: true });
+  return String(stdout ?? '');
 }
 
-async function activateHighPerformancePowerPlan(): Promise<void> {
-  if (process.platform !== 'win32') return;
-  const highPerfGuid = '8c5e7fda-e8bf-4a96-9a85-a6e23a8c635c';
-  try {
-    await execFileAsync('powercfg.exe', ['/setactive', highPerfGuid], { timeout: 6_000, windowsHide: true });
-    return;
-  } catch {
-    // On some Windows 11 PCs the High Performance scheme isn't instantiated yet; duplicate it first.
-  }
-  const { stdout } = await execFileAsync('powercfg.exe', ['/duplicatescheme', highPerfGuid], {
-    timeout: 6_000,
-    windowsHide: true,
-  });
-  const m = /([0-9a-fA-F-]{36})/.exec(String(stdout ?? ''));
-  const targetGuid = m ? m[1]! : highPerfGuid;
-  await execFileAsync('powercfg.exe', ['/setactive', targetGuid], { timeout: 6_000, windowsHide: true });
-}
+const HIGH_PERF_PLAN = '8c5e7fda-e8bf-4a96-9a85-a6e23a8c635c';
+/** Our own copy of it always gets this id, so a second round finds it instead of adding one more plan to Windows. */
+const HIGH_PERF_COPY = '5a65726f-4672-4d65-9a85-a6e23a8c635c';
 
-function makeWritableIfNeeded(filePath: string): void {
-  try {
-    const st = fs.statSync(filePath);
-    if ((st.mode & 0o200) === 0) {
-      fs.chmodSync(filePath, 0o666);
+/** On some Windows 11 PCs the High performance plan does not exist yet and has to be copied first. */
+export async function activateHighPerformancePlan(run: (...args: string[]) => Promise<string>): Promise<string> {
+  for (const guid of [HIGH_PERF_PLAN, HIGH_PERF_COPY]) {
+    try {
+      await run('/setactive', guid);
+      return guid;
+    } catch {
+      // not there yet
     }
-  } catch {
-    // ignore; writeFileSync will surface a real error if locked
   }
+  const made = /([0-9a-fA-F-]{36})/.exec(await run('/duplicatescheme', HIGH_PERF_PLAN, HIGH_PERF_COPY))?.[1] ?? HIGH_PERF_COPY;
+  await run('/setactive', made);
+  return made;
 }
 
+const windowsHost: OptimizerHost = {
+  async readValue(key, name) {
+    try {
+      const { stdout } = await execFileAsync('reg.exe', ['query', key, '/v', name], { timeout: 6_000, windowsHide: true });
+      const m = /^\s+.+?\s{4}(REG_\w+)(?:\s{4}(.*?))?\r?$/m.exec(String(stdout ?? ''));
+      if (!m) throw new Error(`Windows gave no readable value for ${name}.`);
+      return { type: m[1]!, data: m[2] ?? '' };
+    } catch (err) {
+      if ((err as { code?: unknown }).code === 1) return null; // reg.exe: there is no such value
+      throw err;
+    }
+  },
+  // reg.exe add and delete touch this one value, never its neighbours (unlike PowerShell New-Item -Force).
+  async writeValue(key, name, { type, data }) {
+    await execFileAsync('reg.exe', ['add', key, '/v', name, '/t', type, '/d', data, '/f'], { timeout: 6_000, windowsHide: true });
+  },
+  async removeValue(key, name) {
+    await execFileAsync('reg.exe', ['delete', key, '/v', name, '/f'], { timeout: 6_000, windowsHide: true });
+  },
+  async activePowerPlan() {
+    return /([0-9a-fA-F-]{36})/.exec(await powercfg('/getactivescheme'))?.[1] ?? null;
+  },
+  async powerPlanExists(guid) {
+    return (await powercfg('/list')).toLowerCase().includes(guid.toLowerCase());
+  },
+  async activatePowerPlan(guid) {
+    await powercfg('/setactive', guid);
+  },
+  activateHighPerformance: () => activateHighPerformancePlan(powercfg),
+};
+
+const GAME_DVR_KEY = 'HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\GameDVR';
+const MOUSE_KEY = 'HKCU\\Control Panel\\Mouse';
+const dword = (n: number): RegistryValue => ({ type: 'REG_DWORD', data: `0x${n.toString(16)}` });
+const text = (s: string): RegistryValue => ({ type: 'REG_SZ', data: s });
+
+const REGISTRY_TWEAKS = {
+  win_gamedvr: [
+    ['HKCU\\System\\GameConfigStore', 'GameDVR_Enabled', dword(0)],
+    [GAME_DVR_KEY, 'AppCaptureEnabled', dword(0)],
+    [GAME_DVR_KEY, 'HistoricalCaptureEnabled', dword(0)],
+  ],
+  win_gamemode: [['HKCU\\Software\\Microsoft\\GameBar', 'AutoGameModeEnabled', dword(1)]],
+  win_mouse_accel: [
+    [MOUSE_KEY, 'MouseSpeed', text('0')],
+    [MOUSE_KEY, 'MouseThreshold1', text('0')],
+    [MOUSE_KEY, 'MouseThreshold2', text('0')],
+  ],
+} as const satisfies Record<string, ReadonlyArray<readonly [key: string, name: string, value: RegistryValue]>>;
+
+/** What a saved Windows value is called in a message to the player. */
+function plainNames(names: string[]): string {
+  const plain = names.map((name) =>
+    /^Mouse(?:Speed|Threshold\d)$/.test(name)
+      ? 'mouse acceleration'
+      : name === 'AutoGameModeEnabled'
+        ? 'Game Mode'
+        : /^(?:GameDVR_Enabled|AppCaptureEnabled|HistoricalCaptureEnabled)$/.test(name)
+          ? 'background recording of Windows'
+          : name,
+  );
+  return [...new Set(plain)].join(', ');
+}
+
+const sameValue = (a: RegistryValue | null, b: RegistryValue | null): boolean =>
+  a === null || b === null ? a === b : a.type === b.type && a.data === b.data;
+
+/** Saves what each value was (or that it did not exist) before the first of them is changed. */
+async function applyRegistryTweak(
+  host: OptimizerHost,
+  backup: FpsOptimizerBackup,
+  save: () => void,
+  tweak: keyof typeof REGISTRY_TWEAKS,
+): Promise<void> {
+  const saved = (backup.registryValues ??= []);
+  const todo: Array<readonly [string, string, RegistryValue]> = [];
+  for (const [key, name, value] of REGISTRY_TWEAKS[tweak]) {
+    const before = await host.readValue(key, name);
+    if (sameValue(before, value)) continue;
+    const older = saved.findIndex((v) => v.key === key && v.name === name);
+    if (older >= 0) saved.splice(older, 1); // the player changed it after the last round
+    saved.push({ key, name, before, after: value });
+    todo.push([key, name, value]);
+  }
+  if (todo.length === 0) return;
+  save();
+  for (const [key, name, value] of todo) await host.writeValue(key, name, value);
+}
+
+/** The command line in an error of reg.exe helps nobody; it goes to the log. */
+function changeFailedText(err: unknown): string {
+  console.warn('[fpsOptimizer] a Windows setting could not be changed:', err instanceof Error ? err.message : err);
+  return 'You can try again, or change it in the Windows settings.';
+}
+
+/** Changes one settings file after its old values were saved. */
+function changeSettingsFile(backup: FpsOptimizerBackup, save: () => void, file: string, before: string, after: string): void {
+  const edits = diffSettings(file, before, after);
+  if (edits.length === 0) return;
+  const older = backup.files?.find((f) => f.path === file)?.edits ?? [];
+  backup.files = [...(backup.files ?? []).filter((f) => f.path !== file), { path: file, edits: mergeEdits(older, edits) }];
+  save();
+  writeSettingsFile(file, after);
+}
+
+/** A second copy next to the game file, from right before the first change. */
+function keepCopyOfGameFile(backup: FpsOptimizerBackup, file: string): string {
+  const copy = `${file}.zeroframe.bak`;
+  if (!backup.files?.some((f) => f.path === file) || !fs.existsSync(copy)) {
+    if (fs.existsSync(copy)) fs.chmodSync(copy, 0o666); // the copy of a locked file is locked too
+    fs.copyFileSync(file, copy);
+  }
+  return copy;
+}
+
+/** The backups up to 9.0.0 held whole files, and of the mouse only its speed. */
+function upgradeBackup(old: FpsOptimizerBackup): FpsOptimizerBackup {
+  const { registry, powerPlanGuid, obsBasicIniPath, obsBasicIniContent, obsRecordEncoderPath, obsRecordEncoderContent } = old;
+  const registryValues = [...(old.registryValues ?? [])];
+  const add = (tweak: keyof typeof REGISTRY_TWEAKS, name: string, before: RegistryValue | null): void => {
+    const target = REGISTRY_TWEAKS[tweak].find((v) => v[1] === name)!;
+    if (before && !registryValues.some((v) => v.key === target[0] && v.name === name)) {
+      registryValues.push({ key: target[0], name, before, after: target[2] });
+    }
+  };
+  const num = (n: number | null | undefined): RegistryValue | null => (typeof n === 'number' ? dword(n) : null);
+  add('win_gamedvr', 'GameDVR_Enabled', num(registry?.gameDvrEnabled));
+  add('win_gamedvr', 'AppCaptureEnabled', num(registry?.appCaptureEnabled));
+  add('win_gamedvr', 'HistoricalCaptureEnabled', num(registry?.historicalCaptureEnabled));
+  add('win_gamemode', 'AutoGameModeEnabled', num(registry?.autoGameModeEnabled));
+  if (typeof registry?.mouseSpeed === 'string') {
+    add('win_mouse_accel', 'MouseSpeed', text(registry.mouseSpeed));
+    if (registry.mouseSpeed !== '0') {
+      // Not saved then. These are the values Windows itself uses with "Enhance pointer precision" on.
+      add('win_mouse_accel', 'MouseThreshold1', text('6'));
+      add('win_mouse_accel', 'MouseThreshold2', text('10'));
+    }
+  }
+  const files = [...(old.files ?? [])];
+  const addFile = (file: string | null | undefined, before: string | null | undefined, keys?: string[]): void => {
+    if (!file || typeof before !== 'string' || !fs.existsSync(file) || files.some((f) => f.path === file)) return;
+    const edits = diffSettings(file, before, fs.readFileSync(file, 'utf8')).filter(
+      (e) => !keys || keys.includes(e.key.toLowerCase()),
+    );
+    files.push({ path: file, edits });
+  };
+  const copyOf = (file: string | null | undefined): string | null =>
+    file && fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : null;
+  addFile(obsBasicIniPath, obsBasicIniContent, ['recencoder', 'previewenabled']);
+  addFile(obsRecordEncoderPath, obsRecordEncoderContent);
+  addFile(old.ow2IniPath, copyOf(old.ow2IniBackupPath), ['hdr', 'cpuforcesyncenabled']);
+  addFile(old.valIniPath, copyOf(old.valIniBackupPath), ['busevsync', 'busedynamicresolution']);
+  const { createdAt, appVersion } = old;
+  return {
+    createdAt,
+    appVersion,
+    registryValues,
+    files,
+    powerPlan: old.powerPlan ?? (powerPlanGuid ? { before: powerPlanGuid, after: '' } : null),
+  };
+}
 export interface FpsOptimizerFailure {
   id: string;
   message: string;
@@ -770,6 +1221,7 @@ export interface FpsOptimizerFailure {
 export async function applyFpsOptimizations(
   ctx: ControllerContext,
   opts: { ids?: string[]; includeGameInis?: boolean },
+  host: OptimizerHost = windowsHost,
 ): Promise<{ ok: boolean; applied: string[]; failed: FpsOptimizerFailure[]; report: FpsOptimizerReport }> {
   if (ctx.gameWatcher.isGameActive()) {
     const err = new Error('Cannot apply PC optimizations while a competitive game is running. Close the game first.');
@@ -786,84 +1238,86 @@ export async function applyFpsOptimizations(
           .map((i) => i.id),
   );
 
+  // Game files need the player's yes for exactly that, also when one fix was asked for by name.
+  const failed: FpsOptimizerFailure[] = [];
+  if (!opts.includeGameInis) {
+    for (const item of audit.items) {
+      if (item.category !== 'game' || !requested.delete(item.id)) continue;
+      failed.push({ id: item.id, message: 'The settings file of the game was not changed, because you did not agree to that.' });
+    }
+  }
+
   // Preserve original baseline backup if one already exists (so rollback ALWAYS restores true original state!)
   const backupPath = getBackupFilePath();
-  const backup: FpsOptimizerBackup = readOptimizerBackup() ?? {
-    createdAt: new Date().toISOString(),
-    appVersion: getAppVersion(),
-    registry: {
-      gameDvrEnabled: cachedOptimizerProbe?.gameDvrEnabled ?? null,
-      appCaptureEnabled: cachedOptimizerProbe?.appCaptureEnabled ?? null,
-      historicalCaptureEnabled: cachedOptimizerProbe?.historicalCaptureEnabled ?? null,
-      autoGameModeEnabled: cachedOptimizerProbe?.autoGameModeEnabled ?? null,
-      mouseSpeed: cachedOptimizerProbe?.mouseSpeed ?? null,
-    },
-    powerPlanGuid: cachedOptimizerProbe?.powerPlanGuid ?? null,
-  };
-
+  const existing = readOptimizerBackup();
+  const backup: FpsOptimizerBackup = existing
+    ? upgradeBackup(existing)
+    : { createdAt: new Date().toISOString(), appVersion: getAppVersion() };
+  /** Always before a change: what could not be saved is not changed. */
+  const save = (): void => writeUndoList(backupPath, backup);
   const applied: string[] = [];
-  const failed: FpsOptimizerFailure[] = [];
 
   // Isolate EVERY fix in its own try/catch so one Windows quirk (e.g. Modern Standby powercfg or locked INI)
   // NEVER prevents the remaining safe optimizations from succeeding!
   if (requested.has('win_gamedvr')) {
     try {
-      await setWindowsRegValue('HKCU\\System\\GameConfigStore', 'GameDVR_Enabled', 'REG_DWORD', 0);
-      await setWindowsRegValue(
-        'HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\GameDVR',
-        'AppCaptureEnabled',
-        'REG_DWORD',
-        0,
-      );
-      await setWindowsRegValue(
-        'HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\GameDVR',
-        'HistoricalCaptureEnabled',
-        'REG_DWORD',
-        0,
-      );
+      await applyRegistryTweak(host, backup, save, 'win_gamedvr');
       applied.push('Disabled Windows GameDVR / Background Recording');
     } catch (err) {
       failed.push({
         id: 'win_gamedvr',
-        message: `Windows GameDVR registry update failed: ${err instanceof Error ? err.message : String(err)}`,
+        message: `Windows did not let ZeroFrame turn off its background recording. ${changeFailedText(err)}`,
       });
     }
   }
 
   if (requested.has('win_gamemode')) {
     try {
-      await setWindowsRegValue('HKCU\\Software\\Microsoft\\GameBar', 'AutoGameModeEnabled', 'REG_DWORD', 1);
+      await applyRegistryTweak(host, backup, save, 'win_gamemode');
       applied.push('Enabled Windows Game Mode');
     } catch (err) {
       failed.push({
         id: 'win_gamemode',
-        message: `Windows Game Mode update failed: ${err instanceof Error ? err.message : String(err)}`,
+        message: `Windows did not let ZeroFrame turn on Game Mode. ${changeFailedText(err)}`,
       });
     }
   }
 
   if (requested.has('win_power_plan') && !audit.hardware.isLaptop) {
     try {
-      await activateHighPerformancePowerPlan();
+      const before = await host.activePowerPlan();
+      if (!before) throw new Error('The active power plan is not known');
+      const older = backup.powerPlan;
+      // Backups up to 9.0.0 do not say which plan was set; their old plan is still the one to go back to.
+      const original = older && (!older.after || older.after === before) ? older.before : before;
+      backup.powerPlan = { before: original, after: '' };
+      save();
+      try {
+        backup.powerPlan.after = await host.activateHighPerformance();
+      } catch (err) {
+        // Nothing was changed, so Undo must not touch a plan the player picks later.
+        if ((await host.activePowerPlan()) === before) backup.powerPlan = older;
+        save();
+        throw err;
+      }
+      save();
       applied.push('Activated Desktop High Performance Power Plan');
     } catch {
       failed.push({
         id: 'win_power_plan',
-        message: 'Windows Modern Standby on this PC blocks High Performance power plan (skipped safely)',
+        message: 'Windows does not offer the High performance power plan on this PC. Your power plan stays as it is.',
       });
     }
   }
 
   if (requested.has('win_mouse_accel')) {
     try {
-      await setWindowsRegValue('HKCU\\Control Panel\\Mouse', 'MouseSpeed', 'REG_SZ', '0');
-      await setWindowsRegValue('HKCU\\Control Panel\\Mouse', 'MouseThreshold1', 'REG_SZ', '0');
-      await setWindowsRegValue('HKCU\\Control Panel\\Mouse', 'MouseThreshold2', 'REG_SZ', '0');
+      await applyRegistryTweak(host, backup, save, 'win_mouse_accel');
       applied.push('Disabled Windows Mouse Acceleration (Enhance Pointer Precision)');
     } catch (err) {
       failed.push({
         id: 'win_mouse_accel',
-        message: `Mouse acceleration update failed: ${err instanceof Error ? err.message : String(err)}`,
+        message: `Windows did not let ZeroFrame turn off mouse acceleration. ${changeFailedText(err)}`,
       });
     }
   }
@@ -872,19 +1326,10 @@ export async function applyFpsOptimizations(
     try {
       const appData = process.env.APPDATA || '';
       if (!appData) throw new Error('APPDATA path unavailable');
-      const profDir = path.join(appData, 'obs-studio', 'basic', 'profiles', 'ZeroFrame-Competitive');
+      const profDir = path.join(obsConfigDir(), 'basic', 'profiles', 'ZeroFrame-Competitive');
       fs.mkdirSync(profDir, { recursive: true });
       const basicPath = path.join(profDir, 'basic.ini');
       const encPath = path.join(profDir, 'recordEncoder.json');
-      if (!backup.obsBasicIniPath && fs.existsSync(basicPath)) {
-        backup.obsBasicIniPath = basicPath;
-        backup.obsBasicIniContent = fs.readFileSync(basicPath, 'utf8');
-      }
-      if (!backup.obsRecordEncoderPath && fs.existsSync(encPath)) {
-        backup.obsRecordEncoderPath = encPath;
-        backup.obsRecordEncoderContent = fs.readFileSync(encPath, 'utf8');
-      }
-
       // If ZeroFrame-Competitive basic.ini hasn't been installed yet, seed it from the bundled template
       if (!fs.existsSync(basicPath)) {
         const zeroframeRoot = ctx.benchDir ? path.resolve(ctx.benchDir, '..') : process.cwd();
@@ -898,24 +1343,35 @@ export async function applyFpsOptimizations(
       }
 
       if (fs.existsSync(basicPath)) {
-        makeWritableIfNeeded(basicPath);
-        let ini = fs.readFileSync(basicPath, 'utf8');
-        ini = /^RecEncoder=/im.test(ini)
-          ? ini.replace(/^RecEncoder=.*$/gim, `RecEncoder=${audit.obsEncoderPlan.recEncoder}`)
-          : ini + `\nRecEncoder=${audit.obsEncoderPlan.recEncoder}\n`;
+        const before = fs.readFileSync(basicPath, 'utf8');
+        let ini = before;
+        if (audit.obsEncoderPlan.known) {
+          ini = /^RecEncoder=/im.test(ini)
+            ? ini.replace(/^RecEncoder=.*$/gim, `RecEncoder=${audit.obsEncoderPlan.recEncoder}`)
+            : ini + `\nRecEncoder=${audit.obsEncoderPlan.recEncoder}\n`;
+        }
         ini = /^PreviewEnabled=/im.test(ini)
           ? ini.replace(/^PreviewEnabled=.*$/gim, 'PreviewEnabled=false')
           : /^\[BasicWindow\]/im.test(ini)
             ? ini.replace(/^\[BasicWindow\]/im, '[BasicWindow]\nPreviewEnabled=false')
             : ini + '\n[BasicWindow]\nPreviewEnabled=false\n';
-        fs.writeFileSync(basicPath, ini, 'utf8');
+        changeSettingsFile(backup, save, basicPath, before, ini);
       }
-      fs.writeFileSync(encPath, JSON.stringify(audit.obsEncoderPlan.recordEncoderJson, null, 2), 'utf8');
-      applied.push(`Configured OBS for ${audit.obsEncoderPlan.encoderLabel} + Preview OFF`);
+      if (audit.obsEncoderPlan.known) {
+        // Without a file OBS uses its own values; an empty one after Undo means the same.
+        if (!fs.existsSync(encPath)) fs.writeFileSync(encPath, '{}', 'utf8');
+        const before = fs.readFileSync(encPath, 'utf8');
+        changeSettingsFile(backup, save, encPath, before, JSON.stringify(audit.obsEncoderPlan.recordEncoderJson, null, 2));
+      }
+      applied.push(
+        audit.obsEncoderPlan.known
+          ? `Configured OBS for ${audit.obsEncoderPlan.encoderLabel} + Preview OFF`
+          : 'Turned the OBS preview off',
+      );
     } catch (err) {
       failed.push({
         id: 'obs_gpu_encoder',
-        message: `OBS encoder profile update failed: ${err instanceof Error ? err.message : String(err)}`,
+        message: `The settings of OBS could not be changed. Close OBS and try again. (${err instanceof Error ? err.message : String(err)})`,
       });
     }
   }
@@ -924,24 +1380,21 @@ export async function applyFpsOptimizations(
     try {
       const ow2Ini = findOw2IniPath();
       if (!ow2Ini || !fs.existsSync(ow2Ini)) {
-        throw new Error('Overwatch 2 Settings_v0.ini not found');
+        throw new Error('The file was not found.');
       }
-      const bakPath = `${ow2Ini}.zeroframe.bak`;
-      if (!fs.existsSync(bakPath)) fs.copyFileSync(ow2Ini, bakPath);
-      backup.ow2IniPath = ow2Ini;
-      backup.ow2IniBackupPath = bakPath;
-      makeWritableIfNeeded(ow2Ini);
-      let txt = fs.readFileSync(ow2Ini, 'utf8');
+      keepCopyOfGameFile(backup, ow2Ini);
+      const before = fs.readFileSync(ow2Ini, 'utf8');
+      let txt = before;
       txt = txt.replace(/^(\s*HDR\s*=\s*)"?1"?/gim, '$1"0"');
       if (/^\s*ReflexMode\s*=\s*"?[12]"?/im.test(txt)) {
         txt = txt.replace(/^(\s*CpuForceSyncEnabled\s*=\s*)"?1"?/gim, '$1"0"');
       }
-      fs.writeFileSync(ow2Ini, txt, 'utf8');
+      changeSettingsFile(backup, save, ow2Ini, before, txt);
       applied.push('Aligned OW2 Settings_v0.ini (HDR=0, Reduce Buffering OFF; .bak saved)');
     } catch (err) {
       failed.push({
         id: 'ow2_ini_safe',
-        message: `Overwatch 2 INI update failed (check if file is read-only or locked by OneDrive): ${
+        message: `The settings file of Overwatch 2 could not be changed. It may be read-only or open in another program. ${
           err instanceof Error ? err.message : String(err)
         }`,
       });
@@ -952,29 +1405,21 @@ export async function applyFpsOptimizations(
     try {
       const valIni = findValorantIniPath();
       if (!valIni || !fs.existsSync(valIni)) {
-        throw new Error('Valorant GameUserSettings.ini not found');
+        throw new Error('The file was not found.');
       }
-      const bakPath = `${valIni}.zeroframe.bak`;
-      if (!fs.existsSync(bakPath)) fs.copyFileSync(valIni, bakPath);
-      backup.valIniPath = valIni;
-      backup.valIniBackupPath = bakPath;
-      makeWritableIfNeeded(valIni);
-      let txt = fs.readFileSync(valIni, 'utf8');
+      keepCopyOfGameFile(backup, valIni);
+      const before = fs.readFileSync(valIni, 'utf8');
+      let txt = before;
       txt = txt.replace(/^(\s*bUseVSync\s*=\s*)True/gim, '$1False');
       txt = txt.replace(/^(\s*bUseDynamicResolution\s*=\s*)True/gim, '$1False');
-      fs.writeFileSync(valIni, txt, 'utf8');
+      changeSettingsFile(backup, save, valIni, before, txt);
       applied.push('Aligned Valorant GameUserSettings.ini (VSync=False, DynRes=False; .bak saved)');
     } catch (err) {
       failed.push({
         id: 'val_ini_safe',
-        message: `Valorant INI update failed: ${err instanceof Error ? err.message : String(err)}`,
+        message: `The settings file of Valorant could not be changed. It may be read-only or open in another program. ${err instanceof Error ? err.message : String(err)}`,
       });
     }
-  }
-
-  if (applied.length > 0) {
-    fs.mkdirSync(path.dirname(backupPath), { recursive: true });
-    fs.writeFileSync(backupPath, JSON.stringify(backup, null, 2), 'utf8');
   }
 
   const refreshed = await runFpsOptimizerAudit(ctx, { forceRefresh: true });
@@ -983,7 +1428,8 @@ export async function applyFpsOptimizations(
 
 export async function rollbackFpsOptimizations(
   ctx: ControllerContext,
-): Promise<{ ok: true; restored: string[]; report: FpsOptimizerReport }> {
+  host: OptimizerHost = windowsHost,
+): Promise<{ ok: true; restored: string[]; changedSince: string[]; message: string; report: FpsOptimizerReport }> {
   if (ctx.gameWatcher.isGameActive()) {
     const err = new Error('Cannot rollback PC optimizations while a competitive game is running.');
     (err as Error & { statusCode?: number }).statusCode = 409;
@@ -994,111 +1440,76 @@ export async function rollbackFpsOptimizations(
   const backup = readOptimizerBackup();
   if (!backup) {
     const report = await runFpsOptimizerAudit(ctx, { forceRefresh: true });
-    return { ok: true, restored: ['No prior backup found — nothing to undo.'], report };
+    return { ok: true, restored: [], changedSince: [], message: 'There is nothing to undo.', report };
   }
 
+  const { registryValues = [], files = [], powerPlan, ...rest } = upgradeBackup(backup);
   const restored: string[] = [];
+  const changedSince: string[] = [];
+  const failed: string[] = [];
+  const left: FpsOptimizerBackup = { ...rest, registryValues: [], files: [] };
 
-  if (backup.registry) {
-    if (typeof backup.registry.gameDvrEnabled === 'number') {
-      try {
-        await setWindowsRegValue(
-          'HKCU\\System\\GameConfigStore',
-          'GameDVR_Enabled',
-          'REG_DWORD',
-          backup.registry.gameDvrEnabled,
-        );
-        restored.push(`Restored GameDVR_Enabled=${backup.registry.gameDvrEnabled}`);
-      } catch {
-        // continue restoring remaining items
-      }
-    }
-    if (typeof backup.registry.appCaptureEnabled === 'number') {
-      try {
-        await setWindowsRegValue(
-          'HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\GameDVR',
-          'AppCaptureEnabled',
-          'REG_DWORD',
-          backup.registry.appCaptureEnabled,
-        );
-        restored.push(`Restored AppCaptureEnabled=${backup.registry.appCaptureEnabled}`);
-      } catch {
-        // continue
-      }
-    }
-    if (typeof backup.registry.historicalCaptureEnabled === 'number') {
-      try {
-        await setWindowsRegValue(
-          'HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\GameDVR',
-          'HistoricalCaptureEnabled',
-          'REG_DWORD',
-          backup.registry.historicalCaptureEnabled,
-        );
-        restored.push(`Restored HistoricalCaptureEnabled=${backup.registry.historicalCaptureEnabled}`);
-      } catch {
-        // continue
-      }
-    }
-    if (typeof backup.registry.autoGameModeEnabled === 'number') {
-      try {
-        await setWindowsRegValue(
-          'HKCU\\Software\\Microsoft\\GameBar',
-          'AutoGameModeEnabled',
-          'REG_DWORD',
-          backup.registry.autoGameModeEnabled,
-        );
-        restored.push(`Restored AutoGameModeEnabled=${backup.registry.autoGameModeEnabled}`);
-      } catch {
-        // continue
-      }
-    }
-    if (typeof backup.registry.mouseSpeed === 'string') {
-      try {
-        const ms = backup.registry.mouseSpeed === '1' ? '1' : '0';
-        await setWindowsRegValue('HKCU\\Control Panel\\Mouse', 'MouseSpeed', 'REG_SZ', ms);
-        restored.push(`Restored MouseSpeed=${ms}`);
-      } catch {
-        // continue
-      }
-    }
-  }
-
-  if (backup.powerPlanGuid && /^[0-9a-fA-F-]{36}$/.test(backup.powerPlanGuid) && process.platform === 'win32') {
+  for (const value of registryValues) {
     try {
-      await execFileAsync('powercfg.exe', ['/setactive', backup.powerPlanGuid], { timeout: 6_000, windowsHide: true });
-      restored.push('Restored original Windows Power Plan');
+      const now = await host.readValue(value.key, value.name);
+      if (sameValue(now, value.before)) continue;
+      if (!sameValue(now, value.after)) {
+        changedSince.push(value.name);
+        continue;
+      }
+      if (value.before) await host.writeValue(value.key, value.name, value.before);
+      else await host.removeValue(value.key, value.name);
+      restored.push(value.name);
     } catch {
-      // ignore if scheme removed
+      failed.push(value.name);
+      left.registryValues!.push(value);
     }
   }
 
-  if (backup.obsBasicIniPath && backup.obsBasicIniContent !== null && backup.obsBasicIniContent !== undefined) {
-    makeWritableIfNeeded(backup.obsBasicIniPath);
-    fs.writeFileSync(backup.obsBasicIniPath, backup.obsBasicIniContent, 'utf8');
-    restored.push('Restored original OBS basic.ini');
-  }
-  if (backup.obsRecordEncoderPath && backup.obsRecordEncoderContent !== null && backup.obsRecordEncoderContent !== undefined) {
-    makeWritableIfNeeded(backup.obsRecordEncoderPath);
-    fs.writeFileSync(backup.obsRecordEncoderPath, backup.obsRecordEncoderContent, 'utf8');
-    restored.push('Restored original OBS recordEncoder.json');
-  }
-  if (backup.ow2IniPath && backup.ow2IniBackupPath && fs.existsSync(backup.ow2IniBackupPath)) {
-    makeWritableIfNeeded(backup.ow2IniPath);
-    fs.copyFileSync(backup.ow2IniBackupPath, backup.ow2IniPath);
-    restored.push('Restored original Overwatch 2 Settings_v0.ini');
-  }
-  if (backup.valIniPath && backup.valIniBackupPath && fs.existsSync(backup.valIniBackupPath)) {
-    makeWritableIfNeeded(backup.valIniPath);
-    fs.copyFileSync(backup.valIniBackupPath, backup.valIniPath);
-    restored.push('Restored original Valorant GameUserSettings.ini');
+  if (powerPlan) {
+    try {
+      const now = await host.activePowerPlan();
+      if (now !== powerPlan.before) {
+        if (powerPlan.after && now !== powerPlan.after) changedSince.push('power plan');
+        else if (!(await host.powerPlanExists(powerPlan.before))) changedSince.push('power plan (the old one was removed)');
+        else {
+          await host.activatePowerPlan(powerPlan.before);
+          restored.push('power plan');
+        }
+      }
+    } catch {
+      failed.push('power plan');
+      left.powerPlan = powerPlan;
+    }
   }
 
-  try {
-    if (fs.existsSync(backupPath)) fs.unlinkSync(backupPath);
-  } catch {
-    // ignore
+  for (const file of files) {
+    const name = path.basename(file.path);
+    try {
+      if (!fs.existsSync(file.path)) continue; // the game or the OBS profile was removed since
+      const before = fs.readFileSync(file.path, 'utf8');
+      const undone = undoEdits(file.path, before, file.edits);
+      if (undone.text !== before) {
+        writeSettingsFile(file.path, undone.text);
+        restored.push(name);
+      }
+      changedSince.push(...undone.changedSince.map((e) => `${e.key} in ${name}`));
+    } catch {
+      failed.push(name);
+      left.files!.push(file);
+    }
   }
+
+  if (failed.length > 0) {
+    writeUndoList(backupPath, left);
+    throw new Error(`These settings could not be put back: ${plainNames(failed)}. The old values are still saved. Try Undo All again.`);
+  }
+  fs.rmSync(backupPath, { force: true });
 
   const report = await runFpsOptimizerAudit(ctx, { forceRefresh: true });
-  return { ok: true, restored, report };
+  const message =
+    changedSince.length > 0
+      ? `Your settings are back to how they were, except what was changed since: ${plainNames(changedSince)}.`
+      : 'Your settings are back to how they were.';
+  return { ok: true, restored, changedSince, message, report };
 }

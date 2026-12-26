@@ -30,19 +30,29 @@ export type MarkerKind =
   | 'round_start'
   | 'spike_plant'
   | 'clutch'
+  | 'objective_banner'
   | 'ace'
   | 'hype'
   | 'laugh'
   | 'rage'
-  | 'bookmark';
+  | 'bookmark'
+  // Game-specific highlight markers (shared taxonomy: src/games/gameEventTaxonomy.ts)
+  | 'ultimate'
+  | 'spike_defuse'
+  | 'cashout_steal'
+  | 'cashout_complete'
+  | 'team_wipe';
 
 export type MarkerSource =
   | 'manual'
   | 'hype_audio'
+  | 'lab_sonar'
   | 'ow2_scanner'
   | 'ow2_event_ocr'
+  | 'the_finals_event_scan'
   | 'valorant_scanner'
-  | 'match_detector';
+  | 'match_detector'
+  | 'audio_cue';
 
 export type MarkerReviewState = 'suggested' | 'accepted' | 'rejected';
 
@@ -51,7 +61,8 @@ export type AnalysisJobKind =
   | 'ow2_killfeed'
   | 'ow2_tail_ocr'
   | 'valorant_events'
-  | 'audio_emotion';
+  | 'audio_emotion'
+  | 'match_stats';
 
 export type AnalysisJobStatus =
   | 'queued'
@@ -201,6 +212,8 @@ export interface SessionRecord {
   segment_count: number;
   total_bytes: number;
   scan_status: ScanStatus;
+  heroOrAgent?: string | null;
+  scoreSummary?: string | null;
 }
 
 export type MatchStatus = 'recording' | 'finalizing' | 'completed';
@@ -283,6 +296,42 @@ export interface StorageBackupRecord {
   counts_json: string;
 }
 
+export interface HeroPlayed {
+  hero: string;
+  role?: string;
+  durationSec: number;
+  pct: number;
+}
+
+export interface LocalPlayerStats {
+  e?: number | null;
+  a?: number | null;
+  d?: number | null;
+  dmg?: number | null;
+  h?: number | null;
+  mit?: number | null;
+  k?: number | null;
+  acs?: number | null;
+}
+
+export interface MatchStats {
+  version: 'ms-1';
+  preMatchStartSec: number | null;
+  trueMatchStartSec: number | null;
+  trueMatchEndSec: number | null;
+  matchClockSec?: number | null;
+  heroesPlayed: HeroPlayed[];
+  playerStats: LocalPlayerStats | null;
+  /** When the scoreboard was read, in seconds of the recording. */
+  playerStatsAtSec?: number | null;
+  /** Deaths on that scoreboard. `playerStats.d` also counts the ones the kill feed showed afterwards. */
+  boardDeaths?: number | null;
+  /** False: the picture is not 16:9, so heroes and the scoreboard cannot be read. */
+  aspectSupported?: boolean;
+  autoHero?: string | null;
+  perks?: string[];
+}
+
 export interface MatchRecord {
   id: string;
   session_id: string | null;
@@ -299,6 +348,16 @@ export interface MatchRecord {
   notes: string | null;
   analysis_version?: string | null;
   label_confidence?: number | null;
+  /** Hero (OW2) / Agent (Valorant) / Build (THE FINALS) played, when known. */
+  heroOrAgent?: string | null;
+  /** Final score line, e.g. '13-11' or '2nd place'. */
+  scoreSummary?: string | null;
+  /** Who wrote the score. Null = stored before 9.0.0, nobody knows. */
+  scoreSource?: 'ocr' | 'user' | null;
+  /** Effective gameplay duration (seconds), excluding menus/queue/post-match padding. */
+  gameplayDurationSec?: number | null;
+  /** Extracted match timeline & scoreboard statistics (schema version ms-1). */
+  matchStats?: MatchStats | null;
 }
 
 export interface MatchMarkerCounts {
@@ -311,11 +370,17 @@ export interface MatchMarkerCounts {
   round_start: number;
   spike_plant: number;
   clutch: number;
+  objective_banner: number;
   ace: number;
   laugh: number;
   rage: number;
   hype: number;
   bookmark: number;
+  ultimate: number;
+  spike_defuse: number;
+  cashout_steal: number;
+  cashout_complete: number;
+  team_wipe: number;
   total: number;
 }
 
@@ -329,6 +394,8 @@ export interface MatchSummary extends MatchRecord {
   marker_counts: MatchMarkerCounts;
   hero_clip_id: string | null;
   hero_thumb_sec: number;
+  /** Why the parts of this match could not be joined into one recording. */
+  join_refused?: string;
   clips: ClipRecord[];
   spans?: MatchSpanRecord[];
 }
@@ -357,6 +424,10 @@ export interface ClipRecord {
   media_available?: boolean;
   media_revision?: number;
   media_state?: 'available' | 'missing' | 'offline' | 'writing';
+  /** v9.0.0: when the first frame of this file was recorded. Null for clips made before v9.0.0. */
+  started_at?: string | null;
+  /** v9.0.0: when the player last watched it. `reviewed` only says that the scanner is done with it. */
+  viewed_at?: string | null;
   favorited?: boolean;
   favorite_id?: string | null;
   favorites?: FavoriteRecord[];
@@ -413,14 +484,52 @@ export interface ExportRecord {
   audio_mix: AudioMixConfig;
   created_at: string;
   error: string | null;
+  /** Why the export has not started yet, for the player; null when it does not wait. */
+  waiting?: string | null;
   ffmpeg_args?: string[];
   ffmpeg_command?: string;
 }
 
 export type ScannerHighlightMode = 'all' | 'personal_only' | 'weighted';
 
+export type RecordingFormat = 'mkv' | 'mp4';
+
+export type CaptureFeedbackStyle = 'voice' | 'chimes' | 'off';
+
+export type TriggerDecisionSource =
+  | 'valorant_log'
+  | 'match_detector'
+  | 'game_watcher'
+  | 'manual_f9'
+  | 'mode_switch'
+  /** v9.0.0: the recording safety net (resume, late start, fail-safe, abandoned match). */
+  | 'supervisor';
+
+export type TriggerDecisionOutcome = 'triggered' | 'skipped' | 'failed';
+
+export interface TriggerDecisionEntry {
+  seq: number;
+  timestamp: string;
+  source: TriggerDecisionSource;
+  game: GameId | null;
+  event: string;
+  decision: TriggerDecisionOutcome;
+  reason: string;
+  detail?: Record<string, unknown>;
+}
+
+export interface RecordingFormatResult {
+  ok: boolean;
+  format: RecordingFormat;
+  appliedToObs: boolean;
+  /** OBS container value actually written (e.g. 'fragmented_mp4'), when applied. */
+  obsValue?: string;
+  note?: string;
+}
+
 export interface ZeroFrameSettings {
   mode: CaptureMode;
+  recordingFormat?: RecordingFormat;
   replaySeconds: number;
   maxStorageGb: number;
   obsWsUrl: string;
@@ -428,7 +537,6 @@ export interface ZeroFrameSettings {
   obsWsPasswordSet?: boolean;
   clipsDir: string;
   hypeThresholdDb: number;
-  hypeBaselineSec: number;
   hypeMinMs: number;
   hypeCooldownSec: number;
   hypeAftermathSec: number;
@@ -441,7 +549,36 @@ export interface ZeroFrameSettings {
   gameWatcherEnabled?: boolean;
   autoScanOnExit?: boolean;
   maxFpsSuspendOcrInMatch?: boolean;
+  /** Match-only recording: skip menus / lobby / post-match screens (default true). */
+  skipMenus?: boolean;
+  /** Match-only recording: skip active matchmaking queue search (default true). */
+  skipQueue?: boolean;
+  /** Match-only recording: skip Practice Range / The Range / training (default true). */
+  skipPractice?: boolean;
+  /** v9.0.0: VALORANT only, do not record Deathmatch (default false). Team Deathmatch is still recorded. */
+  skipDeathmatch?: boolean;
+  /** Include pre-match lobby / hero select / buy phase in match playback/duration (default true). */
+  includePreMatch?: boolean;
+  /**
+   * v9.0.0: when match detection cannot work (OCR broken, log missing, screens never recognised), record
+   * continuously and warn instead of silently recording nothing (default true).
+   */
+  failSafeRecording?: boolean;
   playerName?: string;
+  /** v9.0.0: replaced originals and dropped recordings are kept this many days, 0 = for ever. */
+  recycleBinDays?: number;
+  /** v9.0.0: cut the menus off the start and end of a finished match (default true). */
+  autoTrimMatches?: boolean;
+  /** v10.1.0: where archived matches go, '' = the clips folder. */
+  archiveDir?: string;
+  archiveQuality?: 'small' | 'sharp';
+  /** v10.1.0: matches older than this many days are archived by themselves, 0 = off. */
+  autoArchiveDays?: number;
+  /** v9.0.0: global shortcuts ("F9", "Ctrl+Shift+F9", "" = off). */
+  hotkeyClip?: string;
+  hotkeyRecord?: string;
+  hotkeyBookmark?: string;
+  hotkeyCycleMode?: string;
   scannerHighlightMode?: ScannerHighlightMode;
   queueAlertsEnabled?: boolean;
   queueAlertLocalChime?: boolean;
@@ -466,6 +603,7 @@ export interface ZeroFrameSettings {
   autoStartObs?: boolean;
   captureFeedbackChimes?: boolean;
   captureFeedbackToasts?: boolean;
+  captureFeedbackStyle?: CaptureFeedbackStyle;
 }
 
 export type GameWatcherLifecycleState = 'IDLE' | 'GAME_ACTIVE' | 'POST_MATCH_COOLDOWN';
@@ -485,6 +623,12 @@ export interface GameWatcherStatus {
   lastTransitionAt: string | null;
   lastPollAt: string | null;
   transitionsCount: number;
+  /** v9.0.0: every supported game that is open right now (more than one is possible). */
+  runningGames?: GameId[];
+  /** v9.0.0: consecutive failed process scans; ZeroFrame cannot see games while this keeps growing. */
+  scanFailures?: number;
+  /** v9.0.0: the watcher hung and is being started again; no game is seen until its next check. */
+  stalled?: boolean;
 }
 
 export interface ProbedMediaInfo {
@@ -653,6 +797,13 @@ export interface HypeEventInput {
   source?: string;
   game?: GameId;
   timestamp?: string;
+  eventStartUtc?: string;
+  peakUtc?: string;
+  speechAnchorDb?: number;
+  intermittency?: number;
+  voicingRatio?: number;
+  discordCorrelated?: boolean;
+  discordDeltaDb?: number;
 }
 
 export interface ScannerState {
@@ -668,6 +819,8 @@ export interface MontageSegmentInput {
   startSec: number;
   endSec: number;
   label?: string;
+  /** 0.5 is slow motion, 2 is twice as fast. */
+  speed?: number;
 }
 
 export interface ResolvedMontageSegment {
@@ -705,6 +858,10 @@ export interface MontagePlan {
 
 export interface CreateMontageRequest {
   title?: string;
+  /** Shown over the first seconds. */
+  titleText?: string;
+  /** `volume` of the song and `game` of the recording, 0 to 1. */
+  music?: { file: string; volume: number; game: number };
   segments: MontageSegmentInput[];
   preset: MontagePreset;
   crossfade?: boolean;

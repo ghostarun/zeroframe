@@ -1,15 +1,24 @@
-import { execFile } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
-import { promisify } from 'node:util';
+import { getCacheRoot } from '../paths.js';
 import type { ZeroFrameDB } from '../db.js';
 import type { ClipRecord } from '../types.js';
+import { limitThreads, runInBackground } from './backgroundFfmpeg.js';
 import { resolveFfmpegBinary, resolveFfprobeBinary } from './binaryResolver.js';
-import { formatFfmpegCommand } from './exporter.js';
+import { formatFfmpegCommand, type HardwareVideoEncoder } from './exporter.js';
 import type { MediaExecRunner } from './mediaProbe.js';
 import type { SseHub } from './sse.js';
 
-const execFileAsync = promisify(execFile);
+/** Reading a whole recording takes as long as the disk needs for its bytes: 2 to 15 minutes, by file size. */
+function readAllTimeoutMs(filePath: string): number {
+  let sizeMb = 0;
+  try {
+    sizeMb = fs.statSync(filePath).size / (1024 * 1024);
+  } catch {
+    // the shortest limit
+  }
+  return Math.max(120_000, Math.min(900_000, Math.ceil(sizeMb / 5) * 1000));
+}
 
 const defaultFfmpegRunner: MediaExecRunner = async (command, args, opts) => {
   const resolved =
@@ -18,9 +27,9 @@ const defaultFfmpegRunner: MediaExecRunner = async (command, args, opts) => {
       : command === 'ffprobe'
         ? resolveFfprobeBinary()
         : command;
-  const { stdout, stderr } = await execFileAsync(resolved, args, {
+  const { stdout, stderr } = await runInBackground(resolved, command === 'ffmpeg' ? limitThreads(args) : args, {
     timeout: opts?.timeoutMs ?? 45_000,
-    windowsHide: true,
+    signal: opts?.signal,
     maxBuffer: 4 * 1024 * 1024,
   });
   return { stdout: String(stdout ?? ''), stderr: String(stderr ?? '') };
@@ -84,10 +93,32 @@ export function buildFilmstripFfmpegArgs(input: BuildFilmstripArgsInput): string
   return args;
 }
 
+/**
+ * The same strip, by jumping to each picture instead of reading the whole recording: about a second for any length,
+ * where a recording of 3 GB took 6 to 20.
+ */
+export function buildFilmstripSeekArgs(input: BuildFilmstripArgsInput): string[] {
+  const file = path.resolve(input.inputPath);
+  const durationSec = Math.max(1, Number(input.durationSec) || 30);
+  const n = computeFilmstripTileCount(durationSec, input.tileCount);
+  const w = Math.max(64, Math.round(input.tileWidth ?? 160));
+  const h = Math.max(36, Math.round(input.tileHeight ?? 90));
+  const tiles = Array.from({ length: n }, (_, i) => i);
+  return [
+    '-y', '-hide_banner', '-loglevel', 'error', '-filter_complex_threads', '2',
+    ...tiles.flatMap((i) => ['-threads', '1', '-skip_frame', 'nokey', '-ss', (((i + 0.5) * durationSec) / n).toFixed(2), '-i', file]),
+    '-filter_complex',
+    `${tiles.map((i) => `[${i}:v:0]trim=end_frame=1,setpts=PTS-STARTPTS,scale=${w}:${h}:flags=bilinear,setsar=1[p${i}]`).join(';')};${tiles.map((i) => `[p${i}]`).join('')}hstack=inputs=${n}`,
+    '-frames:v', '1', '-q:v', '6', path.resolve(input.outputPath),
+  ];
+}
+
 export interface BuildProxyArgsInput {
   inputPath: string;
   outputPath: string;
   useNvenc?: boolean;
+  /** Wins over `useNvenc`. */
+  hwEncoder?: HardwareVideoEncoder;
   useCuda?: boolean;
 }
 
@@ -105,15 +136,20 @@ export function buildProxyFfmpegArgs(input: BuildProxyArgsInput): string[] {
   }
   args.push('-i', absInput, '-vf', 'scale=1280:720:flags=bilinear,fps=30');
 
-  if (input.useNvenc) {
+  const encoder = input.hwEncoder ?? (input.useNvenc ? 'nvenc' : 'cpu');
+  if (encoder === 'nvenc') {
     args.push('-c:v', 'h264_nvenc', '-preset', 'p1', '-cq', '28');
+  } else if (encoder === 'amf') {
+    args.push('-c:v', 'h264_amf', '-quality', 'speed', '-rc', 'vbr_peak', '-b:v', '4000k', '-maxrate', '6000k', '-bufsize', '8000k');
+  } else if (encoder === 'qsv') {
+    args.push('-c:v', 'h264_qsv', '-preset', 'veryfast', '-b:v', '4000k', '-maxrate', '6000k', '-bufsize', '8000k');
   } else {
     args.push('-c:v', 'libx264', '-preset', 'ultrafast', '-crf', '26');
   }
 
   args.push(
     '-pix_fmt',
-    'yuv420p',
+    encoder === 'qsv' ? 'nv12' : 'yuv420p', // the same picture; the Intel encoder only takes nv12
     '-map',
     '0:v:0',
     '-map',
@@ -250,12 +286,20 @@ export interface ProxyArtifactResult {
   detail: string;
 }
 
+interface FfmpegEnv {
+  installed: boolean;
+  nvenc: boolean;
+  hwEncoder?: HardwareVideoEncoder;
+}
+
 export interface ThumbnailerOptions {
   db: ZeroFrameDB;
   sse: SseHub;
   isGameActive: () => boolean;
   execRunner?: MediaExecRunner;
-  detectFfmpegFn?: () => Promise<{ installed: boolean; nvenc: boolean }>;
+  detectFfmpegFn?: () => Promise<FfmpegEnv>;
+  /** The encoder that really works on this PC (tested by the exporter). Without it only the FFmpeg build is asked. */
+  detectHwEncoder?: () => Promise<HardwareVideoEncoder>;
 }
 
 /**
@@ -273,7 +317,8 @@ export class ThumbnailerService {
   private readonly isGameActive: () => boolean;
   private readonly runner: MediaExecRunner;
   private readonly hasCustomRunner: boolean;
-  private readonly detectFfmpegFn?: () => Promise<{ installed: boolean; nvenc: boolean }>;
+  private readonly detectFfmpegFn?: () => Promise<FfmpegEnv>;
+  private readonly detectHwEncoder?: () => Promise<HardwareVideoEncoder>;
 
   private ffmpegChecked = false;
   private ffmpegInstalled = false;
@@ -288,31 +333,33 @@ export class ThumbnailerService {
     this.runner = opts.execRunner ?? defaultFfmpegRunner;
     this.hasCustomRunner = Boolean(opts.execRunner);
     this.detectFfmpegFn = opts.detectFfmpegFn;
+    this.detectHwEncoder = opts.detectHwEncoder;
   }
 
   getCacheDirForClip(clipId: string): string {
     const clipsDir = this.db.getSettings().clipsDir;
-    return path.join(clipsDir, '.zeroframe-cache', sanitizeCacheClipId(clipId));
+    return path.join(getCacheRoot(clipsDir), sanitizeCacheClipId(clipId));
   }
 
   getDeferredCount(): number {
     return this.deferredClipIds.size;
   }
 
-  private async detectFfmpeg(): Promise<{ installed: boolean; nvenc: boolean }> {
+  private async detectFfmpeg(): Promise<FfmpegEnv> {
     if (this.detectFfmpegFn) {
       return this.detectFfmpegFn();
     }
     if (this.hasCustomRunner) {
       return { installed: true, nvenc: false };
     }
-    if (this.ffmpegChecked) {
-      return { installed: this.ffmpegInstalled, nvenc: this.nvencAvailable };
+    // Only a success is remembered: one slow start must not switch every preview off until the next restart.
+    if (this.ffmpegChecked && this.ffmpegInstalled) {
+      return this.withWorkingEncoder();
     }
     this.ffmpegChecked = true;
     try {
       const { stdout } = await this.runner('ffmpeg', ['-hide_banner', '-encoders'], {
-        timeoutMs: 4000,
+        timeoutMs: 15_000,
       });
       this.ffmpegInstalled = true;
       this.nvencAvailable = stdout.includes('h264_nvenc');
@@ -320,7 +367,29 @@ export class ThumbnailerService {
       this.ffmpegInstalled = false;
       this.nvencAvailable = false;
     }
-    return { installed: this.ffmpegInstalled, nvenc: this.nvencAvailable };
+    return this.withWorkingEncoder();
+  }
+
+  private async withWorkingEncoder(): Promise<FfmpegEnv> {
+    if (!this.ffmpegInstalled || !this.detectHwEncoder) {
+      return { installed: this.ffmpegInstalled, nvenc: this.nvencAvailable };
+    }
+    const hwEncoder = await this.detectHwEncoder();
+    return { installed: true, nvenc: hwEncoder === 'nvenc', hwEncoder };
+  }
+
+  /** Stops when a game starts: processor, graphics card and drive then belong to the game and its recording. */
+  private async runUntilGame(args: string[], timeoutMs: number): Promise<void> {
+    const stop = new AbortController();
+    const watch = setInterval(() => {
+      if (this.isGameActive()) stop.abort();
+    }, 500);
+    watch.unref?.();
+    try {
+      await this.runner('ffmpeg', args, { timeoutMs, signal: stop.signal });
+    } finally {
+      clearInterval(watch);
+    }
   }
 
   async ensureFilmstrip(
@@ -447,8 +516,10 @@ export class ThumbnailerService {
     const jobPromise = (async (): Promise<FilmstripArtifactResult> => {
       try {
         fs.mkdirSync(cacheDir, { recursive: true });
+        const seekArgs = buildFilmstripSeekArgs({ inputPath: clip.file_path, outputPath: stripPath, durationSec, tileCount, tileWidth, tileHeight });
         const attempts = ffmpegEnv.nvenc
           ? [
+              seekArgs,
               buildFilmstripFfmpegArgs({
                 inputPath: clip.file_path,
                 outputPath: stripPath,
@@ -460,7 +531,7 @@ export class ThumbnailerService {
               }),
               cpuArgs,
             ]
-          : [cpuArgs];
+          : [seekArgs, cpuArgs];
 
         let lastErr = '';
         for (const args of attempts) {
@@ -482,7 +553,7 @@ export class ThumbnailerService {
             };
           }
           try {
-            await this.runner('ffmpeg', args, { timeoutMs: 30_000 });
+            await this.runUntilGame(args, readAllTimeoutMs(clip.file_path));
             if (fs.existsSync(stripPath) && fs.statSync(stripPath).size > 0) {
               fs.writeFileSync(
                 metaPath,
@@ -522,8 +593,10 @@ export class ThumbnailerService {
           }
         }
 
+        const gameStarted = this.isGameActive();
+        if (gameStarted) this.deferredClipIds.add(clip.id);
         return {
-          status: 'FAILED',
+          status: gameStarted ? 'DEFERRED_GAME_ACTIVE' : 'FAILED',
           clipId: clip.id,
           idleOnlyEnforced: true,
           filePath: stripPath,
@@ -674,7 +747,7 @@ export class ThumbnailerService {
           tileWidth: chosen.tileWidth,
           tileHeight: chosen.tileHeight,
         });
-        await this.runner('ffmpeg', args, { timeoutMs: 25_000 });
+        await this.runUntilGame(args, 25_000);
         if (fs.existsSync(tilePath) && fs.statSync(tilePath).size > 0) {
           this.sse.broadcast('thumbnailer.filmstrip_ready', {
             clipId: clip.id,
@@ -711,8 +784,9 @@ export class ThumbnailerService {
           detail: 'FFmpeg did not output tile JPEG.',
         };
       } catch (err) {
+        fs.rmSync(tilePath, { force: true });
         return {
-          status: 'FAILED',
+          status: this.isGameActive() ? 'DEFERRED_GAME_ACTIVE' : 'FAILED',
           clipId: clip.id,
           level: chosen.level,
           chunk,
@@ -734,6 +808,18 @@ export class ThumbnailerService {
     return jobPromise;
   }
 
+  /** False when the clip was trimmed or joined after this copy was made: it would still play the old footage. */
+  private isCachedMediaCurrent(cachedPath: string, sourcePath: string | null | undefined): boolean {
+    try {
+      const cached = fs.statSync(cachedPath);
+      if (cached.size <= 0) return false;
+      if (!sourcePath || !fs.existsSync(sourcePath)) return true;
+      return fs.statSync(sourcePath).mtimeMs <= cached.mtimeMs + 1000;
+    } catch {
+      return false;
+    }
+  }
+
   async ensureProxy(clip: ClipRecord): Promise<ProxyArtifactResult> {
     const cacheDir = this.getCacheDirForClip(clip.id);
     const proxyPath = path.join(cacheDir, 'proxy.mp4');
@@ -747,7 +833,7 @@ export class ThumbnailerService {
     const ffmpegCommand = formatFfmpegCommand(cpuArgs);
 
     // Serving an already-cached H.264 MP4 proxy requires zero FFmpeg work
-    if (fs.existsSync(proxyPath) && fs.statSync(proxyPath).size > 0) {
+    if (this.isCachedMediaCurrent(proxyPath, clip.file_path)) {
       return {
         status: 'READY',
         clipId: clip.id,
@@ -835,20 +921,37 @@ export class ThumbnailerService {
     const jobPromise = (async (): Promise<ProxyArtifactResult> => {
       try {
         fs.mkdirSync(cacheDir, { recursive: true });
-        const attempts = ffmpegEnv.nvenc
+        // Atomic write: encode to proxy.tmp.mp4, rename to proxy.mp4 only on clean exit + non-empty output.
+        const tmpPath = path.join(cacheDir, 'proxy.tmp.mp4');
+        const tmpCpuArgs = buildProxyFfmpegArgs({
+          inputPath: clip.file_path,
+          outputPath: tmpPath,
+          useNvenc: false,
+          useCuda: false,
+        });
+        const hwEncoder = ffmpegEnv.hwEncoder ?? (ffmpegEnv.nvenc ? 'nvenc' : 'cpu');
+        const attempts = hwEncoder !== 'cpu'
           ? [
               buildProxyFfmpegArgs({
                 inputPath: clip.file_path,
-                outputPath: proxyPath,
-                useNvenc: true,
-                useCuda: true,
+                outputPath: tmpPath,
+                hwEncoder,
+                useCuda: hwEncoder === 'nvenc',
               }),
-              cpuArgs,
+              tmpCpuArgs,
             ]
-          : [cpuArgs];
+          : [tmpCpuArgs];
+        const removeTmp = () => {
+          try {
+            fs.unlinkSync(tmpPath);
+          } catch {
+            // ignore (missing)
+          }
+        };
 
         let lastErr = '';
         for (const args of attempts) {
+          removeTmp();
           if (this.isGameActive()) {
             this.deferredClipIds.add(clip.id);
             return {
@@ -863,8 +966,11 @@ export class ThumbnailerService {
             };
           }
           try {
-            await this.runner('ffmpeg', args, { timeoutMs: 60_000 });
-            if (fs.existsSync(proxyPath) && fs.statSync(proxyPath).size > 0) {
+            // A 20-minute match on a slow processor takes longer than a minute.
+            const timeoutMs = Math.max(60_000, Math.min(30 * 60_000, Math.round((clip.duration_sec || 0) * 1000)));
+            await this.runUntilGame(args, timeoutMs);
+            if (fs.existsSync(tmpPath) && fs.statSync(tmpPath).size > 0) {
+              fs.renameSync(tmpPath, proxyPath);
               this.deferredClipIds.delete(clip.id);
               this.sse.broadcast('thumbnailer.proxy_ready', {
                 clipId: clip.id,
@@ -881,13 +987,18 @@ export class ThumbnailerService {
                 detail: 'Generated H.264 720p30 browser preview proxy.',
               };
             }
+            removeTmp();
           } catch (err) {
+            removeTmp();
             lastErr = err instanceof Error ? err.message : String(err);
           }
         }
 
+        removeTmp();
+        const gameStarted = this.isGameActive();
+        if (gameStarted) this.deferredClipIds.add(clip.id);
         return {
-          status: 'FAILED',
+          status: gameStarted ? 'DEFERRED_GAME_ACTIVE' : 'FAILED',
           clipId: clip.id,
           idleOnlyEnforced: true,
           filePath: proxyPath,
@@ -918,7 +1029,7 @@ export class ThumbnailerService {
     );
     const ffmpegCommand = formatFfmpegCommand(args);
 
-    if (fs.existsSync(stemPath) && fs.statSync(stemPath).size > 0) {
+    if (this.isCachedMediaCurrent(stemPath, clip.file_path)) {
       return {
         status: 'READY',
         clipId: clip.id,
@@ -972,43 +1083,35 @@ export class ThumbnailerService {
       };
     }
 
-    try {
-      fs.mkdirSync(cacheDir, { recursive: true });
-      await this.runner('ffmpeg', args, { timeoutMs: 20_000 });
-      if (fs.existsSync(stemPath) && fs.statSync(stemPath).size > 0) {
-        return {
-          status: 'READY',
-          clipId: clip.id,
-          idleOnlyEnforced: true,
-          filePath: stemPath,
-          cached: false,
-          ffmpegArgs: args,
-          ffmpegCommand,
-          detail: `Extracted isolated Track ${track} audio stem.`,
-        };
+    const jobKey = `stem:${clip.id}:${track}`;
+    const existing = this.inFlightJobs.get(jobKey) as Promise<ProxyArtifactResult> | undefined;
+    if (existing) return existing;
+
+    const jobPromise = (async (): Promise<ProxyArtifactResult> => {
+      const result = { clipId: clip.id, idleOnlyEnforced: true as const, filePath: stemPath, cached: false, ffmpegArgs: args, ffmpegCommand };
+      // Written beside it first: a stem that is only half finished must never be played.
+      const tmpPath = path.join(cacheDir, `track${track}.tmp.m4a`);
+      try {
+        fs.mkdirSync(cacheDir, { recursive: true });
+        await this.runUntilGame([...args.slice(0, -1), tmpPath], readAllTimeoutMs(clip.file_path));
+        if (fs.existsSync(tmpPath) && fs.statSync(tmpPath).size > 0) {
+          fs.renameSync(tmpPath, stemPath);
+          return { ...result, status: 'READY', detail: `Extracted isolated Track ${track} audio stem.` };
+        }
+        return { ...result, status: 'FAILED', detail: 'Audio stem output file was empty.' };
+      } catch (err) {
+        fs.rmSync(tmpPath, { force: true });
+        if (this.isGameActive()) {
+          return { ...result, status: 'DEFERRED_GAME_ACTIVE', detail: `Stopped extracting Track ${track}: a game started.` };
+        }
+        return { ...result, status: 'FAILED', detail: err instanceof Error ? err.message : String(err) };
+      } finally {
+        this.inFlightJobs.delete(jobKey);
       }
-      return {
-        status: 'FAILED',
-        clipId: clip.id,
-        idleOnlyEnforced: true,
-        filePath: stemPath,
-        cached: false,
-        ffmpegArgs: args,
-        ffmpegCommand,
-        detail: 'Audio stem output file was empty.',
-      };
-    } catch (err) {
-      return {
-        status: 'FAILED',
-        clipId: clip.id,
-        idleOnlyEnforced: true,
-        filePath: stemPath,
-        cached: false,
-        ffmpegArgs: args,
-        ffmpegCommand,
-        detail: err instanceof Error ? err.message : String(err),
-      };
-    }
+    })();
+
+    this.inFlightJobs.set(jobKey, jobPromise);
+    return jobPromise;
   }
 
   /**

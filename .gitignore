@@ -31,3 +31,10 @@ __pycache__/
 Thumbs.db
 .vscode/
 .idea/
+vendor/
+config/
+
+# .NET and packages
+desktop/bin/
+desktop/obj/
+release/

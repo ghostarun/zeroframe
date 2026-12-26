@@ -1,99 +1,95 @@
-# ZeroFrame — Friends Beta Setup Guide (Windows 11)
+# ZeroFrame 10.3.2 - Setup guide for friends (Windows 11)
 
-Welcome to **ZeroFrame `v7.5.0`** — a low-overhead gaming clipper, VOD studio, and optional broadcast companion built for **Overwatch 2**, **Valorant**, and **THE FINALS**.
+ZeroFrame records your **Overwatch 2**, **Valorant** and **THE FINALS** matches through OBS Studio, finds the kills afterwards, and lets you watch, cut and share them.
 
-**No coding tools, no terminal commands, no Python, no Node.js, and no `.NET` install required.** Everything ZeroFrame needs is bundled inside the installer (or Portable ZIP).
+You need no coding tools. Everything is inside the installer except OBS Studio.
 
-> **Anti-Cheat Honesty (Riot Vanguard & EAC):** **Valorant** and **THE FINALS** use **stock OBS Studio + Windows Graphics Capture (WGC) only** (zero DLL injection). **Overwatch 2** uses stock OBS Game Capture hook by default (configurable to WGC in Capture settings). ZeroFrame itself never reads game memory and never touches anti-cheat services. Both **Auto Game Boost** and **ZeroFrame Stream** default to **OFF** on fresh installs.
+**Why ZeroFrame?** It records the whole match and finds your kills afterwards, so you need no clip key. Your videos stay on your PC, without an account. And it shows you what recording costs in FPS, measured on your own PC. It was not measured against Medal or Outplayed yet, but you can do that yourself: FPS, Apps, tick them and start the test.
 
----
-
-## What You Need Before Starting
-
-1. **Windows 11 (64-bit)**
-2. **OBS Studio 30+** — if you don't have OBS yet, download it free from [obsproject.com](https://obsproject.com/).
-3. *(Already pre-installed on Windows 11)* **Microsoft Edge WebView2 Runtime** — the installer checks for it automatically.
+**How it records:** Overwatch 2 uses the Game Capture of OBS. OBS places a small capture module (a hook) in the game for this, as it does for every game recorded this way. Valorant and THE FINALS use Windows Graphics Capture, which records the game window without a hook. ZeroFrame does not read the memory of a game and does not touch anti-cheat services.
 
 ---
 
-## Step 1 — Download & Install
+## 1. Install
 
-You received either:
-- **`ZeroFrame-Setup-v7.5.0.exe`** *(Recommended — normal Windows installer with Start Menu & Desktop shortcuts + seamless in-place upgrades)*, **or**
-- **`ZeroFrame-Portable-v7.5.0-win-x64.zip`** *(No install — unzip anywhere and double-click `ZeroFrame.exe`)*
+You need Windows 11 (64-bit) and OBS Studio 30 or newer.
 
-### Note on Windows SmartScreen
-Because this is an unsigned Friends Beta build (before enterprise code-signing), Windows Defender SmartScreen may show a blue **"Windows protected your PC"** prompt the first time:
-1. Click **More info**.
-2. Click **Run anyway**.
+1. **Start `ZeroFrame-Setup-v10.3.2.exe`.** It is not signed, so Windows may say "Windows protected your PC". Click **More info**, then **Run anyway**. It installs into your user folder and asks for no administrator.
+2. **No OBS on your PC?** Start `ZeroFrame-OBS-Addon-33.0.3.exe` as well. It fetches the official OBS (225 MB) into a folder of its own, and ZeroFrame finds it by itself. If you have OBS already, skip this.
 
-*(Optional integrity check)*: Compare the file's SHA-256 hash against the included **`SHA256SUMS.txt`**.
+An older ZeroFrame is updated. Your recordings, clips and settings stay.
 
-### Running `ZeroFrame-Setup-v7.5.0.exe`
-1. Double-click **`ZeroFrame-Setup-v7.5.0.exe`** (if a previous ZeroFrame is running in the tray, the installer automatically asks it to close cleanly before upgrading).
-2. Click **Next → Install** (installs cleanly in your user folder — no admin UAC prompt required).
-3. Leave **Launch ZeroFrame** checked and click **Finish**.
+No installer wanted: unzip `ZeroFrame-Portable-v10.3.2-win-x64.zip` anywhere and start `ZeroFrame.exe`.
+
+To check the files, compare their SHA-256 with `SHA256SUMS.txt`.
 
 ---
 
-## Step 2 — 3-Step OBS WebSocket Setup (Built Into ZeroFrame)
+## 2. Set up
 
-Open **ZeroFrame → Capture → Setup, FPS & Alerts**:
+Press **Finish setup** at the top of ZeroFrame. You find it again under **Settings, App, Setup guide**.
 
-1. **Open OBS Studio:** Click **`Launch OBS Studio`** (or download OBS if not installed).
-2. **Turn on OBS WebSocket v5 (30 seconds):** In OBS, open **Tools → WebSocket Server Settings**, check **Enable WebSocket server** (Port `4455`), click **OK**, then click **`Connect OBS`** inside ZeroFrame (paste your OBS password if you enabled auth).
-3. **1-Click Auto GPU Profile & Scenes:** ZeroFrame auto-detects **NVIDIA (NVENC)**, **AMD (AMF)**, or **Intel (QuickSync)** and installs `ZeroFrame-OW2`, `ZeroFrame-Valorant` (**Vanguard-Safe WGC**), `ZeroFrame-TheFinals` (**EAC-Safe WGC**), and `ZeroFrame-Master` in 1 click!
+1. **Connect OBS.** Start OBS from here. If it does not connect, open **Tools, WebSocket Server Settings** in OBS, tick **Enable WebSocket server**, press **Apply**, then **Connect OBS** in ZeroFrame. It reads the password by itself.
+2. **Set up OBS.** Adds a profile and scenes for your games, made for your graphics card and screen. Your own OBS profiles stay as they are.
+3. **Check this PC** (optional). Shows Windows settings that cost FPS. Your settings are saved first, and **Undo All** puts them back.
+4. **Ready to play.** Choose what to record and press **Test recording**. It records 8 seconds and says whether it worked.
 
-*(Optional)* **RTSS** is only needed if you want live hardware 1% Low FPS metrics on the 2nd-monitor widget — clipping & recording work 100% without it.
+| Choice | What is recorded |
+|---|---|
+| **Every match** (recommended) | Starts and stops by itself with each match |
+| **Whole sessions** | One recording from game start to game exit |
+| **Only clips** | Nothing until you press `F8`; each clip holds the last 2 minutes |
 
----
+**FPS on the widget:** press **Allow FPS** on the widget once, say yes to Windows, then sign out of Windows once. No other program is needed.
 
-## Step 3 — Play, Star Favorites & Share to Discord
-
-1. **Minimize to Tray before queueing** (ZeroFrame unloads its UI window completely so **0 MB of browser/GPU RAM** runs while gaming).
-2. **Global Hotkeys (work in-game without alt-tabbing):**
-   - **`F8`** — Instant Replay Clip (saves the last 2 minutes)
-   - **`F9`** — Toggle manual recording ON / OFF
-   - **`F10`** — Drop a timestamped highlight bookmark
-3. **Review in Sessions (`Simple | Detailed`):**
-   - **Simple Mode (default):** Clean match list (`All`, `★ Favorites`, `✦ Suggested`), automatic idle-only map/result labeling (`✨ Label Library`), large video player with up to **300% Web Audio boost**, VOD review shortcuts (press **`?`** anytime for `J`/`K`/`L`, `,`/`.` frame-step, `[`/`]` speed, `R` `I→O` loop), crisp zoomed timeline frames (`1×`–`16×`), **Quick Trim 15s**, Match Notes, and gold **`★ Favorite`** stars that belong exclusively to you (never auto-deleted by storage caps!).
-   - **Detailed Mode:** Unlocks 4-track isolated audio mixing (mute Discord comms before posting!), search/sort, bulk auto-rename/delete, VOD splitting (`Split Here`), and manual scans.
-4. **Build Reels & Export to Discord:**
-   - Click **`Build Reel ▾`** directly in Sessions to assemble a reel for **This Match**, **This Game**, **This Day**, or **★ Favorites Only** — or click **`Export & copy <10 MB`** and press **`Ctrl+V`** straight into Discord!
-5. **1-Click Library Backup:** Under **Capture → Pro & Diagnostics**, click **`Backup Library Now (SQLite)`** anytime to save an instant snapshot of your match library and favorites.
+**Your name:** enter it under **Settings, Clips, Your name in the game**, so your own kills can be told apart.
 
 ---
 
-## Step 4 (Optional) — Match Found & AFK Kickout Alerts (`ntfy` + Discord)
+## 3. Play
 
-100% read-only OCR (zero game/input injection) inside **Capture → Setup, FPS & Alerts**:
-- **Local Windows Chime:** Plays even when your game is muted while alt-tabbed.
-- **Phone Push (`ntfy.sh`):** Click **`1-Click Generate Topic`**, paste the topic into the free **ntfy** mobile app, and click **`Test ntfy Alert`**.
-- **Discord Webhook + Live AFK Countdown:** Paste a Discord channel webhook URL + your `<@UserID>` (type `\@yourname` in Discord to copy it) for Match Found pings and urgent live ticking **`<t:epoch:R>`** OW2 inactivity kickout countdowns!
-- Toggle **`ntfy`** and **`Discord`** independently per session from Studio's header pill, the 2nd-monitor widget, or the Windows System Tray menu without losing saved URLs.
+Close the window and play. ZeroFrame keeps running next to the clock.
 
----
+| Key | What it does |
+|---|---|
+| `F8` | Saves a clip, or marks the moment while a match is recorded |
+| `Ctrl+F9` | Starts or stops a recording |
+| `Ctrl+F10` | Sets a bookmark |
 
-## Step 5 (Optional) — `ZeroFrame Stream` Overlay & QR Phone Deck (Default OFF)
+A game does not receive these keys. Change them under **Settings, App**. After an update your old keys stay.
 
-If you stream on Twitch/YouTube, open **Capture → Pro & Diagnostics → ZeroFrame Stream Extension** and flip the switch ON *(when OFF, 0% overhead — zero timers, zero ports, zero extra UI loaded)*:
-1. **1-Click Transparent `1920×1080` OBS Overlay:** Click **`Add / Update OBS Browser Source (1920×1080)`** — ZeroFrame automatically adds a pure transparent (`rgba(0,0,0,0)`) broadcast overlay into your active OBS scene that reacts live when you save clips or fire macros.
-2. **Optional QR-Paired Phone Macro Deck:** Turn on **Phone Deck LAN Access** and scan the QR code on your phone (same Wi-Fi or Tailscale) for a touch-friendly `390×844` macro & soundboard deck. Core ZeroFrame (`:4410`) stays strictly local-only; the phone deck uses a revocable macro-only token you can rotate or revoke in 1 click.
+**Other games:** press the recorder button at the top (it shows what ZeroFrame is doing), then **Record any app or screen**. You start and stop it yourself, and it is saved as one recording, not split into matches.
 
----
-
-## Sending a Bug or FPS Report (1-Click Redacted Diagnostics ZIP)
-
-Never hunt for log files manually:
-- Click **`Export Diagnostics ZIP`** in **Capture**, **or**
-- Right-click the ZeroFrame system tray icon → **`Export Diagnostics ZIP (Support)`**.
-
-ZeroFrame automatically strips your Windows username, folder paths, OBS WebSocket password, Discord webhooks, `ntfy` URLs/tokens, and Stream LAN pairing tokens (`<REDACTED>`), never includes video files, and highlights the `.zip` in Explorer so you can drop it straight into Discord.
+Results are read in 12 languages. Kills, deaths and stats need the game in English.
 
 ---
 
-## Clean Uninstall
+## 4. Watch and share
 
-1. Quit ZeroFrame (**Right-click system tray icon → Quit ZeroFrame**).
-2. Open **Windows Settings → Apps → Installed apps → ZeroFrame → Uninstall** (or delete the folder if using the Portable ZIP).
-3. **Your clips and match library are preserved safely** in `Videos\ZeroFrame` and `%LOCALAPPDATA%\ZeroFrame`. Delete those folders only if you want to remove all recordings and settings permanently.
+- **Home** plays good moments of your last matches.
+- **Matches** has every match. Open one to see its moments. **K** keeps a clip, **E** opens Share, **?** shows all keys.
+- **Review**, inside a match, goes through your deaths one by one. Press `1` to `8` for the reason, and it goes on to the next. **Your patterns** then shows what happens again and again, with every moment to watch.
+- **Clips** has everything you kept.
+- **Share** makes a file for Discord (up to 10 MB), an upright video, or full quality. Press **Copy**, then `Ctrl+V` in Discord.
+- **Reel** makes one video out of several clips, with titles, music and slow motion.
+- **FPS** shows what recording costs you, and what else on your PC costs FPS.
+- **Squad** lets friends with ZeroFrame watch clips together. One of you starts a squad and sends the invite. The clips stay on the PC of whoever started it.
+
+**Storage:** recordings are large. Set a limit under **Settings, Storage**. Old matches can be made small there instead of deleted.
+
+**Alerts on your phone** when a match is found: **Settings, Alerts**. Keep the address private, because whoever knows it can read your alerts.
+
+---
+
+## If something does not work
+
+- **Nothing is recorded:** press the recorder button at the top. It says what ZeroFrame is waiting for.
+- **OBS does not connect:** check that OBS is open and its WebSocket server is on (step 1 of the setup).
+- **Overwatch 2 or THE FINALS matches are not found:** add **English (United States)** in Windows under **Time & language, Language & region**. ZeroFrame reads the screen with it.
+- **Still stuck:** right-click the ZeroFrame icon next to the clock, choose **Save a support file**, and send it. Passwords, private links and recordings are not in it.
+
+## Remove it
+
+Windows **Settings, Apps, Installed apps, ZeroFrame, Uninstall**. OBS from the add-on is listed there as **OBS for ZeroFrame**.
+
+Your recordings and match list stay in `Videos\ZeroFrame` and `%LOCALAPPDATA%\ZeroFrame`. Delete those folders if you want them gone too.

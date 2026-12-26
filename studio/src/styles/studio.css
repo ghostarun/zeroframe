@@ -4,8 +4,7 @@
    Zero basic blue · Zero neon glows · Crisp 1px hardware hairlines
    ============================================================================ */
 
-:root,
-[data-theme="oled-pitch"] {
+:root {
   --bg-surround: #000000;
   --bg-stage: #000000;
   --bg-rail: #050507;
@@ -15,6 +14,8 @@
   --bg-live: #070709;
   --bg-card: #0c0d10;
   --bg-card-hover: #14151a;
+  --surface-1: #0e1015;
+  --surface-2: #161820;
   --bg-selected: #17181f;
   --bg-hover: #14151a;
   --bg-btn: #14151a;
@@ -25,16 +26,18 @@
 
   --ink: #f4f4f2;
   --ink-muted: #9ea1aa;
-  --ink-dim: #6f727c;
+  --ink-dim: #9aa6b8;
   --ink-on-accent: #1b110d;
 
   --line: #20222a;
+  --border: #2a2d38;
   --line-btn: #2c2f3a;
   --line-sep: #14151a;
   --line-muted-pill: #874736;
 
   --accent: #ff8c5a;
   --accent-rec: #ff5e4d;
+  --amber: #facc15;
   --mint: #7ad9a4;
   --mint-bg: #132820;
   --muted-pill-ink: #ffb290;
@@ -57,76 +60,24 @@
 
   --font-ui: "Segoe UI Variable Text", "Segoe UI", -apple-system, BlinkMacSystemFont, sans-serif;
   --font-mono: Consolas, "Cascadia Mono", ui-monospace, monospace;
-}
 
-[data-theme="oled-crimson"] {
-  --bg-surround: #000000;
-  --bg-stage: #000000;
-  --bg-rail: #050507;
-  --bg-paper: #08080a;
-  --bg-timeline: #040406;
-  --bg-panel-alt: #08080b;
-  --bg-live: #070709;
-  --bg-card: #0c0d11;
-  --bg-card-hover: #14151b;
-  --bg-selected: #1a1518;
-  --bg-hover: #15161c;
-  --bg-btn: #14151a;
-  --bg-btn-hover: #21222b;
-  --bg-input: #08090c;
-  --bg-quality-active: #2b1116;
-  --bg-muted-pill: #521d24;
+  /* Typography scale */
+  --text-xs: 12px;
+  --text-sm: 13px;
+  --text-base: 14px;
+  --text-lg: 16px;
+  --text-xl: 20px;
 
-  --ink: #f5f5f4;
-  --ink-muted: #9fa2ab;
-  --ink-dim: #6f727d;
-  --ink-on-accent: #ffffff;
+  /* Radius scale */
+  --radius-sm: 6px;
+  --radius-md: 10px;
+  --radius-lg: 14px;
+  --radius-pill: 999px;
 
-  --line: #21222a;
-  --line-btn: #2e303b;
-  --line-sep: #14151b;
-  --line-muted-pill: #8f3541;
-
-  --accent: #ff4655;
-  --accent-rec: #ff3b4b;
-  --mint: #6fe3b5;
-  --mint-bg: #112821;
-  --muted-pill-ink: #ff9ba4;
-}
-
-[data-theme="oled-ember"] {
-  --bg-surround: #000000;
-  --bg-stage: #000000;
-  --bg-rail: #050506;
-  --bg-paper: #09090a;
-  --bg-timeline: #040405;
-  --bg-panel-alt: #08080a;
-  --bg-live: #070708;
-  --bg-card: #0d0d10;
-  --bg-card-hover: #16161a;
-  --bg-selected: #1c1913;
-  --bg-hover: #16161b;
-  --bg-btn: #151519;
-  --bg-btn-hover: #222228;
-  --bg-input: #08080a;
-  --bg-quality-active: #29200e;
-  --bg-muted-pill: #4f3a18;
-
-  --ink: #f5f4f0;
-  --ink-muted: #a2a09a;
-  --ink-dim: #73716c;
-  --ink-on-accent: #1a1306;
-
-  --line: #222227;
-  --line-btn: #303038;
-  --line-sep: #151518;
-  --line-muted-pill: #8c6b2d;
-
-  --accent: #f2b84b;
-  --accent-rec: #ff6b52;
-  --mint: #7cd4a6;
-  --mint-bg: #13261f;
-  --muted-pill-ink: #f6d590;
+  /* Names some components use. They follow the active colour profile. */
+  --surface: var(--surface-1);
+  --bg-elevated: var(--surface-2);
+  --danger: #ff6b78;
 }
 
 [data-theme="astra-charcoal"] {
@@ -139,6 +90,8 @@
   --bg-live: #191a1c;
   --bg-card: #1f2024;
   --bg-card-hover: #27292f;
+  --surface-1: #202227;
+  --surface-2: #2a2c33;
   --bg-selected: #333438;
   --bg-hover: #2c2e33;
   --bg-btn: #343539;
@@ -149,20 +102,37 @@
 
   --ink: #f1f1ef;
   --ink-muted: #a6a8af;
-  --ink-dim: #7c7f87;
+  --ink-dim: #a3a9b4;
   --ink-on-accent: #261b17;
 
   --line: #3a3c40;
+  --border: #44474f;
   --line-btn: #47494e;
   --line-sep: #101113;
   --line-muted-pill: #925342;
 
   --accent: #ff9261;
   --accent-rec: #ff755a;
+  --amber: #facc15;
   --mint: #89cfaa;
   --mint-bg: #253831;
   --muted-pill-ink: #ffb290;
 }
+
+/* User-Configurable UI Readability Scale (scales all text including fixed-px labels in WebView2/Chromium) */
+:root { --ui-font-size: 13.5px; }
+/* zoom also scales 100vw/100vh: divide by it so the page still fills the window exactly */
+/* A small window has no room for more: the top bar would run over itself. */
+/* All tools of the match list stay in one row at the smallest window. */
+.zf-sidebar-actions .zf-btn { padding: 3px 5px; }
+
+/* Ticks in the colour of the active profile instead of the browser's blue */
+input[type="checkbox"],
+input[type="radio"] {
+  accent-color: var(--accent);
+}
+
+/* User-Configurable Surface Contrast Depth (zero wasted backdrop-filter GPU blur over flat surfaces) */
 
 * {
   box-sizing: border-box;
@@ -177,7 +147,7 @@ body,
   width: 100%;
   background: var(--bg-surround);
   color: var(--ink);
-  font: 13px/1.4 var(--font-ui);
+  font: var(--ui-font-size)/1.45 var(--font-ui);
   -webkit-font-smoothing: antialiased;
   overflow: hidden;
 }
@@ -254,22 +224,24 @@ kbd {
 }
 
 .zf-header {
-  height: 55px;
+  height: 54px;
   flex: none;
   display: flex;
   align-items: center;
-  gap: 24px;
-  padding: 0 20px;
+  gap: 14px;
+  padding: 0 14px;
   background: var(--bg-paper);
   border-bottom: 1px solid var(--line-sep);
+  overflow: visible;
 }
 
 .zf-brand {
   display: flex;
   align-items: center;
-  gap: 9px;
-  margin-right: 16px;
+  gap: 8px;
+  margin-right: 4px;
   user-select: none;
+  flex-shrink: 0;
 }
 
 .zf-logo {
@@ -293,21 +265,24 @@ kbd {
   display: flex;
   align-items: stretch;
   height: 100%;
-  gap: 22px;
+  gap: 10px;
+  flex-shrink: 0;
 }
 
 .zf-nav-btn {
   background: transparent;
   border: none;
   border-bottom: 2px solid transparent;
-  padding: 0 2px;
-  height: 55px;
+  padding: 0 6px;
+  height: 54px;
   display: inline-flex;
   align-items: center;
-  gap: 7px;
+  gap: 6px;
   color: var(--ink-muted);
   font-size: 13px;
-  font-weight: 500;
+  font-weight: 550;
+  white-space: nowrap;
+  flex-shrink: 0;
   transition: color 0.14s ease, border-color 0.14s ease;
 }
 
@@ -321,8 +296,18 @@ kbd {
   border-bottom-color: var(--accent);
 }
 
+.zf-nav-count.zf-nav-live {
+  background: var(--accent-rec);
+  border-color: var(--accent-rec);
+  color: #140405;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+}
+
 .zf-nav-count {
   font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
   font-size: 11px;
   color: var(--ink-muted);
   background: #2b2c30;
@@ -336,57 +321,91 @@ kbd {
   margin-left: auto;
   display: flex;
   align-items: center;
-  gap: 12px;
+  gap: 7px;
+  flex-shrink: 0;
+}
+.zf-header-right > * {
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 
-.zf-theme-picker {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  background: var(--bg-card);
-  border: 1px solid var(--line);
-  border-radius: 999px;
-  padding: 3px 6px;
-}
 
-.zf-theme-dot {
-  width: 14px;
-  height: 14px;
-  border-radius: 50%;
-  border: 1.5px solid var(--line-btn);
-  padding: 0;
-  cursor: pointer;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  transition: transform 0.12s ease, border-color 0.12s ease;
-}
-
-.zf-theme-dot:hover {
-  transform: scale(1.12);
-}
-
-.zf-theme-dot.active {
-  border-color: var(--ink);
-  box-shadow: 0 0 0 1px var(--bg-surround), 0 0 0 2px var(--accent);
-}
 
 .zf-status-pill {
   display: inline-flex;
   align-items: center;
   gap: 7px;
+  padding: 4px 11px;
+  border: 1px solid color-mix(in srgb, currentColor 45%, transparent);
+  border-radius: var(--radius-pill);
+  background: #14161a;
   font-size: 12px;
-  font-weight: 550;
+  font-weight: 600;
   color: var(--mint);
   white-space: nowrap;
 }
 
-.zf-status-pill.recording {
-  color: var(--accent-rec);
+button.zf-status-pill:hover:not(:disabled) {
+  background: #22252c;
 }
 
-.zf-status-pill.offline {
+/* Tones of the shared status headline. Each text colour is at least 4.5:1 on its background. */
+.zf-status-pill.recording {
+  color: #ff6b78;
+}
+
+.zf-status-pill.waiting {
+  color: var(--mint);
+}
+
+.zf-status-pill.off {
+  color: #b4b8c2;
+}
+
+.zf-status-pill.problem {
+  color: #facc15;
+  background: #332506;
+}
+
+button.zf-status-pill.problem:hover:not(:disabled) {
+  background: #443209;
+}
+
+.zf-status-pill.offline,
+.zf-status-pill.warn {
+  color: var(--amber);
+}
+
+/* The engine does not answer: one calm grey line takes the place of everything that is not known now. */
+.zf-no-answer {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  margin: 0 24px;
+  padding: 14px 16px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--bg-card);
   color: var(--ink-muted);
+  font-size: 13px;
+  font-weight: 600;
+}
+.zf-no-answer .dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--ink-muted);
+}
+
+/* The status button stays in view even when the header has no room for everything beside it. */
+.zf-header-right .zf-status-pill {
+  position: sticky;
+  right: 0;
+  z-index: 1;
+}
+
+.zf-status-pill {
+  font-variant-numeric: tabular-nums;
 }
 
 .zf-status-dot {
@@ -447,18 +466,23 @@ kbd {
   justify-content: center;
   gap: 7px;
   background: var(--accent);
-  border: 1px solid var(--accent);
+  border: 1px solid color-mix(in srgb, var(--accent) 82%, #ffffff);
   color: var(--ink-on-accent);
-  border-radius: 5px;
+  border-radius: 7px;
   padding: 9px 15px;
   font-size: 13px;
-  font-weight: 650;
+  font-weight: 700;
   white-space: nowrap;
-  transition: filter 0.14s ease;
+  box-shadow: 0 2px 12px color-mix(in srgb, var(--accent) 28%, transparent);
+  transition: filter 0.14s ease, transform 0.1s ease;
+}
+
+.zf-cta:disabled {
+  box-shadow: none;
 }
 
 .zf-cta:hover:not(:disabled) {
-  filter: brightness(1.08);
+  filter: brightness(1.12);
 }
 
 .zf-cta-sm {
@@ -709,25 +733,11 @@ kbd {
 
 .zf-thumb-placeholder {
   font-family: var(--font-mono);
-  font-size: 10px;
+  font-size: 11px;
   color: var(--ink-dim);
   text-transform: uppercase;
 }
 
-.zf-match-game-tag {
-  position: absolute;
-  left: 3px;
-  top: 3px;
-  background: rgba(16, 17, 19, 0.86);
-  color: var(--ink-muted);
-  font-family: var(--font-mono);
-  font-size: 9px;
-  font-weight: 650;
-  padding: 0 4px;
-  border-radius: 2px;
-  line-height: 13px;
-  letter-spacing: 0.3px;
-}
 
 .zf-match-dur-tag {
   position: absolute;
@@ -736,7 +746,7 @@ kbd {
   background: rgba(16, 17, 19, 0.88);
   color: var(--ink);
   font-family: var(--font-mono);
-  font-size: 9.5px;
+  font-size: 11px;
   padding: 0 4px;
   border-radius: 2px;
   line-height: 13px;
@@ -783,7 +793,7 @@ kbd {
 
 .zf-result-pill {
   font-family: var(--font-mono);
-  font-size: 9.5px;
+  font-size: 11px;
   font-weight: 700;
   letter-spacing: 0.35px;
   padding: 0 5px;
@@ -821,7 +831,8 @@ kbd {
 }
 
 .zf-mode-tag {
-  font-size: 10px;
+  white-space: nowrap;
+  font-size: 11px;
   font-weight: 560;
   color: var(--ink-muted);
   background: #26282e;
@@ -838,7 +849,7 @@ kbd {
 
 .zf-match-time {
   margin-left: auto;
-  font-size: 10.5px;
+  font-size: 11px;
   color: var(--ink-dim);
   white-space: nowrap;
   flex: none;
@@ -849,28 +860,12 @@ kbd {
   align-items: center;
   justify-content: space-between;
   gap: 6px;
-  font-size: 10.5px;
+  font-size: 11px;
   color: var(--ink-muted);
   min-height: 15px;
 }
 
-.zf-match-counts {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  font-size: 10.5px;
-  color: var(--ink-muted);
-  overflow: hidden;
-}
 
-.zf-count-dot {
-  display: inline-flex;
-  align-items: center;
-  gap: 2px;
-  font-family: var(--font-mono);
-  font-size: 10.5px;
-  white-space: nowrap;
-}
 
 /* ---- Focused Match Drill-Down View ---- */
 .zf-focus-head {
@@ -936,7 +931,7 @@ kbd {
 }
 
 .zf-focus-section-label {
-  font-size: 10.5px;
+  font-size: 11px;
   font-weight: 620;
   text-transform: uppercase;
   letter-spacing: 0.45px;
@@ -994,58 +989,14 @@ kbd {
 }
 
 .zf-focus-clip-sub {
-  font-size: 10.5px;
-  color: var(--ink-muted);
-  display: flex;
-  align-items: center;
-  gap: 6px;
-}
-
-.zf-focus-marker-list {
-  margin-top: 8px;
-  border-top: 1px solid var(--line);
-  padding-top: 8px;
-  display: flex;
-  flex-direction: column;
-  gap: 3px;
-}
-
-.zf-focus-marker-row {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  padding: 5px 7px;
-  border-radius: 4px;
-  background: var(--bg-card);
-  border: 1px solid transparent;
-  cursor: pointer;
   font-size: 11px;
   color: var(--ink-muted);
-}
-
-.zf-focus-marker-row:hover {
-  background: var(--bg-card-hover);
-  border-color: var(--line-btn);
-  color: var(--ink);
-}
-
-.zf-match-expand-btn {
-  background: transparent;
-  border: none;
-  color: var(--ink-muted);
-  width: 22px;
-  height: 22px;
-  border-radius: 4px;
-  display: inline-flex;
+  display: flex;
   align-items: center;
-  justify-content: center;
-  flex: none;
+  gap: 6px;
 }
 
-.zf-match-expand-btn:hover {
-  background: #3d3f46;
-  color: var(--ink);
-}
+
 
 /* Inline Map/Mode Editor inside Match card */
 .zf-map-editor {
@@ -1064,15 +1015,6 @@ kbd {
   gap: 5px;
 }
 
-/* Expandable Clip-Child Tree */
-.zf-clip-children {
-  padding: 2px 6px 6px 18px;
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  border-left: 1px solid #303237;
-  margin-left: 16px;
-}
 
 .zf-clip-child {
   display: flex;
@@ -1098,7 +1040,7 @@ kbd {
 
 .zf-clip-child-type {
   font-family: var(--font-mono);
-  font-size: 10px;
+  font-size: 11px;
   color: var(--ink-dim);
   background: #18191c;
   border: 1px solid #313338;
@@ -1107,20 +1049,7 @@ kbd {
   flex: none;
 }
 
-.zf-clip-child-title {
-  flex: 1;
-  min-width: 0;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
 
-.zf-clip-child-dur {
-  font-family: var(--font-mono);
-  font-size: 10.5px;
-  color: var(--ink-dim);
-  flex: none;
-}
 
 .zf-match-quick-bar {
   display: flex;
@@ -1274,7 +1203,10 @@ kbd {
   flex: 1;
   min-height: 0;
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 226px;
+  /* The 226px column only exists while the audio rack is shown (Detailed mode) */
+  grid-template-columns: minmax(0, 1fr);
+  grid-auto-flow: column;
+  grid-auto-columns: 226px;
 }
 
 /* Video Player Stage (#111214) */
@@ -1286,6 +1218,9 @@ kbd {
   min-height: 0;
   padding: 8px 16px 0;
 }
+.zf-player-stage:has(> .zf-video-wrap:last-child) {
+  padding-bottom: 16px;
+}
 
 .zf-player-topbar {
   display: flex;
@@ -1296,6 +1231,7 @@ kbd {
 }
 
 .zf-player-title {
+  min-width: 0;
   font-size: 13px;
   font-weight: 600;
   color: var(--ink);
@@ -1308,6 +1244,17 @@ kbd {
   font-size: 11.5px;
   color: var(--ink-muted);
   white-space: nowrap;
+}
+
+.zf-setting-row small {
+  font-size: 11.5px;
+}
+
+/* Button words that go away when the row gets narrow; the icon and its hint stay. */
+@media (max-width: 1500px) {
+  .zf-wide-only {
+    display: none;
+  }
 }
 
 .zf-video-wrap {
@@ -1423,7 +1370,7 @@ kbd {
 
 .zf-vol-pct {
   font-family: var(--font-mono);
-  font-size: 10.5px;
+  font-size: 11px;
   min-width: 34px;
   text-align: right;
   color: var(--ink-muted);
@@ -1567,12 +1514,6 @@ kbd {
   background: var(--bg-btn-hover);
 }
 
-.zf-mute-btn.mutedout {
-  background: var(--bg-muted-pill);
-  color: var(--muted-pill-ink);
-  border-color: var(--line-muted-pill);
-}
-
 /* Matte Hardware Fader Slider (Astra exact 4px slot + 10x15px #DEDFDF cap) */
 .zf-fader-wrap {
   position: relative;
@@ -1596,10 +1537,6 @@ kbd {
   position: relative;
 }
 
-.zf-track.is-muted .zf-fader-fill {
-  background: #595b62;
-}
-
 .zf-fader-cap {
   position: absolute;
   top: -6px;
@@ -1610,10 +1547,6 @@ kbd {
   border-radius: 2px;
   box-shadow: 0 1px 3px rgba(0, 0, 0, 0.55);
   pointer-events: none;
-}
-
-.zf-track.is-muted .zf-fader-cap {
-  background: #8d9096;
 }
 
 .zf-fader-input {
@@ -1664,6 +1597,15 @@ kbd {
   position: relative;
   border-radius: 2px;
   cursor: pointer;
+}
+
+/* The open clip inside the whole match */
+.zf-overview-clip {
+  position: absolute;
+  top: 0;
+  height: 100%;
+  background: #8d919a;
+  border-radius: 2px;
 }
 
 .zf-overview-tick {
@@ -1892,10 +1834,29 @@ kbd {
 }
 
 .zf-footer-hint {
-  margin-left: auto;
+  /* Takes only the room that is left, so it never pushes the export button to a second row. */
+  flex: 1 1 0;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  text-align: right;
   font-size: 12px;
   color: var(--ink-muted);
 }
+/* What the lossless copy really contains, above the export buttons. */
+.zf-sound-note {
+  flex: 1 0 100%;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 12.5px;
+  color: var(--amber);
+}
+.zf-sound-note .zf-btn {
+  color: var(--ink);
+}
+/* Large text leaves no room for the hint, and "Then C..." helps nobody. The gap stays, so the button keeps its place. */
 
 /* ============================================================================
    TAB 2: REEL BUILDER WORKSPACE
@@ -2131,6 +2092,10 @@ kbd {
   gap: 12px;
   padding: 6px 0;
 }
+/* The card ends right below its last row. */
+.zf-setting-row:last-child {
+  border-bottom: 0;
+}
 
 .zf-quality-grid {
   display: flex;
@@ -2277,15 +2242,6 @@ kbd {
   text-align: left;
 }
 
-.zf-bench-table td.mint-col,
-.zf-bench-table th.mint-col {
-  color: var(--mint);
-}
-
-.zf-bench-table td.mint-col {
-  background: rgba(137, 207, 170, 0.045);
-}
-
 .zf-disclosure {
   margin-top: 16px;
   border: 1px solid var(--line);
@@ -2324,12 +2280,18 @@ kbd {
   border-radius: 5px;
   font-size: 12.5px;
   box-shadow: 0 10px 28px rgba(0, 0, 0, 0.55);
-  z-index: 60;
+  /* Above every dialog (the setup guide sits at 9999), so its messages stay readable */
+  z-index: 10000;
   max-width: 420px;
 }
 
 .zf-toast.mint {
   border-left-color: var(--mint);
+}
+
+.zf-toast.error {
+  border-color: #c9303f;
+  border-left-color: #ff6b78;
 }
 
 /* ============================================================================
@@ -2431,7 +2393,7 @@ kbd {
 }
 
 .zf-mini-badge {
-  font-size: 10px;
+  font-size: 11px;
   font-weight: 600;
   padding: 1px 7px;
   border-radius: 999px;
@@ -2497,6 +2459,30 @@ kbd {
   margin: 0 24px 16px;
   width: fit-content;
 }
+/* One rhythm for Capture, Stream and Settings: 16 px below the header and between the blocks, 24 px at the sides. */
+.zf-capture-view > .zf-capture-subtabs:first-child,
+.zf-capture-view > .zf-settings-backbar:first-child {
+  margin-top: 16px;
+}
+.zf-capture-subtabs + div > .zf-bench-card:first-child,
+.zf-ready-banner + div > .zf-bench-card:first-child {
+  margin-top: 0;
+}
+.zf-capture-subtabs + .zf-panel-grid > .zf-panel-col {
+  padding: 4px 24px 24px;
+  border-left: 0;
+  background: none;
+}
+/* Inside a page that has its side margins already. */
+.zf-capture-view > div:not(.zf-panel-grid) > .zf-panel-col {
+  padding: 0;
+  border-left: 0;
+  background: none;
+}
+/* The shortcut bar stays at the bottom edge on short pages. */
+.zf-capture-view > .zf-footer {
+  margin-top: auto;
+}
 
 .zf-capture-subtab {
   display: inline-flex;
@@ -2557,44 +2543,7 @@ kbd {
   gap: 8px;
 }
 
-.zf-game-cards {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 8px;
-}
 
-.zf-game-card-btn {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 3px;
-  padding: 10px 12px;
-  border-radius: 9px;
-  background: var(--bg-input);
-  border: 1px solid var(--line);
-  text-align: left;
-  transition: all 0.14s ease;
-}
-
-.zf-game-card-btn:hover {
-  border-color: var(--line-btn);
-  background: var(--bg-hover);
-}
-
-.zf-game-card-btn.active {
-  border-color: var(--accent);
-  background: var(--bg-selected);
-}
-
-.zf-game-card-btn strong {
-  font-size: 12.5px;
-  color: var(--ink);
-}
-
-.zf-game-card-btn span {
-  font-size: 10.5px;
-  color: var(--ink-muted);
-}
 
 .zf-smooth-meter-list {
   display: flex;
@@ -2672,12 +2621,35 @@ kbd {
   }
 }
 
+/* Keyboard focus ring. !important because some fields switch the outline off inline. */
 button:focus-visible,
 input:focus-visible,
 select:focus-visible,
-[role="button"]:focus-visible {
-  outline: 1px dotted var(--accent);
+textarea:focus-visible,
+a[href]:focus-visible,
+summary:focus-visible,
+[role="button"]:focus-visible,
+[role="slider"]:focus-visible {
+  outline: 2px solid var(--accent) !important;
   outline-offset: 2px;
+}
+
+/* Rows, cards and tabs sit in clipped boxes: draw the ring inside so it is not cut off */
+[role="button"]:focus-visible,
+.zf-nav-btn:focus-visible {
+  outline-offset: -2px;
+}
+
+/* The mixer fader input is invisible, so its wrapper shows the ring */
+.zf-fader-wrap:has(.zf-fader-input:focus-visible) {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+  border-radius: 3px;
+}
+
+.zf-clip-actions:focus-within,
+.zf-pin-x:focus-visible {
+  opacity: 1;
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -2689,7 +2661,7 @@ select:focus-visible,
 
 @media (max-width: 1120px) {
   .zf-stage {
-    grid-template-columns: minmax(0, 1fr) 210px;
+    grid-auto-columns: 210px;
   }
   .zf-panel-grid {
     grid-template-columns: 1fr;
@@ -2701,4 +2673,366 @@ select:focus-visible,
   .zf-reel-view {
     grid-template-columns: 1fr;
   }
+}
+
+/* ============================================================================
+   1024-1366px / 150% DPI overflow safety: zero horizontal page overflow
+   ============================================================================ */
+html,
+body,
+#root {
+  max-width: 100vw;
+  overflow-x: hidden;
+}
+
+.zf-shell {
+  max-width: 100vw;
+}
+
+.zf-header {
+  min-width: 0;
+}
+
+.zf-nav {
+  min-width: 0;
+  flex: 1 1 auto;
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: none;
+}
+.zf-nav::-webkit-scrollbar {
+  display: none;
+}
+
+.zf-header-right {
+  min-width: 0;
+  max-width: 62%;
+  flex: 0 1 auto;
+  /* Room for the focus ring, which this scroll box would cut off */
+  padding: 4px;
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: none;
+}
+
+.zf-main,
+.zf-stage {
+  min-width: 0;
+}
+
+.zf-modal-backdrop > * {
+  max-width: 100%;
+  min-width: 0;
+}
+
+[role="dialog"] {
+  max-width: 100vw;
+  max-height: 100vh;
+  box-sizing: border-box;
+}
+[role="dialog"] > * {
+  min-width: 0;
+  max-width: 100%;
+}
+
+@media (max-width: 1366px) {
+  .zf-header {
+    gap: 10px;
+    padding: 0 10px;
+  }
+  .zf-nav {
+    gap: 10px;
+  }
+}
+
+@media (max-width: 1100px) {
+  .zf-nav-btn {
+    font-size: 12px;
+  }
+  .zf-modal-backdrop {
+    padding: 8px;
+    overflow: auto;
+  }
+}
+
+/* Design-system polish: numbers never jitter (timers, FPS counters, W/L scores, badges) */
+.mono,
+[class*="timer"],
+[class*="fps"],
+[class*="score"],
+[class*="badge"],
+[class*="-count"],
+[class*="pill"],
+time,
+kbd {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Header nav: compact, never wraps at 1280-1440px */
+.zf-nav-btn,
+.zf-nav-btn > *,
+.zf-header-right > *,
+.zf-brand,
+.zf-brand * {
+  white-space: nowrap;
+}
+@media (max-width: 1440px) {
+  .zf-header { gap: 10px; padding: 0 10px; }
+  .zf-nav { gap: 6px; }
+  .zf-nav-btn { padding: 0 5px; font-size: var(--text-sm); }
+  /* The button's tooltip still names the shortcut; the space goes to the status button */
+  .zf-header-right kbd { display: none; }
+}
+@media (max-width: 1260px) {
+  /* A small window keeps every page and the status button in view: search is only its icon */
+  .zf-find > span,
+  .zf-brand > button { display: none; }
+}
+@media (max-width: 1060px) {
+  .zf-brand > strong { display: none; }
+}
+@media (max-width: 940px) {
+  .zf-nav { gap: 0; }
+  .zf-nav-btn { padding: 0 4px; }
+  .zf-header-right { gap: 4px; }
+}
+
+/* ===== OLED Pure-Black Color Profiles (WCAG AA ink-dim >= 4.5:1 on #000/#0B0D12) ===== */
+
+/* ---- Settings "Back to …" bar (shown after a hyperlink jump into Settings) ---- */
+.zf-settings-backbar {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin: 0 24px 12px;
+  padding: 8px 10px;
+  border-radius: var(--radius-md);
+  border: 1px solid color-mix(in srgb, var(--accent) 35%, var(--line));
+  background: color-mix(in srgb, var(--accent) 8%, var(--bg-card));
+  position: sticky;
+  top: 0;
+  z-index: 5;
+}
+.zf-settings-backbar .zf-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-weight: 600;
+}
+.zf-settings-backbar span {
+  font-size: 12px;
+  color: var(--ink-muted);
+}
+
+/* ---- Skip-while-recording phase chips ---- */
+.zf-skip-phases {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 0 12px;
+  border-bottom: 1px solid var(--line);
+}
+.zf-skip-phases-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.zf-skip-phases-head span {
+  font-size: 13px;
+}
+.zf-skip-phases-head small {
+  font-size: 12px;
+  color: var(--ink-muted);
+}
+.zf-skip-phases-chips {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: 8px;
+}
+.zf-skip-chip {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 3px;
+  text-align: left;
+  padding: 9px 11px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--line);
+  background: var(--bg-card);
+  color: var(--ink);
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: border-color 0.15s ease, background 0.15s ease;
+}
+.zf-skip-chip small {
+  font-size: 12px;
+  font-weight: 400;
+  color: var(--ink-muted);
+}
+.zf-skip-chip:hover:not(:disabled) {
+  border-color: var(--ink-muted);
+}
+.zf-skip-chip:disabled {
+  cursor: not-allowed;
+}
+.zf-skip-chip-state {
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  padding: 1px 7px;
+  border-radius: var(--radius-pill);
+  background: color-mix(in srgb, var(--ink-muted) 18%, transparent);
+  color: var(--ink-muted);
+}
+.zf-skip-chip.recorded {
+  border-color: color-mix(in srgb, #ff4d5e 55%, var(--line));
+  background: color-mix(in srgb, #ff4d5e 8%, var(--bg-card));
+}
+.zf-skip-chip.recorded .zf-skip-chip-state {
+  background: #ff4d5e;
+  color: #1f0508;
+}
+
+/* ---- Live capture preview (Capture tab) ---- */
+.zf-live-preview {
+  /* Never let the scrolling Capture page squeeze this panel flat */
+  flex: none;
+  margin: 16px 24px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-lg);
+  background: var(--bg-card);
+  overflow: hidden;
+}
+.zf-live-preview-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 12px;
+  flex-wrap: wrap;
+}
+.zf-live-preview.collapsed .zf-live-preview-head { padding: 6px 12px; }
+.zf-live-preview-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  background: transparent;
+  border: 0;
+  color: var(--ink);
+  font-size: 13px;
+  font-weight: 700;
+  cursor: pointer;
+  padding: 2px 0;
+}
+.zf-live-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  font-weight: 600;
+  padding: 3px 10px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--line);
+  color: var(--ink-muted);
+}
+.zf-rec-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #ff4d5e;
+  box-shadow: 0 0 0 0 rgba(255, 77, 94, 0.6);
+  animation: zf-rec-pulse 1.4s ease-out infinite;
+}
+@keyframes zf-rec-pulse {
+  0% { box-shadow: 0 0 0 0 rgba(255, 77, 94, 0.6); }
+  100% { box-shadow: 0 0 0 8px rgba(255, 77, 94, 0); }
+}
+.zf-live-preview-body {
+  display: grid;
+  grid-template-columns: minmax(260px, 420px) 1fr;
+  gap: 14px;
+  padding: 0 12px 12px;
+}
+@media (max-width: 900px) {
+  .zf-live-preview-body { grid-template-columns: 1fr; }
+}
+.zf-live-frame {
+  position: relative;
+  aspect-ratio: 16 / 9;
+  background: #000;
+  border-radius: var(--radius-md);
+  overflow: hidden;
+  border: 1px solid var(--line);
+}
+.zf-live-frame img { width: 100%; height: 100%; object-fit: contain; display: block; }
+.zf-live-frame-empty {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  font-size: 12px;
+  color: var(--ink-muted);
+}
+.zf-live-badge {
+  position: absolute;
+  top: 8px;
+  left: 8px;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  padding: 2px 8px;
+  border-radius: var(--radius-pill);
+  background: rgba(0, 0, 0, 0.7);
+  color: #fff;
+}
+.zf-live-badge.rec { color: #ff6b78; }
+.zf-live-black-warn {
+  position: absolute;
+  left: 8px;
+  right: 8px;
+  bottom: 8px;
+  display: flex;
+  gap: 8px;
+  align-items: flex-start;
+  padding: 8px 10px;
+  border-radius: var(--radius-sm);
+  background: rgba(201, 48, 63, 0.92);
+  color: #fff;
+  font-size: 12px;
+}
+.zf-live-black-warn div { display: flex; flex-direction: column; gap: 2px; }
+.zf-live-checks {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  align-self: start;
+}
+.zf-live-checks li {
+  display: grid;
+  grid-template-columns: 10px 120px 1fr;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 0;
+  border-bottom: 1px solid var(--line);
+  font-size: 13px;
+}
+.zf-live-checks li:last-child { border-bottom: 0; }
+.zf-live-checks .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--ink-muted); }
+.zf-live-checks .label { color: var(--ink-muted); }
+.zf-live-checks .value { color: var(--ink); font-variant-numeric: tabular-nums; }
+.zf-live-checks li.zf-live-meta {
+  display: block;
+  font-size: 12px;
+  color: var(--ink-dim);
+  border-bottom: 0;
+  padding-top: 8px;
 }

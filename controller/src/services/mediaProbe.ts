@@ -4,6 +4,8 @@ import path from 'node:path';
 import { promisify } from 'node:util';
 import { DEFAULT_FOUR_TRACK_AUDIO } from '../capture/backend.js';
 import type { AudioTrackMeta, ProbedMediaInfo } from '../types.js';
+import { isLibraryReadOnly } from '../paths.js';
+import { lowerPriority } from './backgroundFfmpeg.js';
 import { resolveFfmpegBinary, resolveFfprobeBinary } from './binaryResolver.js';
 
 const execFileAsync = promisify(execFile);
@@ -11,7 +13,7 @@ const execFileAsync = promisify(execFile);
 export type MediaExecRunner = (
   command: string,
   args: string[],
-  opts?: { timeoutMs?: number },
+  opts?: { timeoutMs?: number; signal?: AbortSignal },
 ) => Promise<{ stdout: string; stderr: string }>;
 
 const defaultExecRunner: MediaExecRunner = async (command, args, opts) => {
@@ -21,11 +23,13 @@ const defaultExecRunner: MediaExecRunner = async (command, args, opts) => {
       : command === 'ffprobe'
         ? resolveFfprobeBinary()
         : command;
-  const { stdout, stderr } = await execFileAsync(resolved, args, {
+  const run = execFileAsync(resolved, args, {
     timeout: opts?.timeoutMs ?? 12_000,
     windowsHide: true,
     maxBuffer: 4 * 1024 * 1024,
   });
+  lowerPriority(run.child.pid);
+  const { stdout, stderr } = await run;
   return { stdout: String(stdout ?? ''), stderr: String(stderr ?? '') };
 };
 
@@ -89,7 +93,7 @@ export function parseFfprobeJson(
       ? Math.round(rawSize)
       : defaults?.sizeBytes ?? 0;
 
-  let audioTracks: AudioTrackMeta[] = DEFAULT_FOUR_TRACK_AUDIO;
+  let audioTracks: AudioTrackMeta[] = [];
   if (audioStreams.length > 0) {
     audioTracks = audioStreams.slice(0, 4).map((stream, index) => {
       const trackNum = (index + 1) as 1 | 2 | 3 | 4;
@@ -279,6 +283,17 @@ export class MediaProbeService {
       }
     }
 
+    if (isLibraryReadOnly()) {
+      return {
+        filePath,
+        trimmed: false,
+        durationSec: sourceDurationSec,
+        sizeBytes: existingSize,
+        ffmpegArgs: [],
+        error: 'Canary read-only mode refuses to trim or unlink source replay files.',
+      };
+    }
+
     if (cleanTrim >= sourceDurationSec) {
       return {
         filePath,
@@ -316,6 +331,20 @@ export class MediaProbeService {
       if (outExists) {
         const newSize = fs.statSync(trimmedPath).size;
         if (newSize > 0) {
+          if (existsOnDisk && !this.hasCustomRunner) {
+            const probe = await this.probeFile(trimmedPath, { sizeBytes: newSize });
+            if (!probe.probed || probe.durationSec < Math.min(cleanTrim, sourceDurationSec) - 5) {
+              fs.rmSync(trimmedPath, { force: true });
+              return {
+                filePath,
+                trimmed: false,
+                durationSec: sourceDurationSec,
+                sizeBytes: existingSize,
+                ffmpegArgs,
+                error: 'The shortened replay was incomplete, so the full one was kept.',
+              };
+            }
+          }
           if (existsOnDisk && path.resolve(trimmedPath) !== absInput) {
             try {
               fs.unlinkSync(absInput);

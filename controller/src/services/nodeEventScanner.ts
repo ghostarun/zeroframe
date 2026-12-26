@@ -1,17 +1,55 @@
-import { spawn } from 'node:child_process';
+import { execFile } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
+import path from 'node:path';
 import type { ZeroFrameDB } from '../db.js';
-import type { ClipRecord, GameId, MarkerKind } from '../types.js';
-import { resolveFfmpegBinary } from './binaryResolver.js';
+import type { ClipRecord, GameId, MarkerKind, MarkerRecord, MarkerSource } from '../types.js';
+import { lowerPriority } from './backgroundFfmpeg.js';
+import { resolveFfmpegBinary, resolveFfprobeBinary } from './binaryResolver.js';
+import {
+  buildFeedFilter,
+  feedStripsForGame,
+  mapFeedWords,
+  parsePlayerNames,
+  readKillFeed,
+  type FeedFrame,
+  type FeedKill,
+  type FeedReading,
+} from './killFeedReader.js';
+import { KILL_READER_VERSION, OLD_KILL_READERS } from './markerTrust.js';
+import { AbortedError, ffmpegRun, ocrFiles, probeVideo, type RunContext } from './matchStatsExtractor.js';
+import {
+  classifyGameEventText,
+  isGameSpecificMarkerKind,
+  GAME_EVENT_WEIGHTS,
+  type GameSpecificMarkerKind,
+} from '../games/gameEventTaxonomy.js';
 
-export const NODE_EVENT_SCANNER_VERSION = 'node_event_v1';
+export const NODE_EVENT_SCANNER_VERSION = KILL_READER_VERSION;
 
 export interface RawEventCandidate {
   timestampSec: number;
-  kind: 'kill' | 'death' | 'clutch';
+  kind: 'kill' | 'death' | 'clutch' | 'objective_banner' | GameSpecificMarkerKind;
   confidence: number;
   label: string;
+  signalMargin?: number;
+  metadata?: Record<string, unknown>;
+}
+
+/**
+ * Converts OCR'd HUD text for one frame into typed game-specific candidates using the SHARED taxonomy
+ * (`classifyGameEventText`) — the exact same classifier the offline Match Indexer (`vodTailScanner`) uses.
+ * THE FINALS: Cashout Steal (self OR team) -> `cashout_steal`, Cashout Complete -> `cashout_complete`,
+ * Team Wipe -> `team_wipe`. OW2: Ultimate ready/used -> `ultimate`. Valorant: Spike Defused -> `spike_defuse`.
+ */
+export function eventCandidatesFromOcrText(game: GameId, timestampSec: number, text: string): RawEventCandidate[] {
+  return classifyGameEventText(game, text).map((gev) => ({
+    timestampSec,
+    kind: gev.kind,
+    confidence: gev.confidence,
+    label: gev.label,
+    metadata: gev.metadata,
+  }));
 }
 
 export interface DedupedEventMarker {
@@ -25,10 +63,10 @@ export interface DedupedEventMarker {
 }
 
 /**
- * Temporal Non-Max Suppression (NMS) + Multikill Collapser:
- * - Prevents lingering killfeed rows / death screens from firing 6 duplicate markers in 2.8 seconds.
- * - Enforces >= 6.0s cooldown for kills, >= 8.0s cooldown for deaths, and >= 10.0s for clutch/cashout banners.
- * - Collapses >= 2 kills within a 6.5s rolling window into a single `multikill` (2K / 3K / 4K / 5K) marker.
+ * Temporal Non-Max Suppression (NMS) + Symmetric Co-Fire Suppression + Multikill Collapser:
+ * - Prevents lingering killfeed rows / death screens from firing duplicate markers.
+ * - Symmetrically suppresses kill/death/banner co-fires within 1.4s caused by the same red/gold explosion flash.
+ * - Collapses >= 2 kills within a 7.0s rolling window into `multikill` while preserving exact `killTimestamps[]`.
  */
 export function deduplicateEventCandidates(
   candidates: RawEventCandidate[],
@@ -51,56 +89,87 @@ export function deduplicateEventCandidates(
 
   const sorted = [...candidates].sort((a, b) => a.timestampSec - b.timestampSec);
 
-  // 1. Per-kind rising-edge NMS (keep highest-confidence peak inside each cooldown refractory window)
+  // 1. Per-kind rising-edge NMS (keep highest-confidence peak inside each refractory window)
   const keptKills: RawEventCandidate[] = [];
   const keptDeaths: RawEventCandidate[] = [];
   const keptClutches: RawEventCandidate[] = [];
+  const keptBanners: RawEventCandidate[] = [];
+  const keptGameEvents = new Map<GameSpecificMarkerKind, RawEventCandidate[]>();
 
   const pushNms = (bucket: RawEventCandidate[], cand: RawEventCandidate, minGapSec: number) => {
     const prev = bucket[bucket.length - 1];
     if (!prev || cand.timestampSec - prev.timestampSec >= minGapSec) {
       bucket.push(cand);
-    } else if (cand.confidence > prev.confidence + 0.05) {
+    } else if (cand.confidence > prev.confidence + 0.04) {
       bucket[bucket.length - 1] = cand;
     }
   };
 
   for (const c of sorted) {
-    if (c.kind === 'kill') {
-      // Allow closer kill spacing (2.2s) before multikill collapse, then suppress lingering duplicates
-      pushNms(keptKills, c, 2.2);
+    if (isGameSpecificMarkerKind(c.kind)) {
+      const bucket = keptGameEvents.get(c.kind) ?? [];
+      pushNms(bucket, c, c.kind === 'ultimate' ? 20 : clutchCooldownSec);
+      keptGameEvents.set(c.kind, bucket);
+    } else if (c.kind === 'kill') {
+      pushNms(keptKills, c, 2.0);
     } else if (c.kind === 'death') {
       pushNms(keptDeaths, c, deathCooldownSec);
+    } else if (c.kind === 'objective_banner') {
+      pushNms(keptBanners, c, clutchCooldownSec);
     } else {
       pushNms(keptClutches, c, clutchCooldownSec);
     }
   }
 
+  // 2. Symmetric kill <-> death co-fire suppression within +/- 1.4s (eliminates explosion flash double-hits!)
+  const filteredKills: RawEventCandidate[] = [];
+  const droppedDeathIdx = new Set<number>();
+  for (const k of keptKills) {
+    let suppressKill = false;
+    for (let di = 0; di < keptDeaths.length; di++) {
+      if (droppedDeathIdx.has(di)) continue;
+      const d = keptDeaths[di]!;
+      if (Math.abs(k.timestampSec - d.timestampSec) <= 1.4) {
+        const kMargin = k.signalMargin ?? k.confidence;
+        const dMargin = d.signalMargin ?? d.confidence;
+        if (kMargin > dMargin * 1.12) {
+          droppedDeathIdx.add(di);
+        } else {
+          suppressKill = true;
+          break;
+        }
+      }
+    }
+    if (!suppressKill) filteredKills.push(k);
+  }
+  const filteredDeaths = keptDeaths.filter((_, idx) => !droppedDeathIdx.has(idx));
+
   const out: DedupedEventMarker[] = [];
   const gameTag =
     game === 'valorant' ? 'Valorant' : game === 'the_finals' ? 'THE FINALS' : 'OW2';
 
-  // 2. Collapse rapid kills within multikillWindowSec into a single crisp Multikill marker,
-  //    and enforce killCooldownSec between isolated kills.
+  // 3. Collapse rapid kills within multikillWindowSec into a single Multikill while PRESERVING per-kill timestamps
   let i = 0;
   let lastIsolatedKillSec = -999;
-  while (i < keptKills.length) {
-    const group: RawEventCandidate[] = [keptKills[i]!];
+  while (i < filteredKills.length) {
+    const group: RawEventCandidate[] = [filteredKills[i]!];
     let j = i + 1;
     while (
-      j < keptKills.length &&
-      keptKills[j]!.timestampSec - group[group.length - 1]!.timestampSec <= multikillWindowSec
+      j < filteredKills.length &&
+      filteredKills[j]!.timestampSec - group[group.length - 1]!.timestampSec <= multikillWindowSec
     ) {
-      group.push(keptKills[j]!);
+      group.push(filteredKills[j]!);
       j += 1;
     }
 
     if (group.length >= 2) {
-      const startSec = Number(group[0]!.timestampSec.toFixed(2));
-      const endSec = Number(Math.max(startSec + 4, group[group.length - 1]!.timestampSec + 2).toFixed(2));
+      const killTimestamps = group.map((g) => Number(g.timestampSec.toFixed(2)));
+      const startSec = killTimestamps[0]!;
+      const lastKillSec = killTimestamps[killTimestamps.length - 1]!;
+      const endSec = Number(Math.max(startSec + 4, lastKillSec + 2.5).toFixed(2));
       const count = Math.min(6, group.length);
       const avgConf = Number(
-        Math.min(0.96, group.reduce((a, g) => a + g.confidence, 0) / group.length + 0.06).toFixed(2),
+        Math.min(0.96, group.reduce((a, g) => a + g.confidence, 0) / group.length + 0.05).toFixed(2),
       );
       const isAce = game === 'valorant' && count >= 5;
       out.push({
@@ -110,7 +179,11 @@ export function deduplicateEventCandidates(
         label: isAce ? `${gameTag} ACE (5K)` : `${gameTag} ${count}K Multikill`,
         confidence: avgConf,
         dedupeKey: `node_ev:${isAce ? 'ace' : 'mk'}:${Math.round(startSec / 6)}`,
-        metadata: { killCount: count, engine: NODE_EVENT_SCANNER_VERSION },
+        metadata: {
+          killCount: count,
+          killTimestamps,
+          engine: NODE_EVENT_SCANNER_VERSION,
+        },
       });
       lastIsolatedKillSec = endSec;
     } else {
@@ -123,7 +196,10 @@ export function deduplicateEventCandidates(
           label: k.label || `${gameTag} Elimination`,
           confidence: Number(k.confidence.toFixed(2)),
           dedupeKey: `node_ev:kill:${Math.round(ts / 6)}`,
-          metadata: { engine: NODE_EVENT_SCANNER_VERSION },
+          metadata: {
+            engine: NODE_EVENT_SCANNER_VERSION,
+            signalMargin: k.signalMargin !== undefined ? Number(k.signalMargin.toFixed(3)) : undefined,
+          },
         });
         lastIsolatedKillSec = ts;
       }
@@ -131,7 +207,7 @@ export function deduplicateEventCandidates(
     i = j;
   }
 
-  for (const d of keptDeaths) {
+  for (const d of filteredDeaths) {
     const ts = Number(d.timestampSec.toFixed(2));
     out.push({
       timestampSec: ts,
@@ -139,7 +215,10 @@ export function deduplicateEventCandidates(
       label: d.label || `${gameTag} Death`,
       confidence: Number(d.confidence.toFixed(2)),
       dedupeKey: `node_ev:death:${Math.round(ts / 9)}`,
-      metadata: { engine: NODE_EVENT_SCANNER_VERSION },
+      metadata: {
+        engine: NODE_EVENT_SCANNER_VERSION,
+        signalMargin: d.signalMargin !== undefined ? Number(d.signalMargin.toFixed(3)) : undefined,
+      },
     });
   }
 
@@ -155,241 +234,43 @@ export function deduplicateEventCandidates(
     });
   }
 
+  for (const bn of keptBanners) {
+    const ts = Number(bn.timestampSec.toFixed(2));
+    // Suppress objective banner if it co-fires on the exact same second as a death/kill flash
+    const collides = out.some(
+      (ev) => (ev.kind === 'kill' || ev.kind === 'death') && Math.abs(ev.timestampSec - ts) <= 1.2,
+    );
+    if (collides) continue;
+    out.push({
+      timestampSec: ts,
+      kind: 'objective_banner',
+      label: bn.label || `${gameTag} Objective Event`,
+      confidence: Number(bn.confidence.toFixed(2)),
+      dedupeKey: `node_ev:obj:${Math.round(ts / 12)}`,
+      metadata: { engine: NODE_EVENT_SCANNER_VERSION },
+    });
+  }
+
+  // Game-specific highlights (shared taxonomy; real highlight weight, never collapsed into clutch/multikill)
+  for (const [kind, bucket] of keptGameEvents) {
+    for (const gev of bucket) {
+      const ts = Number(gev.timestampSec.toFixed(2));
+      out.push({
+        timestampSec: ts,
+        kind,
+        label: gev.label,
+        confidence: Number(gev.confidence.toFixed(2)),
+        dedupeKey: `node_ev:${kind}:${Math.round(ts / 5)}`,
+        metadata: {
+          ...(gev.metadata ?? {}),
+          highlightWeight: GAME_EVENT_WEIGHTS[kind],
+          engine: NODE_EVENT_SCANNER_VERSION,
+        },
+      });
+    }
+  }
+
   out.sort((a, b) => a.timestampSec - b.timestampSec);
-  return out;
-}
-
-interface RegionColorStats {
-  blueRatio: number;
-  redRatio: number;
-  goldRatio: number;
-  brightWhiteRatio: number;
-  meanLuma: number;
-  meanSaturation: number;
-}
-
-function measureRoiRgb24(
-  buf: Buffer,
-  width: number,
-  height: number,
-  x0Pct: number,
-  y0Pct: number,
-  x1Pct: number,
-  y1Pct: number,
-): RegionColorStats {
-  const x0 = Math.max(0, Math.floor(width * x0Pct));
-  const x1 = Math.min(width, Math.ceil(width * x1Pct));
-  const y0 = Math.max(0, Math.floor(height * y0Pct));
-  const y1 = Math.min(height, Math.ceil(height * y1Pct));
-  let total = 0;
-  let blue = 0;
-  let red = 0;
-  let gold = 0;
-  let brightWhite = 0;
-  let lumaSum = 0;
-  let satSum = 0;
-
-  for (let y = y0; y < y1; y += 1) {
-    const rowOff = y * width * 3;
-    for (let x = x0; x < x1; x += 1) {
-      const idx = rowOff + x * 3;
-      const r = buf[idx]!;
-      const g = buf[idx + 1]!;
-      const b = buf[idx + 2]!;
-      total += 1;
-      const maxC = Math.max(r, g, b);
-      const minC = Math.min(r, g, b);
-      const sat = maxC > 0 ? (maxC - minC) / maxC : 0;
-      lumaSum += 0.299 * r + 0.587 * g + 0.114 * b;
-      satSum += sat;
-
-      // Cyan/Blue team HUD accent (OW2 cyan-blue, Valorant teal-blue, Finals cyan)
-      if (b >= 150 && b - r >= 45 && g >= 95) {
-        blue += 1;
-      }
-      // Enemy Red HUD accent (killfeed red, skull flash, damage vignette)
-      if (r >= 165 && r - g >= 55 && r - b >= 55) {
-        red += 1;
-      }
-      // Gold / Amber HUD accent (THE FINALS cashout/elim coin, Valorant gold banner, OW2 fire/elim)
-      if (r >= 195 && g >= 140 && b <= 95 && r - b >= 100) {
-        gold += 1;
-      }
-      if (r >= 225 && g >= 225 && b >= 225) {
-        brightWhite += 1;
-      }
-    }
-  }
-
-  const denom = Math.max(1, total);
-  return {
-    blueRatio: blue / denom,
-    redRatio: red / denom,
-    goldRatio: gold / denom,
-    brightWhiteRatio: brightWhite / denom,
-    meanLuma: lumaSum / denom,
-    meanSaturation: satSum / denom,
-  };
-}
-
-export interface FrameSignalState {
-  prevFeedScore: number;
-  prevCenterElimScore: number;
-  prevDeathScore: number;
-  prevBannerScore: number;
-  prevLuma: number;
-}
-
-export function createInitialFrameSignalState(): FrameSignalState {
-  return {
-    prevFeedScore: 0,
-    prevCenterElimScore: 0,
-    prevDeathScore: 0,
-    prevBannerScore: 0,
-    prevLuma: 120,
-  };
-}
-
-/**
- * Pure frame-level rising-edge detector for OW2 / Valorant / THE FINALS on 320x180 RGB24 frames.
- * Only triggers on sharp rising edges (new HUD element onset), ignoring lingering killfeed rows and black menus.
- */
-export function analyzeRgbFrameForGame(
-  game: GameId,
-  buf: Buffer,
-  width: number,
-  height: number,
-  timestampSec: number,
-  state: FrameSignalState,
-): RawEventCandidate[] {
-  const out: RawEventCandidate[] = [];
-
-  // Skip solid black / loading transitions
-  const center = measureRoiRgb24(buf, width, height, 0.25, 0.25, 0.75, 0.75);
-  if (center.meanLuma < 14) {
-    state.prevLuma = center.meanLuma;
-    return out;
-  }
-
-  if (game === 'overwatch2') {
-    // Top-right killfeed split into left (killer) & right (victim) halves
-    const kfLeft = measureRoiRgb24(buf, width, height, 0.70, 0.06, 0.84, 0.24);
-    const kfRight = measureRoiRgb24(buf, width, height, 0.84, 0.06, 0.99, 0.24);
-    // Center-bottom personal "ELIMINATED" + red skull ROI (exclusive to YOUR kills!)
-    const elimBanner = measureRoiRgb24(buf, width, height, 0.36, 0.65, 0.64, 0.78);
-    // Screen border red vignette / killcam desaturation (distinguishes YOUR death from a random teammate dying!)
-    const leftEdge = measureRoiRgb24(buf, width, height, 0.0, 0.15, 0.06, 0.85);
-    const rightEdge = measureRoiRgb24(buf, width, height, 0.94, 0.15, 1.0, 0.85);
-    const edgeRed = (leftEdge.redRatio + rightEdge.redRatio) / 2;
-
-    // Personal elimination signal: bright red skull + white "ELIMINATED" text spike OR strong blue-killer->red-victim onset
-    const elimScore =
-      elimBanner.redRatio * 2.4 +
-      elimBanner.brightWhiteRatio * 0.6 +
-      Math.min(kfLeft.blueRatio, kfRight.redRatio) * 1.8;
-    const elimDelta = elimScore - state.prevCenterElimScore;
-
-    if (elimScore >= 0.088 && elimDelta >= 0.048 && elimBanner.redRatio >= 0.018) {
-      out.push({
-        timestampSec,
-        kind: 'kill',
-        confidence: Math.min(0.93, 0.68 + elimDelta * 2.8),
-        label: 'OW2 Elimination',
-      });
-    }
-
-    // Personal death signal: red-killer->blue-victim killfeed onset CORROBORATED by strong red screen edge vignette
-    const deathFeedScore = Math.min(kfLeft.redRatio, kfRight.blueRatio);
-    const deathScore = deathFeedScore * 1.6 + edgeRed * 2.5;
-    const deathDelta = deathScore - state.prevDeathScore;
-    if (edgeRed >= 0.065 && deathDelta >= 0.042 && (deathFeedScore >= 0.012 || edgeRed >= 0.12)) {
-      out.push({
-        timestampSec,
-        kind: 'death',
-        confidence: Math.min(0.89, 0.65 + edgeRed * 1.8),
-        label: 'OW2 Death',
-      });
-    }
-
-    state.prevCenterElimScore = elimScore;
-    state.prevDeathScore = deathScore;
-  } else if (game === 'valorant') {
-    // Valorant bottom-center kill emblem (skull/banner burst) + top-right killfeed
-    const killEmblem = measureRoiRgb24(buf, width, height, 0.43, 0.74, 0.57, 0.92);
-    const kf = measureRoiRgb24(buf, width, height, 0.74, 0.05, 0.99, 0.22);
-    const topEdge = measureRoiRgb24(buf, width, height, 0.0, 0.0, 1.0, 0.07);
-
-    const emblemScore = killEmblem.redRatio * 1.9 + killEmblem.goldRatio * 1.6 + kf.blueRatio * 0.6;
-    const emblemDelta = emblemScore - state.prevCenterElimScore;
-    if (emblemScore >= 0.07 && emblemDelta >= 0.032) {
-      out.push({
-        timestampSec,
-        kind: 'kill',
-        confidence: Math.min(0.91, 0.68 + emblemDelta * 2.5),
-        label: 'Valorant Kill',
-      });
-    }
-
-    const deathScore = topEdge.redRatio * 2.2 + (center.meanSaturation < 0.14 ? 0.05 : 0);
-    const deathDelta = deathScore - state.prevDeathScore;
-    if (topEdge.redRatio >= 0.045 && deathDelta >= 0.03) {
-      out.push({
-        timestampSec,
-        kind: 'death',
-        confidence: 0.74,
-        label: 'Valorant Death',
-      });
-    }
-
-    state.prevCenterElimScore = emblemScore;
-    state.prevDeathScore = deathScore;
-  } else if (game === 'the_finals') {
-    // THE FINALS: bright red/gold elimination flash center-bottom + top-right killfeed + top-center Cashout/Team Wipe banner
-    const elimFlash = measureRoiRgb24(buf, width, height, 0.36, 0.62, 0.64, 0.78);
-    const kf = measureRoiRgb24(buf, width, height, 0.72, 0.06, 0.99, 0.25);
-    const topBanner = measureRoiRgb24(buf, width, height, 0.30, 0.08, 0.70, 0.22);
-    const leftEdge = measureRoiRgb24(buf, width, height, 0.0, 0.15, 0.06, 0.85);
-    const rightEdge = measureRoiRgb24(buf, width, height, 0.94, 0.15, 1.0, 0.85);
-    const edgeRed = (leftEdge.redRatio + rightEdge.redRatio) / 2;
-
-    const elimScore = elimFlash.redRatio * 1.6 + elimFlash.goldRatio * 2.0 + kf.redRatio * 0.7;
-    const elimDelta = elimScore - state.prevCenterElimScore;
-    if (elimScore >= 0.105 && elimDelta >= 0.055 && (elimFlash.goldRatio >= 0.022 || elimFlash.redRatio >= 0.028)) {
-      out.push({
-        timestampSec,
-        kind: 'kill',
-        confidence: Math.min(0.91, 0.67 + elimDelta * 2.4),
-        label: 'THE FINALS Elimination',
-      });
-    }
-
-    const bannerScore = topBanner.goldRatio * 2.2 + topBanner.redRatio * 1.5;
-    const bannerDelta = bannerScore - state.prevBannerScore;
-    if (bannerScore >= 0.175 && bannerDelta >= 0.085) {
-      out.push({
-        timestampSec,
-        kind: 'clutch',
-        confidence: Math.min(0.89, 0.66 + bannerDelta * 1.8),
-        label: 'THE FINALS Cashout / Team Wipe',
-      });
-    }
-
-    const deathDelta = edgeRed - state.prevDeathScore;
-    if (edgeRed >= 0.115 && deathDelta >= 0.06) {
-      out.push({
-        timestampSec,
-        kind: 'death',
-        confidence: 0.74,
-        label: 'THE FINALS Eliminated',
-      });
-    }
-
-    state.prevCenterElimScore = elimScore;
-    state.prevBannerScore = bannerScore;
-    state.prevDeathScore = edgeRed;
-  }
-
-  state.prevLuma = center.meanLuma;
   return out;
 }
 
@@ -399,236 +280,370 @@ export interface NodeEventScanResult {
   markersAdded: number;
   markersTotal: number;
   framesAnalyzed: number;
+  /** The name the kills and deaths belong to; null when it is not known yet. */
+  playerName: string | null;
   detail: string;
 }
 
+/** Kill feed rows stay up for about 6 s, so every row is seen in two or three samples. */
+const SAMPLE_STEP_SEC = 2;
+/** Frames are cut and read in parts, so a long recording never fills the temp folder. */
+const CHUNK_SEC = 240;
+const MULTIKILL_GAP_SEC = 7;
+
+const GAME_LABEL: Partial<Record<GameId, string>> = { overwatch2: 'OW2', valorant: 'Valorant', the_finals: 'THE FINALS' };
+
+/** Longest distance between two keyframes in the first half minute; null when it cannot be measured. */
+export function measureKeyframeGapSec(filePath: string): Promise<number | null> {
+  return new Promise((resolve) => {
+    const child = execFile(
+      resolveFfprobeBinary(),
+      ['-v', 'error', '-select_streams', 'v:0', '-read_intervals', '%+30', '-show_entries', 'packet=pts_time,flags', '-of', 'csv=p=0', filePath],
+      { windowsHide: true, timeout: 15_000, maxBuffer: 8 * 1024 * 1024 },
+      (err, stdout) => {
+        if (err) return resolve(null);
+        const keys = String(stdout)
+          .split(/\r?\n/)
+          .map((l) => l.split(','))
+          .filter((p) => (p[1] ?? '').includes('K') && Number.isFinite(Number(p[0])))
+          .map((p) => Number(p[0]))
+          .sort((a, b) => a - b);
+        if (keys.length < 3) return resolve(null);
+        let gap = 0;
+        for (let i = 1; i < keys.length; i += 1) gap = Math.max(gap, keys[i]! - keys[i - 1]!);
+        resolve(gap);
+      },
+    );
+    lowerPriority(child.pid);
+  });
+}
+
+/** Turns the kills and deaths that were read into library markers. */
+export function markersFromFeed(game: GameId, reading: FeedReading): DedupedEventMarker[] {
+  const tag = GAME_LABEL[game] ?? 'Game';
+  const engine = NODE_EVENT_SCANNER_VERSION;
+  const sure = (sightings: number) => (sightings >= 2 ? 0.95 : 0.8);
+  const out: DedupedEventMarker[] = [];
+  const inAce = (t: number) => reading.aces.some((a) => t >= a.startSec && t <= a.endSec);
+
+  for (const ace of reading.aces) {
+    out.push({
+      timestampSec: ace.startSec,
+      endSec: ace.endSec,
+      kind: 'ace',
+      label: `${tag} ACE (5K)`,
+      confidence: 0.95,
+      dedupeKey: `feed:ace:${Math.round(ace.startSec)}`,
+      metadata: { killCount: ace.killTimestamps.length, killTimestamps: ace.killTimestamps, engine },
+    });
+  }
+
+  const groups: FeedKill[][] = [];
+  for (const kill of reading.kills) {
+    if (inAce(kill.timestampSec)) continue;
+    const group = groups[groups.length - 1];
+    if (group && kill.timestampSec - group[group.length - 1]!.timestampSec <= MULTIKILL_GAP_SEC) group.push(kill);
+    else groups.push([kill]);
+  }
+  for (const group of groups) {
+    const first = group[0]!;
+    const last = group[group.length - 1]!;
+    const victims = group.map((k) => k.victim).filter(Boolean);
+    const announced = reading.announced.find(
+      (a) => a.timestampSec >= first.timestampSec - 3 && a.timestampSec <= last.timestampSec + 8,
+    );
+    const count = Math.min(6, Math.max(group.length, announced?.count ?? 0));
+    if (count >= 2) {
+      out.push({
+        timestampSec: first.timestampSec,
+        endSec: Number(Math.max(first.timestampSec + 4, last.timestampSec + 2.5).toFixed(2)),
+        kind: 'multikill',
+        label: `${tag} ${count}K Multikill`,
+        confidence: Math.min(...group.map((k) => sure(k.sightings))),
+        dedupeKey: `feed:mk:${Math.round(first.timestampSec)}`,
+        metadata: { killCount: count, killTimestamps: group.map((k) => k.timestampSec), victims, engine },
+      });
+    } else {
+      out.push({
+        timestampSec: first.timestampSec,
+        kind: 'kill',
+        label: `${tag} ${game === 'valorant' ? 'Kill' : 'Elimination'}`,
+        confidence: sure(first.sightings),
+        dedupeKey: `feed:kill:${Math.round(first.timestampSec)}`,
+        metadata: { victims, engine },
+      });
+    }
+  }
+
+  // The game said "TRIPLE KILL" but the feed could not be read there.
+  for (const a of reading.announced) {
+    const covered = reading.kills.some((k) => Math.abs(k.timestampSec - a.timestampSec) <= 10);
+    if (covered) continue;
+    out.push({
+      timestampSec: Number(Math.max(0, a.timestampSec - 4).toFixed(2)),
+      endSec: Number((a.timestampSec + 2.5).toFixed(2)),
+      kind: 'multikill',
+      label: `${tag} ${a.count}K Multikill`,
+      confidence: 0.85,
+      dedupeKey: `feed:mk:${Math.round(a.timestampSec)}`,
+      metadata: { killCount: a.count, killTimestamps: [a.timestampSec], engine },
+    });
+  }
+
+  for (const d of reading.deaths) {
+    out.push({
+      timestampSec: d.timestampSec,
+      kind: 'death',
+      label: `${tag} Death`,
+      confidence: sure(d.sightings),
+      dedupeKey: `feed:death:${Math.round(d.timestampSec)}`,
+      metadata: { killer: d.killer, engine },
+    });
+  }
+  return out.sort((a, b) => a.timestampSec - b.timestampSec);
+}
+
+const TEXT_EVENT_GAP_SEC = 12;
+
+/** Banners in the middle of the screen: spike defused, clutch, cashout, team wipe. */
+export function bannerEventsFromFrames(
+  game: GameId,
+  frames: FeedFrame[],
+  stepSec: number,
+  matchEndSec: number | null,
+): DedupedEventMarker[] {
+  if (game !== 'valorant' && game !== 'the_finals') return [];
+  const out: DedupedEventMarker[] = [];
+  const add = (ev: DedupedEventMarker): void => {
+    const last = [...out].reverse().find((m) => m.kind === ev.kind);
+    if (!last || ev.timestampSec - last.timestampSec >= TEXT_EVENT_GAP_SEC) out.push(ev);
+  };
+  for (const f of frames) {
+    if (matchEndSec !== null && f.timestampSec > matchEndSec + stepSec) continue;
+    const centre = f.words
+      .filter((w) => w.x >= 25 && w.r <= 78 && w.y <= 40)
+      .sort((a, b) => (Math.abs(a.y - b.y) <= 1.3 ? a.x - b.x : a.y - b.y));
+    const text = centre.map((w) => w.t).join(' ');
+    if (!text) continue;
+    const at = Number(Math.max(0, f.timestampSec - stepSec / 2).toFixed(2));
+    const lostRound = game === 'valorant' && /\bLOST\b/i.test(text);
+    for (const gev of classifyGameEventText(game, text)) {
+      if (lostRound) continue; // the other team defused
+      add({
+        timestampSec: at,
+        kind: gev.kind,
+        label: gev.label,
+        confidence: gev.confidence,
+        dedupeKey: `feed:${gev.kind}:${Math.round(at)}`,
+        metadata: { ...gev.metadata, highlightWeight: gev.weight, engine: NODE_EVENT_SCANNER_VERSION },
+      });
+    }
+    if (game === 'valorant' && !lostRound && centre.some((w) => /^\W*CLUTCH\W*$/i.test(w.t))) {
+      add({
+        timestampSec: at,
+        kind: 'clutch',
+        label: 'Valorant Clutch',
+        confidence: 0.88,
+        dedupeKey: `feed:clutch:${Math.round(at)}`,
+        metadata: { engine: NODE_EVENT_SCANNER_VERSION },
+      });
+    }
+  }
+  return out;
+}
+
+/** Names learned from earlier matches of this game (see `rememberPlayerName`). */
+export function knownPlayerNames(db: ZeroFrameDB, game: GameId): string[] {
+  const learned = db.getAppState<string[]>(`player_names:${game}`) ?? [];
+  return parsePlayerNames([db.getSettings().playerName ?? '', ...learned].join(','));
+}
+
+export function rememberPlayerName(db: ZeroFrameDB, game: GameId, name: string | null | undefined): void {
+  const clean = parsePlayerNames(name)[0];
+  if (!clean) return;
+  const key = `player_names:${game}`;
+  const learned = db.getAppState<string[]>(key) ?? [];
+  if (learned[0] === clean) return;
+  db.setAppState(key, [clean, ...learned.filter((n) => n !== clean)].slice(0, 5));
+}
+
+/** Kill, death and multi-kill markers this scanner (any version) wrote and the user did not touch. */
+function isOwnMarker(m: MarkerRecord): boolean {
+  return (
+    m.source === 'ow2_scanner' ||
+    m.source === 'valorant_scanner' ||
+    m.source === 'the_finals_event_scan' ||
+    m.detector_version === NODE_EVENT_SCANNER_VERSION ||
+    OLD_KILL_READERS.includes(m.detector_version ?? '')
+  );
+}
+
+/** Where the result banner of the match was found (the tail scan runs before this one). */
+function matchEndFromMarkers(markers: MarkerRecord[], durationSec: number): number | null {
+  const results = markers.filter(
+    (m) =>
+      !m.dismissed &&
+      m.source !== 'manual' &&
+      (m.kind === 'victory' || m.kind === 'defeat' || m.kind === 'potg' || m.metadata?.matchResult === 'draw') &&
+      // A result far from the end belongs to an earlier match in the same recording, or is a misread.
+      m.timestamp_sec >= durationSec - 240,
+  );
+  return results.length ? Math.min(...results.map((m) => m.timestamp_sec)) : null;
+}
+
 /**
- * Python-free, zero-external-dependency offline event scanner for OW2, Valorant, and THE FINALS.
- * Streams downscaled 320x180 RGB24 frames directly from bundled FFmpeg at 1.5 fps (or 1 fps on long VODs),
- * runs rising-edge ROI detection + strict temporal NMS + multikill collapsing, and persists clean deduped markers.
+ * Finds the player's kills, deaths and multi-kills by reading the game's own text (see `killFeedReader.ts`).
+ * Runs only while no game is being played and stops at once when one starts.
  */
 export async function scanClipWithNodeEventScanner(opts: {
   db: ZeroFrameDB;
   clip: ClipRecord;
+  ocrWorkerScriptPath: string;
   isGameActive: () => boolean;
   signal?: AbortSignal;
+  playerName?: string | null;
 }): Promise<NodeEventScanResult> {
   const { db, clip, isGameActive, signal } = opts;
-
-  if (isGameActive()) {
-    return {
-      status: 'DEFERRED_GAME_ACTIVE',
-      clipId: clip.id,
-      markersAdded: 0,
-      markersTotal: 0,
-      framesAnalyzed: 0,
-      detail: 'Deferred Node event scan because a competitive game is active.',
-    };
-  }
-  if (signal?.aborted) {
-    return {
-      status: 'CANCELLED',
-      clipId: clip.id,
-      markersAdded: 0,
-      markersTotal: 0,
-      framesAnalyzed: 0,
-      detail: 'Node event scan cancelled.',
-    };
-  }
-  if (!clip.file_path || !fs.existsSync(clip.file_path)) {
-    return {
-      status: 'FAILED',
-      clipId: clip.id,
-      markersAdded: 0,
-      markersTotal: 0,
-      framesAnalyzed: 0,
-      detail: `Clip media file missing on disk: ${clip.file_path}`,
-    };
-  }
-
-  const width = 320;
-  const height = 180;
-  const frameBytes = width * height * 3;
-  // OBS ZeroFrame recordings have exact 2.0s keyframes (keyint_sec=2) and killfeed/elim/death banners last 3.5-5.5s.
-  // Using -skip_frame nokey on clips >= 90s decodes ONLY I-frames (120x less CPU: ~2.5s vs ~70s for a 20m 1080p60 HEVC VOD!).
-  const useKeyframeFastPass = (clip.duration_sec || 0) >= 90;
-  const sampleFps = useKeyframeFastPass ? 0.5 : 2;
-
-  const rawCandidates: RawEventCandidate[] = [];
-  const signalState = createInitialFrameSignalState();
   let framesAnalyzed = 0;
+  const done = (
+    status: NodeEventScanResult['status'],
+    detail: string,
+    extra: Partial<NodeEventScanResult> = {},
+  ): NodeEventScanResult => ({
+    status,
+    clipId: clip.id,
+    markersAdded: 0,
+    markersTotal: 0,
+    framesAnalyzed,
+    playerName: null,
+    detail,
+    ...extra,
+  });
+  const stopped = () => Boolean(signal?.aborted) || isGameActive();
+  const interrupted = () =>
+    isGameActive()
+      ? done('DEFERRED_GAME_ACTIVE', 'Event scan postponed: a game is running.')
+      : done('CANCELLED', 'Event scan cancelled.');
 
+  if (stopped()) return interrupted();
+  if (!clip.file_path || !fs.existsSync(clip.file_path)) {
+    return done('FAILED', `Clip media file missing on disk: ${clip.file_path}`);
+  }
+  if (!feedStripsForGame(clip.game)) return done('COMPLETED', 'This game has no kill feed reader.');
+  if (!fs.existsSync(opts.ocrWorkerScriptPath)) return done('FAILED', 'The text recognition script is missing from this installation.');
+
+  const info = await probeVideo(clip.file_path);
+  if (!info) return done('FAILED', 'FFprobe could not read the recording.');
+  // Reading only keyframes is about 20 times faster, but useless when they are far apart.
+  const gap = await measureKeyframeGapSec(clip.file_path);
+  const keyframesOnly = gap !== null && gap <= SAMPLE_STEP_SEC + 0.3;
+
+  const ctx: RunContext = {
+    ffmpeg: resolveFfmpegBinary(),
+    script: opts.ocrWorkerScriptPath,
+    stopped,
+    signal,
+  };
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'zf_feed_'));
+  const frames: FeedFrame[] = [];
   try {
-    await new Promise<void>((resolve, reject) => {
-      const ffArgs = [
-        '-hide_banner',
-        '-loglevel',
-        'error',
-        '-threads',
-        '2',
-        ...(useKeyframeFastPass ? ['-skip_frame', 'nokey'] : []),
-        '-i',
-        clip.file_path,
-        '-an',
-        '-sn',
-        '-vf',
-        `fps=${sampleFps},scale=${width}:${height}:flags=fast_bilinear`,
-        '-pix_fmt',
-        'rgb24',
-        '-f',
-        'rawvideo',
-        'pipe:1',
-      ];
-
-      const ff = spawn(resolveFfmpegBinary(), ffArgs, {
-        windowsHide: true,
-        stdio: ['ignore', 'pipe', 'pipe'],
-      });
-      if (ff.pid) {
-        try {
-          os.setPriority(ff.pid, os.constants.priority.PRIORITY_BELOW_NORMAL);
-        } catch {
-          // ignore
-        }
-      }
-
-      let aborted = false;
-      const killProc = () => {
-        if (aborted) return;
-        aborted = true;
-        try {
-          ff.kill('SIGKILL');
-        } catch {
-          // ignore
-        }
-      };
-      const onAbort = () => killProc();
-      signal?.addEventListener('abort', onAbort, { once: true });
-
-      let carry: Buffer = Buffer.alloc(0);
-      let stderr = '';
-
-      ff.stdout.on('data', (chunk: Buffer) => {
-        if (aborted) return;
-        if (isGameActive() || signal?.aborted) {
-          killProc();
-          return;
-        }
-        carry = carry.length > 0 ? Buffer.concat([carry, chunk]) : chunk;
-        while (carry.length >= frameBytes) {
-          const frame = carry.subarray(0, frameBytes);
-          carry = carry.subarray(frameBytes);
-          const tsSec = framesAnalyzed / sampleFps;
-          framesAnalyzed += 1;
-          const hits = analyzeRgbFrameForGame(clip.game, frame, width, height, tsSec, signalState);
-          for (const h of hits) rawCandidates.push(h);
-        }
-      });
-
-      ff.stderr.on('data', (c) => {
-        stderr += String(c);
-      });
-
-      ff.on('error', (err) => {
-        signal?.removeEventListener('abort', onAbort);
-        reject(err);
-      });
-
-      ff.on('close', (code) => {
-        signal?.removeEventListener('abort', onAbort);
-        if (aborted || signal?.aborted || isGameActive()) {
-          reject(new Error('ABORTED'));
-          return;
-        }
-        if (code === 0 || framesAnalyzed > 0) {
-          resolve();
-        } else {
-          reject(new Error(stderr.trim() || `ffmpeg event scan exited with code ${code}`));
-        }
-      });
-    });
-
-    const deduped = deduplicateEventCandidates(rawCandidates, { game: clip.game });
-
-    let markersAdded = 0;
-    if (db.isOpen()) {
-      // Replace previous unaccepted scanner markers for this clip so rescans always reflect latest deduped peaks
-      // while strictly preserving user-accepted markers, manual bookmarks, and tail OCR victory/defeat/POTG markers!
-      const existingMarkers = db.listMarkers({ clipId: clip.id });
-      for (const m of existingMarkers) {
-        const isOldScanner =
-          (m.source === 'ow2_scanner' || m.source === 'valorant_scanner') ||
-          m.detector_version === NODE_EVENT_SCANNER_VERSION;
-        if (isOldScanner && m.review_state !== 'accepted') {
-          db.deleteMarker(m.id);
-        }
-      }
-
-      const sourceName =
-        clip.game === 'valorant'
-          ? ('valorant_scanner' as const)
-          : clip.game === 'the_finals'
-            ? ('ow2_event_ocr' as const)
-            : ('ow2_scanner' as const);
-
-      for (const ev of deduped) {
-        const before = db.listMarkers({ clipId: clip.id }).length;
-        db.createMarker({
-          clip_id: clip.id,
-          session_id: clip.session_id,
-          match_id: clip.match_id ?? null,
-          timestamp_sec: ev.timestampSec,
-          end_sec: ev.endSec ?? null,
-          kind: ev.kind,
-          label: ev.label,
-          confidence: ev.confidence,
-          source: sourceName,
-          dedupe_key: ev.dedupeKey,
-          detector_version: NODE_EVENT_SCANNER_VERSION,
-          review_state: 'suggested',
-          metadata: ev.metadata ?? null,
+    for (let from = 0; from < info.durationSec; from += CHUNK_SEC) {
+      const length = Math.min(CHUNK_SEC, info.durationSec - from);
+      if (length < 1 && from > 0) break;
+      await ffmpegRun(
+        ctx,
+        [
+          ...(keyframesOnly ? ['-skip_frame', 'nokey'] : []),
+          '-ss', from.toFixed(2), '-t', length.toFixed(2), '-i', clip.file_path,
+          '-filter_complex', buildFeedFilter(clip.game, SAMPLE_STEP_SEC),
+          '-map', '[out]', '-q:v', '3', '-start_number', '0', path.join(dir, 'feed_%05d.jpg'),
+        ],
+        60_000 + length * (keyframesOnly ? 500 : 3000),
+      );
+      const files = fs.readdirSync(dir).filter((f) => f.startsWith('feed_')).sort();
+      const lines = await ocrFiles(ctx, files.map((f) => path.join(dir, f)), 'words');
+      lines.forEach((l, i) => {
+        frames.push({
+          timestampSec: from + i * SAMPLE_STEP_SEC,
+          words: mapFeedWords(clip.game, l.flatMap((line) => line.words ?? [])),
         });
-        const after = db.listMarkers({ clipId: clip.id }).length;
-        if (after > before) markersAdded += 1;
-      }
-
-      db.updateClip(clip.id, { reviewed: true });
-      if (clip.session_id) {
-        db.updateSession(clip.session_id, { scan_status: 'completed' });
-      }
+      });
+      framesAnalyzed = frames.length;
+      for (const f of files) fs.rmSync(path.join(dir, f), { force: true });
     }
+    if (stopped()) return interrupted();
+    if (!frames.some((f) => f.words.length > 0)) {
+      return done('FAILED', 'No text could be read in this recording.');
+    }
+    if (!db.isOpen()) return interrupted();
 
-    const detail = `Node event scanner analyzed ${framesAnalyzed} frames (${rawCandidates.length} raw peaks -> ${deduped.length} deduped markers, ${markersAdded} new).`;
-    console.log(`[ZeroFrame][NodeEventScanner] ${clip.id} (${clip.game}): ${detail}`);
+    const existing = db.listMarkers({ clipId: clip.id });
+    const names = parsePlayerNames([opts.playerName ?? '', ...knownPlayerNames(db, clip.game)].join(','));
+    const reading = readKillFeed({
+      game: clip.game,
+      frames,
+      stepSec: SAMPLE_STEP_SEC,
+      playerNames: names,
+      matchEndSec: matchEndFromMarkers(existing, info.durationSec),
+    });
+    const markers = [
+      ...markersFromFeed(clip.game, reading),
+      ...bannerEventsFromFrames(clip.game, frames, SAMPLE_STEP_SEC, matchEndFromMarkers(existing, info.durationSec)),
+    ];
+    if (clip.game === 'overwatch2') rememberPlayerName(db, clip.game, reading.playerName);
 
-    return {
-      status: 'COMPLETED',
-      clipId: clip.id,
-      markersAdded,
-      markersTotal: deduped.length,
-      framesAnalyzed,
-      detail,
-    };
+    for (const m of existing) {
+      if (isOwnMarker(m) && m.review_state !== 'accepted' && !m.dismissed) db.deleteMarker(m.id);
+    }
+    const source: MarkerSource =
+      clip.game === 'valorant' ? 'valorant_scanner' : clip.game === 'the_finals' ? 'the_finals_event_scan' : 'ow2_scanner';
+    const kept = db.listMarkers({ clipId: clip.id });
+    let markersAdded = 0;
+    for (const ev of markers) {
+      // The user already accepted or removed this event in an earlier scan.
+      // Banners are also read by the end-of-match scan, under another source.
+      const known = kept.some((m) =>
+        m.kind === ev.kind &&
+        (m.source === source
+          ? Math.abs(m.timestamp_sec - ev.timestampSec) <= SAMPLE_STEP_SEC
+          : m.source === 'ow2_event_ocr' && Math.abs(m.timestamp_sec - ev.timestampSec) <= TEXT_EVENT_GAP_SEC),
+      );
+      if (known) continue;
+      db.createMarker({
+        clip_id: clip.id,
+        session_id: clip.session_id,
+        match_id: clip.match_id ?? null,
+        timestamp_sec: ev.timestampSec,
+        end_sec: ev.endSec ?? null,
+        kind: ev.kind,
+        label: ev.label,
+        confidence: ev.confidence,
+        source,
+        dedupe_key: ev.dedupeKey,
+        detector_version: NODE_EVENT_SCANNER_VERSION,
+        review_state: 'suggested',
+        metadata: ev.metadata ?? null,
+      });
+      markersAdded += 1;
+    }
+    db.updateClip(clip.id, { reviewed: true });
+    if (clip.session_id) db.updateSession(clip.session_id, { scan_status: 'completed' });
+
+    const whose = reading.playerName ?? names[0] ?? null;
+    const detail =
+      whose === null && clip.game !== 'overwatch2'
+        ? 'Kills need your in-game name: enter it in Settings (or open the scoreboard once during a match).'
+        : `${reading.kills.length} kills and ${reading.deaths.length} deaths read from the kill feed in ${framesAnalyzed} frames.`;
+    console.log(`[ZeroFrame][EventScanner] ${clip.id} (${clip.game}): ${detail}`);
+    return done('COMPLETED', detail, { markersAdded, markersTotal: markers.length, playerName: whose });
   } catch (err) {
-    if (isGameActive() || signal?.aborted || (err instanceof Error && err.message === 'ABORTED')) {
-      return {
-        status: isGameActive() ? 'DEFERRED_GAME_ACTIVE' : 'CANCELLED',
-        clipId: clip.id,
-        markersAdded: 0,
-        markersTotal: 0,
-        framesAnalyzed,
-        detail: isGameActive()
-          ? 'Node event scan deferred cleanly on game launch.'
-          : 'Node event scan cancelled.',
-      };
+    if (err instanceof AbortedError || stopped()) return interrupted();
+    return done('FAILED', err instanceof Error ? err.message : String(err));
+  } finally {
+    try {
+      fs.rmSync(dir, { recursive: true, force: true });
+    } catch {
+      // the temp folder is cleaned by Windows
     }
-    return {
-      status: 'FAILED',
-      clipId: clip.id,
-      markersAdded: 0,
-      markersTotal: 0,
-      framesAnalyzed,
-      detail: err instanceof Error ? err.message : String(err),
-    };
   }
 }

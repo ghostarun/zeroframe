@@ -1,8 +1,14 @@
 import fs from 'node:fs';
+import path from 'node:path';
 import { Router } from 'express';
 import type { ControllerContext } from '../context.js';
+import { getOutputRoot } from '../paths.js';
 import { computeSmartDiscordEncodePlan } from '../services/exporter.js';
+import { isPathInsideRoot } from '../services/security.js';
+import { isAudioMixPresetId, parseMicCleanupOptions } from '../services/audioCleanup.js';
+import { parseWebcamOverlayRequest } from '../services/webcamComposite.js';
 import { VALID_MONTAGE_PRESETS } from '../services/montage.js';
+import { musicDir, musicFile } from './reelMusic.js';
 import { streamFileWithRange } from './media.js';
 import type {
   AudioMixConfig,
@@ -61,7 +67,11 @@ export function createExportsRouter(ctx: ControllerContext): Router {
         targetMb?: number;
         audioMix?: AudioMixConfig;
         killfeedZoom?: boolean;
+        hudRemix?: boolean;
         watermarkText?: string;
+        micCleanup?: unknown;
+        audioPreset?: unknown;
+        webcamOverlay?: unknown;
       };
       if (!body.clipId) {
         res.status(400).json({ error: 'clipId is required.' });
@@ -86,7 +96,11 @@ export function createExportsRouter(ctx: ControllerContext): Router {
         targetMb: body.targetMb,
         audioMix: body.audioMix,
         killfeedZoom: body.killfeedZoom,
+        hudRemix: body.hudRemix,
         watermarkText: typeof body.watermarkText === 'string' ? body.watermarkText : undefined,
+        micCleanup: body.micCleanup !== undefined ? parseMicCleanupOptions(body.micCleanup) : undefined,
+        audioPreset: isAudioMixPresetId(body.audioPreset) ? body.audioPreset : undefined,
+        webcamOverlay: parseWebcamOverlayRequest(body.webcamOverlay),
       });
       res.json(preview);
     } catch (err) {
@@ -218,6 +232,8 @@ export function createExportsRouter(ctx: ControllerContext): Router {
     try {
       const body = (req.body ?? {}) as {
         title?: string;
+        titleText?: string;
+        music?: { id?: string; volume?: number; game?: number };
         segments?: MontageSegmentInput[];
         preset?: MontagePreset;
         crossfade?: boolean;
@@ -239,8 +255,17 @@ export function createExportsRouter(ctx: ControllerContext): Router {
         return;
       }
 
+      const song = body.music?.id ? musicFile(musicDir(ctx), body.music.id) : null;
+      if (body.music?.id && !song) {
+        res.status(400).json({ error: 'The song is no longer there. Choose another one.' });
+        return;
+      }
+      const level = (v: unknown, d: number) => (Number.isFinite(Number(v ?? NaN)) ? Math.min(1, Math.max(0, Number(v))) : d);
+
       const result = await ctx.montage.createMontageExport({
         title: body.title,
+        titleText: typeof body.titleText === 'string' ? body.titleText : undefined,
+        music: song ? { file: song, volume: level(body.music!.volume, 0.5), game: level(body.music!.game, 0.6) } : undefined,
         segments: body.segments,
         preset,
         crossfade: Boolean(body.crossfade),
@@ -263,7 +288,17 @@ export function createExportsRouter(ctx: ControllerContext): Router {
 
   router.get('/', (req, res) => {
     const clipId = req.query.clipId ? String(req.query.clipId) : undefined;
-    const exportsList = ctx.db.listExports({ clipId });
+    const exportsList = ctx.db.listExports({ clipId }).map((record) => {
+      const clip = ctx.db.getClip(record.clip_id, false);
+      return {
+        ...record,
+        progress_pct: ctx.exporter.getExportProgress(record.id),
+        file_available: record.status === 'completed' && fs.existsSync(record.output_path),
+        clip_title: clip?.title ?? null,
+        game: clip?.game ?? null,
+        map_name: (clip?.match_id && ctx.db.getMatch(clip.match_id)?.map_name) || null,
+      };
+    });
     res.json({ exports: exportsList });
   });
 
@@ -277,7 +312,11 @@ export function createExportsRouter(ctx: ControllerContext): Router {
         targetMb?: number;
         audioMix?: AudioMixConfig;
         killfeedZoom?: boolean;
+        hudRemix?: boolean;
         watermarkText?: string;
+        micCleanup?: unknown;
+        audioPreset?: unknown;
+        webcamOverlay?: unknown;
         dryRun?: boolean;
       };
 
@@ -298,6 +337,10 @@ export function createExportsRouter(ctx: ControllerContext): Router {
         res.status(404).json({ error: `Clip not found: ${body.clipId}` });
         return;
       }
+      if (body.endSec !== undefined && !(Number(body.endSec) > Math.max(0, Number(body.startSec ?? 0)))) {
+        res.status(400).json({ error: 'The end has to be after the start. Choose the part again.' });
+        return;
+      }
 
       const { exportRecord, plan, ffmpegAvailable } = await ctx.exporter.createExportJob(clip, {
         clipId: clip.id,
@@ -307,7 +350,11 @@ export function createExportsRouter(ctx: ControllerContext): Router {
         targetMb: body.targetMb,
         audioMix: body.audioMix,
         killfeedZoom: body.killfeedZoom,
+        hudRemix: body.hudRemix,
         watermarkText: typeof body.watermarkText === 'string' ? body.watermarkText : undefined,
+        micCleanup: body.micCleanup !== undefined ? parseMicCleanupOptions(body.micCleanup) : undefined,
+        audioPreset: isAudioMixPresetId(body.audioPreset) ? body.audioPreset : undefined,
+        webcamOverlay: parseWebcamOverlayRequest(body.webcamOverlay),
         dryRun: body.dryRun,
       });
 
@@ -323,7 +370,51 @@ export function createExportsRouter(ctx: ControllerContext): Router {
       res.status(404).json({ error: `Export not found: ${req.params.id}` });
       return;
     }
-    res.json({ export: record });
+    res.json({ export: { ...record, progress_pct: ctx.exporter.getExportProgress(record.id) } });
+  });
+
+  // Stops FFmpeg and removes the unfinished file. The entry stays, marked as cancelled.
+  router.post('/:id/cancel', async (req, res) => {
+    if (!ctx.db.getExport(req.params.id)) {
+      res.status(404).json({ error: `Export not found: ${req.params.id}` });
+      return;
+    }
+    const cancelled = await ctx.exporter.cancelExport(req.params.id);
+    res.json({ cancelled, export: ctx.db.getExport(req.params.id) });
+  });
+
+  // Deletes the exported file and its entry. The recording it was made from is never touched.
+  router.delete('/:id', (req, res) => {
+    const record = ctx.db.getExport(req.params.id);
+    if (!record) {
+      res.status(404).json({ error: `Export not found: ${req.params.id}` });
+      return;
+    }
+    if (record.status === 'running') {
+      res.status(409).json({ error: 'This export is still running. Cancel it first.' });
+      return;
+    }
+    const exportsDir = path.join(getOutputRoot(ctx.db.getSettings().clipsDir), 'exports');
+    const filePath = path.resolve(record.output_path);
+    // Tidying up the list never deletes a file, also not one that is there again.
+    if (req.query.missingOnly === '1' && fs.existsSync(filePath)) {
+      res.json({ deleted: false, id: record.id, fileDeleted: false });
+      return;
+    }
+    let fileDeleted = false;
+    if (isPathInsideRoot(exportsDir, filePath) && fs.existsSync(filePath)) {
+      try {
+        fs.unlinkSync(filePath);
+        fileDeleted = true;
+      } catch {
+        res.status(409).json({
+          error: 'The file is in use. Nothing was deleted. Close the programs that use it and try again.',
+        });
+        return;
+      }
+    }
+    ctx.db.getRawDatabase().prepare('DELETE FROM exports WHERE id = ?').run(record.id);
+    res.json({ deleted: true, id: record.id, fileDeleted });
   });
 
   router.get('/:id/stream', (req, res) => {
@@ -347,6 +438,13 @@ export function createExportsRouter(ctx: ControllerContext): Router {
     const record = ctx.db.getExport(req.params.id);
     if (!record) {
       res.status(404).json({ error: `Export not found: ${req.params.id}` });
+      return;
+    }
+    if (record.status !== 'completed') {
+      res.status(409).json({
+        copied: false,
+        error: `Export is not ready to copy (status: ${record.status}).`,
+      });
       return;
     }
     try {

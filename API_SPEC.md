@@ -53,7 +53,7 @@
   "title": "OW2 3K Push on King's Row",
   "game": "overwatch2",
   "source_type": "replay",
-  "file_path": "C:\\Users\\tarun\\Videos\\ZeroFrame\\Replay_2026-12-12_10-14-00.mkv",
+  "file_path": "C:\\Users\\you\\Videos\\ZeroFrame\\Replay_2026-12-12_10-14-00.mkv",
   "duration_sec": 120,
   "width": 1920,
   "height": 1080,
@@ -97,7 +97,7 @@
   "id": "exp_abc123",
   "clip_id": "clip_abc123",
   "preset": "discord_10mb",
-  "output_path": "C:\\Users\\tarun\\Videos\\ZeroFrame\\exports\\clip_abc123_discord_10mb.mp4",
+  "output_path": "C:\\Users\\you\\Videos\\ZeroFrame\\exports\\clip_abc123_discord_10mb.mp4",
   "status": "completed",
   "target_mb": 10,
   "actual_mb": 9.42,
@@ -169,7 +169,7 @@ Returns full capture backend state, active mode, active game profile, 4-track au
     "warnings": []
   },
   "storage": {
-    "clipsDir": "C:\\Users\\tarun\\Videos\\ZeroFrame",
+    "clipsDir": "C:\\Users\\you\\Videos\\ZeroFrame",
     "usedBytes": 1824522240,
     "usedGb": 1.7,
     "maxStorageGb": 30,
@@ -200,7 +200,7 @@ Streams real-time controller events as `event: <type>\ndata: <json>\n\n`:
 - `status.changed` — mode, game profile, connection, or stream change
 - `replay.saving` — immediate hotkey feedback (`<100 ms`)
 - `replay.saved` — async `ReplayBufferSaved` completion with clip metadata & `saveDurationMs`
-- `bookmark.created` — F9 or UI bookmark added
+- `bookmark.created` — bookmark added with the shortcut or in Studio
 - `hype.detected` / `hype.merged` / `hype.cooldown_suppressed`
 - `audio.health` — 4-track audio warning/recovery
 - `quota.purged` — unpinned segments auto-purged to stay within `maxStorageGb`
@@ -214,7 +214,7 @@ Streams real-time controller events as `event: <type>\ndata: <json>\n\n`:
 
 #### `POST /api/capture/mode`
 Switches between `"competitive_replay"` and `"full_match"`.
-- **Body:** `{ "mode": "competitive_replay" | "full_match" }` (or `{ "toggle": true }` for `F10` hotkey)
+- **Body:** `{ "mode": "competitive_replay" | "full_match" }` (or `{ "toggle": true }` for the capture mode shortcut)
 - **Response `200`:** `{ "mode": "...", "status": { ...CaptureStatus }, "session": { ...Session } }`
 
 #### `POST /api/capture/save-replay`
@@ -224,7 +224,7 @@ Triggers async replay buffer save and waits for actual `ReplayBufferSaved` compl
 
 #### `POST /api/capture/bookmark`
 Adds a durable timestamped `bookmark` marker (and optionally triggers a replay save / pins active segment).
-- **Body (optional):** `{ "clipId": "clip_...", "timestampSec": 45.2, "label": "F9 Bookmark", "saveReplay": false }`
+- **Body (optional):** `{ "clipId": "clip_...", "timestampSec": 45.2, "label": "Bookmark", "saveReplay": false }`
 - **Response `201`:** `{ "marker": { ...Marker }, "clip": { ...Clip | null } }`
 
 #### `POST /api/capture/hype-event`
@@ -289,6 +289,80 @@ Toggles or explicitly sets `pinned` (pinned clips are ALWAYS protected from stor
 #### `POST /api/clips/:id/scan`
 Triggers the **idle-only** post-match OW2 Killfeed Auto-Tagger (`zeroframe/scanner/ow2_killfeed_scanner.py --idle-only`). If a protected game (`Overwatch.exe`, `VALORANT-Win64-Shipping.exe`, `Marvel-Win64-Shipping.exe`) is running, the scanner refuses to run and returns `status: "DEFERRED_GAME_ACTIVE"`.
 - **Response `200` / `202`:** `{ "status": "COMPLETED" | "DEFERRED_GAME_ACTIVE" | "FAILED", "clipId": "...", "markersAdded": 4, "activeGames": [], "detail": "..." }`
+
+#### `GET /api/clips/:id/thumb`
+One frame as JPEG. Query: `t` (second), `w` (120 to 2560, default 320), `pick=1` (look near `t` for a bright, sharp picture).
+Up to `w=640` it is a quick keyframe. Above that it is the exact frame (the keyframe with `pick=1`, or when decoding takes over 5 s), scaled with Lanczos and never wider than the recording.
+`202` while a game runs and the picture was not made before.
+
+### Clips Shelf (v10)
+
+One list of what is worth watching: moments found in recordings, spans the player kept, and saved replay files. Reading never writes and never starts FFmpeg.
+
+```ts
+type ShelfClip = {
+  id: string;             // 'k:<favoriteId>' kept span, 'n:<momentId>' found moment, 'f:<clipId>' replay or added file
+  kind: 'span' | 'file';
+  state: 'new' | 'kept';  // files are always kept
+  death: boolean;
+  matchId: string | null; clipId: string;
+  startSec: number; endSec: number;   // inside the recording
+  matchOffsetSec: number; // where the recording starts inside its match; negative when the match starts later in the recording
+  hits: number[];         // seconds of the kills or other events; two in the same second are one entry
+  markerIds: string[];
+  autoLabel: string; name: string | null; note: string; tags: string[]; pinned: boolean; score: number;
+  game: string; mapName: string | null; hero: string | null; result: string | null;
+  playedAt: string; createdAt: string; mediaAvailable: boolean;
+  exports: { id: string; preset: string; outputPath: string; actualMb: number | null; createdAt: string }[];
+};
+```
+
+- Events up to 10 s apart are one moment (45 s at most). Deaths and the play of the game stand alone. Dismissed, rejected and untrusted marks are left out.
+- A kept span is a row in `favorites`: stars of older versions are kept clips, and cleanup protects them the same way.
+- Found moments keep their id after a restart and after the match is read again.
+- Errors: `{ error, code }`, `error` is a sentence for people.
+
+#### `GET /api/shelf?matchId=&state=new|kept|all&deaths=1&limit=`
+`{ clips }`, newest match first. Deaths nobody kept are only listed with `deaths=1`.
+
+#### `GET /api/shelf/counts`
+`{ byMatch: { [matchId]: { new, kept } }, newTotal, keptTotal }`, equal to the list without `deaths=1`.
+
+#### `POST /api/shelf/keep`
+`{ items: [{ id } | { clipId, startSec, endSec, label?, name?, note?, tags?, markerIds? }] }` -> `{ clips }`. All or nothing.
+
+#### `PATCH /api/shelf/:id`
+`{ name?, note?, tags?, pinned?, startSec?, endSec? }` -> `{ clip }`. `409 not_kept` for a found moment, `409 same_range` when another kept span has exactly this range.
+
+#### `POST /api/shelf/unkeep`
+`{ ids }` -> `{ clips, undo }`. Found moments go back to `new`; a cut made by hand is removed.
+
+#### `POST /api/shelf/drop`
+`{ ids }` -> `{ undo }`. Found moments are dismissed, kept spans removed. The recording is never touched. `f:` files go to the deleted folder (`403 canary_read_only` in a read-only library, `409 file_locked` while in use).
+
+#### `POST /api/shelf/undo`
+`{ undo }` -> `{ undone: true }`. Puts back exactly what `drop` or `unkeep` changed, with notes and tags. Works once, for the last 100 changes.
+
+#### `POST /api/shelf/autoname`
+`{ ids }` -> `{ clips }`. Names kept clips by moment, map and hero ("Triple kill on Ilios as Ana"). Found moments are left out.
+
+SSE: `shelf.updated` `{ change, ids }` after every change.
+
+### Background Pictures (v10)
+
+Stored in the state folder of ZeroFrame, so they also work in a read-only library.
+
+#### `GET /api/look/backgrounds`
+`{ items: [{ id, width, height, bytes, createdAt }], rules: { minWidth, minHeight, maxBytes, types, maxItems } }`
+
+#### `POST /api/look/backgrounds`
+The picture as raw body with `Content-Type: image/*`. Type and size are read from its bytes. `201 { item }` or `400 { error, code: 'too_small' | 'too_big' | 'wrong_type' | 'broken' | 'too_many' }`. A side longer than 16384 pixels is `too_big`.
+
+#### `GET /api/look/backgrounds/:id/image`
+The picture, cached for a year.
+
+#### `DELETE /api/look/backgrounds/:id`
+`{ deleted: true, id }`
 
 ---
 

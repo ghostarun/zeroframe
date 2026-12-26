@@ -9,30 +9,38 @@
   - Integrity checksums:   release\ZeroFrame-Dist\SHA256SUMS.txt
 #>
 param(
-    [string]$Version = "7.5.0",
+    [string]$Version = "7.6.0",
     [switch]$SkipInstaller,
     [switch]$UpdateLiveRelease,
-    [switch]$SkipTests
+    [switch]$SkipTests,
+    [switch]$AllowWhileGameOpen,
+    # Where the desktop source and the release folder are, if not in this repository
+    [string]$DesktopDir,
+    [string]$ReleaseDir
 )
 
 $ErrorActionPreference = 'Stop'
 
-# 1. Gaming safety gate: NEVER build while Overwatch 2, Valorant, THE FINALS, or Marvel Rivals is running
-$activeGames = Get-Process -ErrorAction SilentlyContinue | Where-Object {
-    $_.ProcessName -match '^(Overwatch|VALORANT-Win64-Shipping|Discovery|Discovery-e|Discovery-d|Discovery-Win64-Shipping|Marvel-Win64-Shipping)$'
-}
-if ($activeGames) {
-    throw "Refusing to build while a competitive game is running: $($activeGames.ProcessName -join ', ')"
+# 1. Gaming safety gate: NEVER build while Overwatch 2, Valorant, THE FINALS, or Marvel Rivals is running (unless explicitly overridden)
+if (-not $AllowWhileGameOpen) {
+    $activeGames = Get-Process -ErrorAction SilentlyContinue | Where-Object {
+        $_.ProcessName -match '^(Overwatch|VALORANT-Win64-Shipping|Discovery|Discovery-e|Discovery-d|Discovery-Win64-Shipping|Marvel-Win64-Shipping)$'
+    }
+    if ($activeGames) {
+        throw "Refusing to build while a competitive game is running: $($activeGames.ProcessName -join ', ')"
+    }
 }
 
 $scriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
 $zeroframeRoot = (Resolve-Path (Join-Path $scriptDir '..')).Path
 $workspaceRoot = (Resolve-Path (Join-Path $zeroframeRoot '..')).Path
-$desktopProj = Join-Path $workspaceRoot 'desktop-apps\ZeroFrameDesktop\ZeroFrame.csproj'
-$issFile = Join-Path $workspaceRoot 'desktop-apps\ZeroFrameDesktop\ZeroFrame-Setup.iss'
-$stageDir = Join-Path $workspaceRoot 'release\ZeroFrame-Stage'
-$distDir = Join-Path $workspaceRoot 'release\ZeroFrame-Dist'
-$liveDir = Join-Path $workspaceRoot 'release\ZeroFrame'
+if (-not $DesktopDir) { $DesktopDir = Join-Path $zeroframeRoot 'desktop' }
+if (-not $ReleaseDir) { $ReleaseDir = Join-Path $zeroframeRoot 'release' }
+$desktopProj = Join-Path $DesktopDir 'ZeroFrame.csproj'
+$issFile = Join-Path $DesktopDir 'ZeroFrame-Setup.iss'
+$stageDir = Join-Path $ReleaseDir 'ZeroFrame-Stage'
+$distDir = Join-Path $ReleaseDir 'ZeroFrame-Dist'
+$liveDir = Join-Path $ReleaseDir 'ZeroFrame'
 
 Write-Host "=== ZeroFrame v$Version Friends Beta Packager ==="
 Write-Host "Workspace: $workspaceRoot"
@@ -180,6 +188,9 @@ Copy-Item (Join-Path $zeroframeRoot 'controller\dist') (Join-Path $appCtrlDir 'd
 # Remove compiled test files from shipped distribution
 $distTestDir = Join-Path $appCtrlDir 'dist\test'
 if (Test-Path $distTestDir) { Remove-Item $distTestDir -Recurse -Force }
+# Tools for development only
+$distToolsDir = Join-Path $appCtrlDir 'dist\src\tools'
+if (Test-Path $distToolsDir) { Remove-Item $distToolsDir -Recurse -Force }
 
 Push-Location $appCtrlDir
 try {
@@ -195,12 +206,11 @@ try {
 Copy-Item (Join-Path $zeroframeRoot 'studio\dist\*') $appStudioDist -Recurse -Force
 
 # Copy OBS profiles, WinRT OCR worker, optional scanners, and gamer guides
-Copy-Item (Join-Path $zeroframeRoot 'profiles\*') $appProfilesDir -Recurse -Force
+Copy-Item (Join-Path $zeroframeRoot 'profiles\*') $appProfilesDir -Recurse -Force -Exclude 'ZeroFrame-LAN-SRT' # that one names the PCs of one home network
 Copy-Item (Join-Path $zeroframeRoot 'scripts\ow2-ocr-worker.ps1') $appScriptsDir -Force
 Copy-Item (Join-Path $zeroframeRoot 'scanner\ow2_killfeed_scanner.py') $appScannerDir -Force
 Copy-Item (Join-Path $zeroframeRoot 'scanner\valorant_event_scanner.py') $appScannerDir -Force
 Copy-Item (Join-Path $zeroframeRoot 'FRIENDS-BETA-SETUP.md') $stageDir -Force
-Copy-Item (Join-Path $zeroframeRoot 'README.md') $stageDir -Force
 
 # Write third-party open-source attribution notices for bundled runtimes (Node.js, FFmpeg, WebView2)
 $nodeVerStr = (& $nodeSrc -v).Trim()
@@ -222,6 +232,9 @@ ZeroFrame v$Version — Third-Party Software Notices
 
 4. obs-websocket-js, Express, React, Vite, Lucide Icons
    License: MIT / ISC Licenses
+
+5. .NET Runtime and Windows Forms
+   License: MIT License (https://github.com/dotnet/runtime/blob/main/LICENSE.TXT)
 "@
 Set-Content -Path (Join-Path $stageDir 'THIRD-PARTY-NOTICES.txt') -Value $noticesText -Encoding UTF8
 
@@ -268,7 +281,8 @@ if (-not $SkipInstaller) {
 
 # 8. Generate SHA256SUMS.txt
 $hashLines = @()
-foreach ($artifact in @($setupPath, $zipPath)) {
+$addons = @(Get-ChildItem $distDir -Filter 'ZeroFrame-OBS-Addon-*.exe' | ForEach-Object FullName)
+foreach ($artifact in @($setupPath, $zipPath) + $addons) {
     if (Test-Path $artifact) {
         $h = (Get-FileHash -Path $artifact -Algorithm SHA256).Hash.ToLowerInvariant()
         $hashLines += "$h  $(Split-Path -Leaf $artifact)"
@@ -279,7 +293,7 @@ Set-Content -Path $shaPath -Value ($hashLines -join "`r`n") -Encoding ASCII
 Write-Host "`n=== SHA256SUMS.txt ==="
 Get-Content $shaPath
 
-# 9. Optionally update Tarun's live release\ZeroFrame folder
+# 9. Optionally update the live release\ZeroFrame folder
 if ($UpdateLiveRelease) {
     Write-Host "`nUpdating live release\ZeroFrame from staged self-contained build..."
     Get-Process ZeroFrame -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue

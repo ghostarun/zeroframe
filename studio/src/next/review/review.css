@@ -1,0 +1,22 @@
+@scope (.zn) to (.zf-old){
+.rv-no{font-weight:400}
+.rv-h{font:500 1.05rem var(--head)}
+.rv-why{display:flex;flex-wrap:wrap;gap:.35rem}
+.rv-why button{display:flex;align-items:center;gap:.45rem;height:2rem;padding:0 .7rem 0 .4rem;border-radius:.35rem;background:var(--h1);white-space:nowrap}.rv-why button:not(:has(kbd)){padding-left:.7rem}
+.rv-why button:hover{background:var(--h2)}.rv-why button.on{background:var(--ac);color:var(--on-ac)}.rv-why button.on kbd{background:rgba(0,0,0,.16);color:inherit}
+.rv-why input[type=text]{height:2rem;width:8.5rem;padding:0 .6rem;background:none}.rv-why input[type=text]:focus{background:var(--h1)}
+.rv-start{flex-direction:row;align-items:center;gap:1rem;padding-top:.8rem}.rv-start p{flex:1;color:var(--dim);line-height:1.4}.rv-start .lk{color:var(--ink)}
+.rv-row b{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font:500 1.05rem var(--head)}.rv-row{gap:.6rem}
+
+.rv-sheet{max-height:min(46rem,90vh)!important}
+.rv-sheet .sh-top .chips{margin-right:.5rem}
+.rv-body{flex:1;min-height:0;padding:0 1.4rem}
+.rv-lead{padding:.1rem 0 .8rem}
+.rv-p{display:flex;align-items:center;gap:1.1rem;width:100%;padding:.65rem .7rem;margin:0 -.7rem;width:calc(100% + 1.4rem);border-radius:.45rem}.rv-p:hover{background:var(--h1)}.rv-p:focus-visible{outline-offset:-2px}
+.rv-pic{position:relative;flex:none;width:8.4rem;aspect-ratio:16/9;border-radius:.35rem;overflow:hidden;background:var(--h1)}.rv-pic img{width:100%;height:100%;object-fit:cover;display:block}
+.rv-pic i{position:absolute;inset:0;display:grid;place-items:center;font-size:1.7rem;color:#fff;opacity:0;background:rgba(0,0,0,.35)}.rv-p:hover .rv-pic i,.rv-p:focus-visible .rv-pic i{opacity:1}
+.rv-t{flex:1;min-width:0;display:grid;gap:.1rem;line-height:1.35}.rv-t b{font:500 1.2rem var(--head)}.rv-t>*{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.rv-q{font-size:.95rem}.rv-q:before{content:"\201C"}.rv-q:after{content:"\201D"}
+.rv-n{flex:none;width:9rem;display:grid;grid-template-columns:auto 1fr;align-items:baseline;gap:.15rem .55rem;white-space:nowrap}.rv-n b{font:400 2rem/1.1 var(--head);font-variant-numeric:tabular-nums}.rv-n i{grid-column:1/-1;height:.3rem;border-radius:.15rem;background:var(--ac)}
+.rv-none{padding:.6rem 0 1.6rem;max-width:34rem;line-height:1.5}
+.rv-sheet .sh-foot{border-top:1px solid var(--line);padding:.9rem 1.4rem}
+}

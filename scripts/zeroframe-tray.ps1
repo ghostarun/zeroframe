@@ -7,7 +7,7 @@
     Zero in-game overlays, zero Chromium processes while gaming — lets you close
     Clip Studio completely (0 MB browser RAM) while keeping 1-click access to:
       - Open Clip Studio
-      - Save Replay (F8)
+      - Save Replay
       - Toggle Competitive / Full-Match
       - Toggle Game Watcher
       - Exit ZeroFrame Cleanly
@@ -176,7 +176,7 @@ $miHeader = New-Object System.Windows.Forms.ToolStripMenuItem("ZeroFrame v4 — 
 $miHeader.Enabled = $false
 
 $miOpenStudio = New-Object System.Windows.Forms.ToolStripMenuItem("Open Clip Studio")
-$miSaveReplay = New-Object System.Windows.Forms.ToolStripMenuItem("Save Replay (F8)")
+$miSaveReplay = New-Object System.Windows.Forms.ToolStripMenuItem("Save Replay")
 $miToggleMode = New-Object System.Windows.Forms.ToolStripMenuItem("Toggle Competitive / Full-Match")
 $miToggleWatcher = New-Object System.Windows.Forms.ToolStripMenuItem("Toggle Game Watcher")
 $miToggleWatcher.CheckOnClick = $false

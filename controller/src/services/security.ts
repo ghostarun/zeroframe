@@ -84,7 +84,7 @@ export function isAllowedLoopbackHostHeader(hostHeader: string | undefined): boo
 /**
  * Allows loopback, RFC 1918 private LAN IPv4, Tailscale CGNAT (100.64.0.0/10),
  * IPv6 ULA/Tailscale (fc00::/7), Tailscale MagicDNS (*.ts.net), local mDNS (*.local / *.lan / *.home.arpa),
- * and single-label homelab hostnames (e.g. `tarun-legion-ubuntu`, `thinkstation-p3`).
+ * and single-label homelab hostnames (e.g. `my-second-pc`).
  * Blocks public IPs, cloud metadata (169.254.169.254), decimal/hex IP tricks, and public domains.
  */
 export function isAllowedLocalLanOrTailscaleHost(rawHost: string): boolean {
@@ -130,7 +130,7 @@ export function isAllowedLocalLanOrTailscaleHost(rawHost: string): boolean {
     return true;
   }
 
-  // Single-label local homelab hostnames (e.g. tarun-legion-ubuntu, thinkstation-p3)
+  // Single-label local homelab hostnames (e.g. my-second-pc)
   if (!host.includes('.')) {
     if (host === 'metadata') return false;
     return /^[a-z][a-z0-9-]{0,62}$/.test(host);
@@ -174,7 +174,7 @@ export function validateSrtHost(
 ): { ok: true; host: string } | { ok: false; error: string } {
   const host = String(rawHost ?? '').trim();
   if (!host) {
-    return { ok: false, error: 'SRT host is required.' };
+    return { ok: false, error: 'Enter the address of the PC that receives the stream first.' };
   }
   if (/[\s/?#@:\\]/.test(host)) {
     return {

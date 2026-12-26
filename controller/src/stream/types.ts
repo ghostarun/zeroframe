@@ -159,6 +159,7 @@ export interface StreamState {
   overlayFx: StreamOverlayFxEvent | null;
   macros: StreamMacro[];
   lastMacroRun: StreamMacroRunRecord | null;
+  /** Overlay pages open inside OBS. Studio's own page and the phone deck do not count. */
   connectedClients: number;
   updatedAt: number;
 }

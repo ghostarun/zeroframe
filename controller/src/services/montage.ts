@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { getCacheRoot, getOutputRoot } from '../paths.js';
 import type { ZeroFrameDB } from '../db.js';
 import type {
   AudioMixConfig,
@@ -36,7 +37,11 @@ export interface BuildFfmpegMontageOptions {
     endSec: number;
     label?: string;
     audioTrackCount?: number;
+    speed?: number;
   }>;
+  /** A text file with the title: its words never become part of the command. */
+  titleFile?: string;
+  music?: { file: string; volume: number; game: number };
   outputPath: string;
   preset: MontagePreset;
   crossfade?: boolean;
@@ -51,7 +56,7 @@ export interface BuildFfmpegMontageOptions {
 }
 
 export interface ComputeMontageMetricsInput {
-  segments: Array<{ startSec: number; endSec: number }>;
+  segments: Array<{ startSec: number; endSec: number; speed?: number }>;
   preset: MontagePreset;
   crossfade?: boolean;
   crossfadeDurationSec?: number;
@@ -79,6 +84,12 @@ export interface MontageMetrics {
   smartDiscordPlan: SmartDiscordPlan | null;
 }
 
+const speedOf = (v: unknown): number => { const n = Number(v ?? 1); return Number.isFinite(n) && n > 0 ? Math.min(2, Math.max(0.5, n)) : 1; };
+/** The colon of a drive letter and the backslashes have a meaning in a filter. */
+const filterPath = (p: string): string => `'${p.replaceAll('\\', '/').replaceAll(':', '\\:').replaceAll("'", "'\\\\\\''")}'`;
+const TITLE_SEC = 2.6;
+const TITLE_FONT = path.join(process.env.WINDIR || 'C:\\Windows', 'Fonts', 'segoeuib.ttf');
+
 function clampCrossfadeSec(
   durations: number[],
   crossfade: boolean,
@@ -92,7 +103,7 @@ function clampCrossfadeSec(
 }
 
 export function computeMontageMetrics(input: ComputeMontageMetricsInput): MontageMetrics {
-  const durations = input.segments.map((s) => Math.max(0.5, Number((s.endSec - s.startSec).toFixed(2))));
+  const durations = input.segments.map((s) => Math.max(0.5, Number(((s.endSec - s.startSec) / speedOf(s.speed)).toFixed(2))));
   const segmentCount = durations.length;
   const rawDurationSec = Number(durations.reduce((acc, d) => acc + d, 0).toFixed(2));
   const useCrossfade = Boolean(input.crossfade) && segmentCount >= 2;
@@ -217,7 +228,7 @@ export function buildFfmpegMontageArgs(opts: BuildFfmpegMontageOptions): string[
     const start = Math.max(0, Number(seg.startSec));
     const end = Math.max(start + 0.5, Number(seg.endSec));
     const dur = Number((end - start).toFixed(2));
-    segDurations.push(dur);
+    segDurations.push(Number((dur / speedOf(seg.speed)).toFixed(2)));
     args.push('-ss', start.toFixed(2), '-t', dur.toFixed(2), '-i', seg.filePath);
   }
 
@@ -234,6 +245,9 @@ export function buildFfmpegMontageArgs(opts: BuildFfmpegMontageOptions): string[
 
   for (let i = 0; i < opts.segments.length; i += 1) {
     const durStr = segDurations[i].toFixed(3);
+    const speed = speedOf(opts.segments[i].speed);
+    const pace = speed === 1 ? '' : `setpts=(PTS-STARTPTS)/${speed},`;
+    const tempo = speed === 1 ? '' : `atempo=${speed},`;
     const segTrackCount =
       opts.segments[i].audioTrackCount !== undefined && Number.isFinite(opts.segments[i].audioTrackCount)
         ? Math.max(0, Math.floor(opts.segments[i].audioTrackCount!))
@@ -242,14 +256,14 @@ export function buildFfmpegMontageArgs(opts: BuildFfmpegMontageOptions): string[
     // ZF-04: Video normalization + exact duration lock via tpad + trim
     if (opts.preset === 'shorts_9x16') {
       filterChains.push(
-        `[${i}:v:0]split=2[fg_src_${i}][bg_src_${i}]`,
-        `[bg_src_${i}]scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,boxblur=24:6[bg_${i}]`,
+        `[${i}:v:0]${pace}split=2[fg_src_${i}][bg_src_${i}]`,
+        `[bg_src_${i}]scale=270:480:force_original_aspect_ratio=increase,crop=270:480,boxblur=6:6,scale=1080:1920[bg_${i}]`,
         `[fg_src_${i}]scale=1080:-2[fg_${i}]`,
         `[bg_${i}][fg_${i}]overlay=(W-w)/2:(H-h)/2,fps=${targetFps},setsar=1,format=yuv420p,tpad=stop_mode=clone:stop_duration=0.5,trim=0:${durStr},setpts=PTS-STARTPTS[v${i}]`,
       );
     } else {
       filterChains.push(
-        `[${i}:v:0]scale=${targetWidth}:${targetHeight}:force_original_aspect_ratio=decrease,pad=${targetWidth}:${targetHeight}:(ow-iw)/2:(oh-ih)/2,fps=${targetFps},setsar=1,format=yuv420p,tpad=stop_mode=clone:stop_duration=0.5,trim=0:${durStr},setpts=PTS-STARTPTS[v${i}]`,
+        `[${i}:v:0]${pace}scale=${targetWidth}:${targetHeight}:force_original_aspect_ratio=decrease,pad=${targetWidth}:${targetHeight}:(ow-iw)/2:(oh-ih)/2,fps=${targetFps},setsar=1,format=yuv420p,tpad=stop_mode=clone:stop_duration=0.5,trim=0:${durStr},setpts=PTS-STARTPTS[v${i}]`,
       );
     }
 
@@ -277,16 +291,16 @@ export function buildFfmpegMontageArgs(opts: BuildFfmpegMontageOptions): string[
         }
         if (activeTrackLabels.length === 1) {
           filterChains.push(
-            `${activeTrackLabels[0]}aresample=48000,aformat=sample_fmts=fltp:channel_layouts=stereo,apad=pad_dur=0.5,atrim=0:${durStr},asetpts=PTS-STARTPTS[a${i}]`,
+            `${activeTrackLabels[0]}${tempo}aresample=48000,aformat=sample_fmts=fltp:channel_layouts=stereo,apad=pad_dur=0.5,atrim=0:${durStr},asetpts=PTS-STARTPTS[a${i}]`,
           );
         } else if (activeTrackLabels.length > 1) {
           filterChains.push(
-            `${activeTrackLabels.join('')}amix=inputs=${activeTrackLabels.length}:duration=longest:dropout_transition=0:normalize=0,aresample=48000,aformat=sample_fmts=fltp:channel_layouts=stereo,apad=pad_dur=0.5,atrim=0:${durStr},asetpts=PTS-STARTPTS[a${i}]`,
+            `${activeTrackLabels.join('')}amix=inputs=${activeTrackLabels.length}:duration=longest:dropout_transition=0:normalize=0,${tempo}aresample=48000,aformat=sample_fmts=fltp:channel_layouts=stereo,apad=pad_dur=0.5,atrim=0:${durStr},asetpts=PTS-STARTPTS[a${i}]`,
           );
         }
       } else {
         filterChains.push(
-          `[${i}:a:0]aresample=48000,aformat=sample_fmts=fltp:channel_layouts=stereo,apad=pad_dur=0.5,atrim=0:${durStr},asetpts=PTS-STARTPTS[a${i}]`,
+          `[${i}:a:0]${tempo}aresample=48000,aformat=sample_fmts=fltp:channel_layouts=stereo,apad=pad_dur=0.5,atrim=0:${durStr},asetpts=PTS-STARTPTS[a${i}]`,
         );
       }
     }
@@ -335,6 +349,24 @@ export function buildFfmpegMontageArgs(opts: BuildFfmpegMontageOptions): string[
         finalVideoMap = '[vout]';
         finalAudioMap = '';
       }
+    }
+  }
+
+  if (opts.titleFile) {
+    const fade = `if(lt(t\\,0.3)\\,t/0.3\\,if(lt(t\\,${TITLE_SEC - 0.5})\\,1\\,max(0\\,(${TITLE_SEC}-t)/0.5)))`;
+    filterChains.push(`${finalVideoMap}drawtext=fontfile=${filterPath(TITLE_FONT)}:textfile=${filterPath(opts.titleFile)}:expansion=none:fontcolor=white:fontsize=w/18:borderw=4:bordercolor=black@0.55:x=(w-text_w)/2:y=(h-text_h)/2:alpha='${fade}'[vtitle]`);
+    finalVideoMap = '[vtitle]';
+  }
+  if (opts.music) {
+    const total = metrics.totalDurationSec;
+    args.push('-stream_loop', '-1', '-i', opts.music.file);
+    const fadeAt = Math.max(0, total - 2).toFixed(2);
+    filterChains.push(`[${n}:a:0]aresample=48000,aformat=sample_fmts=fltp:channel_layouts=stereo,volume=${opts.music.volume.toFixed(2)},atrim=0:${total.toFixed(2)},asetpts=PTS-STARTPTS,afade=t=out:st=${fadeAt}:d=${Math.min(2, total).toFixed(2)}[song]`);
+    if (finalAudioMap) {
+      filterChains.push(`${finalAudioMap}volume=${opts.music.game.toFixed(2)}[game]`, '[game][song]amix=inputs=2:duration=first:dropout_transition=0:normalize=0,alimiter=limit=0.95[amusic]');
+      finalAudioMap = '[amusic]';
+    } else {
+      finalAudioMap = '[song]';
     }
   }
 
@@ -389,6 +421,7 @@ export function buildFfmpegMontageArgs(opts: BuildFfmpegMontageOptions): string[
 }
 
 interface ResolvedSegmentInternal extends ResolvedMontageSegment {
+  speed: number;
   audioTrackCount: number;
   width: number;
   height: number;
@@ -450,6 +483,7 @@ export class MontageService {
           durationSec: Number((endSec - startSec).toFixed(2)),
           label: seg.label?.trim() || `Highlight #${i + 1}`,
           audioTrackCount: 4,
+          speed: speedOf(seg.speed),
           width: 1920,
           height: 1080,
           fps: 60,
@@ -469,6 +503,7 @@ export class MontageService {
         endSec: Number(clampedEnd.toFixed(2)),
         durationSec: Number(Math.max(0.5, clampedEnd - safeStart).toFixed(2)),
         label: seg.label?.trim() || `${clip.title} (${safeStart.toFixed(1)}s–${clampedEnd.toFixed(1)}s)`,
+        speed: speedOf(seg.speed),
         audioTrackCount: Array.isArray(clip.audio_tracks) ? clip.audio_tracks.length : 4,
         width: clip.width || 1920,
         height: clip.height || 1080,
@@ -491,7 +526,7 @@ export class MontageService {
   }
 
   private toPublicSegments(resolved: ResolvedSegmentInternal[]): ResolvedMontageSegment[] {
-    return resolved.map(({ audioTrackCount: _a, width: _w, height: _h, fps: _f, ...rest }) => rest);
+    return resolved.map(({ audioTrackCount: _a, width: _w, height: _h, fps: _f, speed: _s, ...rest }) => rest);
   }
 
   async planMontage(req: CreateMontageRequest): Promise<{
@@ -507,7 +542,7 @@ export class MontageService {
 
     const { resolved } = this.resolveSegments(req.segments, false);
     const settings = this.db.getSettings();
-    const exportsDir = path.join(settings.clipsDir, 'exports');
+    const exportsDir = path.join(getOutputRoot(settings.clipsDir), 'exports');
     const safeTitle = (req.title?.trim() || 'Highlight_Montage').replace(/[^a-zA-Z0-9_-]/g, '_');
     const outputPath = path.join(exportsDir, `Montage_${safeTitle}_${req.preset}.mp4`);
     const dims = this.deriveMaxSourceDims(resolved);
@@ -557,7 +592,7 @@ export class MontageService {
 
     const { resolved, clips } = this.resolveSegments(req.segments, true);
     const settings = this.db.getSettings();
-    const exportsDir = path.join(settings.clipsDir, 'exports');
+    const exportsDir = path.join(getOutputRoot(settings.clipsDir), 'exports');
     const safeTitle = (req.title?.trim() || 'Highlight_Montage').replace(/[^a-zA-Z0-9_-]/g, '_');
     const outputPath = path.join(exportsDir, `Montage_${safeTitle}_${req.preset}_${Date.now()}.mp4`);
     const dims = this.deriveMaxSourceDims(resolved);
@@ -571,6 +606,15 @@ export class MontageService {
     });
 
     const audioMix: AudioMixConfig = req.audioMix ?? { mode: 'passthrough_track1' };
+    const words = (req.titleText ?? '').replace(/[\u0000-\u001f]+/g, ' ').trim().slice(0, 60);
+    let titleFile: string | undefined;
+    if (words && !req.dryRun && fs.existsSync(TITLE_FONT)) {
+      const dir = path.join(getCacheRoot(settings.clipsDir), 'titles');
+      fs.mkdirSync(dir, { recursive: true });
+      for (const f of fs.readdirSync(dir)) if (Date.now() - fs.statSync(path.join(dir, f)).mtimeMs > 7 * 86_400_000) fs.rmSync(path.join(dir, f), { force: true });
+      titleFile = path.join(dir, `${Date.now()}.txt`);
+      fs.writeFileSync(titleFile, words, 'utf8');
+    }
     const ffmpegEnv = await this.exporter.detectFfmpeg();
     const baseOpts: BuildFfmpegMontageOptions = {
       segments: resolved,
@@ -579,6 +623,8 @@ export class MontageService {
       crossfade: metrics.crossfade,
       crossfadeDurationSec: metrics.crossfadeDurationSec,
       audioMix,
+      titleFile,
+      music: req.music,
       smartPlan: metrics.smartDiscordPlan,
       useNvenc: ffmpegEnv.nvenc,
       hwEncoder: ffmpegEnv.hwEncoder,
@@ -603,7 +649,7 @@ export class MontageService {
     const initialError = !ffmpegEnv.installed
       ? 'FFmpeg is not installed on PATH. Install FFmpeg (e.g. winget install Gyan.FFmpeg) to execute montage exports; exact FFmpeg filtergraph command was generated.'
       : !allSourcesExist
-        ? 'One or more source media files are not present on disk (demo/mock clip); montage export plan saved.'
+        ? 'One or more video files are missing, so nothing was exported.'
         : null;
 
     const primaryClipId = clips[0].id;
@@ -647,7 +693,16 @@ export class MontageService {
 
     if (canExecute) {
       fs.mkdirSync(exportsDir, { recursive: true });
-      this.exporter.runFfmpegInBackground(record.id, outputPath, ffmpegArgs, fallbackCpuArgs);
+      this.exporter.runFfmpegInBackground(
+        record.id,
+        outputPath,
+        ffmpegArgs,
+        fallbackCpuArgs,
+        { targetSizeMb: metrics.targetMb, videoBitrateKbps: metrics.videoKbps, retryAttempted: false },
+        metrics.totalDurationSec,
+      );
+      // While a game is open it is waiting by now.
+      Object.assign(record, this.db.getExport(record.id), { ffmpeg_args: ffmpegArgs, ffmpeg_command: ffmpegCommand });
     }
 
     return {

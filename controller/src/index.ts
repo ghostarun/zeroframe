@@ -1,20 +1,19 @@
 import fs from 'node:fs';
+import http from 'node:http';
+import express from 'express';
 import path from 'node:path';
-import { execFile, spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { promisify } from 'node:util';
 import { createApp } from './app.js';
 import type { CaptureBackend } from './capture/backend.js';
 import { MockCaptureBackend } from './capture/mockBackend.js';
 import { ObsWebsocketBackend } from './capture/obsBackend.js';
 import { ResilientBackendProxy } from './capture/resilientBackend.js';
 import { ControllerContext } from './context.js';
-import { ZeroFrameDB } from './db.js';
-import { findObsExecutablePath } from './services/diagnostics.js';
+import { isLibraryReadOnly } from './paths.js';
+import { openLibrary, startLibraryCopies } from './services/libraryFile.js';
 import { MediaProbeService } from './services/mediaProbe.js';
+import { ObsLauncherService } from './services/obsLauncher.js';
 import { getAppVersion } from './version.js';
-
-const execFileAsync = promisify(execFile);
 
 // Global resilience guards (B2): log unexpected async/runtime errors instead of silently crashing Node mid-match
 process.on('unhandledRejection', (reason) => {
@@ -31,9 +30,34 @@ async function main(): Promise<void> {
     : path.resolve(currentDir, '..');
   const zeroframeRoot = path.resolve(controllerRoot, '..');
 
+  // Single-instance guard: bind the HTTP port FIRST (before DB/OBS). A second controller exits with code 1.
+  const host = process.env.ZEROFRAME_HOST || '127.0.0.1';
+  const port = Number(process.env.ZEROFRAME_PORT || 4410);
+  const bootApp = express();
+  const server: http.Server = http.createServer(bootApp);
+  await new Promise<void>((resolve) => {
+    server.once('error', (err: NodeJS.ErrnoException) => {
+      if (err.code === 'EADDRINUSE') {
+        console.error(
+          `[ZeroFrame] Port ${host}:${port} is already in use — another ZeroFrame controller is probably running. Exiting without touching OBS.`,
+        );
+      } else {
+        console.error(`[ZeroFrame] Failed to bind ${host}:${port}:`, err.message);
+      }
+      process.exit(1);
+    });
+    server.listen(port, host, () => resolve());
+  });
+  // Placeholder until the real app is mounted (requests during boot get 503, not a hang).
+  let realApp: express.Express | null = null;
+  bootApp.use((req, res, next) => {
+    if (realApp) return realApp(req, res, next);
+    res.status(503).json({ error: 'ZeroFrame controller is starting.' });
+  });
+
   const dbPath =
     process.env.ZEROFRAME_DB_PATH || path.join(controllerRoot, 'data', 'zeroframe.sqlite');
-  const db = new ZeroFrameDB(dbPath);
+  const { db, notice: libraryNotice } = openLibrary(dbPath, getAppVersion());
   const settings = db.getSettings();
   const mediaProbe = new MediaProbeService();
 
@@ -50,6 +74,9 @@ async function main(): Promise<void> {
   }
 
   let backend: CaptureBackend;
+  let obsLauncher: ObsLauncherService | undefined;
+  /** Runs once everything that reacts to a connection exists. */
+  let connectBackend: () => Promise<void>;
   const requestedBackend = (process.env.ZEROFRAME_BACKEND || 'auto').toLowerCase();
 
   if (requestedBackend === 'mock') {
@@ -58,8 +85,11 @@ async function main(): Promise<void> {
       replaySeconds: settings.replaySeconds,
       initialMode: settings.mode,
     });
-    await backend.connect();
-    console.log('[ZeroFrame] Capture backend: MockCaptureBackend (explicit ZEROFRAME_BACKEND=mock)');
+    const mock = backend;
+    connectBackend = async () => {
+      await mock.connect();
+      console.log('[ZeroFrame] Capture backend: MockCaptureBackend (explicit ZEROFRAME_BACKEND=mock)');
+    };
   } else {
     const obsBackend = new ObsWebsocketBackend({
       wsUrl: settings.obsWsUrl,
@@ -70,6 +100,7 @@ async function main(): Promise<void> {
       lanSrtPort: settings.lanSrtPort,
       mediaProbe,
     });
+    obsBackend.setPreferredRecordingFormat(settings.recordingFormat ?? 'mkv');
     const proxy = new ResilientBackendProxy({
       primary: obsBackend,
       // In full_match mode, wait for MatchDetector to confirm a live match instead of recording menu/queue on connect
@@ -77,52 +108,36 @@ async function main(): Promise<void> {
       initialRetryDelayMs: 2000,
       maxRetryDelayMs: 10_000,
     });
-    await proxy.connect();
     backend = proxy;
-    const initialStatus = await backend.getStatus();
-    if (initialStatus.connected) {
-      console.log(`[ZeroFrame] Capture backend: Connected to OBS WebSocket at ${settings.obsWsUrl}`);
-      // Ensure full_match mode starts in true 0%-GPU idle standby (stops leftover Replay Buffer!)
-      if (settings.mode === 'full_match' && (initialStatus.replayBufferActive || initialStatus.recordingActive)) {
-        await obsBackend.enterIdleStandby().catch(() => {});
-        console.log('[ZeroFrame] Cleared leftover OBS Replay Buffer / Recording into 0%-GPU idle standby.');
+    const canLaunch = !isLibraryReadOnly() && process.platform === 'win32';
+    const launcher = new ObsLauncherService({
+      isAutoStartEnabled: () => db.isOpen() && Boolean(db.getSettings().autoStartObs),
+      canLaunch: () => canLaunch,
+      wsPassword: () => (db.isOpen() ? db.getSettings().obsWsPassword : undefined),
+      passwordRefused: () => proxy.isPasswordRefused(),
+      log: (message, meta) => console.log(`[ZeroFrame][OBS] ${message}`, meta ? JSON.stringify(meta) : ''),
+      // OBS needs a few seconds to load; after these the proxy's own retry takes over.
+      onLaunched: () => {
+        for (const delayMs of [2500, 5000, 8000, 12_000]) {
+          setTimeout(() => {
+            void proxy.getStatus().then((st) => (st.connected ? undefined : proxy.connect()), () => undefined).catch(() => {});
+          }, delayMs).unref?.();
+        }
+      },
+    });
+    obsLauncher = launcher;
+    connectBackend = async () => {
+      await proxy.connect();
+      const initialStatus = await proxy.getStatus();
+      if (initialStatus.connected) {
+        console.log(`[ZeroFrame] Capture backend: Connected to OBS WebSocket at ${settings.obsWsUrl}`);
+        return;
       }
-    } else {
       console.log(
         `[ZeroFrame] OBS WebSocket not running yet at ${settings.obsWsUrl}. ResilientBackendProxy armed (auto-reconnecting on 2s->10s backoff as soon as OBS launches).`,
       );
-      if (settings.autoStartObs && process.platform === 'win32') {
-        const obsPath = findObsExecutablePath();
-        if (obsPath) {
-          void (async () => {
-            try {
-              const { stdout } = await execFileAsync(
-                'tasklist.exe',
-                ['/FI', 'IMAGENAME eq obs64.exe', '/NH'],
-                { timeout: 3000, windowsHide: true },
-              );
-              if (/obs64\.exe/i.test(String(stdout ?? ''))) return;
-              const child = spawn(obsPath, ['--minimize-to-tray', '--disable-shutdown-check'], {
-                cwd: path.dirname(obsPath),
-                detached: true,
-                stdio: 'ignore',
-              });
-              child.unref();
-              console.log(`[ZeroFrame] Auto-started OBS Studio in tray (${obsPath}).`);
-              // Retry OBS WebSocket connection cleanly while OBS finishes initializing
-              for (let attempt = 1; attempt <= 4; attempt += 1) {
-                await new Promise((resolve) => setTimeout(resolve, 2500));
-                const st = await proxy.getStatus().catch(() => null);
-                if (st?.connected) break;
-                await proxy.connect().catch(() => {});
-              }
-            } catch (err) {
-              console.warn('[ZeroFrame] Auto-start OBS skipped:', err instanceof Error ? err.message : String(err));
-            }
-          })();
-        }
-      }
-    }
+      if (canLaunch && settings.autoStartObs) await launcher.launchNow({ reason: 'ZeroFrame started' });
+    };
   }
 
   const studioDistDir = path.join(zeroframeRoot, 'studio', 'dist');
@@ -138,43 +153,63 @@ async function main(): Promise<void> {
     ocrWorkerScriptPath: path.join(zeroframeRoot, 'scripts', 'ow2-ocr-worker.ps1'),
     enableMatchDetector: true,
     mediaProbe,
+    obsLauncher,
     gameWatcherOptions: {
-      autoStartPolling: settings.gameWatcherEnabled ?? true,
+      autoStartPolling: true, // also with detection off: background work has to know about an open game
     },
   });
 
+  ctx.libraryNotice = libraryNotice;
+  const stopLibraryCopies = isLibraryReadOnly() ? () => {} : startLibraryCopies(db, () => ctx.gameWatcher.isBackgroundBlocked());
+
   await ctx.streamExtension.initIfEnabled();
+  ctx.squad.resumePersisted();
+  ctx.archive.start();
+  // The second one is for timing tests on a copy of the library with its own cache.
+  if (!isLibraryReadOnly() || process.env.ZEROFRAME_HOME_READY === '1') ctx.startHomeReady();
 
-  const app = createApp(ctx);
-  const host = process.env.ZEROFRAME_HOST || '127.0.0.1';
-  const port = Number(process.env.ZEROFRAME_PORT || 4410);
-
-  const server = app.listen(port, host, () => {
+  realApp = createApp(ctx);
+  // Not awaited: an OBS that is slow or stuck must not keep the window on "starting". The context above is already
+  // listening, so a match that is running right now is picked up the moment OBS answers.
+  void connectBackend().catch((err) => {
+    console.warn('[ZeroFrame] Capture backend:', err instanceof Error ? err.message : String(err));
+  });
+  {
     const rssMb = (process.memoryUsage().rss / (1024 * 1024)).toFixed(1);
     console.log(`[ZeroFrame] v${getAppVersion()} Controller daemon listening at http://${host}:${port} (RSS ${rssMb} MB)`);
     console.log(
       `[ZeroFrame] Studio UI hosting: ${fs.existsSync(studioDistDir) ? studioDistDir : 'not built yet (API-only mode)'}`,
     );
-  });
+  }
 
   let shuttingDown = false;
   const shutdown = async () => {
     if (shuttingDown) return;
     shuttingDown = true;
     console.log('[ZeroFrame] Shutting down cleanly...');
+    // First, while everything still works: the running match is stopped, filed and finished.
+    try {
+      if (!(await ctx.shutdownRecording())) {
+        console.warn('[ZeroFrame] OBS is still recording, so ZeroFrame stays open. Ask again to close it anyway.');
+        shuttingDown = false;
+        return;
+      }
+    } catch (err) {
+      console.warn('[ZeroFrame] Recording shutdown:', err instanceof Error ? err.message : String(err));
+    }
     try {
       await ctx.streamExtension.dispose();
     } catch {
       // ignore
     }
     try {
-      const stoppable = backend as unknown as { stopZeroFrameStartedOutputs?: () => Promise<void> };
-      if (typeof stoppable.stopZeroFrameStartedOutputs === 'function') {
-        await stoppable.stopZeroFrameStartedOutputs();
-      }
+      // Graceful Squad Hub child + cloudflared shutdown before the core exits.
+      await ctx.squad.dispose();
     } catch {
       // ignore
     }
+    stopLibraryCopies();
+    obsLauncher?.dispose();
     ctx.dispose();
     await backend.disconnect().catch(() => {});
     await new Promise<void>((resolve) => {
@@ -191,8 +226,14 @@ async function main(): Promise<void> {
 
   ctx.requestShutdown = shutdown;
 
-  process.on('SIGINT', () => void shutdown());
-  process.on('SIGTERM', () => void shutdown());
+  let signalled = false;
+  const onSignal = () => {
+    // Asked twice: leave the recording to OBS. The next start takes it over.
+    void (signalled ? ctx.prepareShutdown({ leaveRecording: true }) : Promise.resolve()).then(shutdown);
+    signalled = true;
+  };
+  process.on('SIGINT', onSignal);
+  process.on('SIGTERM', onSignal);
 }
 
 void main().catch((err) => {

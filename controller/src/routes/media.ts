@@ -1,7 +1,5 @@
-import { execFile } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
-import { promisify } from 'node:util';
 import { Router, type Request, type Response } from 'express';
 import type { ControllerContext } from '../context.js';
 import {
@@ -10,102 +8,218 @@ import {
   VALORANT_MAP_CATALOG,
   buildReelCandidates,
   lookupCanonicalMapForGame,
+  foundFileStartMs,
+  resolveClipStartMs,
 } from '../services/matchLibrary.js';
 import { resolveFfmpegBinary } from '../services/binaryResolver.js';
 import {
   DEFAULT_REMUX_CACHE_CAP_BYTES,
+  StorageCleanupError,
   cleanupClipDerivedArtifacts,
+  isProtectedClip,
   pruneRemuxCache,
 } from '../services/quota.js';
+import { GENERATED_VIDEO_DIRS, getCacheRoot, isLibraryReadOnly } from '../paths.js';
+import {
+  DELETED_KEEP_DAYS,
+  RestoreError,
+  listDeletedMedia,
+  moveFailure,
+  moveToDeleted,
+  pruneDeletedMedia,
+  restoreDeletedMedia,
+} from '../services/deletedMedia.js';
 import { isPathInsideRoot } from '../services/security.js';
+import {
+  ClipConvertError,
+  cancelWaitingConversion,
+  convertMatchClip,
+  isConversionWaiting,
+  isConvertTargetFormat,
+} from '../services/clipConverter.js';
+import { deleteLabRowsForClip } from '../lab/labDb.js';
 import { detectLongVodChapters } from '../services/vodTailScanner.js';
+import { limitThreads, runInBackground } from '../services/backgroundFfmpeg.js';
+import { isMediaLocked, withMediaLock } from '../services/mediaLock.js';
+import { ensureMomentClip } from '../services/momentClip.js';
+import { ensureSingleFrameThumb } from '../services/pictures.js';
+export { measurePicture } from '../services/pictures.js';
+import {
+  buildCleanedMicStemFfmpegArgs,
+  computeAudioCleanupCacheKey,
+  hasActiveMicCleanup,
+  parseMicCleanupOptions,
+  type MicCleanupOptions,
+} from '../services/audioCleanup.js';
 
-const execFileAsync = promisify(execFile);
-const remuxInFlight = new Map<string, Promise<string | null>>();
-const thumbInFlight = new Map<string, Promise<string | null>>();
+const cleanedMicInFlight = new Map<string, Promise<CleanedMicAuditionResult>>();
 
-async function ensureSingleFrameThumb(
-  clipsDir: string,
-  clipFilePath: string,
-  clipId: string,
-  sec: number,
-  width: number,
-): Promise<string | null> {
-  if (!clipFilePath || !fs.existsSync(clipFilePath)) return null;
-  const clampedW = Math.min(640, Math.max(120, Math.round(width / 2) * 2));
-  const clampedSec = Math.max(0, Number(sec.toFixed(1)));
-  const cacheDir = path.join(clipsDir, '.zeroframe-cache', 'thumbs');
-  fs.mkdirSync(cacheDir, { recursive: true });
-  const safeId = clipId.replace(/[^a-zA-Z0-9_-]/g, '_');
-  const outJpg = path.join(cacheDir, `${safeId}_t${Math.round(clampedSec * 10)}_w${clampedW}.jpg`);
-  if (fs.existsSync(outJpg) && fs.statSync(outJpg).size > 512) {
-    return outJpg;
+export interface CleanedMicAuditionResult {
+  status: 'READY' | 'DEFERRED_GAME_ACTIVE' | 'SOURCE_MISSING' | 'FFMPEG_UNAVAILABLE' | 'FAILED';
+  clipId: string;
+  filePath: string;
+  cacheKey: string;
+  cached: boolean;
+  ffmpegArgs: string[];
+  detail: string;
+}
+
+/** Cache filename keyed by clip.id + media_revision + cleanup toggles (Audition == Export 1:1). */
+export function buildCleanedMicCacheFileName(
+  clip: { id: string; media_revision?: number | null },
+  opts: MicCleanupOptions,
+): string {
+  const safeId = clip.id.replace(/[^a-zA-Z0-9._-]/g, '_');
+  return `${safeId}_r${clip.media_revision ?? 1}_track4_${computeAudioCleanupCacheKey(opts)}.m4a`;
+}
+
+async function ensureCleanedMicAudition(
+  ctx: ControllerContext,
+  clip: { id: string; file_path: string; media_revision?: number | null },
+  opts: MicCleanupOptions,
+): Promise<CleanedMicAuditionResult> {
+  const cacheKey = computeAudioCleanupCacheKey(opts);
+  const cacheDir = path.join(ctx.thumbnailer.getCacheDirForClip(clip.id), 'audition');
+  const outPath = path.join(cacheDir, buildCleanedMicCacheFileName(clip, opts));
+  const args = buildCleanedMicStemFfmpegArgs(clip.file_path || '', outPath, opts);
+  const base = { clipId: clip.id, filePath: outPath, cacheKey, ffmpegArgs: args };
+
+  if (fs.existsSync(outPath) && fs.statSync(outPath).size > 0) {
+    return { ...base, status: 'READY', cached: true, detail: 'Served cached cleaned Mic audition.' };
+  }
+  if (ctx.isPlayingNow()) {
+    return {
+      ...base,
+      status: 'DEFERRED_GAME_ACTIVE',
+      cached: false,
+      detail: 'Refused to render cleaned Mic audition while competitive game is active.',
+    };
+  }
+  if (!clip.file_path || !fs.existsSync(clip.file_path)) {
+    return { ...base, status: 'SOURCE_MISSING', cached: false, detail: 'Source video file is not present on disk.' };
   }
 
-  const key = outJpg.toLowerCase();
-  const existing = thumbInFlight.get(key);
+  const key = outPath.toLowerCase();
+  const existing = cleanedMicInFlight.get(key);
   if (existing) return existing;
 
-  const work = (async () => {
-    const tmpOut = `${outJpg}.tmp.jpg`;
+  const work = (async (): Promise<CleanedMicAuditionResult> => {
+    const tmpOut = `${outPath}.${Date.now()}.tmp.m4a`;
     try {
-      await execFileAsync(
-        'ffmpeg',
-        [
-          '-y',
-          '-v',
-          'error',
-          '-ss',
-          clampedSec.toFixed(2),
-          '-i',
-          clipFilePath,
-          '-frames:v',
-          '1',
-          '-vf',
-          `scale=${clampedW}:-2:flags=fast_bilinear`,
-          '-q:v',
-          '4',
-          tmpOut,
-        ],
-        { windowsHide: true, timeout: 10_000 },
-      );
-      if (fs.existsSync(tmpOut) && fs.statSync(tmpOut).size > 512) {
-        fs.renameSync(tmpOut, outJpg);
-        return outJpg;
+      fs.mkdirSync(cacheDir, { recursive: true });
+      const tmpArgs = [...args.slice(0, -1), tmpOut];
+      await runInBackground(resolveFfmpegBinary(), limitThreads(tmpArgs), { timeout: 60_000, stopWhen: () => ctx.isPlayingNow() });
+      if (fs.existsSync(tmpOut) && fs.statSync(tmpOut).size > 0) {
+        fs.renameSync(tmpOut, outPath);
+        return { ...base, status: 'READY', cached: false, detail: 'Rendered cleaned Mic audition.' };
       }
-    } catch {
+      return { ...base, status: 'FAILED', cached: false, detail: 'Cleaned Mic audition output was empty.' };
+    } catch (err) {
+      const code = (err as NodeJS.ErrnoException).code;
+      return {
+        ...base,
+        status: ctx.isPlayingNow() ? 'DEFERRED_GAME_ACTIVE' : code === 'ENOENT' ? 'FFMPEG_UNAVAILABLE' : 'FAILED',
+        cached: false,
+        detail: err instanceof Error ? err.message : String(err),
+      };
+    } finally {
       try {
         if (fs.existsSync(tmpOut)) fs.unlinkSync(tmpOut);
       } catch {
         // ignore
       }
-    } finally {
-      thumbInFlight.delete(key);
+      cleanedMicInFlight.delete(key);
     }
-    return null;
   })();
-
-  thumbInFlight.set(key, work);
+  cleanedMicInFlight.set(key, work);
   return work;
+}
+const remuxInFlight = new Map<string, Promise<string | null>>();
+/** Copies a video in pieces, so the controller keeps answering and `stopWhen` can end it. No half file stays behind. */
+export async function copyFileUntil(src: string, dest: string, stopWhen: () => boolean): Promise<void> {
+  const part = `${dest}.part`;
+  try {
+    const out = await fs.promises.open(part, 'w');
+    try {
+      for await (const piece of fs.createReadStream(src, { highWaterMark: 1024 * 1024 })) {
+        if (stopWhen()) throw new Error('Stopped, because a game was opened. Add the video after you close it.');
+        await out.writeFile(piece as Buffer);
+      }
+    } finally {
+      await out.close();
+    }
+    const { atime, mtime } = await fs.promises.stat(src);
+    await fs.promises.utimes(part, atime, mtime);
+    await fs.promises.rename(part, dest);
+  } catch (err) {
+    await fs.promises.rm(part, { force: true }).catch(() => undefined);
+    throw err;
+  }
 }
 
 /**
- * Lossless instant MKV -> MP4 faststart remux (`-c copy`, ~0.2s, zero re-encode)
+ * Scales lossless MKV -> MP4 faststart remux timeout with file size so multi-GB
+ * stitched matches (30-50+ min) are not killed mid-remux leaving orphan .tmp.mp4 files.
+ */
+export function computeRemuxTimeoutMs(sizeBytes: number): number {
+  const sizeMb = Math.max(0, Number(sizeBytes) || 0) / (1024 * 1024);
+  return Math.max(120_000, Math.min(900_000, Math.ceil(sizeMb / 5) * 1000));
+}
+
+/**
+ * Collision-proof remux cache filename keyed by clip ID, media revision, and byte size.
+ */
+export function buildRemuxCacheFileName(
+  clip: { id: string; media_revision?: number | null },
+  sizeBytes: number,
+): string {
+  const safeId = clip.id.replace(/[^a-zA-Z0-9._-]/g, '_');
+  const revision = clip.media_revision ?? 1;
+  return `${safeId}_r${revision}_${sizeBytes}.mp4`;
+}
+
+/**
+ * An H.264 recording that was closed properly opens in the player in a few milliseconds. Copying it first took seconds
+ * and as much disk space again. The index (Cues) has to be named at the front of the file, or the player cannot jump.
+ */
+export function playsAsItIs(clip: { file_path: string; codec?: string | null; tracks_probed?: unknown }): boolean {
+  if (!clip.tracks_probed || !/^(h264|avc1?)$/i.test(clip.codec ?? '')) return false;
+  let fd: number | null = null;
+  try {
+    fd = fs.openSync(clip.file_path, 'r');
+    const head = Buffer.alloc(4096);
+    const n = fs.readSync(fd, head, 0, head.length, 0);
+    return head.subarray(0, n).includes(Buffer.from([0x53, 0xab, 0x84, 0x1c, 0x53, 0xbb, 0x6b]));
+  } catch {
+    return false;
+  } finally {
+    if (fd !== null) fs.closeSync(fd);
+  }
+}
+
+/**
+ * Lossless instant MKV -> MP4 remux (`-c copy`, ~0.2s, zero re-encode)
  * so WebView2/Chromium loads and scrubs OBS HEVC MKV clips in < 200ms instead of 10s+.
  */
 async function ensureFaststartMp4ForMkv(
   clipsDir: string,
   mkvPath: string,
-  codec?: string,
+  clipId: string,
+  mediaRevision: number | null | undefined,
+  codec: string | undefined,
+  tracksProbed: boolean,
+  stopWhen: () => boolean,
 ): Promise<string | null> {
   if (path.extname(mkvPath).toLowerCase() !== '.mkv') return null;
   if (!fs.existsSync(mkvPath)) return null;
 
   const stat = fs.statSync(mkvPath);
-  const cacheDir = path.join(clipsDir, '.zeroframe-cache', 'remux');
+  const cacheDir = path.join(getCacheRoot(clipsDir), 'remux');
   fs.mkdirSync(cacheDir, { recursive: true });
-  const stem = path.basename(mkvPath, '.mkv').replace(/[^a-zA-Z0-9._-]/g, '_');
-  const outMp4 = path.join(cacheDir, `${stem}_${stat.size}.mp4`);
+  const outMp4 = path.join(
+    cacheDir,
+    buildRemuxCacheFileName({ id: clipId, media_revision: mediaRevision }, stat.size),
+  );
   if (fs.existsSync(outMp4) && fs.statSync(outMp4).size > 1024) {
     return outMp4;
   }
@@ -114,9 +228,8 @@ async function ensureFaststartMp4ForMkv(
   const existing = remuxInFlight.get(key);
   if (existing) return existing;
 
-  const isHevc = !codec || /hevc|h265|265/i.test(codec);
-  const sizeMb = stat.size / (1024 * 1024);
-  const timeoutMs = Math.min(120_000, Math.max(15_000, Math.round(sizeMb * 250)));
+  const isHevc = Boolean(tracksProbed && codec && /hevc|h265|265/i.test(codec));
+  const timeoutMs = computeRemuxTimeoutMs(stat.size);
 
   const work = (async () => {
     const tmpOut = `${outMp4}.tmp.mp4`;
@@ -137,8 +250,9 @@ async function ensureFaststartMp4ForMkv(
       if (isHevc) {
         ffArgs.push('-tag:v', 'hvc1');
       }
-      ffArgs.push('-movflags', '+faststart', tmpOut);
-      await execFileAsync(resolveFfmpegBinary(), ffArgs, { windowsHide: true, timeout: timeoutMs });
+      // The index stays at the end: moving it to the front writes the whole file a second time, and the player reads it there too.
+      ffArgs.push(tmpOut);
+      await runInBackground(resolveFfmpegBinary(), ffArgs, { timeout: timeoutMs, stopWhen });
       if (fs.existsSync(tmpOut) && fs.statSync(tmpOut).size > 1024) {
         fs.renameSync(tmpOut, outMp4);
         pruneRemuxCache(clipsDir, DEFAULT_REMUX_CACHE_CAP_BYTES, outMp4);
@@ -159,8 +273,27 @@ async function ensureFaststartMp4ForMkv(
   remuxInFlight.set(key, work);
   return work;
 }
+
+/** How far the one-time MKV copy above is (`percent` of the file), so a first play can show progress instead of a blank player. */
+function getRemuxProgress(
+  clipsDir: string,
+  clip: { id: string; file_path: string; media_revision?: number | null },
+): { preparing: boolean; percent: number | null } {
+  try {
+    const sourceBytes = fs.statSync(clip.file_path).size;
+    const outMp4 = path.join(getCacheRoot(clipsDir), 'remux', buildRemuxCacheFileName(clip, sourceBytes));
+    if (!remuxInFlight.has(outMp4.toLowerCase())) return { preparing: false, percent: null };
+    const tmpOut = `${outMp4}.tmp.mp4`;
+    const copiedBytes = fs.existsSync(tmpOut) ? fs.statSync(tmpOut).size : 0;
+    // The copy is rewritten once more at the end, so it is not done before the request is answered: stop at 99.
+    return { preparing: true, percent: Math.min(99, Math.floor((copiedBytes / Math.max(1, sourceBytes)) * 100)) };
+  } catch {
+    return { preparing: false, percent: null };
+  }
+}
 import type {
   AnalysisJobKind,
+  ClipRecord,
   ClipSourceType,
   GameId,
   MarkerKind,
@@ -186,10 +319,16 @@ const VALID_MARKER_KINDS = new Set<MarkerKind>([
   'laugh',
   'rage',
   'bookmark',
+  'ultimate',
+  'spike_defuse',
+  'cashout_steal',
+  'cashout_complete',
+  'team_wipe',
 ]);
 const VALID_MARKER_SOURCES = new Set<MarkerSource>([
   'manual',
   'hype_audio',
+  'lab_sonar',
   'ow2_scanner',
   'ow2_event_ocr',
   'valorant_scanner',
@@ -201,6 +340,7 @@ const VALID_ANALYSIS_KINDS = new Set<AnalysisJobKind>([
   'ow2_tail_ocr',
   'valorant_events',
   'audio_emotion',
+  'match_stats',
 ]);
 const VALID_HIGHLIGHT_MODES = new Set<ScannerHighlightMode>(['all', 'personal_only', 'weighted']);
 
@@ -255,7 +395,7 @@ export function streamFileWithRange(
   try {
     stat = fs.statSync(filePath);
   } catch {
-    res.status(404).json({ error: 'Media file not found on disk.' });
+    res.status(404).json({ error: 'Media file not found on disk.', code: 'file_missing' });
     return;
   }
 
@@ -335,6 +475,7 @@ export function createMediaRouter(ctx: ControllerContext): Router {
     const filter: MatchFilterKey =
       rawFilter === 'favorites' ||
       rawFilter === 'suggested' ||
+      rawFilter === 'unlabeled' ||
       rawFilter === 'laugh' ||
       rawFilter === 'rage' ||
       rawFilter === 'hype' ||
@@ -346,8 +487,9 @@ export function createMediaRouter(ctx: ControllerContext): Router {
     const game = req.query.game ? (String(req.query.game) as GameId) : undefined;
     const limit = req.query.limit ? Number(req.query.limit) : undefined;
 
-    const matches = ctx.db.listMatches({ sort, filter, search, game, limit });
-    res.json({ matches });
+    const all = ctx.db.listMatches({ sort, filter, search, game, limit: 100_000 });
+    const count = Number.isFinite(limit) ? Math.max(1, Number(limit)) : 100;
+    res.json({ matches: all.slice(0, count), total: all.length });
   });
 
   router.post('/matches/backfill', (_req, res) => {
@@ -356,8 +498,134 @@ export function createMediaRouter(ctx: ControllerContext): Router {
     res.json({ ...result, totalMatches: matches.length });
   });
 
-  // Bulk delete multiple matches + all child clips/files in 1 call (ZF-09 path-containment guarded)
-  router.post('/matches/bulk-delete', (req, res) => {
+  // ---- Smart Storage Breakdown & Two-Step Preview/Apply Cleanup (v8.6.0) ----
+
+  router.get('/storage/breakdown', (_req, res) => {
+    res.json(ctx.quota.getStorageBreakdown());
+  });
+
+  router.post('/storage/cleanup/preview', (req, res) => {
+    const body = (req.body && typeof req.body === 'object' ? req.body : {}) as Record<string, unknown>;
+    const action = typeof body.action === 'string' ? body.action.trim() : '';
+    let params: Record<string, unknown>;
+    if (body.params && typeof body.params === 'object' && !Array.isArray(body.params)) {
+      params = body.params as Record<string, unknown>;
+    } else {
+      params = { ...body };
+      delete params.action;
+    }
+    try {
+      const preview = ctx.quota.previewCleanup(action, params);
+      res.json(preview);
+    } catch (err) {
+      if (err instanceof StorageCleanupError) {
+        res.status(err.status).json({ error: err.message, code: err.code });
+      } else {
+        res.status(500).json({ error: err instanceof Error ? err.message : String(err) });
+      }
+    }
+  });
+
+  router.post('/storage/cleanup/apply', async (req, res) => {
+    if (isLibraryReadOnly()) {
+      res.status(403).json({
+        error: 'Canary is read-only — storage cleanup is disabled.',
+        code: 'canary_read_only',
+      });
+      return;
+    }
+    const previewToken =
+      typeof req.body?.previewToken === 'string' ? req.body.previewToken.trim() : '';
+    if (!previewToken) {
+      res.status(404).json({
+        error: 'previewToken is required.',
+        code: 'preview_token_not_found',
+      });
+      return;
+    }
+    try {
+      const result = await ctx.quota.applyCleanup(previewToken, { keep: req.body?.keep === true });
+      res.json(result);
+    } catch (err) {
+      if (err instanceof StorageCleanupError) {
+        res.status(err.status).json({ error: err.message, code: err.code });
+      } else {
+        res.status(500).json({ error: err instanceof Error ? err.message : String(err) });
+      }
+    }
+  });
+
+  const isClipSharedWithOtherMatch = (clipId: string, matchId: string): boolean =>
+    Boolean(
+      ctx.db
+        .getRawDatabase()
+        .prepare('SELECT 1 FROM match_spans WHERE clip_id = ? AND match_id != ? LIMIT 1')
+        .get(clipId, matchId),
+    );
+
+  // Why a single delete is refused (409), or null when it may go ahead. Recording and a file in use always refuse;
+  // pinned, starred or used in a saved reel only until the caller confirms it (?confirmProtected=true).
+  const singleDeleteBlock = (
+    clips: ClipRecord[],
+    recording: boolean,
+    confirmed: boolean,
+  ): { code: 'recording' | 'file_locked' | 'protected'; error: string } | null => {
+    if (recording) {
+      return { code: 'recording', error: 'This match is still being recorded. Stop the recording before you delete it.' };
+    }
+    if (clips.some((c) => c.file_path && isMediaLocked(c.file_path))) {
+      return { code: 'file_locked', error: 'The file is in use. Nothing was deleted. Try again in a moment.' };
+    }
+    if (confirmed) return null;
+    const rawDb = ctx.db.getRawDatabase();
+    const usedIn = (table: 'favorites' | 'reel_items'): boolean =>
+      clips.some((c) => rawDb.prepare(`SELECT 1 FROM ${table} WHERE clip_id = ? LIMIT 1`).get(c.id));
+    const reasons: string[] = [];
+    if (clips.some((c) => c.pinned)) reasons.push('pinned');
+    if (usedIn('favorites')) reasons.push('starred');
+    if (usedIn('reel_items')) reasons.push('used in a saved reel');
+    if (reasons.length === 0) return null;
+    return { code: 'protected', error: `This recording is ${reasons.join(' and ')}. Confirm once more to delete it.` };
+  };
+
+  // ---- Deleted by hand: kept for 7 days, can be brought back ----
+
+  router.get('/media/deleted', (_req, res) => {
+    const items = listDeletedMedia(ctx.db.getSettings().clipsDir);
+    res.json({
+      keepDays: DELETED_KEEP_DAYS,
+      totalBytes: items.reduce((sum, it) => sum + it.sizeBytes, 0),
+      items,
+    });
+  });
+
+  router.post('/media/deleted/:id/restore', async (req, res) => {
+    if (isLibraryReadOnly()) {
+      res.status(403).json({ error: 'Canary is read-only — restoring is disabled.', code: 'canary_read_only' });
+      return;
+    }
+    try {
+      const result = await restoreDeletedMedia(ctx.db, ctx.db.getSettings().clipsDir, req.params.id);
+      ctx.quota.invalidateCache();
+      const match = result.matchId ? ctx.db.getMatchSummary(result.matchId) : null;
+      if (match) ctx.sse.broadcast('match.created', { match });
+      for (const clipId of result.clipIds) ctx.sse.broadcast('clip.updated', { clip: ctx.db.getClip(clipId) });
+      res.json({ restored: true, id: req.params.id, ...result });
+    } catch (err) {
+      const known = err instanceof RestoreError;
+      res.status(known ? err.status : 500).json({
+        restored: false,
+        id: req.params.id,
+        code: known ? err.code : 'restore_failed',
+        error: known ? err.message : 'The match could not be restored.',
+      });
+    }
+  });
+
+  // Bulk delete multiple matches + all child clips/files in 1 call (ZF-09 path-containment & protection guarded).
+  // Like a single delete, the files wait in the folder of deleted matches for 7 days. A match with a file that cannot be
+  // moved stays whole, and its clips are reported in failedLocked[].
+  router.post('/matches/bulk-delete', async (req, res) => {
     const matchIds: string[] = Array.isArray(req.body?.matchIds)
       ? Array.from(new Set<string>((req.body.matchIds as unknown[]).map(String).filter(Boolean)))
       : [];
@@ -365,48 +633,124 @@ export function createMediaRouter(ctx: ControllerContext): Router {
       res.status(400).json({ error: 'matchIds must be a non-empty array.' });
       return;
     }
-    const deleteFiles = req.body?.deleteFiles !== false;
+    const deleteFiles = req.body?.deleteFiles !== false && !isLibraryReadOnly();
     const clipsDir = path.resolve(ctx.db.getSettings().clipsDir);
     let matchesDeleted = 0;
     let clipsDeleted = 0;
     let filesDeleted = 0;
+    const deletedMatchIds: string[] = [];
     const deletedClipIds: string[] = [];
+    const skippedProtected: string[] = [];
+    const failedLocked: string[] = [];
+    /** Brings them back: POST /api/media/deleted/<id>/restore. */
+    const deletedIds: string[] = [];
+    if (deleteFiles) pruneDeletedMedia(clipsDir);
 
     for (const id of matchIds) {
       const match = ctx.db.getMatchSummary(id);
       if (!match) continue;
+      if (
+        match.status === 'recording' ||
+        match.clips.some((c) => isProtectedClip(ctx.db, c))
+      ) {
+        skippedProtected.push(match.id);
+        continue;
+      }
+
       if (deleteFiles) {
-        for (const clip of match.clips) {
-          if (!clip.file_path) continue;
-          try {
-            const resolved = path.resolve(clip.file_path);
-            if (
-              isPathInsideRoot(clipsDir, resolved) &&
-              fs.existsSync(resolved) &&
-              fs.statSync(resolved).isFile()
-            ) {
-              fs.unlinkSync(resolved);
-              filesDeleted += 1;
-            }
-          } catch {
-            // ignore individual unlink errors
-          }
+        const ownClips = match.clips.filter((c) => !isClipSharedWithOtherMatch(c.id, match.id));
+        try {
+          const moved = await moveToDeleted(ctx.db, clipsDir, {
+            kind: 'match',
+            matchId: match.id,
+            title: match.map_name?.trim() || ownClips[0]?.title || match.game,
+            clips: ownClips,
+          });
+          filesDeleted += moved.movedClipIds.length;
+          deletedIds.push(moved.id);
+        } catch {
+          failedLocked.push(...ownClips.map((c) => c.id));
+          continue;
         }
       }
       const r = ctx.db.deleteMatch(match.id);
-      if (r.deleted) {
-        matchesDeleted += 1;
-        clipsDeleted += r.clipIds.length;
-        deletedClipIds.push(...r.clipIds);
+      if (!r.deleted) continue;
+      matchesDeleted += 1;
+      deletedMatchIds.push(match.id);
+      clipsDeleted += r.clipIds.length;
+      deletedClipIds.push(...r.clipIds);
+      if (!isLibraryReadOnly()) {
+        const byId = new Map(match.clips.map((c) => [c.id, c]));
+        for (const cid of r.clipIds) {
+          const clip = byId.get(cid);
+          if (clip) cleanupClipDerivedArtifacts(clipsDir, clip);
+        }
       }
     }
 
-    ctx.sse.broadcast('clip.deleted', { matchIds, clipIds: deletedClipIds });
-    res.json({ deleted: true, matchesDeleted, clipsDeleted, filesDeleted });
+    if (matchesDeleted > 0 || clipsDeleted > 0) {
+      ctx.quota.invalidateCache();
+    }
+    ctx.sse.broadcast('clip.deleted', { matchIds, deletedMatchIds, clipIds: deletedClipIds, skippedProtected, failedLocked });
+    res.json({
+      deleted: true,
+      matchesDeleted,
+      clipsDeleted,
+      filesDeleted,
+      deletedIds,
+      skippedProtected,
+      failedLocked,
+    });
   });
 
-  // Bulk delete multiple individual clips (auto-prunes emptied match shells)
-  router.post('/clips/bulk-delete', (req, res) => {
+  // Bulk pin/unpin every clip of the given matches (blocked in Canary read-only mode).
+  router.post('/matches/bulk-pin', (req, res) => {
+    if (isLibraryReadOnly()) {
+      res.status(403).json({ error: 'Canary is read-only — pinning is disabled.', code: 'canary_read_only' });
+      return;
+    }
+    const matchIds: string[] = Array.isArray(req.body?.matchIds)
+      ? Array.from(new Set<string>((req.body.matchIds as unknown[]).map(String).filter(Boolean)))
+      : [];
+    if (matchIds.length === 0) {
+      res.status(400).json({ error: 'matchIds must be a non-empty array.' });
+      return;
+    }
+    if (typeof req.body?.pinned !== 'boolean') {
+      res.status(400).json({ error: 'pinned must be a boolean.' });
+      return;
+    }
+    const pinned: boolean = req.body.pinned;
+    let matchesUpdated = 0;
+    const updatedClipIds: string[] = [];
+    const notFound: string[] = [];
+
+    for (const id of matchIds) {
+      const match = ctx.db.getMatchSummary(id);
+      if (!match) {
+        notFound.push(id);
+        continue;
+      }
+      let touched = false;
+      for (const clip of match.clips) {
+        const updated = ctx.db.updateClip(clip.id, { pinned });
+        if (updated) {
+          updatedClipIds.push(clip.id);
+          touched = true;
+        }
+      }
+      if (touched) matchesUpdated += 1;
+    }
+
+    if (updatedClipIds.length > 0) {
+      ctx.quota.invalidateCache();
+    }
+    res.json({ pinned, matchesUpdated, clipsUpdated: updatedClipIds.length, updatedClipIds, notFound });
+  });
+
+  // Bulk delete multiple individual clips (protection-guarded, auto-prunes emptied match shells).
+  // The files wait in the folder of deleted matches for 7 days. A clip whose file cannot be moved stays, see failedLocked[].
+  router.post('/clips/bulk-delete', async (req, res) => {
     const clipIds: string[] = Array.isArray(req.body?.clipIds)
       ? Array.from(new Set<string>((req.body.clipIds as unknown[]).map(String).filter(Boolean)))
       : [];
@@ -414,38 +758,54 @@ export function createMediaRouter(ctx: ControllerContext): Router {
       res.status(400).json({ error: 'clipIds must be a non-empty array.' });
       return;
     }
-    const deleteFiles = req.body?.deleteFiles !== false;
+    const deleteFiles = req.body?.deleteFiles !== false && !isLibraryReadOnly();
     const clipsDir = path.resolve(ctx.db.getSettings().clipsDir);
     let clipsDeleted = 0;
     let filesDeleted = 0;
+    const deletedClipIds: string[] = [];
+    const skippedProtected: string[] = [];
+    const failedLocked: string[] = [];
+    /** Brings them back: POST /api/media/deleted/<id>/restore. */
+    const deletedIds: string[] = [];
+    if (deleteFiles) pruneDeletedMedia(clipsDir);
 
     for (const id of clipIds) {
       const clip = ctx.db.getClip(id, false);
       if (!clip) continue;
-      if (deleteFiles && clip.file_path) {
+      if (isProtectedClip(ctx.db, clip)) {
+        skippedProtected.push(clip.id);
+        continue;
+      }
+      if (deleteFiles) {
         try {
-          const resolved = path.resolve(clip.file_path);
-          if (
-            isPathInsideRoot(clipsDir, resolved) &&
-            fs.existsSync(resolved) &&
-            fs.statSync(resolved).isFile()
-          ) {
-            fs.unlinkSync(resolved);
-            filesDeleted += 1;
-          }
+          const moved = await moveToDeleted(ctx.db, clipsDir, {
+            kind: 'clip',
+            matchId: clip.match_id ?? null,
+            title: clip.title,
+            clips: [clip],
+          });
+          filesDeleted += moved.movedClipIds.length;
+          deletedIds.push(moved.id);
         } catch {
-          // ignore
+          failedLocked.push(clip.id);
+          continue;
         }
       }
       if (ctx.db.deleteClip(clip.id)) {
+        if (!isLibraryReadOnly()) {
+          cleanupClipDerivedArtifacts(clipsDir, clip);
+        }
         clipsDeleted += 1;
+        deletedClipIds.push(clip.id);
       }
     }
 
-    ctx.sse.broadcast('clip.deleted', { clipIds });
-    res.json({ deleted: true, clipsDeleted, filesDeleted });
+    if (clipsDeleted > 0) {
+      ctx.quota.invalidateCache();
+    }
+    ctx.sse.broadcast('clip.deleted', { clipIds: deletedClipIds, skippedProtected, failedLocked });
+    res.json({ deleted: true, clipsDeleted, filesDeleted, deletedIds, skippedProtected, failedLocked });
   });
-
   // Bulk Auto-Rename clips (Smart metadata/event naming OR custom numbered prefix)
   router.post('/clips/bulk-auto-rename', (req, res) => {
     const rawClipIds = Array.isArray(req.body?.clipIds)
@@ -475,6 +835,11 @@ export function createMediaRouter(ctx: ControllerContext): Router {
       potg: { rank: 100, tag: 'POTG' },
       ace: { rank: 98, tag: 'Ace' },
       clutch: { rank: 92, tag: 'Clutch' },
+      team_wipe: { rank: 90, tag: 'Wipe' },
+      cashout_steal: { rank: 88, tag: 'Steal' },
+      spike_defuse: { rank: 87, tag: 'Defuse' },
+      cashout_complete: { rank: 76, tag: 'Cashout' },
+      ultimate: { rank: 58, tag: 'Ult' },
       multikill: { rank: 86, tag: 'Multi' },
       victory: { rank: 78, tag: 'Win' },
       defeat: { rank: 74, tag: 'Loss' },
@@ -609,47 +974,132 @@ export function createMediaRouter(ctx: ControllerContext): Router {
     res.json({ match: updated });
   });
 
-  router.delete('/matches/:id', (req, res) => {
+  router.delete('/matches/:id', async (req, res) => {
     const match = ctx.db.getMatchSummary(req.params.id);
     if (!match) {
       res.status(404).json({ error: `Match not found: ${req.params.id}` });
       return;
     }
     const deleteFiles =
-      String(req.query.deleteFiles ?? req.query.deleteFile ?? '') === 'true';
+      String(req.query.deleteFiles ?? req.query.deleteFile ?? '') === 'true' && !isLibraryReadOnly();
+    // A recording that another match also uses stays in the library, so only the others can block the delete.
+    const ownClips = match.clips.filter((c) => !isClipSharedWithOtherMatch(c.id, match.id));
+    const block = singleDeleteBlock(
+      ownClips,
+      match.status === 'recording',
+      String(req.query.confirmProtected ?? '') === 'true',
+    );
+    if (block) {
+      res.status(409).json({
+        ...block,
+        deleted: false,
+        id: match.id,
+        deletedClipIds: [],
+        keptClipIds: match.clips.map((c) => c.id),
+        filesDeleted: 0,
+      });
+      return;
+    }
+    // The files wait in the folder of deleted matches for 7 days. A file that is open somewhere stays on disk, so its
+    // entry has to stay too: otherwise it is lost to the library.
+    let filesDeleted = 0;
+    let deletedId: string | null = null;
+    if (deleteFiles) {
+      const clipsDir = ctx.db.getSettings().clipsDir;
+      try {
+        pruneDeletedMedia(clipsDir);
+        const moved = await moveToDeleted(ctx.db, clipsDir, {
+          kind: 'match',
+          matchId: match.id,
+          title: match.map_name?.trim() || ownClips[0]?.title || match.game,
+          clips: ownClips,
+        });
+        deletedId = moved.id;
+        filesDeleted = moved.movedClipIds.length;
+      } catch (err) {
+        res.status(409).json({
+          ...moveFailure(err, 'Nothing was deleted.'),
+          deleted: false,
+          id: match.id,
+          deletedClipIds: [],
+          keptClipIds: match.clips.map((c) => c.id),
+          filesDeleted: 0,
+        });
+        return;
+      }
+    }
     const clipPathById = new Map(match.clips.map((c) => [c.id, c.file_path]));
     const result = ctx.db.deleteMatch(match.id);
 
-    // Only unlink physical files whose clip rows were actually removed (NEVER unlink a shared VOD still referenced by another match!)
-    let filesDeleted = 0;
-    if (deleteFiles) {
-      const clipsDir = path.resolve(ctx.db.getSettings().clipsDir);
-      for (const cid of result.clipIds) {
-        const fp = clipPathById.get(cid);
-        if (!fp) continue;
-        try {
-          const resolved = path.resolve(fp);
-          if (
-            isPathInsideRoot(clipsDir, resolved) &&
-            fs.existsSync(resolved) &&
-            fs.statSync(resolved).isFile()
-          ) {
-            fs.unlinkSync(resolved);
-            filesDeleted += 1;
-          }
-        } catch {
-          // Ignore individual file delete errors
-        }
-      }
-    }
+    ctx.quota.invalidateCache();
     ctx.sse.broadcast('clip.deleted', { matchId: match.id, clipIds: result.clipIds });
     res.json({
       deleted: result.deleted,
       id: match.id,
+      // Brings it back: POST /api/media/deleted/<deletedId>/restore. Null when no file was asked to go.
+      deletedId,
       clipsDeleted: result.clipIds.length,
       preservedSharedClips: result.preservedSharedClipIds?.length ?? 0,
+      deletedClipIds: result.clipIds,
+      keptClipIds: result.preservedSharedClipIds ?? [],
       filesDeleted,
+      // Entries that left the library while their video is still on disk (outside the clips folder, or not asked for).
+      filesKept: result.clipIds.filter((cid) => {
+        const fp = clipPathById.get(cid);
+        return Boolean(fp && fs.existsSync(fp));
+      }).length,
     });
+  });
+
+  router.post('/media/convert', async (req, res) => {
+    if (isLibraryReadOnly()) {
+      res.status(403).json({
+        error: 'Canary is read-only — converting clips is disabled.',
+        code: 'canary_read_only',
+      });
+      return;
+    }
+    const matchId = typeof req.body?.matchId === 'string' ? req.body.matchId.trim() : '';
+    const targetFormat = typeof req.body?.targetFormat === 'string' ? req.body.targetFormat.trim().toLowerCase() : '';
+    if (!matchId) {
+      res.status(400).json({ error: 'matchId is required.' });
+      return;
+    }
+    if (!isConvertTargetFormat(targetFormat)) {
+      res.status(400).json({ error: "targetFormat must be 'mp4', 'mkv', or 'mov'." });
+      return;
+    }
+    try {
+      const result = await convertMatchClip({
+        db: ctx.db,
+        clipsDir: ctx.db.getSettings().clipsDir,
+        matchId,
+        clipId: typeof req.body?.clipId === 'string' ? req.body.clipId : undefined,
+        targetFormat,
+        replaceOriginal: req.body?.replaceOriginal === true,
+        isGameActive: () => ctx.gameWatcher.isBackgroundBlocked(),
+      });
+      if (result.replaced) {
+        const updated = ctx.db.getMatchSummary(matchId);
+        if (updated) ctx.sse.broadcast('match.updated', { match: updated });
+        ctx.sse.broadcast('clip.updated', { clipId: result.clipId });
+      }
+      res.json({ ok: true, ...result });
+    } catch (err) {
+      if (err instanceof ClipConvertError) {
+        res.status(err.status).json({ error: err.message, code: err.code });
+      } else {
+        res.status(500).json({ error: err instanceof Error ? err.message : String(err) });
+      }
+    }
+  });
+
+  router.get('/media/convert/:matchId', (req, res) => {
+    res.json({ waiting: isConversionWaiting(req.params.matchId) });
+  });
+
+  router.post('/media/convert/:matchId/cancel', (req, res) => {
+    res.json({ cancelled: cancelWaitingConversion(req.params.matchId) });
   });
 
   router.post('/matches/:id/merge', (req, res) => {
@@ -811,7 +1261,7 @@ export function createMediaRouter(ctx: ControllerContext): Router {
       res.status(404).json({ error: `Match not found: ${req.params.id}` });
       return;
     }
-    if (ctx.gameWatcher.isGameActive()) {
+    if (ctx.gameWatcher.isBackgroundBlocked()) {
       res.status(409).json({ error: 'Chapter detection is idle-only while a competitive game is running.' });
       return;
     }
@@ -823,7 +1273,7 @@ export function createMediaRouter(ctx: ControllerContext): Router {
     const result = await detectLongVodChapters({
       clip: targetClip,
       ocrWorkerScriptPath: path.resolve(ctx.benchDir ? path.resolve(ctx.benchDir, '..') : process.cwd(), 'scripts', 'ow2-ocr-worker.ps1'),
-      isGameActive: () => ctx.gameWatcher.isGameActive(),
+      isGameActive: () => ctx.gameWatcher.isBackgroundBlocked(),
     });
     const createdMatches: string[] = [];
     if (result.status === 'COMPLETED' && result.splitPointsSec.length > 0 && req.body?.apply !== false) {
@@ -854,7 +1304,21 @@ export function createMediaRouter(ctx: ControllerContext): Router {
     const rawKind = typeof req.body?.kind === 'string' ? (req.body.kind as AnalysisJobKind) : 'full_match_events';
     const kind: AnalysisJobKind = VALID_ANALYSIS_KINDS.has(rawKind) ? rawKind : 'full_match_events';
     const clipId = typeof req.body?.clipId === 'string' ? req.body.clipId : null;
-    const job = ctx.analysisScheduler.enqueueMatchAnalysis(match.id, { kind, clipId });
+    const job = ctx.analysisScheduler.enqueueMatchAnalysis(match.id, { kind, clipId, requested: true });
+    res.status(202).json({
+      job,
+      scheduler: ctx.analysisScheduler.getStatus(),
+    });
+  });
+
+  router.post('/matches/:id/reanalyze-stats', (req, res) => {
+    const match = ctx.db.getMatch(req.params.id);
+    if (!match) {
+      res.status(404).json({ error: `Match not found: ${req.params.id}` });
+      return;
+    }
+    const clipId = typeof req.body?.clipId === 'string' ? req.body.clipId : null;
+    const job = ctx.analysisScheduler.enqueueMatchAnalysis(match.id, { kind: 'match_stats', clipId, requested: true });
     res.status(202).json({
       job,
       scheduler: ctx.analysisScheduler.getStatus(),
@@ -1094,7 +1558,7 @@ export function createMediaRouter(ctx: ControllerContext): Router {
   // ---- v7.0 Persistent Reel Drafts ----
 
   router.get('/reels/drafts', (_req, res) => {
-    res.json({ drafts: ctx.db.listReelDrafts(20) });
+    res.json({ drafts: ctx.db.listReelDrafts(500) });
   });
 
   router.get('/reels/drafts/:id', (req, res) => {
@@ -1202,7 +1666,13 @@ export function createMediaRouter(ctx: ControllerContext): Router {
             ? body.end_sec
             : undefined,
       dismissed: body.dismissed !== undefined ? Boolean(body.dismissed) : undefined,
-      review_state: validState,
+      // A mark the player corrected is the player's: reading the match again must not replace it.
+      review_state:
+        validState ??
+        (body.dismissed === undefined &&
+        (typeof body.label === 'string' || body.timestamp_sec !== undefined || body.end_sec !== undefined)
+          ? 'accepted'
+          : undefined),
     });
     if (!marker) {
       res.status(404).json({ error: `Marker not found: ${req.params.id}` });
@@ -1237,33 +1707,56 @@ export function createMediaRouter(ctx: ControllerContext): Router {
 
   // Scan real video files from clipsDir on disk (non-destructive by default so disconnected archive drives never wipe metadata!)
   router.post('/clips/scan-folder', async (req, res) => {
+    /** Reads every new file with ffprobe. What was found before a game opened stays in the library. */
+    const refusedForGame = (): boolean => {
+      if (!ctx.gameWatcher.isBackgroundBlocked()) return false;
+      res.status(409).json({
+        error: 'The clips folder is not searched while you play. Try again about two minutes after you close the game.',
+        code: 'game_active',
+      });
+      return true;
+    };
+    if (refusedForGame()) return;
     try {
       const clipsDir = ctx.db.getSettings().clipsDir;
       fs.mkdirSync(clipsDir, { recursive: true });
-      const pruneMissing = String(req.query.pruneMissing ?? '') === 'true';
 
-      const existing = ctx.db.listClips({ limit: 500 });
-      const byPath = new Map<string, (typeof existing)[number]>();
-      let removedMissing = 0;
+      // Unlimited reconciliation index: read ALL existing clip paths (no 500/1000 cap)
+      // and NEVER auto-prune missing clip rows before relinking.
+      interface ScanClipRow {
+        id: string;
+        file_path: string;
+        duration_sec: number;
+        tracks_probed: number;
+        match_id: string | null;
+        pinned: number;
+        favorited: number;
+      }
+      const existing = ctx.db
+        .getRawDatabase()
+        .prepare(
+          `SELECT c.id, c.file_path, c.duration_sec, c.tracks_probed, c.match_id, c.pinned,
+                  EXISTS(SELECT 1 FROM favorites f WHERE f.clip_id = c.id) AS favorited
+           FROM clips c`,
+        )
+        .all() as unknown as ScanClipRow[];
+      const byPath = new Map<string, ScanClipRow>();
+      const removedMissing = 0;
+      let removedShort = 0;
       let offlineCount = 0;
       for (const c of existing) {
         if (!c.file_path || !fs.existsSync(c.file_path)) {
-          if (pruneMissing && !c.pinned && !c.favorited) {
-            ctx.db.deleteClip(c.id);
-            removedMissing += 1;
-          } else {
-            offlineCount += 1;
-          }
+          offlineCount += 1;
         } else {
           const resolved = path.resolve(c.file_path);
           byPath.set(resolved.toLowerCase(), c);
           // Re-probe any clip with stale/hardcoded duration (e.g. 300s default or 0s or unprobed) and prune accidental <3.5s stubs
           if (c.duration_sec === 0 || c.duration_sec === 300 || !c.tracks_probed) {
+            if (refusedForGame()) return;
             const stat = fs.statSync(resolved);
             const probe = await ctx.mediaProbe.probeFile(resolved, { sizeBytes: stat.size });
             if (probe.probed && probe.durationSec > 0 && probe.durationSec < 3.5 && !c.pinned && !c.favorited) {
-              ctx.db.deleteClip(c.id);
-              removedMissing += 1;
+              if (ctx.db.deleteClip(c.id)) removedShort += 1;
               continue;
             }
             if (probe.probed) {
@@ -1285,9 +1778,37 @@ export function createMediaRouter(ctx: ControllerContext): Router {
         }
       }
 
-      const entries = fs
-        .readdirSync(clipsDir, { withFileTypes: true })
-        .filter((d) => d.isFile() && /\.(mkv|mp4|mov|webm)$/i.test(d.name));
+      const discoveredFiles: Array<{ fullPath: string; fileName: string; folderName: string }> = [];
+      const topEntries = fs.readdirSync(clipsDir, { withFileTypes: true });
+      for (const entry of topEntries) {
+        if (entry.isFile() && /\.(mkv|mp4|mov|webm)$/i.test(entry.name)) {
+          discoveredFiles.push({
+            fullPath: path.resolve(clipsDir, entry.name),
+            fileName: entry.name,
+            folderName: '',
+          });
+        } else if (entry.isDirectory()) {
+          const lower = entry.name.toLowerCase();
+          // Recycled originals, caches, webcam side files and finished exports are not recordings to import.
+          if (lower.startsWith('.') || lower === 'exports' || lower === 'sidecars' || GENERATED_VIDEO_DIRS.includes(lower)) continue;
+          const subDir = path.join(clipsDir, entry.name);
+          let subEntries: fs.Dirent[] = [];
+          try {
+            subEntries = fs.readdirSync(subDir, { withFileTypes: true });
+          } catch {
+            continue;
+          }
+          for (const sub of subEntries) {
+            if (sub.isFile() && /\.(mkv|mp4|mov|webm)$/i.test(sub.name)) {
+              discoveredFiles.push({
+                fullPath: path.resolve(subDir, sub.name),
+                fileName: sub.name,
+                folderName: entry.name,
+              });
+            }
+          }
+        }
+      }
 
       // Exclude the currently-active OBS recording file AND any file modified within the last 10s
       // so an in-progress recording is NEVER double-imported while OBS is still writing to it!
@@ -1297,8 +1818,15 @@ export function createMediaRouter(ctx: ControllerContext): Router {
 
       let added = 0;
       let skippedActive = 0;
-      for (const entry of entries) {
-        const fullPath = path.resolve(clipsDir, entry.name);
+      let skippedShort = 0;
+      let alreadyInLibrary = 0;
+      const recorded = ctx.db
+        .listClips({ limit: 100_000 })
+        .filter((c) => c.source_type === 'segment' && c.duration_sec > 0)
+        .map((c) => ({ startMs: resolveClipStartMs(c), durationSec: c.duration_sec }));
+      const knownMatches = ctx.db.listMatches({ limit: 100_000 });
+      for (const entry of discoveredFiles) {
+        const fullPath = entry.fullPath;
         const normPath = fullPath.toLowerCase();
         if (byPath.has(normPath)) continue;
         if (activeRecNorm && normPath === activeRecNorm) {
@@ -1312,26 +1840,52 @@ export function createMediaRouter(ctx: ControllerContext): Router {
           skippedActive += 1;
           continue;
         }
+        if (refusedForGame()) return;
         const probe = await ctx.mediaProbe.probeFile(fullPath);
         // Skip accidental < 3.5s stub files
         if (probe.probed && probe.durationSec > 0 && probe.durationSec < 3.5) {
+          skippedShort += 1;
           continue;
         }
-        const baseName = path.basename(entry.name, path.extname(entry.name));
-        const inferredSourceType: ClipSourceType = /^Replay/i.test(baseName)
+        const baseName = path.basename(entry.fileName, path.extname(entry.fileName));
+        const gameHint = entry.folderName ? `${entry.folderName} ${baseName}` : baseName;
+        const inferredSourceType: ClipSourceType = /^Replay|^\d{4}-.+_Replay(?:-\d+)?$/i.test(baseName)
           ? 'replay'
           : /^\d{4}-\d{2}-\d{2}[ _]\d{2}-\d{2}-\d{2}/.test(baseName)
             ? 'segment'
             : 'replay';
+        const startMs = foundFileStartMs(fullPath, stat.mtimeMs, probe.durationSec || 0, inferredSourceType === 'replay');
+        const endMs = startMs + (probe.durationSec || 0) * 1000;
+        // A leftover piece of a match that was joined already: the longer file covers the same time.
+        if (
+          inferredSourceType === 'segment' &&
+          probe.durationSec > 0 &&
+          recorded.some((c) => {
+            const overlapMs = Math.min(endMs, c.startMs + c.durationSec * 1000) - Math.max(startMs, c.startMs);
+            return c.durationSec > probe.durationSec * 1.2 && overlapMs >= probe.durationSec * 900;
+          })
+        ) {
+          alreadyInLibrary += 1;
+          continue;
+        }
+        // A piece lost by a crash belongs to the match that was running at the time.
+        const during = knownMatches.filter((m) => {
+          const from = Date.parse(m.started_at);
+          const to = m.ended_at ? Date.parse(m.ended_at) : from + Math.max(0, m.duration_sec) * 1000;
+          return Number.isFinite(from) && startMs < to + 5_000 && endMs > from - 5_000;
+        });
+        const owner = inferredSourceType === 'segment' && during.length === 1 ? during[0]! : null;
         ctx.db.createClip({
+          match_id: owner?.id ?? null,
+          started_at: probe.durationSec > 0 ? new Date(startMs).toISOString() : null,
           title: baseName,
-          game: /overwatch|ow2/i.test(baseName)
+          game: owner?.game ?? (/overwatch|ow2/i.test(gameHint)
             ? 'overwatch2'
-            : /valorant|val/i.test(baseName)
+            : /valorant|val/i.test(gameHint)
               ? 'valorant'
-              : /finals|discovery/i.test(baseName)
+              : /finals|discovery/i.test(gameHint)
                 ? 'the_finals'
-                : 'aaa_generic',
+                : 'aaa_generic'),
           source_type: inferredSourceType,
           file_path: fullPath,
           duration_sec: probe.durationSec || 0,
@@ -1350,19 +1904,35 @@ export function createMediaRouter(ctx: ControllerContext): Router {
         added += 1;
       }
 
+      if (refusedForGame()) return;
       const repair = ctx.db.repairLibrary();
       const backfill = ctx.db.backfillOrphanMatches();
       const clips = ctx.db.listClips({ limit: 200 });
       ctx.sse.broadcast('clips.scanned', {
         added,
+        alreadyInLibrary,
         skippedActive,
+        skippedShort,
         removedMissing,
+        removedShort,
         offlineCount,
         total: clips.length,
         backfill,
         repair,
       });
-      res.json({ added, skippedActive, removedMissing, offlineCount, backfill, repair, clips });
+      res.json({
+        added,
+        alreadyInLibrary,
+        skippedActive,
+        // Videos under 3.5 seconds: files left out of the library, and entries taken out of it (the files stay on disk).
+        skippedShort,
+        removedShort,
+        removedMissing,
+        offlineCount,
+        backfill,
+        repair,
+        clips,
+      });
     } catch (err) {
       res.status(500).json({ error: err instanceof Error ? err.message : String(err) });
     }
@@ -1383,6 +1953,13 @@ export function createMediaRouter(ctx: ControllerContext): Router {
 
   // Import a real local video file from disk into clipsDir
   router.post('/clips/import-path', async (req, res) => {
+    if (isLibraryReadOnly()) {
+      res.status(403).json({
+        error: 'Canary is read-only — importing files into the shared VOD library is disabled.',
+        code: 'canary_read_only',
+      });
+      return;
+    }
     try {
       const rawPath = typeof req.body?.filePath === 'string' ? req.body.filePath.trim() : '';
       if (!rawPath) {
@@ -1399,6 +1976,13 @@ export function createMediaRouter(ctx: ControllerContext): Router {
         res.status(400).json({ error: 'Only .mkv, .mp4, .mov, and .webm files are supported.' });
         return;
       }
+      if (ctx.gameWatcher.isBackgroundBlocked()) {
+        res.status(409).json({
+          error: 'Videos are not added while you play. Try again about two minutes after you close the game.',
+          code: 'game_active',
+        });
+        return;
+      }
 
       const clipsDir = path.resolve(ctx.db.getSettings().clipsDir);
       fs.mkdirSync(clipsDir, { recursive: true });
@@ -1406,12 +1990,13 @@ export function createMediaRouter(ctx: ControllerContext): Router {
       let finalPath = resolvedSrc;
       if (!isPathInsideRoot(clipsDir, resolvedSrc)) {
         const base = path.basename(resolvedSrc, ext).replace(/[^a-zA-Z0-9._ -]/g, '_');
-        let candidate = path.join(clipsDir, `${base}${ext}`);
-        if (fs.existsSync(candidate)) {
-          candidate = path.join(clipsDir, `${base}_${Date.now()}${ext}`);
-        }
-        fs.copyFileSync(resolvedSrc, candidate);
-        finalPath = candidate;
+        const wanted = path.join(clipsDir, `${base}${ext}`);
+        // Another video with the same name may be on its way in: it has to be there before a free name is chosen.
+        finalPath = await withMediaLock(wanted, async () => {
+          const free = fs.existsSync(wanted) ? path.join(clipsDir, `${base}_${Date.now()}${ext}`) : wanted;
+          await copyFileUntil(resolvedSrc, free, () => ctx.gameWatcher.isBackgroundBlocked());
+          return free;
+        });
       }
 
       const stat = fs.statSync(finalPath);
@@ -1465,8 +2050,8 @@ export function createMediaRouter(ctx: ControllerContext): Router {
       res.status(404).json({ error: `Clip not found: ${req.params.id}` });
       return;
     }
-    const body = (req.body ?? {}) as { title?: unknown; pinned?: unknown; reviewed?: unknown };
-    const patch: { title?: string; pinned?: boolean; reviewed?: boolean } = {};
+    const body = (req.body ?? {}) as { title?: unknown; pinned?: unknown; reviewed?: unknown; viewed?: unknown };
+    const patch: { title?: string; pinned?: boolean; reviewed?: boolean; viewed?: boolean } = {};
     if (typeof body.title === 'string') {
       const cleaned = body.title.trim().slice(0, 120);
       if (!cleaned) {
@@ -1477,6 +2062,7 @@ export function createMediaRouter(ctx: ControllerContext): Router {
     }
     if (body.pinned !== undefined) patch.pinned = Boolean(body.pinned);
     if (body.reviewed !== undefined) patch.reviewed = Boolean(body.reviewed);
+    if (body.viewed !== undefined) patch.viewed = Boolean(body.viewed);
     const updated = ctx.db.updateClip(clip.id, patch);
     if (updated) {
       ctx.sse.broadcast('clip.updated', { clip: updated });
@@ -1484,27 +2070,67 @@ export function createMediaRouter(ctx: ControllerContext): Router {
     res.json({ clip: updated ?? clip });
   });
 
-  router.delete('/clips/:id', (req, res) => {
+  router.delete('/clips/:id', async (req, res) => {
     const clip = ctx.db.getClip(req.params.id, false);
     if (!clip) {
       res.status(404).json({ error: `Clip not found: ${req.params.id}` });
       return;
     }
-    if (String(req.query.deleteFile) === 'true' && clip.file_path) {
+    // An F8 replay saved during a running match is its own finished file; only the match recording itself is still open.
+    const recording =
+      clip.source_type === 'segment' &&
+      Boolean(
+        ctx.db
+          .getRawDatabase()
+          .prepare(
+            `SELECT 1 FROM matches m
+             WHERE m.status = 'recording'
+               AND (m.id = ? OR EXISTS (SELECT 1 FROM match_spans ms WHERE ms.match_id = m.id AND ms.clip_id = ?))
+             LIMIT 1`,
+          )
+          .get(clip.match_id ?? '', clip.id),
+      );
+    const block = singleDeleteBlock([clip], recording, String(req.query.confirmProtected ?? '') === 'true');
+    if (block) {
+      res.status(409).json({ ...block, deleted: false, id: clip.id });
+      return;
+    }
+    let fileDeleted = false;
+    let deletedId: string | null = null;
+    if (String(req.query.deleteFile) === 'true' && clip.file_path && !isLibraryReadOnly()) {
+      // ZF-09: path containment is checked inside (blocks sibling prefix bypass)
       try {
-        const clipsDir = path.resolve(ctx.db.getSettings().clipsDir);
-        const resolved = path.resolve(clip.file_path);
-        // ZF-09: Trailing-sep & Windows case-insensitive containment check (blocks sibling prefix bypass)
-        if (isPathInsideRoot(clipsDir, resolved) && fs.existsSync(resolved) && fs.statSync(resolved).isFile()) {
-          fs.unlinkSync(resolved);
-        }
-      } catch {
-        // Ignore file delete errors
+        const clipsDir = ctx.db.getSettings().clipsDir;
+        pruneDeletedMedia(clipsDir);
+        const moved = await moveToDeleted(ctx.db, clipsDir, {
+          kind: 'clip',
+          matchId: clip.match_id ?? null,
+          title: clip.title,
+          clips: [clip],
+        });
+        deletedId = moved.id;
+        fileDeleted = moved.movedClipIds.length > 0;
+      } catch (err) {
+        res.status(409).json({
+          ...moveFailure(err, 'Nothing was deleted.'),
+          deleted: false,
+          id: clip.id,
+        });
+        return;
       }
     }
     cleanupClipDerivedArtifacts(ctx.db.getSettings().clipsDir, clip);
+    deleteLabRowsForClip(ctx.db, clip.id);
     ctx.db.deleteClip(clip.id);
-    res.json({ deleted: true, id: clip.id });
+    ctx.quota.invalidateCache();
+    res.json({
+      deleted: true,
+      id: clip.id,
+      deletedId,
+      fileDeleted,
+      // The entry is gone but the video is still on disk (outside the clips folder, or not asked for).
+      fileKept: Boolean(clip.file_path && fs.existsSync(clip.file_path)),
+    });
   });
 
   // HTTP Range video streaming for smooth browser timeline scrubbing in Clip Studio
@@ -1516,18 +2142,23 @@ export function createMediaRouter(ctx: ControllerContext): Router {
     }
     if (!clip.file_path || !fs.existsSync(clip.file_path)) {
       res.status(404).json({
-        error: 'Media file not found on disk for this clip.',
+        error: 'The video file of this recording is missing on disk.',
+        code: 'file_missing',
         filePath: clip.file_path,
       });
       return;
     }
 
-    // Fast-path: lossless MKV -> MP4 faststart remux ONLY while idle (P0-3: zero disk/CPU spikes mid-game!)
-    if (path.extname(clip.file_path).toLowerCase() === '.mkv' && !ctx.gameWatcher.isGameActive()) {
+    // Only for what the player cannot open itself: lossless MKV -> MP4 faststart remux ONLY while idle (P0-3: zero disk/CPU spikes mid-game!)
+    if (path.extname(clip.file_path).toLowerCase() === '.mkv' && !playsAsItIs(clip) && !ctx.gameWatcher.isBackgroundBlocked()) {
       const remuxed = await ensureFaststartMp4ForMkv(
         ctx.db.getSettings().clipsDir,
         clip.file_path,
+        clip.id,
+        clip.media_revision,
         clip.codec,
+        Boolean(clip.tracks_probed),
+        () => ctx.gameWatcher.isBackgroundBlocked(), // the player goes on with the MKV itself
       );
       if (remuxed && fs.existsSync(remuxed)) {
         streamFileWithRange(req, res, remuxed, 'video/mp4');
@@ -1547,6 +2178,38 @@ export function createMediaRouter(ctx: ControllerContext): Router {
     streamFileWithRange(req, res, clip.file_path);
   });
 
+  // A few silent seconds for the moving picture on Home. Not made while a game is open.
+  router.get('/clips/:id/moment', async (req, res) => {
+    const clip = ctx.db.getClip(req.params.id, false);
+    if (!clip?.file_path || !fs.existsSync(clip.file_path)) {
+      res.status(404).json({ error: 'The video file of this recording is missing on disk.', code: 'file_missing' });
+      return;
+    }
+    const file = await ensureMomentClip(
+      ctx.db.getSettings().clipsDir,
+      clip,
+      Number(req.query.from),
+      Number(req.query.to),
+      () => ctx.isPlayingNow(),
+      (await ctx.exporter.detectFfmpeg()).hwEncoder,
+    );
+    if (!file) {
+      res.status(409).json({ error: 'This part of the video cannot be shown now.', code: 'not_available' });
+      return;
+    }
+    streamFileWithRange(req, res, file, 'video/mp4');
+  });
+
+  // Progress of the one-time copy that /stream makes before the first play of an MKV
+  router.get('/clips/:id/stream/progress', (req, res) => {
+    const clip = ctx.db.getClip(req.params.id, false);
+    if (!clip) {
+      res.status(404).json({ error: `Clip not found: ${req.params.id}` });
+      return;
+    }
+    res.json(getRemuxProgress(ctx.db.getSettings().clipsDir, clip));
+  });
+
   // Idle-only single-frame cached JPEG thumbnail for Match & Moment cards (zero GPU cost while gaming)
   router.get('/clips/:id/thumb', async (req, res) => {
     const clip = ctx.db.getClip(req.params.id, false);
@@ -1555,11 +2218,7 @@ export function createMediaRouter(ctx: ControllerContext): Router {
       return;
     }
     if (!clip.file_path || !fs.existsSync(clip.file_path)) {
-      res.status(404).json({ error: 'Media file not found on disk.' });
-      return;
-    }
-    if (ctx.gameWatcher.isGameActive()) {
-      res.status(202).json({ status: 'DEFERRED_GAME_ACTIVE', clipId: clip.id });
+      res.status(404).json({ error: 'Media file not found on disk.', code: 'file_missing' });
       return;
     }
     const rawT = req.query.t !== undefined ? Number(req.query.t) : Math.min(10, Math.max(1, clip.duration_sec * 0.2));
@@ -1567,7 +2226,19 @@ export function createMediaRouter(ctx: ControllerContext): Router {
     const rawW = req.query.w !== undefined ? Number(req.query.w) : 320;
     const width = Number.isFinite(rawW) ? rawW : 320;
 
-    const jpgPath = await ensureSingleFrameThumb(ctx.db.getSettings().clipsDir, clip.file_path, clip.id, sec, width);
+    const jpgPath = await ensureSingleFrameThumb(
+      ctx.db.getSettings().clipsDir,
+      clip.file_path,
+      clip.id,
+      sec,
+      width,
+      () => ctx.isPlayingNow(),
+      String(req.query.pick ?? '') === '1',
+    );
+    if (!jpgPath && ctx.isPlayingNow()) {
+      res.status(202).json({ status: 'DEFERRED_GAME_ACTIVE', clipId: clip.id });
+      return;
+    }
     if (!jpgPath || !fs.existsSync(jpgPath)) {
       res.status(404).json({ error: 'Thumbnail could not be generated.' });
       return;
@@ -1712,6 +2383,35 @@ export function createMediaRouter(ctx: ControllerContext): Router {
       return;
     }
 
+    // v8.8.0: Non-destructive Mic cleanup audition (Track 4 only). Uses the exact same filter chain as Export.
+    if (trackNum === 4) {
+      const micCleanup = parseMicCleanupOptions(
+        req.query.micCleanup ?? {
+          windCut90Hz: req.query.windCut90Hz,
+          fanDenoise: req.query.fanDenoise,
+          noiseGate: req.query.noiseGate,
+          normalize: req.query.normalize,
+        },
+      );
+      if (hasActiveMicCleanup(micCleanup)) {
+        const cleaned = await ensureCleanedMicAudition(ctx, clip, micCleanup);
+        if (cleaned.status === 'READY') {
+          streamFileWithRange(req, res, cleaned.filePath, 'audio/mp4');
+          return;
+        }
+        const code =
+          cleaned.status === 'DEFERRED_GAME_ACTIVE'
+            ? 202
+            : cleaned.status === 'SOURCE_MISSING'
+              ? 404
+              : cleaned.status === 'FFMPEG_UNAVAILABLE'
+                ? 503
+                : 500;
+        res.status(code).json(cleaned);
+        return;
+      }
+    }
+
     const result = await ctx.thumbnailer.ensureAudioStem(clip, trackNum);
     if (result.status === 'DEFERRED_GAME_ACTIVE') {
       res.status(202).json(result);
@@ -1760,6 +2460,7 @@ export function createMediaRouter(ctx: ControllerContext): Router {
           codec: info.codec,
           size_bytes: info.sizeBytes,
           audio_tracks: info.audioTracks,
+          tracks_probed: true,
         }) ?? clip;
     }
 

@@ -30,10 +30,12 @@ import {
 import {
   classifyHudLinesForGame,
   classifyOw2HudLines,
+  detectQueueSearching,
   classifyTheFinalsHudLines,
   classifyValorantHudLines,
   detectOw2InactivityBanner,
   MatchDetectorService,
+  resolveLiveOcrEnabled,
 } from '../src/services/matchDetector.js';
 import { formatDiscordMention, QueueAlertService } from '../src/services/queueAlerts.js';
 import {
@@ -261,7 +263,7 @@ describe('ZeroFrame Controller Daemon', () => {
   it('saves replays asynchronously and keeps streaming independent of replay buffer', async () => {
     const streamStart = await api<{
       status: { streamingActive: boolean; streamTarget: string; replayBufferActive: boolean };
-    }>(baseUrl, 'POST', '/api/capture/stream/start', { target: 'lan_srt' });
+    }>(baseUrl, 'POST', '/api/capture/stream/start', { target: 'lan_srt', srtHost: '192.168.1.60' });
     assert.equal(streamStart.status, 200);
     assert.equal(streamStart.body.status.streamingActive, true);
     assert.equal(streamStart.body.status.streamTarget, 'lan_srt');
@@ -344,6 +346,18 @@ describe('ZeroFrame Controller Daemon', () => {
 
     const baselineGb = db.getTotalClipBytes().usedBytes / oneGb;
 
+    // Create real stub files on disk (v8.4.0 enforceQuota refuses to delete DB rows for missing files)
+    fs.mkdirSync(clipsDir, { recursive: true });
+    for (const name of [
+      'manual_replay.mkv',
+      'seg_pinned.mkv',
+      'seg_old_reviewed.mkv',
+      'seg_unreviewed_1.mkv',
+      'seg_newest.mkv',
+    ]) {
+      fs.writeFileSync(path.join(clipsDir, name), Buffer.alloc(64, 1));
+    }
+
     // Create 1 manual replay (2 GB, unpinned), 1 pinned segment (2 GB), and 3 unpinned segments (2 GB each)
     const manualReplay = db.createClip({
       title: 'Manual F8 Replay',
@@ -365,7 +379,24 @@ describe('ZeroFrame Controller Daemon', () => {
       pinned: true,
       created_at: '2026-12-12T08:01:00.000Z',
     });
+    // v8.6.0 Tier-3 safety floor: only reviewed/scanned segments >48h old outside the 3 most recent matches are purged.
+    const oldMatch1 = db.createMatch({ game: 'overwatch2', status: 'completed', started_at: '2026-12-12T08:00:00.000Z', ended_at: '2026-12-12T08:15:00.000Z' });
+    const recentMatches = [1, 2, 3].map((idx) =>
+      db.createMatch({
+        game: 'overwatch2',
+        status: 'completed',
+        started_at: new Date(Date.now() - (idx * 3 + 1) * 3_600_000).toISOString(),
+        ended_at: new Date(Date.now() - idx * 3 * 3_600_000).toISOString(),
+      }),
+    );
+    assert.ok(recentMatches.length === 3);
+    // Only matches with a recording count as the newest three.
+    for (const m of recentMatches.slice(1)) {
+      db.createClip({ match_id: m.id, title: 'Recent', game: 'overwatch2', source_type: 'segment', file_path: path.join(clipsDir, `${m.id}.mkv`), duration_sec: 300, size_bytes: 0 });
+    }
+
     const oldReviewedSeg = db.createClip({
+      match_id: oldMatch1.id,
       title: 'Old Reviewed Segment',
       game: 'overwatch2',
       source_type: 'segment',
@@ -374,20 +405,22 @@ describe('ZeroFrame Controller Daemon', () => {
       size_bytes: 2 * oneGb,
       pinned: false,
       reviewed: true,
-      created_at: '2026-12-12T08:05:00.000Z',
+      created_at: new Date(Date.now() - 10 * 86_400_000).toISOString(),
     });
     const olderUnreviewedSeg = db.createClip({
-      title: 'Older Unreviewed Segment',
+      match_id: oldMatch1.id,
+      title: 'Older Reviewed Segment 2',
       game: 'overwatch2',
       source_type: 'segment',
       file_path: path.join(clipsDir, 'seg_unreviewed_1.mkv'),
       duration_sec: 300,
       size_bytes: 2 * oneGb,
       pinned: false,
-      reviewed: false,
-      created_at: '2026-12-12T08:02:00.000Z',
+      reviewed: true,
+      created_at: new Date(Date.now() - 9 * 86_400_000).toISOString(),
     });
     const newestSeg = db.createClip({
+      match_id: recentMatches[0].id,
       title: 'Newest Segment',
       game: 'overwatch2',
       source_type: 'segment',
@@ -396,14 +429,14 @@ describe('ZeroFrame Controller Daemon', () => {
       size_bytes: 2 * oneGb,
       pinned: false,
       reviewed: false,
-      created_at: '2026-12-12T08:10:00.000Z',
+      created_at: new Date(Date.now() - 3 * 3_600_000).toISOString(),
     });
 
     // Set quota tight enough to force purging of exactly 2 segments (keep baseline + 6.5 GB)
     db.updateSettings({ maxStorageGb: baselineGb + 6.5 });
     const purge = ctx.quota.enforceQuota();
 
-    // Reviewed segment should be purged FIRST, then oldest unreviewed segment!
+    // Oldest reviewed segments (>48h old, outside 3 most recent matches) are purged first!
     assert.deepEqual(purge.purgedIds, [oldReviewedSeg.id, olderUnreviewedSeg.id]);
     assert.ok(!purge.purgedIds.includes(manualReplay.id), 'Manual replay must be preserved');
     assert.ok(!purge.purgedIds.includes(pinnedSeg.id), 'Pinned segment must be preserved');
@@ -502,7 +535,7 @@ describe('ZeroFrame Controller Daemon', () => {
       audioMix: { mode: 'passthrough_track1' },
     });
     const shortsFilter = shortsArgs[shortsArgs.indexOf('-filter_complex') + 1];
-    assert.ok(shortsFilter.includes('boxblur=24:6'));
+    assert.ok(shortsFilter.includes('boxblur=6:6,scale=1080:1920'));
     assert.ok(shortsFilter.includes('crop=iw*0.31:ih*0.29:iw*0.68:ih*0.05'));
   });
 
@@ -681,8 +714,8 @@ describe('ZeroFrame Controller Daemon', () => {
       crossfade: true,
     });
     const shortsFilter = shortsMontageArgs[shortsMontageArgs.indexOf('-filter_complex') + 1];
-    assert.ok(shortsFilter.includes('boxblur=24:6[bg_0]'));
-    assert.ok(shortsFilter.includes('boxblur=24:6[bg_1]'));
+    assert.ok(shortsFilter.includes('boxblur=6:6,scale=1080:1920[bg_0]'));
+    assert.ok(shortsFilter.includes('boxblur=6:6,scale=1080:1920[bg_1]'));
     assert.ok(shortsFilter.includes('xfade=transition=fade:duration=0.40:offset=11.60[vout]'));
   });
 
@@ -1108,6 +1141,8 @@ describe('ZeroFrame Controller Daemon', () => {
           activeScene = String(data?.sceneName ?? activeScene);
           return {};
         }
+        // v9.0.0: while the player streams or records an own scene, nothing on air is switched.
+        if (req === 'GetStreamStatus' || req === 'GetRecordStatus') return { outputActive: false };
         if (req === 'GetInputList') {
           return {
             inputs: [
@@ -1198,8 +1233,10 @@ describe('ZeroFrame Controller Daemon', () => {
   });
 
   it('polls OBS GetStats lag telemetry and flags >=0.1% render/encode lag gate', async () => {
-    let renderSkipped = 2;
+    let renderSkipped = 500;
     let outputSkipped = 0;
+    let total = 10_000;
+    let recording = true;
     const fakeObs: ObsSocketLike = {
       connect: async () => ({}),
       disconnect: async () => {},
@@ -1210,15 +1247,15 @@ describe('ZeroFrame Controller Daemon', () => {
             activeFps: 59.98,
             averageFrameRenderTime: 0.68,
             renderSkippedFrames: renderSkipped,
-            renderTotalFrames: 10_000,
+            renderTotalFrames: total,
             outputSkippedFrames: outputSkipped,
-            outputTotalFrames: 10_000,
+            outputTotalFrames: total,
             memoryUsage: 212.4,
             cpuUsage: 1.85,
           };
         }
         if (req === 'GetInputList') return { inputs: [] };
-        return { outputActive: true };
+        return { outputActive: recording };
       },
     };
 
@@ -1229,20 +1266,36 @@ describe('ZeroFrame Controller Daemon', () => {
     });
     await obs.connect();
 
-    // 2 / 10000 = 0.02% (< 0.1% Astra gate -> healthy, no warning)
+    // Late frames from before this recording do not count.
+    const firstStats = await obs.pollObsStats();
+    assert.equal(firstStats?.renderLagPct, 0);
+    assert.equal(firstStats?.lagWarning, false);
+
+    // 2 / 10000 = 0.02% (< 0.1% gate -> healthy, no warning)
+    total += 10_000;
+    renderSkipped += 2;
     const healthyStats = await obs.pollObsStats();
     assert.ok(healthyStats);
     assert.equal(healthyStats.renderLagPct, 0.02);
     assert.equal(healthyStats.lagWarning, false);
 
-    // 18 / 10000 = 0.18% (>= 0.1% Astra gate -> lagWarning true!)
-    renderSkipped = 18;
-    outputSkipped = 12;
+    // 36 / 20000 = 0.18% (>= 0.1% gate -> lagWarning true!)
+    total += 10_000;
+    renderSkipped += 34;
+    outputSkipped += 24;
     const laggedStats = await obs.pollObsStats();
     assert.ok(laggedStats);
     assert.equal(laggedStats.renderLagPct, 0.18);
     assert.equal(laggedStats.encodeLagPct, 0.12);
     assert.equal(laggedStats.lagWarning, true);
+
+    // Nothing records any more: no warning, although OBS keeps its counters.
+    recording = false;
+    await obs.getStatus({ forceRefresh: true });
+    const idleStats = await obs.pollObsStats();
+    assert.equal(idleStats?.renderSkippedFrames, renderSkipped);
+    assert.equal(idleStats?.renderLagPct, 0);
+    assert.equal(idleStats?.lagWarning, false);
 
     await obs.disconnect();
   });
@@ -1336,6 +1389,7 @@ describe('ZeroFrame Controller Daemon', () => {
   it('auto-reconnects ResilientBackendProxy on exponential backoff and replays desired game & mode', async () => {
     let connectAttempts = 0;
     let allowObsConnect = false;
+    let fakeRecordingActive = false;
     const obsCalls: string[] = [];
 
     const fakeObs: ObsSocketLike = {
@@ -1361,6 +1415,15 @@ describe('ZeroFrame Controller Daemon', () => {
         }
         if (req === 'GetInputList') return { inputs: [] };
         if (req === 'GetStats') return { activeFps: 60, renderTotalFrames: 100, outputTotalFrames: 100 };
+        if (req === 'StartRecord') {
+          fakeRecordingActive = true;
+          return {};
+        }
+        if (req === 'StopRecord') {
+          fakeRecordingActive = false;
+          return {};
+        }
+        if (req === 'GetRecordStatus') return { outputActive: fakeRecordingActive };
         return { outputActive: false };
       },
     };
@@ -1393,7 +1456,7 @@ describe('ZeroFrame Controller Daemon', () => {
     allowObsConnect = true;
     for (let i = 0; i < 15; i += 1) {
       const st = await proxy.getStatus();
-      if (st.connected) break;
+      if (st.connected && !st.reconnecting) break;
       await new Promise((r) => setTimeout(r, 25));
     }
 
@@ -1404,10 +1467,8 @@ describe('ZeroFrame Controller Daemon', () => {
     assert.equal(onlineStatus.captureMethod, 'wgc');
     assert.equal(onlineStatus.mode, 'full_match');
     assert.ok(connectAttempts >= 2, 'Expected automatic retry attempts');
-    assert.ok(
-      obsCalls.some((c) => c.includes('StartRecord')),
-      'Desired full_match mode must be replayed onto OBS upon hot-connect',
-    );
+    // v9.0.0: the mode is remembered, but only a running match starts the recording (never OBS connecting in a menu).
+    assert.ok(!obsCalls.some((c) => c.includes('StartRecord')), 'a reconnect alone must not start filming menus');
 
     await proxy.disconnect();
   });
@@ -2521,6 +2582,13 @@ describe('ZeroFrame Controller Daemon', () => {
     assert.equal(queue.classification, 'menu_or_queue');
     const requeue = classifyOw2HudLines([{ text: 'REQUEUE', xPct: 82, yPct: 90 }]);
     assert.equal(requeue.classification, 'menu_or_queue');
+    // Only an explicit matchmaking banner confirms an active search (widget QUEUE timer); plain menus do not.
+    assert.equal(detectQueueSearching([{ text: 'SEARCHING FOR GAME' }]), true);
+    assert.equal(detectQueueSearching([{ text: 'FINDING MATCH' }, { text: 'CANCEL MATCHMAKING' }]), true);
+    assert.equal(detectQueueSearching([{ text: 'PLAY' }, { text: 'HEROES' }, { text: 'SHOP' }]), false);
+    assert.equal(detectQueueSearching([{ text: 'REQUEUE' }]), false);
+    assert.equal(detectQueueSearching([{ text: 'ROLE QUEUE' }, { text: 'BATTLE PASS' }]), false);
+    assert.equal(detectQueueSearching([]), false);
 
     // 5. Practice range takes precedence over HP bar
     const pr = classifyOw2HudLines([
@@ -2779,6 +2847,28 @@ describe('ZeroFrame Controller Daemon', () => {
     });
     assert.equal(streamRes.status, 206);
     assert.equal(await streamRes.text(), 'FAKE_REEL');
+
+    // Exports list, cancel of something that no longer runs, and delete (a file outside the exports folder stays)
+    const listed = await api<{ exports: Array<{ id: string; file_available: boolean; progress_pct: number | null }> }>(
+      baseUrl,
+      'GET',
+      '/api/exports',
+    );
+    const listedRow = listed.body.exports.find((e) => e.id === expRec.id);
+    assert.equal(listedRow?.file_available, true);
+    assert.equal(listedRow?.progress_pct, null);
+    const cancelIdle = await api<{ cancelled: boolean }>(baseUrl, 'POST', `/api/exports/${expRec.id}/cancel`);
+    assert.equal(cancelIdle.status, 200);
+    assert.equal(cancelIdle.body.cancelled, false);
+    const delExp = await api<{ deleted: boolean; fileDeleted: boolean }>(
+      baseUrl,
+      'DELETE',
+      `/api/exports/${expRec.id}`,
+    );
+    assert.equal(delExp.status, 200);
+    assert.equal(delExp.body.fileDeleted, false);
+    assert.equal(fs.existsSync(expFile), true);
+    assert.equal(db.getExport(expRec.id), null);
   });
 
   // =========================================================================
@@ -3543,12 +3633,51 @@ describe('ZeroFrame Controller Daemon', () => {
       assert.equal(numRes.body.clips[0]?.title, 'Ranked Set #01');
       assert.equal(numRes.body.clips[1]?.title, 'Ranked Set #02');
 
-      // 3. Bulk clip delete + Bulk match delete
-      const bulkClipDel = await api<{ clipsDeleted: number }>(
+      // 3. Protected replay is skipped by bulk delete; unprotected segments & matches delete cleanly
+      const protectedDel = await api<{ clipsDeleted: number; skippedProtected: string[] }>(
         baseUrl,
         'POST',
         '/api/clips/bulk-delete',
         { clipIds: [cA.id], deleteFiles: false },
+      );
+      assert.equal(protectedDel.status, 200);
+      assert.equal(protectedDel.body.clipsDeleted, 0);
+      assert.deepEqual(protectedDel.body.skippedProtected, [cA.id]);
+
+      const m2 = db.createMatch({
+        session_id: null,
+        game: 'overwatch2',
+        map_name: 'Dorado',
+        started_at: new Date().toISOString(),
+        status: 'completed',
+        label_source: 'user',
+      });
+      const cSeg1 = db.createClip({
+        session_id: null,
+        match_id: m2.id,
+        title: 'raw_seg_1',
+        game: 'overwatch2',
+        source_type: 'segment',
+        file_path: path.join(tmpDir, 'bulk_seg_1.mp4'),
+        duration_sec: 300,
+        size_bytes: 1024,
+      });
+      const cSeg2 = db.createClip({
+        session_id: null,
+        match_id: m2.id,
+        title: 'raw_seg_2',
+        game: 'overwatch2',
+        source_type: 'segment',
+        file_path: path.join(tmpDir, 'bulk_seg_2.mp4'),
+        duration_sec: 300,
+        size_bytes: 1024,
+      });
+
+      const bulkClipDel = await api<{ clipsDeleted: number }>(
+        baseUrl,
+        'POST',
+        '/api/clips/bulk-delete',
+        { clipIds: [cSeg1.id], deleteFiles: false },
       );
       assert.equal(bulkClipDel.status, 200);
       assert.equal(bulkClipDel.body.clipsDeleted, 1);
@@ -3557,12 +3686,14 @@ describe('ZeroFrame Controller Daemon', () => {
         baseUrl,
         'POST',
         '/api/matches/bulk-delete',
-        { matchIds: [m1.id], deleteFiles: false },
+        { matchIds: [m2.id], deleteFiles: false },
       );
       assert.equal(bulkMatchDel.status, 200);
       assert.equal(bulkMatchDel.body.matchesDeleted, 1);
       assert.equal(bulkMatchDel.body.clipsDeleted, 1);
-      assert.equal(db.getMatch(m1.id), null);
+      assert.ok(cSeg2.id);
+      assert.equal(db.getMatch(m2.id), null);
+      assert.ok(db.getMatch(m1.id), 'match containing protected replays must survive bulk delete');
     } finally {
       if (prevWidgetEnv === undefined) delete process.env.ZEROFRAME_WIDGET_PREFS_PATH;
       else process.env.ZEROFRAME_WIDGET_PREFS_PATH = prevWidgetEnv;
@@ -3652,7 +3783,7 @@ describe('ZeroFrame Controller Daemon', () => {
     assert.equal(validateDiscordWebhookUrl('https://evil.example.com/api/webhooks/1/2').ok, false);
     assert.equal(formatDiscordMention('123456789012345678'), '<@123456789012345678>');
     assert.equal(formatDiscordMention('<@123456789012345678>'), '<@123456789012345678>');
-    assert.equal(formatDiscordMention('\\<@717813355603034216>'), '<@717813355603034216>');
+    assert.equal(formatDiscordMention('\\<@123456789012345678>'), '<@123456789012345678>');
     assert.equal(formatDiscordMention('ghostarun'), '@ghostarun');
     assert.equal(formatDiscordMention('@ghostarun'), '@ghostarun');
 
@@ -3975,9 +4106,15 @@ describe('ZeroFrame Controller Daemon', () => {
     );
     assert.ok(migrateCall, 'Must auto-migrate stale :UnrealWindow: window selector to :VALORANTUnrealWindow:');
 
-    // Screenshot fallback when named source is missing
+    // v8.7.0 (P2 #15): missing/throwing game source must return null instead of falling back to desktop/program scene screenshot
+    const callsBeforeShot = calls.length;
     const fallbackShot = await obs.captureSourceScreenshot('Missing Source', false);
-    assert.ok(fallbackShot && fallbackShot.toString('utf8') === 'FAKE_JPG_DATA');
+    assert.equal(fallbackShot, null);
+    assert.equal(
+      calls.slice(callsBeforeShot).some((c) => c.req === 'GetCurrentProgramScene'),
+      false,
+      'Must never fall back to GetCurrentProgramScene when game capture source is missing',
+    );
 
     await obs.disconnect();
   });
@@ -4042,8 +4179,9 @@ describe('ZeroFrame Controller Daemon', () => {
       ],
       180,
     );
-    assert.ok(tail.some((e) => e.kind === 'multikill' && e.label.includes('Team Wipe')));
-    assert.ok(tail.some((e) => e.kind === 'clutch' && e.label.includes('Cashout')));
+    // Unified THE FINALS taxonomy: Team Wipe is its own kind; Cashout Steal (team) is a weighted cashout_steal highlight
+    assert.ok(tail.some((e) => e.kind === 'team_wipe' && e.label.includes('Team Wipe')));
+    assert.ok(tail.some((e) => e.kind === 'cashout_steal' && e.label.includes('Cashout')));
     assert.ok(tail.some((e) => e.kind === 'victory' && e.matchResult === 'victory'));
 
     // 5. OBS WebSocket live scene provisioning + dynamic window auto-bind for Discovery-d.exe
@@ -4141,7 +4279,7 @@ describe('ZeroFrame Controller Daemon', () => {
     await obs.disconnect();
   });
 
-  it('v6.9.2: prevents 3m45s mid-match false stops by escalating in-match OCR to 2x pre probe and requiring pre/full confirmation before failsafe', async () => {
+  it('v8.3.0 Option C+: keeps unknown strictly neutral (never auto-stops live recording) and stops on 2-of-3 menu_or_queue', async () => {
     let endedCount = 0;
     const detector = new MatchDetectorService({
       sse: new SseHub(),
@@ -4165,28 +4303,81 @@ describe('ZeroFrame Controller Daemon', () => {
       applyStateTransition: (c: string, r: string) => Promise<void>;
     };
 
-    // 1. Strong THE FINALS weapon HUD immediately locks in_match on a single tick
+    // 1. Strong THE FINALS weapon HUD locks in_match after 2 consecutive frames (v8.7.0 P1 #11)
+    await internal.applyStateTransition('in_match', 'Active THE FINALS weapon HUD visible');
     await internal.applyStateTransition('in_match', 'Active THE FINALS weapon HUD visible');
     assert.equal(internal.recordingTriggered, true);
     assert.equal(internal.state, 'in_match');
 
     // 2. Low-res 1x 'match' tick with 'unknown' past timeout MUST NOT chop the match
     internal.lastOcrMode = 'match';
-    internal.noHudSinceMs = Date.now() - 45_000;
+    const savedNoHud = Date.now() - 45_000;
+    internal.noHudSinceMs = savedNoHud;
     await internal.applyStateTransition('unknown', 'No OCR text on frame');
-    assert.equal(endedCount, 0, 'Must never fire anti-stuck failsafe on a low-res 1x match tick');
+    assert.equal(endedCount, 0, 'Must never stop a live recording on a low-res 1x match unknown tick');
     assert.equal(internal.recordingTriggered, true);
+    assert.equal(internal.noHudSinceMs, savedNoHud, 'unknown must leave noHudSinceMs untouched');
 
-    // 3. When noHudSinceMs is active, chooseOcrMode() escalates to 2x 'pre' to verify bottom weapon/HP HUD
+    // 3. When noHudSinceMs is active, chooseOcrMode() escalates to 2x 'pre' before timeout, and 'full' once timed out (v8.7.0)
+    const timedOutModes = [internal.chooseOcrMode(), internal.chooseOcrMode(), internal.chooseOcrMode()];
+    assert.ok(timedOutModes.includes('full'), 'Must escalate to full-frame recovery check once noHudTimeoutMs elapsed');
+    internal.noHudSinceMs = Date.now() - 10_000;
     const modes = [internal.chooseOcrMode(), internal.chooseOcrMode(), internal.chooseOcrMode()];
     assert.ok(modes.includes('pre'), 'Must escalate to 2x pre probe while noHudSinceMs is active');
+    internal.noHudSinceMs = savedNoHud;
 
-    // 4. Only a high-res 'pre' tick past timeout stops a genuinely stuck recording
+    // 4. Option C+: even a high-res 'pre' unknown tick past timeout stays strictly neutral and never auto-stops
     internal.lastOcrMode = 'pre';
-    internal.noHudSinceMs = Date.now() - 45_000;
+    internal.noHudSinceMs = savedNoHud;
     await internal.applyStateTransition('unknown', 'No OCR text on frame');
+    assert.equal(endedCount, 0, 'Option C+: unknown must never auto-stop a live recording');
+    assert.equal(internal.recordingTriggered, true);
+    assert.equal(internal.noHudSinceMs, savedNoHud);
+
+    // 5. Stop rule: menu_or_queue in 2 of the last 3 non-unknown probes (with neutral unknown in between) stops cleanly
+    await internal.applyStateTransition('menu_or_queue', 'Post-match menu visible');
+    assert.equal(endedCount, 0);
+    assert.equal(internal.recordingTriggered, true);
+
+    await internal.applyStateTransition('unknown', 'Transient blank/unknown frame');
+    assert.equal(endedCount, 0);
+    assert.equal(internal.recordingTriggered, true);
+
+    await internal.applyStateTransition('menu_or_queue', 'Post-match menu confirmed');
     assert.equal(endedCount, 1);
     assert.equal(internal.recordingTriggered, false);
+    detector.dispose();
+  });
+
+  it('True Zero-Frame Mode: live OCR is opt-in and never captures screenshots by default', async () => {
+    assert.equal(resolveLiveOcrEnabled(undefined, {}), false);
+    assert.equal(resolveLiveOcrEnabled(undefined, { ZEROFRAME_LIVE_OCR_ENABLED: '0' }), false);
+    assert.equal(resolveLiveOcrEnabled(undefined, { ZEROFRAME_LIVE_OCR_ENABLED: 'true' }), true);
+    assert.equal(resolveLiveOcrEnabled(undefined, { ZEROFRAME_LIVE_OCR_ENABLED: '1' }), true);
+    assert.equal(resolveLiveOcrEnabled(false, { ZEROFRAME_LIVE_OCR_ENABLED: '1' }), false);
+
+    let screenshots = 0;
+    const detector = new MatchDetectorService({
+      sse: new SseHub(),
+      workerScriptPath: path.join(tmpDir, 'nonexistent_ocr.ps1'),
+      liveOcrEnabled: false,
+      captureScreenshot: async () => {
+        screenshots += 1;
+        return null;
+      },
+      isEligibleToPoll: () => true,
+      getActiveGame: () => 'overwatch2',
+      onMatchStarted: async () => {},
+      onMatchEnded: async () => {},
+    });
+    const internal = detector as unknown as { tick: () => Promise<void> };
+    await internal.tick();
+    await internal.tick();
+    assert.equal(screenshots, 0, 'No CopyFromScreen / OBS screenshot readbacks while live OCR is off');
+    const st = detector.getStatus();
+    assert.equal(st.liveOcrEnabled, false);
+    assert.equal(st.workerPid, null);
+    assert.equal(detector.setLiveOcrEnabled(true).liveOcrEnabled, true);
     detector.dispose();
   });
 
@@ -4429,8 +4620,21 @@ describe('ZeroFrame Controller Daemon', () => {
     assert.ok(fs.existsSync(backupRes.body.backup.path), 'Backup SQLite file must exist on disk');
     assert.equal(backupRes.body.backup.sha256.length, 64);
 
-    // Cleanup test match B
-    await api(baseUrl, 'DELETE', `/api/matches/${encodeURIComponent(splitRes.body.secondMatch.id)}?deleteFiles=true`);
+    // Cleanup test match B: its VOD is starred and in a saved reel, so the first delete is refused and removes nothing
+    const refusedB = await api<{ code: string }>(
+      baseUrl,
+      'DELETE',
+      `/api/matches/${encodeURIComponent(splitRes.body.secondMatch.id)}?deleteFiles=true`,
+    );
+    assert.equal(refusedB.status, 409);
+    assert.equal(refusedB.body.code, 'protected');
+    assert.ok(fs.existsSync(sharedFile));
+    const deletedB = await api(
+      baseUrl,
+      'DELETE',
+      `/api/matches/${encodeURIComponent(splitRes.body.secondMatch.id)}?deleteFiles=true&confirmProtected=true`,
+    );
+    assert.equal(deletedB.status, 200);
   });
 
   it('v7.1.0: opt-in lazy-loaded ZeroFrame Stream extension (0% overhead when OFF, direct event bus, atomic macros, OBS Browser Source, QR-paired LAN Phone Deck auth & 403 untrusted origins)', async () => {
@@ -4489,8 +4693,8 @@ describe('ZeroFrame Controller Daemon', () => {
       '/api/stream/macros/clutch_popoff/run',
     );
     assert.equal(macroRun.status, 200);
-    assert.equal(macroRun.body.run.actionsExecuted, 4);
-    assert.equal(macroRun.body.state.wins, 1);
+    assert.equal(macroRun.body.run.actionsExecuted, 3);
+    assert.equal(macroRun.body.state.wins, 0, 'CLUTCH is alert-only and must not bump W/L');
 
     const customMacro = await api<{ macro: { id: string } }>(baseUrl, 'POST', '/api/stream/macros', {
       name: 'Quick Hype',
@@ -4707,7 +4911,7 @@ describe('ZeroFrame Controller Daemon', () => {
       )) as unknown as typeof fetch;
     await assert.rejects(
       () => downloadVerifiedInstallerUpdate({ outputDir: tmpDir, fetchFn: noSumFetch }),
-      /Refusing unverified installer: release is missing SHA256SUMS\.txt/i,
+      /could not be checked, so it was not downloaded/i,
     );
 
     resetUpdateCheckCacheForTest();
@@ -4962,7 +5166,7 @@ describe('ZeroFrame Controller Daemon', () => {
     assert.match(workerSrc, /\[Console\]::OutputEncoding\s*=\s*\[System\.Text\.UTF8Encoding\]::new\(\$false\)/);
   });
 
-  it('v7.4.2 Hotfix: fpsOptimizer uses atomic reg.exe (never New-Item -Force), checks HistoricalCaptureEnabled, isolates per-item failures, and supports OW2/Val INI fixes by default', () => {
+  it('v7.4.2 Hotfix: fpsOptimizer uses atomic reg.exe (never New-Item -Force), checks HistoricalCaptureEnabled, isolates per-item failures, and changes OW2/Val INI files only on request', () => {
     const optSrc = fs.readFileSync(
       path.resolve(process.cwd(), 'src', 'services', 'fpsOptimizer.ts'),
       'utf8',
@@ -4978,10 +5182,12 @@ describe('ZeroFrame Controller Daemon', () => {
     assert.match(optSrc, /failed:\s*FpsOptimizerFailure\[\]/);
 
     const uiSrc = fs.readFileSync(
-      path.resolve(process.cwd(), '..', 'studio', 'src', 'components', 'GuidedSetupAndOptimizer.tsx'),
+      path.resolve(process.cwd(), '..', 'studio', 'src', 'components', 'SetupWayfinderModal.tsx'),
       'utf8',
     );
-    assert.match(uiSrc, /useState\(true\)/, 'includeGameInis must default to true so detected OW2/Val INI fixes apply on 1-click');
+    assert.match(uiSrc, /setIncludeGameInis\] = useState\(false\)/, 'game settings files are only changed when the player ticks it');
+    const fpsSrc = fs.readFileSync(path.resolve(process.cwd(), '..', 'studio', 'src', 'next', 'fps', 'FixView.tsx'), 'utf8');
+    assert.match(fpsSrc, /\[games, setGames\] = useState\(false\)/, 'the same on the FPS page');
 
     // QHD/4K OBS scene auto-fit & unlock invariants across all 4 scene JSON templates
     const videoSources = new Set([
@@ -5131,7 +5337,7 @@ describe('ZeroFrame Controller Daemon', () => {
     assert.match(idleEval.gradeLabel, /Not Measured/i);
 
     // 2. idx-3 whole-VOD span discovery: skips leading Practice Range (STANDARD/TANK BOT), recovers Rialto @150s + VICTORY @1085s, trims trailing menus!
-    assert.equal(MATCH_INDEXER_VERSION, 'idx-3');
+    assert.equal(MATCH_INDEXER_VERSION, 'idx-5');
     const owTimeline = [
       { timestampSec: 20, lines: [{ text: 'PRACTICE RANGE', xPct: 50, yPct: 12 }, { text: 'STANDARD BOT', xPct: 40, yPct: 50 }] },
       { timestampSec: 80, lines: [{ text: 'TANK BOT', xPct: 45, yPct: 48 }, { text: 'TRAINING BOT', xPct: 60, yPct: 52 }] },

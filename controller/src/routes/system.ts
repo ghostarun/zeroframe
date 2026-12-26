@@ -1,4 +1,7 @@
 import { execFile, spawn } from 'node:child_process';
+import { obsConfigDir } from '../services/obsConfigDir.js';
+import { launchDetachedWindowsApp } from '../services/detachedLaunch.js';
+import { DEFAULT_HOTKEYS, HOTKEY_SETTINGS, normalizeHotkey } from '../services/hotkeys.js';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -7,9 +10,11 @@ import { promisify } from 'node:util';
 import { Router, type Request, type Response } from 'express';
 
 const execFileAsync = promisify(execFile);
+import { ARCHIVE_DIR_NAME, getOutputRoot, isCanaryChannel, isFolderWritable, isLibraryReadOnly } from '../paths.js';
+import { plainObsError } from '../capture/resilientBackend.js';
 import type { ControllerContext } from '../context.js';
 import { loadBenchmarkVerdicts } from '../services/benchmarks.js';
-import { detectPythonRuntime, resolveFfmpegTool } from '../services/binaryResolver.js';
+import { readPythonRuntime, resolveFfmpegTool } from '../services/binaryResolver.js';
 import {
   exportRedactedDiagnosticsZip,
   findObsExecutablePath,
@@ -17,13 +22,21 @@ import {
   runPreflightChecks,
 } from '../services/diagnostics.js';
 import {
+  applyObsFileChanges,
+  hasObsFilesBackup,
+  planObsFpsChanges,
+  undoObsFileChanges,
+} from '../services/fpsGuard.js';
+import {
   applyFpsOptimizations,
   rollbackFpsOptimizations,
   runFpsOptimizerAudit,
 } from '../services/fpsOptimizer.js';
+import { withWebSocketServerOn } from '../services/obsLauncher.js';
 import {
   checkForZeroFrameUpdates,
   downloadVerifiedInstallerUpdate,
+  getUpdateDownloadProgress,
 } from '../services/updater.js';
 import {
   OBS_PASSWORD_MASK,
@@ -35,10 +48,21 @@ import {
   validateStreamKitUrl,
 } from '../services/security.js';
 import { MAX_STREAMKIT_TIMEOUT_MS } from '../services/streamKitBridge.js';
-import type { ZeroFrameSettings } from '../types.js';
+import type { DiagnosticWatchService } from '../services/diagnosticWatch.js';
+import type { ClipRecord, ZeroFrameSettings } from '../types.js';
+import { GAME_PROFILE_POLICIES } from '../capture/backend.js';
 import { getAppVersion } from '../version.js';
+import { applyCaptureMode, VALID_CAPTURE_MODES } from './capture.js';
 
-export function createSystemRouter(ctx: ControllerContext): Router {
+/** Set once the user touched the "start OBS with ZeroFrame" switch, so the setup never overrules that choice. */
+const AUTO_START_OBS_CHOSEN_KEY = 'auto_start_obs_chosen';
+
+export interface SystemRouterOptions {
+  /** Shared Diagnostic Watch service used by /api/widget-status for pure in-memory status reads. */
+  diagnosticWatch?: Pick<DiagnosticWatchService, 'getStatus'> & Partial<Pick<DiagnosticWatchService, 'armForFpsTest'>>;
+}
+
+export function createSystemRouter(ctx: ControllerContext, opts: SystemRouterOptions = {}): Router {
   const router = Router();
 
   router.get('/health', (_req, res) => {
@@ -47,18 +71,58 @@ export function createSystemRouter(ctx: ControllerContext): Router {
       ok: true,
       service: 'zeroframe-controller',
       version: getAppVersion(),
+      channel: isCanaryChannel() ? 'canary' : 'stable',
+      libraryReadOnly: isLibraryReadOnly(),
       uptimeSec: Number(process.uptime().toFixed(2)),
       memoryRssMb: rssMb,
+      hotkeys: Object.fromEntries(HOTKEY_SETTINGS.map((name) => [name, ctx.db.getSettings()[name] ?? DEFAULT_HOTKEYS[name]])),
       timestamp: new Date().toISOString(),
     });
   });
 
   // Loopback-only graceful shutdown hook used by ZeroFrameDesktop QuitApp / Installer upgrade (P2)
-  router.post('/system/shutdown', (req, res) => {
+  router.post('/system/shutdown', async (req, res) => {
     const remote = req.socket.remoteAddress || '';
     if (remote && remote !== '127.0.0.1' && remote !== '::1' && remote !== '::ffff:127.0.0.1') {
       res.status(403).json({ error: 'Shutdown endpoint is loopback-only.' });
       return;
+    }
+    // Quitting must not leave a recording running that nobody watches, unless the player chose that.
+    const leaveRecording = (req.body as { leaveRecording?: unknown } | undefined)?.leaveRecording === true;
+    // v9.0.2: the FPS test closes OBS afterwards. Whatever the player runs in OBS without ZeroFrame must survive that.
+    const forFpsTest = (req.body as { forFpsTest?: unknown } | undefined)?.forFpsTest === true;
+    const obsInUse = async (): Promise<string | null> => {
+      const st = await ctx.backend.getStatus({ maxWaitMs: 2000 }).catch(() => null);
+      if (!st?.connected) return null;
+      if (st.streamingActive) return 'OBS is streaming.';
+      return st.recordingActive || st.replayBufferActive ? 'OBS is running a recording or replay buffer that you started yourself.' : null;
+    };
+    const refuse = (why: string) =>
+      res.status(409).json({ ok: false, code: 'obs_in_use', message: `${why} End it first, then start the FPS test.` });
+    if (forFpsTest && (await ctx.backend.getStatus({ maxWaitMs: 2000 }).catch(() => null))?.streamingActive) {
+      refuse('OBS is streaming.');
+      return;
+    }
+    if (!(await ctx.prepareShutdown({ leaveRecording }).catch(() => false))) {
+      res.status(409).json({
+        ok: false,
+        code: 'recording_still_running',
+        message: 'OBS did not confirm that your recording stopped. ZeroFrame stays open and keeps watching it.',
+      });
+      return;
+    }
+    const inUse = forFpsTest ? await obsInUse() : null;
+    if (inUse) {
+      refuse(inUse);
+      void ctx.reconcileAutoArmCapture('mode_changed');
+      return;
+    }
+    if (forFpsTest) {
+      // Without this the numbers are only in the FPS log and nothing puts the two parts of the game side by side.
+      await Promise.race([
+        opts.diagnosticWatch?.armForFpsTest?.().catch((err: unknown) => console.warn('[ZeroFrame][DiagnosticWatch] no report for the FPS test:', err)),
+        new Promise((r) => setTimeout(r, 4000)),
+      ]);
     }
     res.json({ ok: true, shuttingDown: true });
     if (ctx.requestShutdown) {
@@ -70,9 +134,9 @@ export function createSystemRouter(ctx: ControllerContext): Router {
 
   // Lightweight in-memory status endpoint for the 2nd-monitor widget & PerfLogger.
   // Avoids listClips(50) SQLite scans, storage directory walks, scanner, and fpsGuard payloads during live gameplay.
+  let cachedWidgetStorage: { checkedAt: number; value: ReturnType<ControllerContext['quota']['getStorageBreakdown']> } | null = null;
   let cachedWidgetMeta: {
     checkedAt: number;
-    storage: ReturnType<ControllerContext['quota']['getStatus']>;
     sessionSummary: {
       totalClips: number;
       sessionClips: number;
@@ -82,21 +146,58 @@ export function createSystemRouter(ctx: ControllerContext): Router {
     };
   } | null = null;
 
-  router.get('/widget-status', async (_req, res) => {
+  /** What really arrives right now: a session mute shows both channels as off. */
+  const describeAlertChannels = (settings: ZeroFrameSettings) => {
+    const sessionMuted = ctx.queueAlerts.isMutedForSession();
+    return {
+      sessionMuted,
+      enabled: Boolean(settings.queueAlertsEnabled),
+      ntfyEnabled: !sessionMuted && Boolean(settings.queueAlertNtfyEnabled ?? true),
+      ntfyConfigured: Boolean((settings.queueAlertNtfyUrl ?? '').trim()),
+      discordEnabled: !sessionMuted && Boolean(settings.queueAlertDiscordEnabled ?? true),
+      discordConfigured: Boolean((settings.queueAlertDiscordWebhookUrl ?? '').trim()),
+    };
+  };
+
+  /** Titles built from a file name are unreadable in the small widget: show the map or the game instead. */
+  const shortClipName = (clip: ClipRecord): string => {
+    if (clip.title && !/^[A-Z0-9_]+ (Match|OBS Replay)\b|\d{4}-\d{2}-\d{2}/.test(clip.title)) return clip.title;
+    const map = clip.match_id ? ctx.db.getMatch(clip.match_id)?.map_name : null;
+    return map || GAME_PROFILE_POLICIES[clip.game]?.displayName || 'Clip';
+  };
+
+  /** An OBS that hangs must not hang the page that says so: the last known state is good enough. */
+  const STATUS_WAIT_MS = 400;
+  const readObsStatsSoon = () =>
+    Promise.race([
+      ctx.backend.getObsStats?.() ?? null,
+      new Promise<null>((resolve) => setTimeout(() => resolve(null), STATUS_WAIT_MS).unref()),
+    ]);
+
+  router.get('/widget-status', async (req, res) => {
     try {
-      const backend = await ctx.backend.getStatus();
+      // The desktop host adds which program is in front, so with two games open the right one is followed, and
+      // whether it fills the screen, so background work also waits for a game ZeroFrame does not know.
+      if (typeof req.query.foreground === 'string') {
+        ctx.gameWatcher.noteForegroundProcess(req.query.foreground.slice(0, 120), req.query.fullscreen === '1');
+      }
+      const backend = await ctx.backend.getStatus({ maxWaitMs: STATUS_WAIT_MS });
       backend.activeSessionId = ctx.activeSessionId;
-      const audioHealth = await ctx.backend.getAudioHealth();
-      const obsStats =
-        backend.obsStats ?? (ctx.backend.getObsStats ? await ctx.backend.getObsStats() : null);
+      const audioHealth = await ctx.backend.getAudioHealth({ maxWaitMs: STATUS_WAIT_MS });
+      const obsStats = backend.obsStats ?? (await readObsStatsSoon());
       const gameWatcher = ctx.gameWatcher.getStatus();
       const matchDetector = ctx.matchDetector.getStatus();
+      const valorantWatching = Boolean(ctx.valorantLogWatcher?.isRunning?.());
       const hype = ctx.hype.getState();
 
       const now = Date.now();
-      const metaTtlMs = ctx.gameWatcher.isGameActive() ? 15_000 : 3_000;
+      const gameActive = ctx.gameWatcher.isAnyGameOpen();
+      const metaTtlMs = gameActive ? 15_000 : 3_000;
+      // The storage numbers read the clips folder and hold up everything else in this process: once a minute is enough in any game.
+      if (!cachedWidgetStorage || now - cachedWidgetStorage.checkedAt >= (gameActive ? 60_000 : 3_000)) {
+        cachedWidgetStorage = { checkedAt: now, value: ctx.quota.getStorageBreakdown() };
+      }
       if (!cachedWidgetMeta || now - cachedWidgetMeta.checkedAt >= metaTtlMs) {
-        const storage = ctx.quota.getStatus();
         const recentClips = ctx.db.listClips({ limit: 50 });
         const sessionClips = ctx.activeSessionId
           ? recentClips.filter((c) => c.session_id === ctx.activeSessionId).length
@@ -104,11 +205,10 @@ export function createSystemRouter(ctx: ControllerContext): Router {
         const latestClip = recentClips[0] ?? null;
         cachedWidgetMeta = {
           checkedAt: now,
-          storage,
           sessionSummary: {
-            totalClips: recentClips.length,
+            totalClips: ctx.db.countClips(),
             sessionClips,
-            latestClipTitle: latestClip?.title ?? null,
+            latestClipTitle: latestClip ? shortClipName(latestClip) : null,
             latestClipAt: latestClip?.created_at ?? null,
             latestClipMb: latestClip ? Number((latestClip.size_bytes / (1024 * 1024)).toFixed(1)) : null,
           },
@@ -116,7 +216,26 @@ export function createSystemRouter(ctx: ControllerContext): Router {
       }
 
       const curSettings = ctx.db.getSettings();
+      const latestAlert = ctx.queueAlerts.getLatestDesktopAlert();
+      const feedbackStyle = ctx.resolveCaptureFeedbackStyle();
+      const widgetQueueAlert =
+        latestAlert &&
+        (latestAlert.kind === 'recording_started' || latestAlert.kind === 'recording_stopped')
+          ? { ...latestAlert, feedbackStyle }
+          : latestAlert;
+      const dw =
+        opts.diagnosticWatch?.getStatus() ??
+        (ctx as { diagnosticWatch?: Pick<DiagnosticWatchService, 'getStatus'> }).diagnosticWatch?.getStatus();
+      const camState =
+        typeof ctx.backend.getWebcamSceneState === 'function'
+          ? ctx.backend.getWebcamSceneState()
+          : { connected: backend.connected, sceneEnabled: false, actuallyActive: false };
+      // v8.9.2: LIVE = OBS baked-in webcam really recording/streaming OR the FFmpeg sidecar is recording.
+      const webcamActuallyActive = Boolean(
+        camState.actuallyActive || ctx.webcamSidecar?.getStatus?.()?.active,
+      );
       res.json({
+        webcamActuallyActive,
         backend: {
           connected: backend.connected,
           recordingActive: backend.recordingActive,
@@ -124,8 +243,17 @@ export function createSystemRouter(ctx: ControllerContext): Router {
           mode: backend.mode,
           game: backend.game,
           activeSessionId: backend.activeSessionId,
+          webcamActuallyActive,
         },
-        obsStats,
+        recordingSafety: ctx.getRecordingSafetyStatus(),
+        headline: ctx.getCaptureHeadline(backend),
+        // The real start, so the clock of a widget that was opened (or restarted) mid-match is right.
+        matchStartedAt: ctx.activeMatchId ? (ctx.db.getMatch(ctx.activeMatchId)?.started_at ?? null) : null,
+        diagnosticWatchActive: Boolean(dw && (dw.state === 'armed' || dw.state === 'recording')),
+        diagnosticWatchState: dw?.state ?? 'idle',
+        diagnosticWatchGame: dw?.armedForGame ?? null,
+        // Without OBS the last numbers are old: the widget draws "--" instead of a healthy green 60.
+        obsStats: backend.connected ? obsStats : null,
         gameWatcher: {
           state: gameWatcher.state,
           activeGame: gameWatcher.activeGame,
@@ -134,10 +262,22 @@ export function createSystemRouter(ctx: ControllerContext): Router {
         },
         matchDetector: {
           enabled: matchDetector.enabled,
+          running: matchDetector.running,
+          captureFrozen: matchDetector.captureFrozen,
+          lastCheckedAt: matchDetector.lastCheckedAt,
+          frozenFrameCount: matchDetector.frozenFrameCount,
+          freezeAttempts: matchDetector.freezeAttempts,
           state: matchDetector.state,
           recordingTriggered: matchDetector.recordingTriggered,
           detectedMapName: matchDetector.detectedMapName,
           detectedGameMode: matchDetector.detectedGameMode,
+          phase: matchDetector.phase ?? null,
+          queuePhase: matchDetector.queuePhase ?? null,
+          queueStartedAt: matchDetector.queueStartedAt ?? null,
+        },
+        valorantLogWatcher: {
+          running: valorantWatching,
+          watching: valorantWatching,
         },
         hype: {
           lastKind: hype.lastKind,
@@ -146,7 +286,7 @@ export function createSystemRouter(ctx: ControllerContext): Router {
         },
         audioHealth: {
           overallStatus: audioHealth.overallStatus,
-          tracks: audioHealth.tracks.map((t) => ({
+          tracks: (backend.connected ? audioHealth.tracks : []).map((t) => ({
             track: t.track,
             name: t.name,
             peakDb: t.peakDb,
@@ -155,19 +295,13 @@ export function createSystemRouter(ctx: ControllerContext): Router {
           })),
         },
         storage: {
-          usedGb: cachedWidgetMeta.storage.usedGb,
-          maxStorageGb: cachedWidgetMeta.storage.maxStorageGb,
+          usedGb: Number((cachedWidgetStorage.value.usedBytes / 1024 ** 3).toFixed(3)),
+          maxStorageGb: cachedWidgetStorage.value.maxStorageGb,
         },
         sessionSummary: cachedWidgetMeta.sessionSummary,
-        queueAlert: ctx.queueAlerts.getLatestDesktopAlert(),
+        queueAlert: widgetQueueAlert,
         inactivityCountdown: ctx.queueAlerts.getActiveInactivity(),
-        alertChannels: {
-          enabled: Boolean(curSettings.queueAlertsEnabled),
-          ntfyEnabled: Boolean(curSettings.queueAlertNtfyEnabled ?? true),
-          ntfyConfigured: Boolean((curSettings.queueAlertNtfyUrl ?? '').trim()),
-          discordEnabled: Boolean(curSettings.queueAlertDiscordEnabled ?? true),
-          discordConfigured: Boolean((curSettings.queueAlertDiscordWebhookUrl ?? '').trim()),
-        },
+        alertChannels: describeAlertChannels(curSettings),
       });
     } catch (err) {
       res.status(500).json({ error: err instanceof Error ? err.message : String(err) });
@@ -176,11 +310,10 @@ export function createSystemRouter(ctx: ControllerContext): Router {
 
   router.get('/status', async (_req, res) => {
     try {
-      const backend = await ctx.backend.getStatus();
+      const backend = await ctx.backend.getStatus({ maxWaitMs: STATUS_WAIT_MS });
       backend.activeSessionId = ctx.activeSessionId;
-      const audioHealth = await ctx.backend.getAudioHealth();
-      const obsStats =
-        backend.obsStats ?? (ctx.backend.getObsStats ? await ctx.backend.getObsStats() : null);
+      const audioHealth = await ctx.backend.getAudioHealth({ maxWaitMs: STATUS_WAIT_MS });
+      const obsStats = backend.obsStats ?? (await readObsStatsSoon());
       const storage = ctx.quota.getStatus();
       const scanner = ctx.scanner.getState();
       const hype = ctx.hype.getState();
@@ -206,10 +339,15 @@ export function createSystemRouter(ctx: ControllerContext): Router {
         gameWatcher,
         liveHealth,
         matchDetector,
+        recordingSafety: ctx.getRecordingSafetyStatus(),
+        headline: ctx.getCaptureHeadline(backend),
+        libraryNotice: ctx.libraryNotice,
+        previewsPaused: ctx.isPlayingNow(),
         fpsGuard,
         inactivityCountdown: ctx.queueAlerts.getActiveInactivity(),
+        alertChannels: describeAlertChannels(ctx.db.getSettings()),
         sessionSummary: {
-          totalClips: recentClips.length,
+          totalClips: ctx.db.countClips(),
           sessionClips,
           latestClipTitle: latestClip?.title ?? null,
           latestClipAt: latestClip?.created_at ?? null,
@@ -297,8 +435,14 @@ export function createSystemRouter(ctx: ControllerContext): Router {
         res.status(409).json({ error: 'No active game process detected. Launch a game or pass processName.' });
         return;
       }
+      if (ctx.activeMatchId || st.recordingActive) {
+        res.status(409).json({ error: 'A recording is running. Run the audit when it has finished.' });
+        return;
+      }
       const prevMode = st.mode;
       const standby = ctx.backend as unknown as { enterIdleStandby?: () => Promise<void> };
+      // The audit records on purpose, without a match.
+      const release = ctx.holdRecordingSupervision();
       try {
         const result = await ctx.presentMon.runAbAudit({
           processName: proc,
@@ -319,7 +463,11 @@ export function createSystemRouter(ctx: ControllerContext): Router {
         if (typeof standby.enterIdleStandby === 'function') {
           await standby.enterIdleStandby().catch(() => {});
         }
-        await ctx.backend.setMode(prevMode).catch(() => {});
+        // Only replay mode has something to re-arm; the recording modes start with the next match or game.
+        if (prevMode === 'competitive_replay') await ctx.backend.setMode(prevMode).catch(() => {});
+        else ctx.backend.setModePreference?.(prevMode);
+        release();
+        if (ctx.gameWatcher.isGameActive()) void ctx.reconcileAutoArmCapture('mode_changed');
       }
     } catch (err) {
       const statusCode = (err as Error & { statusCode?: number }).statusCode ?? 500;
@@ -332,114 +480,253 @@ export function createSystemRouter(ctx: ControllerContext): Router {
     res.json({ settings: sanitizeSettingsForApi(ctx.db.getSettings()) });
   });
 
-  const handleUpdateSettings = (req: Request, res: Response) => {
-    const rawPatch = (req.body ?? {}) as Partial<ZeroFrameSettings> & {
-      allowExternalSrt?: boolean;
-    };
-    const patch: Partial<ZeroFrameSettings> = { ...rawPatch };
-
-    // Never persist synthetic read-only indicators or masked placeholders over real secrets
-    delete patch.obsWsPasswordSet;
-    delete patch.queueAlertNtfyUrlSet;
-    delete patch.queueAlertNtfyTokenSet;
-    delete patch.queueAlertDiscordWebhookSet;
-    if (patch.obsWsPassword === OBS_PASSWORD_MASK) {
-      delete patch.obsWsPassword;
-    }
-    if (patch.queueAlertNtfyUrl === OBS_PASSWORD_MASK) {
-      delete patch.queueAlertNtfyUrl;
-    }
-    if (patch.queueAlertNtfyToken === OBS_PASSWORD_MASK) {
-      delete patch.queueAlertNtfyToken;
-    }
-    if (patch.queueAlertDiscordWebhookUrl === OBS_PASSWORD_MASK) {
-      delete patch.queueAlertDiscordWebhookUrl;
-    }
-
-    if (patch.queueAlertNtfyUrl !== undefined) {
-      const check = validateNtfyUrl(String(patch.queueAlertNtfyUrl));
-      if (!check.ok) {
-        res.status(400).json({ error: check.error });
-        return;
-      }
-      patch.queueAlertNtfyUrl = check.url;
-    }
-
-    if (patch.queueAlertDiscordWebhookUrl !== undefined) {
-      const check = validateDiscordWebhookUrl(String(patch.queueAlertDiscordWebhookUrl));
-      if (!check.ok) {
-        res.status(400).json({ error: check.error });
-        return;
-      }
-      patch.queueAlertDiscordWebhookUrl = check.url;
-    }
-
-    if (patch.streamKitUrl !== undefined) {
-      const check = validateStreamKitUrl(String(patch.streamKitUrl));
-      if (!check.ok) {
-        res.status(400).json({ error: check.error });
-        return;
-      }
-      patch.streamKitUrl = check.url.toString().replace(/\/+$/, '');
-    }
-
-    if (patch.lanSrtHost !== undefined) {
-      const check = validateSrtHost(String(patch.lanSrtHost), {
-        allowExternal: Boolean(rawPatch.allowExternalSrt),
-      });
-      if (!check.ok) {
-        res.status(400).json({ error: check.error });
-        return;
-      }
-      patch.lanSrtHost = check.host;
-    }
-
-    if (patch.lanSrtPort !== undefined) {
-      const portNum = Math.round(Number(patch.lanSrtPort));
-      if (!Number.isFinite(portNum) || portNum < 1 || portNum > 65535) {
-        res.status(400).json({ error: 'lanSrtPort must be an integer between 1 and 65535.' });
-        return;
-      }
-      patch.lanSrtPort = portNum;
-    }
-
-    if (patch.obsWsUrl !== undefined) {
-      const check = validateObsWsUrl(String(patch.obsWsUrl));
-      if (!check.ok) {
-        res.status(400).json({ error: check.error });
-        return;
-      }
-      patch.obsWsUrl = check.url;
-    }
-
-    const updated = ctx.db.updateSettings(patch);
-    if (patch.obsWsUrl !== undefined || patch.obsWsPassword !== undefined) {
-      const proxy = ctx.backend as unknown as {
-        reconnectNow?: (u?: string, p?: string) => Promise<unknown>;
+  const handleUpdateSettings = async (req: Request, res: Response) => {
+    try {
+      const rawPatch = (req.body ?? {}) as Partial<ZeroFrameSettings> & {
+        allowExternalSrt?: boolean;
       };
-      if (typeof proxy.reconnectNow === 'function') {
-        void proxy.reconnectNow(updated.obsWsUrl, updated.obsWsPassword);
+      const patch: Partial<ZeroFrameSettings> = { ...rawPatch };
+
+      // Never persist synthetic read-only indicators or masked placeholders over real secrets
+      delete patch.obsWsPasswordSet;
+      delete patch.queueAlertNtfyUrlSet;
+      delete patch.queueAlertNtfyTokenSet;
+      delete patch.queueAlertDiscordWebhookSet;
+      if (patch.obsWsPassword === OBS_PASSWORD_MASK) {
+        delete patch.obsWsPassword;
       }
+      if (patch.queueAlertNtfyUrl === OBS_PASSWORD_MASK) {
+        delete patch.queueAlertNtfyUrl;
+      }
+      if (patch.queueAlertNtfyToken === OBS_PASSWORD_MASK) {
+        delete patch.queueAlertNtfyToken;
+      }
+      if (patch.queueAlertDiscordWebhookUrl === OBS_PASSWORD_MASK) {
+        delete patch.queueAlertDiscordWebhookUrl;
+      }
+
+      if (patch.mode !== undefined && !VALID_CAPTURE_MODES.has(patch.mode)) {
+        res.status(400).json({
+          error: "Invalid mode. Expected 'competitive_replay', 'full_match', or 'session_continuous'.",
+        });
+        return;
+      }
+
+      if (patch.captureFeedbackStyle !== undefined) {
+        const style = String(patch.captureFeedbackStyle).trim().toLowerCase();
+        if (style !== 'voice' && style !== 'chimes' && style !== 'off') {
+          res.status(400).json({
+            error: "Invalid captureFeedbackStyle. Expected 'voice', 'chimes', or 'off'.",
+          });
+          return;
+        }
+        patch.captureFeedbackStyle = style;
+      }
+
+      const hotkeys = { ...ctx.db.getSettings() } as Record<string, unknown>;
+      for (const name of HOTKEY_SETTINGS) {
+        if (patch[name] === undefined) continue;
+        const combo = normalizeHotkey(String(patch[name]));
+        if (combo === null) {
+          res.status(400).json({ error: `"${String(patch[name])}" cannot be a shortcut. Use F1-F24, or Ctrl/Alt with a letter or number.` });
+          return;
+        }
+        patch[name] = combo;
+        hotkeys[name] = combo;
+      }
+      if (HOTKEY_SETTINGS.some((name) => patch[name] !== undefined)) {
+        const used = HOTKEY_SETTINGS.map((name) => String(hotkeys[name] ?? '')).filter(Boolean);
+        if (new Set(used).size !== used.length) {
+          res.status(400).json({ error: 'Two actions cannot share the same shortcut.' });
+          return;
+        }
+      }
+
+      if (patch.maxStorageGb !== undefined) {
+        const gb = typeof patch.maxStorageGb === 'number' ? patch.maxStorageGb : Number.NaN;
+        if (!(gb >= 1 && gb <= 20_000)) {
+          res.status(400).json({ error: 'The storage limit has to be between 1 and 20,000 GB.' });
+          return;
+        }
+      }
+
+      if (patch.recycleBinDays !== undefined) {
+        const days = Math.round(Number(patch.recycleBinDays));
+        if (!Number.isFinite(days) || days < 0 || days > 365) {
+          res.status(400).json({ error: 'recycleBinDays must be between 0 (keep everything) and 365.' });
+          return;
+        }
+        patch.recycleBinDays = days;
+      }
+
+      if (patch.autoArchiveDays !== undefined) {
+        const days = Math.round(Number(patch.autoArchiveDays));
+        if (!Number.isFinite(days) || days < 0 || days > 3650) {
+          res.status(400).json({ error: 'autoArchiveDays must be between 0 (off) and 3650.' });
+          return;
+        }
+        patch.autoArchiveDays = days;
+      }
+
+      if (patch.archiveQuality !== undefined && patch.archiveQuality !== 'small' && patch.archiveQuality !== 'sharp') {
+        res.status(400).json({ error: "archiveQuality must be 'small' or 'sharp'." });
+        return;
+      }
+
+      if (patch.archiveDir !== undefined && patch.archiveDir !== '') {
+        if (typeof patch.archiveDir !== 'string' || !path.isAbsolute(patch.archiveDir)) {
+          res.status(400).json({ error: 'Choose a folder with its full path, like D:\\Backups.' });
+          return;
+        }
+        // Picking the archive folder itself must not make another one inside it.
+        const wanted = path.resolve(patch.archiveDir);
+        const dir = path.basename(wanted).toLowerCase() === ARCHIVE_DIR_NAME.toLowerCase() ? path.dirname(wanted) : wanted;
+        if (!isFolderWritable(dir)) {
+          res.status(400).json({ error: 'ZeroFrame cannot write to this folder. Choose another one.' });
+          return;
+        }
+        patch.archiveDir = dir;
+      }
+
+      if (patch.includePreMatch !== undefined && typeof patch.includePreMatch !== 'boolean') {
+        res.status(400).json({ error: 'includePreMatch must be true or false.' });
+        return;
+      }
+
+      if (patch.skipDeathmatch !== undefined && typeof patch.skipDeathmatch !== 'boolean') {
+        res.status(400).json({ error: 'skipDeathmatch must be true or false.' });
+        return;
+      }
+
+      if (patch.autoTrimMatches !== undefined && typeof patch.autoTrimMatches !== 'boolean') {
+        res.status(400).json({ error: 'autoTrimMatches must be true or false.' });
+        return;
+      }
+
+      if (patch.queueAlertNtfyUrl !== undefined) {
+        const check = validateNtfyUrl(String(patch.queueAlertNtfyUrl));
+        if (!check.ok) {
+          res.status(400).json({ error: check.error });
+          return;
+        }
+        patch.queueAlertNtfyUrl = check.url;
+      }
+
+      if (patch.queueAlertDiscordWebhookUrl !== undefined) {
+        const check = validateDiscordWebhookUrl(String(patch.queueAlertDiscordWebhookUrl));
+        if (!check.ok) {
+          res.status(400).json({ error: check.error });
+          return;
+        }
+        patch.queueAlertDiscordWebhookUrl = check.url;
+      }
+
+      if (patch.streamKitUrl !== undefined) {
+        const check = validateStreamKitUrl(String(patch.streamKitUrl));
+        if (!check.ok) {
+          res.status(400).json({ error: check.error });
+          return;
+        }
+        patch.streamKitUrl = check.url.toString().replace(/\/+$/, '');
+      }
+
+      if (patch.lanSrtHost) {
+        const check = validateSrtHost(String(patch.lanSrtHost), {
+          allowExternal: Boolean(rawPatch.allowExternalSrt),
+        });
+        if (!check.ok) {
+          res.status(400).json({ error: check.error });
+          return;
+        }
+        patch.lanSrtHost = check.host;
+      }
+
+      if (patch.lanSrtPort !== undefined) {
+        const portNum = Math.round(Number(patch.lanSrtPort));
+        if (!Number.isFinite(portNum) || portNum < 1 || portNum > 65535) {
+          res.status(400).json({ error: 'lanSrtPort must be an integer between 1 and 65535.' });
+          return;
+        }
+        patch.lanSrtPort = portNum;
+      }
+
+      if (patch.obsWsUrl !== undefined) {
+        const check = validateObsWsUrl(String(patch.obsWsUrl));
+        if (!check.ok) {
+          res.status(400).json({ error: check.error });
+          return;
+        }
+        patch.obsWsUrl = check.url;
+      }
+
+      if (patch.clipsDir !== undefined && patch.clipsDir !== ctx.db.getSettings().clipsDir && !isLibraryReadOnly()) {
+        const dir = String(patch.clipsDir).trim();
+        if (!path.isAbsolute(dir)) {
+          res.status(400).json({ error: 'Choose a full folder path, for example D:\\ZeroFrame.' });
+          return;
+        }
+        if (!isFolderWritable(dir)) {
+          res.status(400).json({ error: `Windows does not allow saving in ${dir}. Choose another folder.` });
+          return;
+        }
+        patch.clipsDir = dir;
+      }
+
+      const currentStatus = patch.mode !== undefined ? await ctx.backend.getStatus() : null;
+      const previousMode = ctx.db.getSettings().mode;
+      const updated = ctx.db.updateSettings(patch);
+      if (patch.autoStartObs !== undefined) ctx.db.setAppState(AUTO_START_OBS_CHOSEN_KEY, true);
+      if (patch.queueAlertNtfyEnabled === true || patch.queueAlertDiscordEnabled === true) {
+        ctx.queueAlerts.clearSessionMute();
+      }
+      if (patch.gameWatcherEnabled !== undefined || patch.autoScanOnExit !== undefined) {
+        ctx.gameWatcher.toggle({
+          enabled: updated.gameWatcherEnabled,
+          autoScanOnExit: updated.autoScanOnExit,
+        });
+      }
+      if (
+        patch.mode !== undefined &&
+        currentStatus &&
+        (updated.mode !== currentStatus.mode || updated.mode !== previousMode)
+      ) {
+        await applyCaptureMode(ctx, updated.mode, { alwaysStandbyWhenNoGame: true });
+      }
+      if (patch.obsWsUrl !== undefined || patch.obsWsPassword !== undefined) {
+        const proxy = ctx.backend as unknown as {
+          reconnectNow?: (u?: string, p?: string) => Promise<unknown>;
+        };
+        if (typeof proxy.reconnectNow === 'function') {
+          void proxy.reconnectNow(updated.obsWsUrl, updated.obsWsPassword);
+        }
+      }
+      if (patch.clipsDir !== undefined) void ctx.prepareRecordFolder().catch(() => {});
+      if (patch.maxFpsSuspendOcrInMatch !== undefined) {
+        ctx.matchDetector.setSuspendInMatch(Boolean(updated.maxFpsSuspendOcrInMatch));
+      }
+      if (patch.skipMenus !== undefined || patch.skipQueue !== undefined || patch.skipPractice !== undefined) {
+        ctx.matchDetector.setSkipPhases({
+          menus: updated.skipMenus ?? true,
+          queue: updated.skipQueue ?? true,
+          practice: updated.skipPractice ?? true,
+        });
+      }
+      if (patch.includePreMatch !== undefined) {
+        ctx.matchDetector.setIncludePreMatch(updated.includePreMatch ?? true);
+      }
+      // v7.0 Safety: NEVER auto-delete recordings as a side effect of updating settings!
+      const quotaPlan = ctx.quota.planQuota();
+      const purgeResult = {
+        purgedIds: [] as string[],
+        freedBytes: 0,
+        remainingBytes: ctx.db.getTotalClipBytes().usedBytes,
+      };
+      const safeSettings = sanitizeSettingsForApi(updated);
+      ctx.sse.broadcast('settings.updated', { settings: safeSettings });
+      res.json({ settings: safeSettings, purgeResult, quotaPlan });
+    } catch (err) {
+      res.status(500).json({ error: err instanceof Error ? err.message : String(err) });
     }
-    if (patch.gameWatcherEnabled !== undefined || patch.autoScanOnExit !== undefined) {
-      ctx.gameWatcher.toggle({
-        enabled: updated.gameWatcherEnabled,
-        autoScanOnExit: updated.autoScanOnExit,
-      });
-    }
-    if (patch.maxFpsSuspendOcrInMatch !== undefined) {
-      ctx.matchDetector.setSuspendInMatch(Boolean(updated.maxFpsSuspendOcrInMatch));
-    }
-    // v7.0 Safety: NEVER auto-delete recordings as a side effect of updating settings!
-    const quotaPlan = ctx.quota.planQuota();
-    const purgeResult = {
-      purgedIds: [] as string[],
-      freedBytes: 0,
-      remainingBytes: ctx.db.getTotalClipBytes().usedBytes,
-    };
-    const safeSettings = sanitizeSettingsForApi(updated);
-    ctx.sse.broadcast('settings.updated', { settings: safeSettings });
-    res.json({ settings: safeSettings, purgeResult, quotaPlan });
   };
 
   router.put('/settings', handleUpdateSettings);
@@ -526,9 +813,9 @@ export function createSystemRouter(ctx: ControllerContext): Router {
     }
 
     const { ffmpegPath, ffprobePath, ffmpegBundled, obsPath } = cachedBinaries;
-    const appDataObs = path.join(process.env.APPDATA || '', 'obs-studio', 'basic', 'profiles', 'ZeroFrame-Competitive', 'basic.ini');
+    const appDataObs = path.join(obsConfigDir(), 'basic', 'profiles', 'ZeroFrame-Competitive', 'basic.ini');
     const obsProfileInstalled = fs.existsSync(appDataObs);
-    const obsScenesDir = path.join(process.env.APPDATA || '', 'obs-studio', 'basic', 'scenes');
+    const obsScenesDir = path.join(obsConfigDir(), 'basic', 'scenes');
     const valorantSceneInstalled =
       fs.existsSync(path.join(obsScenesDir, 'ZeroFrame-Valorant.json')) ||
       fs.existsSync(path.join(obsScenesDir, 'ZeroFrame-Master.json'));
@@ -555,10 +842,7 @@ export function createSystemRouter(ctx: ControllerContext): Router {
     let obsWebsocketEnabled: boolean | null = null;
     let obsWebsocketPort: number | null = null;
     try {
-      const wsCfgPath = path.join(
-        process.env.APPDATA || '',
-        'obs-studio',
-        'plugin_config',
+      const wsCfgPath = path.join(obsConfigDir(), 'plugin_config',
         'obs-websocket',
         'config.json',
       );
@@ -574,7 +858,7 @@ export function createSystemRouter(ctx: ControllerContext): Router {
       // ignore
     }
 
-    const py = detectPythonRuntime();
+    const py = await readPythonRuntime({ lastKnownOnly: ctx.gameWatcher.isAnyGameOpen() });
     res.json({
       ffmpegPath,
       ffprobePath,
@@ -599,6 +883,15 @@ export function createSystemRouter(ctx: ControllerContext): Router {
     });
   });
 
+  /** Why OBS cannot be reached, in one plain sentence. */
+  const explainObsUnreachable = async (lastError: string | null | undefined): Promise<string> => {
+    if (lastError && /password/i.test(lastError)) return lastError;
+    const problem = await ctx.obsLauncher?.diagnose().catch(() => null);
+    if (problem === 'not_running') return 'OBS is not running. Start OBS and try again.';
+    return ctx.obsLauncher?.getStatus().message ?? lastError ?? 'OBS is not connected. Start OBS and try again.';
+  };
+
+  // ok means connected: a failed attempt used to answer ok and Studio showed "Reconnected".
   router.post('/system/reconnect-obs', async (_req, res) => {
     try {
       const settings = ctx.db.getSettings();
@@ -606,14 +899,20 @@ export function createSystemRouter(ctx: ControllerContext): Router {
         reconnectNow?: (u?: string, p?: string) => Promise<unknown>;
       };
       if (typeof proxy.reconnectNow === 'function') {
-        const status = await proxy.reconnectNow(settings.obsWsUrl, settings.obsWsPassword);
-        res.json({ ok: true, status });
+        await proxy.reconnectNow(settings.obsWsUrl, settings.obsWsPassword);
+      } else {
+        await ctx.backend.connect();
+      }
+      const status = await ctx.backend.getStatus();
+      if (status.connected) {
+        res.json({ ok: true, connected: true, message: 'Connected to OBS.', status });
         return;
       }
-      await ctx.backend.connect();
-      res.json({ ok: true, status: await ctx.backend.getStatus() });
+      const message = await explainObsUnreachable(status.lastError);
+      res.json({ ok: false, connected: false, message, error: message, status });
     } catch (err) {
-      res.status(200).json({ ok: false, error: err instanceof Error ? err.message : String(err) });
+      const message = plainObsError(err instanceof Error ? err.message : String(err));
+      res.json({ ok: false, connected: false, message, error: message });
     }
   });
 
@@ -712,91 +1011,100 @@ export function createSystemRouter(ctx: ControllerContext): Router {
     try {
       const fresh = String(req.query.refresh ?? '') === '1' || !ctx.fpsGuard.getReport().latest;
       const report = fresh ? await ctx.fpsGuard.sampleOnce() : ctx.fpsGuard.getReport();
-      res.json({ fpsGuard: report });
+      res.json({ fpsGuard: report, hasBackup: hasObsFilesBackup() });
     } catch (err) {
       res.status(500).json({ error: err instanceof Error ? err.message : String(err) });
     }
   });
 
-  // One-click Zero-FPS-Loss optimizer: disables OBS preview in user.ini/basic.ini, enforces vendor-safe encoder settings, and stops dual-output overlap
-  router.post('/system/fps-guard/optimize', async (_req, res) => {
+  // Lowers the FPS cost of OBS: preview off in user.ini/basic.ini, low-cost encoder values, no second output.
+  // `{ dryRun: true }` only answers what would change. The old files are saved first; see /system/fps-guard/undo.
+  router.post('/system/fps-guard/optimize', async (req, res) => {
+    if (isLibraryReadOnly()) {
+      res.status(403).json({ ok: false, error: 'Canary is read-only — OBS profile writes are disabled.', code: 'canary_read_only' });
+      return;
+    }
     const actions: string[] = [];
     try {
       const liveSt = await ctx.backend.getStatus();
       if (liveSt.recordingActive || ctx.gameWatcher.isGameActive()) {
         res.status(409).json({
           ok: false,
-          error: 'Pause/finish active recording and close the game before modifying OBS encoder profile files.',
+          error: 'Stop the recording and close the game first, then try again.',
         });
         return;
       }
 
-      const appData = process.env.APPDATA || '';
-      const obsDir = path.join(appData, 'obs-studio');
-
-      // 1. Disable PreviewEnabled in user.ini & ZeroFrame-Competitive basic.ini (takes effect on OBS reload)
-      for (const iniPath of [
-        path.join(obsDir, 'user.ini'),
-        path.join(obsDir, 'basic', 'profiles', 'ZeroFrame-Competitive', 'basic.ini'),
-      ]) {
-        if (fs.existsSync(iniPath)) {
-          let txt = fs.readFileSync(iniPath, 'utf8');
-          if (/^PreviewEnabled=/im.test(txt)) {
-            txt = txt.replace(/^PreviewEnabled=.*/gim, 'PreviewEnabled=false');
-          } else if (/^\[BasicWindow\]/im.test(txt)) {
-            txt = txt.replace(/^\[BasicWindow\]/im, '[BasicWindow]\nPreviewEnabled=false');
-          }
-          fs.writeFileSync(iniPath, txt, 'utf8');
-          actions.push(`Set PreviewEnabled=false in ${path.basename(iniPath)}`);
-        }
-      }
-
-      // 2. Enforce vendor-appropriate low-latency encoder settings in recordEncoder.json (never write NVENC keys on AMD/Intel!)
+      // 1. The OBS files: preview off, and low-cost encoder values on NVIDIA (never write NVENC keys on AMD/Intel!)
+      const obsDir = obsConfigDir();
       const optAudit = await runFpsOptimizerAudit(ctx).catch(() => null);
-      const gpuVendor = optAudit?.hardware.primaryGpu.vendor ?? 'nvidia';
-      const encPath = path.join(
-        obsDir,
-        'basic',
-        'profiles',
-        'ZeroFrame-Competitive',
-        'recordEncoder.json',
-      );
-      if (fs.existsSync(encPath) && gpuVendor === 'nvidia') {
-        const enc = JSON.parse(fs.readFileSync(encPath, 'utf8')) as Record<string, unknown>;
-        enc.rate_control = 'VBR';
-        enc.bitrate = 6500;
-        enc.max_bitrate = 9000;
-        delete enc.cqp;
-        enc.preset = 'p1';
-        enc.preset2 = 'p1';
-        enc.bf = 0;
-        enc.lookahead = false;
-        enc.psycho_aq = false;
-        enc.adaptive_quantization = false;
-        enc.multipass = 'disabled';
-        fs.writeFileSync(encPath, JSON.stringify(enc, null, 2), 'utf8');
-        actions.push('Enforced NVENC HEVC VBR 6.5 Mbps (~240 MB/5m cap) · P1 · bf=0 · Look-ahead OFF');
-      } else if (fs.existsSync(encPath)) {
-        actions.push(`Skipped NVENC-only encoder overrides for ${gpuVendor.toUpperCase()} GPU (use Auto PC Optimizer for vendor encoder)`);
+      const changes = planObsFpsChanges(obsDir, optAudit?.hardware.primaryGpu.vendor ?? 'nvidia');
+      const plannedChanges = changes.map((c) => c.summary);
+      if ((req.body as { dryRun?: unknown } | undefined)?.dryRun === true) {
+        res.json({
+          ok: true,
+          dryRun: true,
+          plannedChanges,
+          hasBackup: hasObsFilesBackup(),
+          actions,
+          fpsGuard: ctx.fpsGuard.getReport(),
+        });
+        return;
       }
+      applyObsFileChanges(changes);
+      actions.push(...(plannedChanges.length > 0 ? plannedChanges : ['The OBS files already have these settings.']));
 
-      // 3. Enforce single-output or 0%-GPU idle standby if out of match
+      // 2. Enforce single-output or 0%-GPU idle standby if out of match
       const st = await ctx.backend.getStatus();
       const md = ctx.matchDetector.getStatus();
       const settings = ctx.db.getSettings();
-      if (settings.mode === 'full_match' && md.enabled && md.state !== 'in_match') {
+      if (ctx.activeMatchId) {
+        actions.push('A match is being recorded: left the recording alone');
+      } else if (settings.mode === 'full_match' && md.enabled && md.liveOcrEnabled && md.state !== 'in_match') {
         const standby = ctx.backend as unknown as { enterIdleStandby?: () => Promise<void> };
         if (typeof standby.enterIdleStandby === 'function') {
           await standby.enterIdleStandby();
-          actions.push('Placed OBS in 0%-GPU idle standby until next live match');
+          actions.push('OBS waits for the next match');
         }
       } else if (st.recordingActive && st.replayBufferActive) {
         await ctx.backend.setMode(settings.mode);
-        actions.push('Stopped duplicate Replay Buffer output');
+        actions.push('Stopped the second recording output');
       }
 
       const report = await ctx.fpsGuard.sampleOnce();
-      res.json({ ok: true, actions, fpsGuard: report });
+      res.json({ ok: true, actions, plannedChanges, hasBackup: hasObsFilesBackup(), fpsGuard: report });
+    } catch (err) {
+      res.status(500).json({ ok: false, error: err instanceof Error ? err.message : String(err) });
+    }
+  });
+
+  // Puts back the values "optimize" changed in the OBS files; whatever was changed later stays.
+  router.post('/system/fps-guard/undo', async (_req, res) => {
+    if (isLibraryReadOnly()) {
+      res.status(403).json({ ok: false, error: 'Canary is read-only — OBS profile writes are disabled.', code: 'canary_read_only' });
+      return;
+    }
+    try {
+      const liveSt = await ctx.backend.getStatus();
+      if (liveSt.recordingActive || ctx.gameWatcher.isGameActive()) {
+        res.status(409).json({ ok: false, error: 'Stop the recording and close the game first, then try again.' });
+        return;
+      }
+      const undone = undoObsFileChanges();
+      if (!undone) {
+        res.status(404).json({ ok: false, error: 'There is nothing to undo.' });
+        return;
+      }
+      res.json({
+        ok: true,
+        message:
+          undone.changedSince.length > 0
+            ? `The OBS settings are back to how they were, except what was changed since: ${undone.changedSince.join(', ')}. Restart OBS if it is open.`
+            : 'The OBS settings are back to how they were. Restart OBS if it is open.',
+        ...undone,
+        hasBackup: false,
+        fpsGuard: await ctx.fpsGuard.sampleOnce(),
+      });
     } catch (err) {
       res.status(500).json({ ok: false, error: err instanceof Error ? err.message : String(err) });
     }
@@ -804,6 +1112,10 @@ export function createSystemRouter(ctx: ControllerContext): Router {
 
   // One-click writer for real zero-FPS-loss OBS hardware profile (auto-detects NVIDIA NVENC / AMD AMF / Intel QSV!)
   router.post('/system/install-obs-profile', async (_req, res) => {
+    if (isLibraryReadOnly()) {
+      res.status(403).json({ ok: false, error: 'Canary is read-only — OBS profile installation is disabled.', code: 'canary_read_only' });
+      return;
+    }
     try {
       const appData = process.env.APPDATA;
       if (!appData) {
@@ -814,8 +1126,8 @@ export function createSystemRouter(ctx: ControllerContext): Router {
       const srcProfileDir = path.join(zeroframeRoot, 'profiles', 'ZeroFrame-Competitive');
       const srcScenesDir = path.join(zeroframeRoot, 'profiles', 'scenes');
 
-      const destProfileDir = path.join(appData, 'obs-studio', 'basic', 'profiles', 'ZeroFrame-Competitive');
-      const destScenesDir = path.join(appData, 'obs-studio', 'basic', 'scenes');
+      const destProfileDir = path.join(obsConfigDir(), 'basic', 'profiles', 'ZeroFrame-Competitive');
+      const destScenesDir = path.join(obsConfigDir(), 'basic', 'scenes');
       fs.mkdirSync(destProfileDir, { recursive: true });
       fs.mkdirSync(destScenesDir, { recursive: true });
 
@@ -823,13 +1135,22 @@ export function createSystemRouter(ctx: ControllerContext): Router {
       fs.mkdirSync(clipsDir, { recursive: true });
 
       // Detect friend's GPU vendor & native primary monitor resolution cleanly (supports FHD, QHD 1440p, 4K, ultrawide!)
+      // The user asked for this, so the PC is checked even with a game open: guessing here means a wrong encoder
+      // and a 1080p canvas on a 1440p screen for good.
       const [optAudit, preflight] = await Promise.all([
-        runFpsOptimizerAudit(ctx, { skipHostProbe: ctx.gameWatcher.isGameActive() }).catch(() => null),
-        runPreflightChecks(ctx, { skipHostProbe: ctx.gameWatcher.isGameActive() }).catch(() => null),
+        runFpsOptimizerAudit(ctx, { evenInGame: true }).catch(() => null),
+        runPreflightChecks(ctx, { evenInGame: true }).catch(() => null),
       ]);
-      const encoderPlan = optAudit?.obsEncoderPlan;
-      const primaryMon =
+      // Unknown card: keep the encoder of the bundled profile. If this PC lacks it, the first recording moves on to
+      // the next one by itself.
+      const encoderPlan = optAudit?.obsEncoderPlan.known ? optAudit.obsEncoderPlan : undefined;
+      const mainMon =
         preflight?.displayCheck?.monitors?.find((m) => m.primary) ?? preflight?.displayCheck?.monitors?.[0] ?? null;
+      // Games are never played upright: a turned main screen counts with its long side as the width.
+      const primaryMon = mainMon && {
+        width: Math.max(mainMon.width, mainMon.height),
+        height: Math.min(mainMon.width, mainMon.height),
+      };
       const rawBaseW = primaryMon && primaryMon.width >= 1280 && primaryMon.width <= 7680 ? primaryMon.width : 1920;
       const rawBaseH = primaryMon && primaryMon.height >= 720 && primaryMon.height <= 4320 ? primaryMon.height : 1080;
       const baseW = rawBaseW - (rawBaseW % 2);
@@ -868,7 +1189,7 @@ export function createSystemRouter(ctx: ControllerContext): Router {
         }
       }
 
-      // Install OW2, Vanguard-safe Valorant WGC, EAC-safe THE FINALS WGC, and unified Master scene collections
+      // Install the OW2, Valorant (WGC), THE FINALS (WGC) and unified Master scene collections
       // Dynamically fit video capture bounds to the friend's native Base Canvas & keep items unlocked so QHD/4K never crops!
       const VIDEO_CAPTURE_NAMES = new Set([
         'OW2 Game Capture',
@@ -923,28 +1244,23 @@ export function createSystemRouter(ctx: ControllerContext): Router {
       let obsWebsocketConfigured = false;
       if (!obsWasRunning) {
         try {
-          const wsCfgDir = path.join(appData, 'obs-studio', 'plugin_config', 'obs-websocket');
+          const wsCfgDir = path.join(obsConfigDir(), 'plugin_config', 'obs-websocket');
           const wsCfgPath = path.join(wsCfgDir, 'config.json');
           fs.mkdirSync(wsCfgDir, { recursive: true });
-          let existingWs: Record<string, unknown> = {};
+          let existingWs: Record<string, unknown> | null = null;
           if (fs.existsSync(wsCfgPath)) {
             try {
               existingWs = JSON.parse(fs.readFileSync(wsCfgPath, 'utf8')) as Record<string, unknown>;
             } catch {
-              existingWs = {};
+              existingWs = null;
             }
           }
-          const hasExistingAuth = Boolean(existingWs.auth_required && existingWs.server_password);
-          const nextWs = {
-            ...existingWs,
-            alerts_enabled: existingWs.alerts_enabled ?? false,
-            auth_required: hasExistingAuth ? true : false,
-            first_load: false,
-            server_enabled: true,
-            server_port: Number(existingWs.server_port) || 4455,
-          };
-          fs.writeFileSync(wsCfgPath, JSON.stringify(nextWs, null, 2), 'utf8');
-          copied.push(wsCfgPath);
+          // A connection that already works is left alone.
+          if (existingWs?.server_enabled !== true) {
+            const nextWs = withWebSocketServerOn(existingWs, ctx.db.getSettings().obsWsPassword);
+            fs.writeFileSync(wsCfgPath, JSON.stringify(nextWs, null, 2), 'utf8');
+            copied.push(wsCfgPath);
+          }
           obsWebsocketConfigured = true;
         } catch {
           // non-fatal
@@ -959,8 +1275,15 @@ export function createSystemRouter(ctx: ControllerContext): Router {
         await b.autoFitGameCaptureItems().catch(() => {});
       }
 
+      // Without OBS nothing is recorded, so setup also switches on "start OBS with ZeroFrame".
+      if (!ctx.db.getSettings().autoStartObs && !ctx.db.getAppState<boolean>(AUTO_START_OBS_CHOSEN_KEY)) {
+        const updated = ctx.db.updateSettings({ autoStartObs: true });
+        ctx.sse.broadcast('settings.updated', { settings: sanitizeSettingsForApi(updated) });
+      }
+
       res.json({
         ok: true,
+        autoStartObs: Boolean(ctx.db.getSettings().autoStartObs),
         profileName: 'ZeroFrame-Competitive',
         profileDir: destProfileDir,
         canvasResolution: `${baseW}x${baseH}`,
@@ -972,9 +1295,9 @@ export function createSystemRouter(ctx: ControllerContext): Router {
         restartRequired: obsWasRunning,
         obsWebsocketConfigured,
         note: obsWasRunning
-          ? 'OBS Studio was running while profiles were written — restart OBS once so it loads ZeroFrame-Competitive and the updated scenes.'
+          ? 'OBS was open while the profile was installed. Restart OBS once so it loads the new profile and scenes.'
           : obsWebsocketConfigured
-            ? 'OBS profile, scenes, and WebSocket v5 (port 4455) configured automatically. Launch OBS Studio to connect!'
+            ? 'OBS profile and scenes installed, and the connection to OBS is set up. Start OBS to connect.'
             : 'OBS profile and scenes installed.',
         copied,
       });
@@ -984,23 +1307,39 @@ export function createSystemRouter(ctx: ControllerContext): Router {
   });
 
   // ---- Guided 1-Click Launchers & Installer for OBS Studio & RTSS (strictly allowlisted) ----
-  router.post('/system/launch-obs', (req, res) => {
+  router.post('/system/launch-obs', async (req, res) => {
+    if (isLibraryReadOnly()) {
+      res.status(403).json({ ok: false, error: 'Canary is read-only — launching OBS is disabled in Canary.', code: 'canary_read_only' });
+      return;
+    }
     const obsPath = findObsExecutablePath();
     if (!obsPath) {
       res.status(404).json({ ok: false, error: 'OBS Studio was not found on this PC. Click Install OBS Studio first.' });
       return;
     }
     const minimizeToTray = Boolean((req.body as { minimizeToTray?: boolean } | undefined)?.minimizeToTray);
-    const args = ['--disable-shutdown-check'];
-    if (minimizeToTray) args.unshift('--minimize-to-tray');
     try {
-      const child = spawn(obsPath, args, {
-        cwd: path.dirname(obsPath),
-        detached: true,
-        stdio: 'ignore',
-      });
-      child.unref();
-      res.json({ ok: true, launched: obsPath, minimizeToTray });
+      if (ctx.obsLauncher) {
+        const result = await ctx.obsLauncher.launchNow({ minimizeToTray, reason: 'Launch OBS button' });
+        if (!result.ok) {
+          res.status(500).json({ ok: false, error: result.error });
+          return;
+        }
+        const problem = result.launched ? null : await ctx.obsLauncher.diagnose();
+        res.json({
+          ok: true,
+          launched: obsPath,
+          minimizeToTray,
+          via: result.via,
+          alreadyRunning: !result.launched,
+          problem,
+          message: problem ? ctx.obsLauncher.getStatus().message : null,
+        });
+        return;
+      }
+      // Launch outside ZeroFrame's kill-on-close job so quitting ZeroFrame never hard-kills OBS.
+      const how = await launchDetachedWindowsApp(obsPath, minimizeToTray ? ['--minimize-to-tray'] : []);
+      res.json({ ok: true, launched: obsPath, minimizeToTray, via: how });
     } catch (err) {
       res.status(500).json({ ok: false, error: err instanceof Error ? err.message : String(err) });
     }
@@ -1176,6 +1515,10 @@ export function createSystemRouter(ctx: ControllerContext): Router {
   });
 
   router.post('/system/fps-optimizer/apply', async (req, res) => {
+    if (isLibraryReadOnly()) {
+      res.status(403).json({ ok: false, error: 'Canary is read-only — PC/game config writes are disabled.', code: 'canary_read_only' });
+      return;
+    }
     try {
       const body = (req.body ?? {}) as { ids?: string[]; includeGameInis?: boolean };
       const ids = Array.isArray(body.ids) ? body.ids.map(String) : undefined;
@@ -1191,6 +1534,10 @@ export function createSystemRouter(ctx: ControllerContext): Router {
   });
 
   router.post('/system/fps-optimizer/rollback', async (_req, res) => {
+    if (isLibraryReadOnly()) {
+      res.status(403).json({ ok: false, error: 'Canary is read-only — PC/game config rollback is disabled.', code: 'canary_read_only' });
+      return;
+    }
     try {
       const result = await rollbackFpsOptimizations(ctx);
       res.json(result);
@@ -1211,14 +1558,24 @@ export function createSystemRouter(ctx: ControllerContext): Router {
     }
   });
 
+  // How far a running download is; progress is null while none runs.
+  router.get('/system/updates/download', (_req, res) => {
+    res.json({ progress: getUpdateDownloadProgress() });
+  });
+
+  /** It may wait hours for a game to close. A second click joins it: two would write the same file. */
+  let updateDownload: ReturnType<typeof downloadVerifiedInstallerUpdate> | null = null;
   router.post('/system/updates/download', async (_req, res) => {
-    if (ctx.gameWatcher.isGameActive()) {
-      res.status(409).json({ ok: false, error: 'Pause update downloads while a game is running.' });
+    const playing = () => ctx.gameWatcher.isAnyGameOpen();
+    if (playing()) {
+      res.status(409).json({ ok: false, error: 'Close the game first, then download the update.' });
       return;
     }
     try {
-      const result = await downloadVerifiedInstallerUpdate();
-      res.json(result);
+      updateDownload ??= downloadVerifiedInstallerUpdate({ waitWhile: playing }).finally(() => {
+        updateDownload = null;
+      });
+      res.json(await updateDownload);
     } catch (err) {
       res.status(500).json({ ok: false, error: err instanceof Error ? err.message : String(err) });
     }
@@ -1342,7 +1699,7 @@ export function createSystemRouter(ctx: ControllerContext): Router {
             game: 'valorant',
             severity: 'high',
             title: 'Valorant VSync is enabled',
-            detail: 'bUseVSync=True caps frame submission and increases input latency on 320 Hz monitors.',
+            detail: 'VSync limits FPS to the refresh rate of your monitor and adds input delay.',
             recommendation: 'Disable VSync in Valorant Video → General settings.',
           });
         }
@@ -1371,9 +1728,9 @@ export function createSystemRouter(ctx: ControllerContext): Router {
             id: 'val_clean',
             game: 'valorant',
             severity: 'ok',
-            title: 'Valorant config aligned (WGC · Vanguard-Safe)',
-            detail: 'VSync is OFF and ZeroFrame enforces WGC Window Capture (zero DLL injection).',
-            recommendation: 'Install ZeroFrame OBS Profile to ensure ZeroFrame-Valorant / Master scenes are present.',
+            title: 'Valorant settings look fine for recording',
+            detail: 'VSync, windowed mode and dynamic resolution are off. ZeroFrame records Valorant with Windows Graphics Capture.',
+            recommendation: 'Install the OBS profile in the setup guide if the Valorant scene is missing in OBS.',
           });
         }
       } catch {
@@ -1381,7 +1738,7 @@ export function createSystemRouter(ctx: ControllerContext): Router {
       }
     }
 
-    const obsScenesDir = path.join(process.env.APPDATA || '', 'obs-studio', 'basic', 'scenes');
+    const obsScenesDir = path.join(obsConfigDir(), 'basic', 'scenes');
     const valorantSceneReady =
       fs.existsSync(path.join(obsScenesDir, 'ZeroFrame-Valorant.json')) ||
       fs.existsSync(path.join(obsScenesDir, 'ZeroFrame-Master.json'));
@@ -1519,8 +1876,18 @@ export function createSystemRouter(ctx: ControllerContext): Router {
         enabled?: boolean;
         ntfyEnabled?: boolean;
         discordEnabled?: boolean;
+        /** Silence phone and Discord until this session ends. The saved settings stay untouched. */
+        muteSession?: boolean;
       };
-      const cur = ctx.db.getSettings();
+      if (body.muteSession === true) {
+        ctx.queueAlerts.muteForSession();
+        const settings = ctx.db.getSettings();
+        res.json({ ok: true, alertChannels: describeAlertChannels(settings), settings: sanitizeSettingsForApi(settings) });
+        return;
+      }
+      if (body.muteSession === false || body.enabled || body.ntfyEnabled || body.discordEnabled) {
+        ctx.queueAlerts.clearSessionMute();
+      }
       const patch: Partial<ZeroFrameSettings> = {};
       if (typeof body.ntfyEnabled === 'boolean') {
         patch.queueAlertNtfyEnabled = body.ntfyEnabled;
@@ -1539,13 +1906,7 @@ export function createSystemRouter(ctx: ControllerContext): Router {
       ctx.sse.broadcast('settings.updated', { settings: safeSettings });
       res.json({
         ok: true,
-        alertChannels: {
-          enabled: Boolean(updated.queueAlertsEnabled),
-          ntfyEnabled: Boolean(updated.queueAlertNtfyEnabled ?? true),
-          ntfyConfigured: Boolean((updated.queueAlertNtfyUrl ?? '').trim()),
-          discordEnabled: Boolean(updated.queueAlertDiscordEnabled ?? true),
-          discordConfigured: Boolean((updated.queueAlertDiscordWebhookUrl ?? '').trim()),
-        },
+        alertChannels: describeAlertChannels(updated),
         settings: safeSettings,
       });
     } catch (err) {
@@ -1564,7 +1925,9 @@ export function createSystemRouter(ctx: ControllerContext): Router {
         queueAlertLocalChime: true,
         queueAlertInactivityEnabled: true,
         queueAlertNtfyUrl: url,
+        queueAlertNtfyEnabled: true,
       });
+      ctx.queueAlerts.clearSessionMute();
       const safeSettings = sanitizeSettingsForApi(updated);
       ctx.sse.broadcast('settings.updated', { settings: safeSettings });
       res.json({
@@ -1671,7 +2034,7 @@ export function createSystemRouter(ctx: ControllerContext): Router {
   });
 
   router.post('/storage/quota/enforce', (_req, res) => {
-    const purgeResult = ctx.quota.enforceQuota();
+    const purgeResult = ctx.quota.enforceQuotaIfAutoEnabled();
     res.json({
       purgeResult,
       storage: ctx.quota.getStatus(),
@@ -1687,12 +2050,17 @@ export function createSystemRouter(ctx: ControllerContext): Router {
       const clipsDir = ctx.db.getSettings().clipsDir;
       const now = new Date();
       const stamp = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}_${String(now.getHours()).padStart(2, '0')}-${String(now.getMinutes()).padStart(2, '0')}-${String(now.getSeconds()).padStart(2, '0')}`;
-      const destPath = path.join(clipsDir, 'Backups', 'Manual', `ZeroFrame-Library-${stamp}.sqlite`);
+      const destPath = path.join(getOutputRoot(clipsDir), 'Backups', 'Manual', `ZeroFrame-Library-${stamp}.sqlite`);
       const backup = await ctx.db.createOnlineBackup(destPath, getAppVersion());
       res.status(201).json({ backup });
     } catch (err) {
       res.status(500).json({ error: err instanceof Error ? err.message : String(err) });
     }
+  });
+
+  // ---- Structured Trigger Decision Log (v8.5.0 Diagnostics) ----
+  router.get('/diagnostics/triggers', (_req, res) => {
+    res.json({ triggers: ctx.getTriggerDecisions() });
   });
 
   // ---- 1-Click Redacted Diagnostics ZIP Export (Friends Beta Support) ----

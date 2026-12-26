@@ -1,0 +1,25 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net11.0-windows</TargetFramework>
+    <UseWindowsForms>true</UseWindowsForms>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <AssemblyName>ZeroFrame</AssemblyName>
+    <RootNamespace>ZeroFrameDesktop</RootNamespace>
+    <ApplicationIcon>ZeroFrame.ico</ApplicationIcon>
+    <Version>10.3.2</Version>
+    <AssemblyVersion>10.3.2.0</AssemblyVersion>
+    <FileVersion>10.3.2.0</FileVersion>
+    <InformationalVersion>10.3.2</InformationalVersion>
+    <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
+  </PropertyGroup>
+  <ItemGroup>
+    <Content Include="ZeroFrame.ico">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </Content>
+  </ItemGroup>
+  <ItemGroup>
+    <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.2903.40" />
+  </ItemGroup>
+</Project>

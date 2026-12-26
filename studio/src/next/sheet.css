@@ -1,0 +1,27 @@
+/* Dialogs of the new look (sh-), Find (fn-), exports (ex-) and the list of keys (ky-). */
+@scope (.zn) to (.zf-old){
+.sh-bg{position:fixed;inset:0;z-index:8000;background:rgba(0,0,0,.58);display:grid;place-items:center;padding:1.2rem}.sh-bg.high{place-items:start center;padding-top:9vh}
+.sh{background:var(--solid);border:1px solid var(--line);border-radius:.7rem;box-shadow:0 1.4rem 5rem rgba(0,0,0,.6);width:28rem;max-width:100%!important;max-height:100%!important;display:flex;flex-direction:column;min-height:0;overflow:hidden}
+.sh-top{display:flex;align-items:center;gap:.5rem;padding:1rem 1rem .8rem 1.4rem;flex:none}.sh-top h2{font-size:1.4rem}
+.sh-foot{display:flex;align-items:center;justify-content:flex-end;gap:.6rem;padding:1.1rem 1.4rem 1.2rem;flex:none}
+.sh-text{padding:0 1.4rem;color:var(--dim);white-space:pre-line;overflow-wrap:anywhere}
+.sh .btn.bad{background:color-mix(in oklab,var(--loss) 88%,#c02010);color:#1d0803}.sh .btn.bad:hover:not(:disabled){background:var(--loss)}
+
+.fn{height:min(44rem,80vh)}
+.fn-q{position:relative;flex:none;padding:.8rem .8rem .5rem}.fn-q>svg{position:absolute;left:1.75rem;top:1.95rem;transform:translateY(-.25rem);color:var(--dim)}.fn-q input[type=text]{width:100%;height:3.2rem;font-size:1.15rem;padding:0 4.5rem 0 2.9rem}.fn-q input[type=text]:focus-visible{outline:none!important;box-shadow:none!important;border-color:var(--ac)}.fn-q kbd{position:absolute;right:1.7rem;top:1.65rem}
+.fn-tabs{display:flex;flex-wrap:wrap;gap:.15rem .25rem;padding:0 .8rem .6rem;flex:none;border-bottom:1px solid var(--line)}.fn-tabs button{padding:.25rem .6rem;border-radius:.35rem;color:var(--dim);white-space:nowrap}.fn-tabs button:hover{color:var(--ink);background:var(--h1)}.fn-tabs button.on{background:var(--h2);color:var(--ink)}.fn-tabs span{font-size:.86rem;opacity:.75;margin-left:.3rem;font-variant-numeric:tabular-nums}
+.fn-list{flex:1;min-height:0;padding:.3rem .8rem .8rem}.fn-list h3{color:var(--dim);font-size:.95rem;padding:.75rem .7rem .3rem}
+.fn-r{display:flex;align-items:center;gap:.9rem;width:100%;padding:.45rem .7rem;border-radius:.4rem;min-height:3.1rem}.fn-r.on{background:var(--h2)}.fn-r:focus-visible{outline-offset:-2px}
+.fn-r>.p{width:4.2rem;height:2.36rem;border-radius:.25rem;overflow:hidden;flex:none;background:var(--h1);display:grid;place-items:center;color:var(--dim)}.fn-r.on>.p.a{color:var(--ac)}.fn-r .p img{width:100%;height:100%;object-fit:cover;display:block}
+.fn-r>.t{flex:1;min-width:0;line-height:1.32}.fn-r .t b,.fn-r .t small{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.fn-r .t i{font-style:normal;color:var(--ac);margin-left:.7rem}.fn-r>small{flex:none;max-width:14rem;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.fn-none{padding:2.2rem .7rem}.fn-none p{color:var(--dim);margin-top:.4rem}
+.fn-foot{display:flex;gap:1.2rem;padding:.6rem 1.5rem;color:var(--dim);border-top:1px solid var(--line);flex:none;font-size:.9rem}
+
+.ex{height:min(48rem,86vh)}.ex-list{flex:1;min-height:0;padding:0 1.4rem 1.2rem}
+.ex-r{border-top:1px solid var(--line);padding:.7rem 0;content-visibility:auto;contain-intrinsic-size:auto 4.2rem}.ex-r>.l{display:flex;align-items:center;gap:.5rem}.ex-r .w{flex:1;min-width:0;line-height:1.35}.ex-r .w b,.ex-r .w small{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.ex-r .mb{min-width:5rem;text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap;margin-right:.6rem}
+.ex-r video{display:block;width:100%;max-height:46vh;background:#000;border-radius:.4rem;margin-top:.7rem}
+.ex-r .lv{margin-top:.5rem}
+.ex-one{padding:0 1.4rem}.ex-one video{display:block;width:100%;max-height:min(66vh,60rem);background:#000;border-radius:.4rem}
+
+.ky{display:grid;grid-template-columns:1fr 1fr;gap:0 2.4rem;padding:0 1.4rem 1.4rem}.ky:focus-visible{outline:none!important}.ky h3{padding:.5rem 0 .25rem}.ky div{display:flex;justify-content:space-between;align-items:center;gap:1rem;padding:.34rem 0;border-bottom:1px solid var(--line)}.ky div:last-child{border-bottom:0}.ky kbd{color:var(--ink);font-size:.9rem;white-space:nowrap}
+}

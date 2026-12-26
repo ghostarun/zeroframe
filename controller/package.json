@@ -1,26 +1,30 @@
 {
   "name": "zeroframe-controller",
-  "version": "7.5.0",
+  "version": "10.3.2",
   "description": "ZeroFrame headless capture controller daemon, SQLite store, and FFmpeg smart exporter",
   "type": "module",
+  "engines": { "node": ">=22.5.0" },
   "main": "dist/src/index.js",
   "scripts": {
     "build": "tsc -p tsconfig.json",
     "start": "node dist/src/index.js",
     "dev": "tsx watch src/index.ts",
-    "test": "npm run build && node --test dist/test/controller.test.js"
+    "eval:detectors": "npm run build && node dist/src/tools/evalDetectors.js",
+    "test": "node -e \"require('node:fs').rmSync('dist/test', { recursive: true, force: true })\" && npm run build && node --test \"dist/test/*.test.js\""
   },
   "dependencies": {
     "cors": "^2.8.5",
     "express": "^5.1.0",
     "obs-websocket-js": "^5.0.6",
-    "qrcode": "^1.5.4"
+    "qrcode": "^1.5.4",
+    "ws": "^8.23.3"
   },
   "devDependencies": {
     "@types/cors": "^2.8.17",
     "@types/express": "^5.0.1",
     "@types/node": "^22.15.0",
     "@types/qrcode": "^1.5.6",
+    "@types/ws": "^8.18.2",
     "tsx": "^4.19.3",
     "typescript": "^5.8.2"
   }

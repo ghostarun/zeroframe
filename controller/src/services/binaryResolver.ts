@@ -1,4 +1,4 @@
-import { execFileSync } from 'node:child_process';
+import { execFile, execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -89,6 +89,38 @@ export function resolveFfprobeBinary(): string {
 
 let cachedPython: { checkedAt: number; info: PythonRuntimeInfo } | null = null;
 
+const PYTHON_CANDIDATES: ReadonlyArray<{ cmd: string; args: string[] }> =
+  process.platform === 'win32'
+    ? [
+        { cmd: 'python', args: ['--version'] },
+        { cmd: 'py', args: ['-3', '--version'] },
+      ]
+    : [
+        { cmd: 'python3', args: ['--version'] },
+        { cmd: 'python', args: ['--version'] },
+      ];
+
+/**
+ * The same answer for Studio, which asks about once a minute: the controller goes on while Python starts, and with
+ * `lastKnownOnly` (a game is open) nothing is started at all.
+ */
+export async function readPythonRuntime(opts: { forceRefresh?: boolean; lastKnownOnly?: boolean } = {}): Promise<PythonRuntimeInfo> {
+  const now = Date.now();
+  if (cachedPython && (opts.lastKnownOnly || (!opts.forceRefresh && now - cachedPython.checkedAt < 60_000))) return cachedPython.info;
+  let info: PythonRuntimeInfo = { available: false, command: null, version: null };
+  if (opts.lastKnownOnly) return info;
+  for (const { cmd, args } of PYTHON_CANDIDATES) {
+    const version = await new Promise<string>((resolve) => {
+      execFile(cmd, args, { timeout: 2000, windowsHide: true }, (err, stdout) => resolve(err ? '' : String(stdout).trim()));
+    });
+    if (!/^Python\s+3\./i.test(version)) continue;
+    info = { available: true, command: cmd, version };
+    break;
+  }
+  cachedPython = { checkedAt: now, info };
+  return info;
+}
+
 /**
  * Safely checks whether a real Python 3 interpreter is installed.
  * Avoids false positives from Windows' Microsoft Store stub (`WindowsApps\python.exe`)
@@ -100,18 +132,7 @@ export function detectPythonRuntime(forceRefresh = false): PythonRuntimeInfo {
     return cachedPython.info;
   }
 
-  const candidates: Array<{ cmd: string; args: string[] }> =
-    process.platform === 'win32'
-      ? [
-          { cmd: 'python', args: ['--version'] },
-          { cmd: 'py', args: ['-3', '--version'] },
-        ]
-      : [
-          { cmd: 'python3', args: ['--version'] },
-          { cmd: 'python', args: ['--version'] },
-        ];
-
-  for (const cand of candidates) {
+  for (const cand of PYTHON_CANDIDATES) {
     try {
       const out = execFileSync(cand.cmd, cand.args, {
         encoding: 'utf8',

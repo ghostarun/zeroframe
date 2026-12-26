@@ -5,18 +5,24 @@ import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { APP_VERSION } from './version.js';
 import { DEFAULT_FOUR_TRACK_AUDIO } from './capture/backend.js';
+import { GENERATED_VIDEO_DIRS } from './paths.js';
 import {
   clusterOrphanClips,
+  isStartBoard,
   lookupCanonicalMapForGame,
   lookupCanonicalOw2Map,
+  pickHeroMoment,
   resolveClipStartMs,
 } from './services/matchLibrary.js';
+import { isTrustedMarker } from './services/markerTrust.js';
+import { DEFAULT_HOTKEYS, FORMER_HOTKEYS } from './services/hotkeys.js';
 import type {
   AnalysisJobKind,
   AnalysisJobRecord,
   AnalysisJobStatus,
   AudioMixConfig,
   AudioTrackMeta,
+  CaptureFeedbackStyle,
   CaptureMode,
   ClipRecord,
   ClipSourceType,
@@ -36,6 +42,7 @@ import type {
   MatchRecord,
   MatchSortKey,
   MatchSpanRecord,
+  MatchStats,
   MatchStatus,
   MatchSummary,
   ReelDraftItemRecord,
@@ -50,14 +57,40 @@ import type {
   ZeroFrameSettings,
 } from './types.js';
 
+export type WebcamSidecarStatus = 'recording' | 'completed' | 'failed';
+
+export interface WebcamSidecarRecord {
+  id: string;
+  match_id: string;
+  segment_index: number;
+  file_path: string;
+  started_at: string;
+  offset_sec: number;
+  duration_sec: number;
+  size_bytes: number;
+  status: WebcamSidecarStatus;
+  created_at: string;
+}
+
 export function isLegacyUnreviewedAudioMarker(
   marker: Pick<MarkerRecord, 'source' | 'review_state'>,
 ): boolean {
-  return marker.source === 'hype_audio' && marker.review_state !== 'accepted';
+  return !isTrustedMarker({ source: marker.source, review_state: marker.review_state });
 }
 
 export function makeId(prefix: string): string {
   return `${prefix}_${crypto.randomBytes(6).toString('hex')}`;
+}
+
+export function parseMatchStatsJson(raw: unknown): MatchStats | null {
+  if (typeof raw !== 'string' || !raw.trim()) return null;
+  try {
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return null;
+    return parsed as MatchStats;
+  } catch {
+    return null;
+  }
 }
 
 export function normalizeClipTags(rawTags: string[]): string[] {
@@ -83,19 +116,20 @@ export function getDefaultSettings(): ZeroFrameSettings {
   const defaultClipsDir =
     process.env.ZEROFRAME_CLIPS_DIR || path.join(os.homedir(), 'Videos', 'ZeroFrame');
   return {
-    mode: 'competitive_replay',
+    // A new install records every match by itself; anything else has to be switched on by the player.
+    mode: 'full_match',
+    recordingFormat: 'mkv',
     replaySeconds: 120,
     maxStorageGb: 30,
     obsWsUrl: process.env.OBS_WS_URL || 'ws://127.0.0.1:4455',
     obsWsPassword: process.env.OBS_WS_PASSWORD || '',
     clipsDir: defaultClipsDir,
     hypeThresholdDb: 12,
-    hypeBaselineSec: 20,
     hypeMinMs: 120,
     hypeCooldownSec: 8,
     hypeAftermathSec: 8,
     streamTarget: 'twitch',
-    lanSrtHost: '192.168.1.50',
+    lanSrtHost: '',
     lanSrtPort: 9998,
     lanSrtBitrateKbps: 30000,
     streamKitUrl: process.env.STREAMKIT_URL || 'http://127.0.0.1:4246',
@@ -103,7 +137,19 @@ export function getDefaultSettings(): ZeroFrameSettings {
     gameWatcherEnabled: true,
     autoScanOnExit: true,
     maxFpsSuspendOcrInMatch: false,
+    skipMenus: true,
+    skipQueue: true,
+    skipPractice: true,
+    skipDeathmatch: false,
+    includePreMatch: true,
+    failSafeRecording: true,
     playerName: '',
+    recycleBinDays: 30,
+    autoTrimMatches: true,
+    archiveDir: '',
+    archiveQuality: 'sharp',
+    autoArchiveDays: 0,
+    ...DEFAULT_HOTKEYS,
     scannerHighlightMode: 'all',
     queueAlertsEnabled: false,
     queueAlertLocalChime: true,
@@ -122,11 +168,31 @@ export function getDefaultSettings(): ZeroFrameSettings {
     streamExtensionEnabled: false,
     streamLanDeckEnabled: false,
     streamLanDeckPort: 4412,
-    autoStartObs: false,
+    autoStartObs: true,
     captureFeedbackChimes: true,
     captureFeedbackToasts: true,
+    captureFeedbackStyle: 'voice',
   };
 }
+
+/** Shown at an export that waits. */
+const WAITS_FOR_GAME = 'Waits until your game is closed';
+
+/** NEVER purge pinned clips, favorited clips (whole clip OR moment favorite), clips referenced in saved reel drafts, or active recording matches! */
+const PURGEABLE_SEGMENTS_SQL = `
+         FROM clips c
+         LEFT JOIN sessions s ON c.session_id = s.id
+         LEFT JOIN matches m ON c.match_id = m.id
+         WHERE c.source_type = 'segment'
+           AND c.pinned = 0
+           AND (m.id IS NULL OR m.status != 'recording')
+           AND NOT EXISTS (SELECT 1 FROM favorites f WHERE f.clip_id = c.id)
+           AND NOT EXISTS (SELECT 1 FROM reel_items ri WHERE ri.clip_id = c.id)
+           AND NOT EXISTS (
+             SELECT 1 FROM match_spans ms
+             JOIN matches m2 ON m2.id = ms.match_id
+             WHERE ms.clip_id = c.id AND m2.status = 'recording'
+           )`;
 
 export class ZeroFrameDB {
   public readonly dbPath: string;
@@ -139,12 +205,24 @@ export class ZeroFrameDB {
       fs.mkdirSync(path.dirname(dbPath), { recursive: true });
     }
     this.db = new DatabaseSync(dbPath);
-    this.initSchema();
-    this.seedDefaultSettings();
+    try {
+      this.initSchema();
+      this.seedDefaultSettings();
+    } catch (err) {
+      // A damaged file must not stay locked: it is put aside next.
+      this.closed = true;
+      this.db.close();
+      throw err;
+    }
   }
 
   isOpen(): boolean {
     return !this.closed;
+  }
+
+  /** Exposes underlying node:sqlite DatabaseSync for modular Lab extensions (exp/hallucination). */
+  getRawDatabase(): DatabaseSync {
+    return this.db;
   }
 
   checkpointWal(): void {
@@ -316,6 +394,16 @@ export class ZeroFrameDB {
     if (!clipCols.some((c) => c.name === 'media_state')) {
       this.db.exec(`ALTER TABLE clips ADD COLUMN media_state TEXT NOT NULL DEFAULT 'available';`);
     }
+    if (!clipCols.some((c) => c.name === 'started_at')) {
+      this.db.exec(`ALTER TABLE clips ADD COLUMN started_at TEXT;`);
+    }
+    if (!clipCols.some((c) => c.name === 'viewed_at')) {
+      this.db.exec(`ALTER TABLE clips ADD COLUMN viewed_at TEXT;`);
+    }
+    // v10: what the player wrote about a file of its own (F8 replay, imported clip), and the part of it they chose.
+    if (!clipCols.some((c) => c.name === 'shelf_note')) this.db.exec('ALTER TABLE clips ADD COLUMN shelf_note TEXT;');
+    if (!clipCols.some((c) => c.name === 'shelf_in_ms')) this.db.exec('ALTER TABLE clips ADD COLUMN shelf_in_ms INTEGER;');
+    if (!clipCols.some((c) => c.name === 'shelf_out_ms')) this.db.exec('ALTER TABLE clips ADD COLUMN shelf_out_ms INTEGER;');
 
     const markerCols = this.db.prepare('PRAGMA table_info(markers)').all() as Array<{ name?: string }>;
     if (!markerCols.some((c) => c.name === 'match_id')) {
@@ -343,6 +431,15 @@ export class ZeroFrameDB {
       this.db.exec(`ALTER TABLE markers ADD COLUMN metadata_json TEXT;`);
     }
 
+    // What an export needs to run later. Only set while it waits for a game to close.
+    const exportCols = this.db.prepare('PRAGMA table_info(exports)').all() as Array<{ name?: string }>;
+    if (!exportCols.some((c) => c.name === 'job_json')) {
+      this.db.exec(`ALTER TABLE exports ADD COLUMN job_json TEXT;`);
+    }
+    // v10: the part of the recording it was made from, so a kept clip can list its own exports.
+    if (!exportCols.some((c) => c.name === 'start_sec')) this.db.exec('ALTER TABLE exports ADD COLUMN start_sec REAL;');
+    if (!exportCols.some((c) => c.name === 'end_sec')) this.db.exec('ALTER TABLE exports ADD COLUMN end_sec REAL;');
+
     const matchCols = this.db.prepare('PRAGMA table_info(matches)').all() as Array<{ name?: string }>;
     if (!matchCols.some((c) => c.name === 'analysis_version')) {
       this.db.exec(`ALTER TABLE matches ADD COLUMN analysis_version TEXT;`);
@@ -350,8 +447,32 @@ export class ZeroFrameDB {
     if (!matchCols.some((c) => c.name === 'label_confidence')) {
       this.db.exec(`ALTER TABLE matches ADD COLUMN label_confidence REAL;`);
     }
+    if (!matchCols.some((c) => c.name === 'hero_or_agent')) {
+      this.db.exec(`ALTER TABLE matches ADD COLUMN hero_or_agent TEXT;`);
+    }
+    if (!matchCols.some((c) => c.name === 'score_summary')) {
+      this.db.exec(`ALTER TABLE matches ADD COLUMN score_summary TEXT;`);
+    }
+    if (!matchCols.some((c) => c.name === 'score_source')) {
+      this.db.exec(`ALTER TABLE matches ADD COLUMN score_source TEXT;`);
+    }
+    if (!matchCols.some((c) => c.name === 'gameplay_duration_sec')) {
+      this.db.exec(`ALTER TABLE matches ADD COLUMN gameplay_duration_sec REAL;`);
+    }
+    if (!matchCols.some((c) => c.name === 'match_stats_json')) {
+      this.db.exec(`ALTER TABLE matches ADD COLUMN match_stats_json TEXT;`);
+    }
+    if (!matchCols.some((c) => c.name === 'stats_version')) {
+      this.db.exec(`ALTER TABLE matches ADD COLUMN stats_version TEXT;`);
+    }
 
     this.db.exec(`
+      CREATE TABLE IF NOT EXISTS app_state (
+        key TEXT PRIMARY KEY,
+        value TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      );
+
       CREATE TABLE IF NOT EXISTS favorites (
         id TEXT PRIMARY KEY,
         clip_id TEXT NOT NULL,
@@ -412,6 +533,19 @@ export class ZeroFrameDB {
         counts_json TEXT NOT NULL DEFAULT '{}'
       );
 
+      CREATE TABLE IF NOT EXISTS webcam_sidecars (
+        id TEXT PRIMARY KEY,
+        match_id TEXT NOT NULL,
+        segment_index INTEGER NOT NULL DEFAULT 0,
+        file_path TEXT NOT NULL,
+        started_at TEXT NOT NULL,
+        offset_sec REAL NOT NULL DEFAULT 0,
+        duration_sec REAL NOT NULL DEFAULT 0,
+        size_bytes INTEGER NOT NULL DEFAULT 0,
+        status TEXT NOT NULL DEFAULT 'recording',
+        created_at TEXT NOT NULL
+      );
+
       CREATE INDEX IF NOT EXISTS idx_clips_match ON clips(match_id, match_offset_sec);
       CREATE INDEX IF NOT EXISTS idx_markers_match ON markers(match_id);
       CREATE UNIQUE INDEX IF NOT EXISTS idx_markers_dedupe ON markers(clip_id, dedupe_key) WHERE dedupe_key IS NOT NULL;
@@ -421,7 +555,10 @@ export class ZeroFrameDB {
       CREATE INDEX IF NOT EXISTS idx_match_spans_match ON match_spans(match_id, ordinal);
       CREATE INDEX IF NOT EXISTS idx_match_spans_clip ON match_spans(clip_id);
       CREATE INDEX IF NOT EXISTS idx_reel_items_draft ON reel_items(draft_id, ordinal);
+      CREATE INDEX IF NOT EXISTS idx_webcam_sidecars_match ON webcam_sidecars(match_id);
     `);
+
+    this.initShelfSchema();
 
     // Core Gate v7.5.0: Normalize mixed forward/backslash paths (OBS emits C:/... while scan-folder emits C:\...),
     // deduplicate any legacy duplicate clips sharing the same file_path BEFORE enforcing UNIQUE index,
@@ -433,6 +570,156 @@ export class ZeroFrameDB {
       WHERE TRIM(file_path) != '';
     `);
     this.recomputeMatchOffsets();
+    this.repairOldLibraryOnce();
+    this.removeStartBoardsOnce();
+    if (!this.getAppState('watch_tracking_since')) this.setAppState('watch_tracking_since', new Date().toISOString());
+  }
+
+  /**
+   * v10 clips shelf. A kept clip is a row in `favorites`, so stars of older versions are kept clips too, and everything
+   * that already follows or protects a star (joining, trimming, the deleted folder, cleanup) covers kept clips.
+   */
+  private initShelfSchema(): void {
+    const cols = this.db.prepare('PRAGMA table_info(favorites)').all() as Array<{ name?: string }>;
+    for (const [name, type] of [
+      ['note', 'TEXT'],
+      ['tags_json', 'TEXT'],
+      ['pinned', 'INTEGER NOT NULL DEFAULT 0'],
+      // What ZeroFrame called it. A label that differs from this was typed by the player.
+      ['auto_label', 'TEXT'],
+      // The marks it was made from: [{ id, at }], `at` is the real time in ms. See shelf.ts.
+      ['marks_json', 'TEXT'],
+    ]) {
+      if (!cols.some((c) => c.name === name)) this.db.exec(`ALTER TABLE favorites ADD COLUMN ${name} ${type};`);
+    }
+    this.db.exec(`
+      CREATE TABLE IF NOT EXISTS shelf_dropped (
+        id TEXT PRIMARY KEY,
+        clip_id TEXT NOT NULL,
+        death INTEGER NOT NULL DEFAULT 0,
+        marks_json TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        FOREIGN KEY (clip_id) REFERENCES clips(id) ON DELETE CASCADE
+      );
+      CREATE INDEX IF NOT EXISTS idx_shelf_dropped_clip ON shelf_dropped(clip_id);
+      CREATE TABLE IF NOT EXISTS shelf_undo (
+        id TEXT PRIMARY KEY,
+        payload_json TEXT NOT NULL,
+        created_at TEXT NOT NULL
+      );
+    `);
+
+    // Notes written at a moment of a video (drawing tool) get a kept clip around them, once. Only the time is stored:
+    // the text is read from the note itself.
+    if (this.getAppState('shelf_notes_adopted')) return;
+    if (this.db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'lab_coach_tags'").get()) {
+      const notes = this.db
+        .prepare(
+          `SELECT t.clip_id, t.timestamp_sec AS at, c.duration_sec AS dur FROM lab_coach_tags t JOIN clips c ON c.id = t.clip_id
+           WHERE NOT EXISTS (SELECT 1 FROM favorites f WHERE f.clip_id = t.clip_id AND f.target_type = 'moment'
+             AND t.timestamp_sec * 1000 BETWEEN f.start_ms AND f.end_ms)
+           ORDER BY t.clip_id, t.timestamp_sec`,
+        )
+        .all() as Array<{ clip_id: string; at: number; dur: number }>;
+      let last = null as { clipId: string; end: number } | null;
+      for (const n of notes) {
+        if (last?.clipId === n.clip_id && n.at <= last.end) continue;
+        const end = Math.min(n.dur > 0 ? n.dur : n.at + 6, n.at + 6);
+        if (n.at > end) continue; // the note lies behind the end of the video
+        this.createFavorite({
+          clip_id: n.clip_id,
+          target_type: 'moment',
+          start_ms: Math.max(0, n.at - 8) * 1000,
+          end_ms: end * 1000,
+          label: 'Note',
+        });
+        last = { clipId: n.clip_id, end };
+      }
+    }
+    this.setAppState('shelf_notes_adopted', true);
+  }
+
+  /** Whether "not watched" can be said about a recording of this time: older ones may have been watched before 9.0.0. */
+  isWatchTracked(recordedAt: string): boolean {
+    return Date.parse(recordedAt) >= Date.parse(this.getAppState<string>('watch_tracking_since') ?? '');
+  }
+
+  /**
+   * Versions before 9.0.0 took the time a file was finished for its start, and the folder scan imported finished
+   * reels as matches. Repaired once, and only where nothing the player did can be lost.
+   */
+  private repairOldLibraryOnce(): void {
+    if (this.getAppState('old_library_repaired')) return;
+    this.db.exec('BEGIN');
+    try {
+      const rows = this.db.prepare('SELECT * FROM clips WHERE started_at IS NULL').all() as Array<Record<string, unknown>>;
+      const matchIds = new Set<string>();
+      for (const row of rows) {
+        const clip = this.mapClip(row);
+        const folders = path.normalize(clip.file_path).toLowerCase().split(path.sep).slice(0, -1);
+        if (GENERATED_VIDEO_DIRS.some((d) => folders.includes(d))) {
+          const kept = this.db
+            .prepare(
+              `SELECT 1 FROM clips c WHERE c.id = ? AND (c.pinned = 1
+                 OR EXISTS (SELECT 1 FROM favorites f WHERE f.clip_id = c.id)
+                 OR EXISTS (SELECT 1 FROM reel_items r WHERE r.clip_id = c.id)
+                 OR EXISTS (SELECT 1 FROM markers m WHERE m.clip_id = c.id AND (m.source = 'manual' OR m.review_state = 'accepted')))`,
+            )
+            .get(clip.id);
+          if (!kept) this.deleteClip(clip.id); // the entry only; the finished reel stays on disk
+          continue;
+        }
+        if (clip.match_id) matchIds.add(clip.match_id);
+        // A mark set with the shortcut fell out of its clip and was pushed to the edge. Its real time is known.
+        if (clip.duration_sec < 1 || /_(?:full|trimmed)(?:_v\d+)?$/i.test(path.parse(clip.file_path).name)) continue;
+        const startMs = resolveClipStartMs(clip);
+        const marks = this.db
+          .prepare(
+            `SELECT id, occurred_at FROM markers
+             WHERE clip_id = ? AND source = 'manual' AND occurred_at IS NOT NULL AND (timestamp_sec <= 1 OR timestamp_sec >= ?)`,
+          )
+          .all(clip.id, clip.duration_sec - 1) as Array<{ id: string; occurred_at: string }>;
+        for (const m of marks) {
+          const sec = (Date.parse(m.occurred_at) - startMs) / 1000;
+          if (!(sec > 1 && sec < clip.duration_sec - 1)) continue;
+          this.db.prepare('UPDATE markers SET timestamp_sec = ? WHERE id = ?').run(Number(sec.toFixed(2)), m.id);
+        }
+      }
+      for (const id of matchIds) {
+        // Two matches in one recording: the times of the file are not the times of either match.
+        const shared = this.db
+          .prepare(
+            `SELECT 1 FROM match_spans WHERE match_id != ?1 AND clip_id IN
+               (SELECT id FROM clips WHERE match_id = ?1 UNION SELECT clip_id FROM match_spans WHERE match_id = ?1) LIMIT 1`,
+          )
+          .get(id);
+        if (!shared && this.getMatch(id)?.status === 'completed') this.refreshMatchAggregates(id);
+      }
+      this.setAppState('old_library_repaired', true);
+      this.db.exec('COMMIT');
+    } catch (err) {
+      this.db.exec('ROLLBACK');
+      console.warn(`[ZeroFrame][Library] Old entries were not repaired: ${err instanceof Error ? err.message : String(err)}`);
+    }
+  }
+
+  /** A scoreboard from the first seconds was stored as the result of some matches. Those matches are read again. */
+  private removeStartBoardsOnce(): void {
+    if (this.getAppState('start_boards_removed')) return;
+    const rows = this.db.prepare('SELECT id, match_stats_json FROM matches WHERE match_stats_json IS NOT NULL').all();
+    for (const row of rows) {
+      const stats = parseMatchStatsJson(row.match_stats_json);
+      if (!stats?.playerStats) continue;
+      const at = stats.playerStatsAtSec ?? null;
+      const since = (from: number | null | undefined, to: number | null | undefined) =>
+        from == null || to == null ? null : to - from;
+      if (!isStartBoard(stats.playerStats, since(stats.trueMatchStartSec, at), since(at, stats.trueMatchEndSec))) continue;
+      const cleaned = { ...stats, playerStats: null, playerStatsAtSec: null, boardDeaths: undefined };
+      this.db
+        .prepare('UPDATE matches SET match_stats_json = ?, stats_version = NULL WHERE id = ?')
+        .run(JSON.stringify(cleaned), String(row.id));
+    }
+    this.setAppState('start_boards_removed', true);
   }
 
   /**
@@ -515,6 +802,7 @@ export class ZeroFrameDB {
           this.db
             .prepare('UPDATE OR IGNORE favorites SET clip_id = ? WHERE clip_id = ?')
             .run(winnerId, loserId);
+          this.db.prepare('UPDATE shelf_dropped SET clip_id = ? WHERE clip_id = ?').run(winnerId, loserId);
         } catch {
           // ignore duplicate favorite
         }
@@ -579,7 +867,11 @@ export class ZeroFrameDB {
     for (const mid of matchIds) {
       const clips = this.db
         .prepare(
-          'SELECT id, duration_sec, match_offset_sec, created_at FROM clips WHERE match_id = ? ORDER BY created_at ASC, id ASC',
+          // F8 replays are copies of moments inside the match: they add no time to it.
+          `SELECT id, duration_sec, match_offset_sec, created_at FROM clips
+           WHERE match_id = ? AND (source_type = 'segment' OR NOT EXISTS
+             (SELECT 1 FROM clips s WHERE s.match_id = clips.match_id AND s.source_type = 'segment'))
+           ORDER BY COALESCE(started_at, created_at) ASC, id ASC`,
         )
         .all(mid) as Array<{ id: string; duration_sec: number; match_offset_sec: number; created_at: string }>;
       if (clips.length === 0) continue;
@@ -633,10 +925,99 @@ export class ZeroFrameDB {
     return row ? this.mapClip(row) : null;
   }
 
+  /** v9.0.0: small persistent facts that are not user settings (e.g. the recording in progress). */
+  getAppState<T = unknown>(key: string): T | null {
+    const row = this.db.prepare('SELECT value FROM app_state WHERE key = ?').get(key) as
+      | { value?: string }
+      | undefined;
+    if (!row?.value) return null;
+    try {
+      return JSON.parse(row.value) as T;
+    } catch {
+      return null;
+    }
+  }
+
+  setAppState(key: string, value: unknown): void {
+    if (value === null || value === undefined) {
+      this.db.prepare('DELETE FROM app_state WHERE key = ?').run(key);
+      return;
+    }
+    this.db
+      .prepare(
+        `INSERT INTO app_state (key, value, updated_at) VALUES (?, ?, ?)
+         ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`,
+      )
+      .run(key, JSON.stringify(value), new Date().toISOString());
+  }
+
+  /**
+   * v9.0.0: closes matches and sessions a crash or power cut left "recording" / "active" for ever.
+   * Matches without any footage are removed; the others are returned so they can still be analysed.
+   */
+  closeInterruptedCaptures(keep?: { matchIds?: ReadonlyArray<string | null>; sessionId?: string | null }): {
+    matchIds: string[];
+    removedEmptyMatches: number;
+    sessionsClosed: number;
+  } {
+    const matchIds: string[] = [];
+    let removedEmptyMatches = 0;
+    const stale = this.db
+      .prepare("SELECT id FROM matches WHERE status IN ('recording', 'finalizing')")
+      .all() as Array<{ id: string }>;
+    for (const { id } of stale) {
+      if (keep?.matchIds?.includes(id)) continue;
+      this.updateMatch(id, { status: 'completed' });
+      this.refreshMatchAggregates(id); // removes the row when nothing was recorded for it
+      if (this.getMatch(id)) matchIds.push(id);
+      else removedEmptyMatches += 1;
+    }
+    const closed = this.db
+      .prepare(
+        `UPDATE sessions
+         SET status = 'completed',
+             ended_at = COALESCE(ended_at, (SELECT MAX(c.created_at) FROM clips c WHERE c.session_id = sessions.id), started_at)
+         WHERE status = 'active' AND id != ?`,
+      )
+      .run(keep?.sessionId ?? '');
+    return { matchIds, removedEmptyMatches, sessionsClosed: Number(closed.changes ?? 0) };
+  }
+
+  /**
+   * v9.0.0: the match a recorded file belongs to, by time: the one whose span overlaps [startMs, endMs] most.
+   * Null when no match of the last day covers at least half of the file (or half of the match).
+   */
+  findMatchForInterval(startMs: number, endMs: number, game?: GameId | null): MatchRecord | null {
+    const rows = this.db
+      .prepare('SELECT * FROM matches WHERE started_at >= ? ORDER BY started_at DESC LIMIT 60')
+      .all(new Date(startMs - 24 * 3600_000).toISOString()) as Array<Record<string, unknown>>;
+    let best: MatchRecord | null = null;
+    let bestMs = 0;
+    for (const row of rows) {
+      const match = this.mapMatch(row);
+      if (game && game !== 'aaa_generic' && match.game !== game) continue;
+      const from = Date.parse(match.started_at);
+      if (!Number.isFinite(from)) continue;
+      const to = match.status === 'recording' || !match.ended_at ? Date.now() : Date.parse(match.ended_at);
+      const overlap = Math.min(endMs, to) - Math.max(startMs, from);
+      const needed = Math.max(500, Math.min(endMs - startMs, to - from) / 2);
+      if (overlap >= needed && overlap > bestMs) {
+        best = match;
+        bestMs = overlap;
+      }
+    }
+    return best;
+  }
+
   private seedDefaultSettings(): void {
-    const defaults = getDefaultSettings();
+    // A library that was used before keeps the shortcuts its player knows.
+    const usedBefore = ['settings', 'matches', 'clips'].some((t) => this.db.prepare(`SELECT 1 FROM ${t} LIMIT 1`).get());
+    const defaults = { ...getDefaultSettings(), ...(usedBefore ? FORMER_HOTKEYS : {}) };
     const stmt = this.db.prepare('INSERT OR IGNORE INTO settings (key, value) VALUES (?, ?)');
     for (const [key, val] of Object.entries(defaults)) {
+      // Leave captureFeedbackStyle unset in DB until explicitly chosen so existing
+      // captureFeedbackChimes=false installs naturally resolve to 'off'.
+      if (key === 'captureFeedbackStyle') continue;
       stmt.run(key, String(val));
     }
   }
@@ -672,13 +1053,13 @@ export class ZeroFrameDB {
 
     return {
       mode: (str('mode', defaults.mode) as CaptureMode) || 'competitive_replay',
+      recordingFormat: str('recordingFormat', defaults.recordingFormat ?? 'mkv') === 'mp4' ? 'mp4' : 'mkv',
       replaySeconds: num('replaySeconds', defaults.replaySeconds),
       maxStorageGb: num('maxStorageGb', defaults.maxStorageGb),
       obsWsUrl: str('obsWsUrl', defaults.obsWsUrl),
       obsWsPassword: str('obsWsPassword', defaults.obsWsPassword),
       clipsDir: str('clipsDir', defaults.clipsDir),
       hypeThresholdDb: num('hypeThresholdDb', defaults.hypeThresholdDb),
-      hypeBaselineSec: num('hypeBaselineSec', defaults.hypeBaselineSec),
       hypeMinMs: num('hypeMinMs', defaults.hypeMinMs),
       hypeCooldownSec: num('hypeCooldownSec', defaults.hypeCooldownSec),
       hypeAftermathSec: num('hypeAftermathSec', defaults.hypeAftermathSec),
@@ -691,7 +1072,22 @@ export class ZeroFrameDB {
       gameWatcherEnabled: bool('gameWatcherEnabled', defaults.gameWatcherEnabled ?? true),
       autoScanOnExit: bool('autoScanOnExit', defaults.autoScanOnExit ?? true),
       maxFpsSuspendOcrInMatch: bool('maxFpsSuspendOcrInMatch', defaults.maxFpsSuspendOcrInMatch ?? false),
+      skipMenus: bool('skipMenus', defaults.skipMenus ?? true),
+      skipQueue: bool('skipQueue', defaults.skipQueue ?? true),
+      skipPractice: bool('skipPractice', defaults.skipPractice ?? true),
+      skipDeathmatch: bool('skipDeathmatch', defaults.skipDeathmatch ?? false),
+      includePreMatch: bool('includePreMatch', defaults.includePreMatch ?? true),
+      failSafeRecording: bool('failSafeRecording', defaults.failSafeRecording ?? true),
       playerName: str('playerName', defaults.playerName ?? ''),
+      recycleBinDays: num('recycleBinDays', defaults.recycleBinDays ?? 30),
+      autoTrimMatches: bool('autoTrimMatches', defaults.autoTrimMatches ?? true),
+      archiveDir: str('archiveDir', defaults.archiveDir ?? ''),
+      archiveQuality: str('archiveQuality', defaults.archiveQuality ?? 'sharp') === 'small' ? 'small' : 'sharp',
+      autoArchiveDays: num('autoArchiveDays', defaults.autoArchiveDays ?? 0),
+      hotkeyClip: str('hotkeyClip', DEFAULT_HOTKEYS.hotkeyClip),
+      hotkeyRecord: str('hotkeyRecord', DEFAULT_HOTKEYS.hotkeyRecord),
+      hotkeyBookmark: str('hotkeyBookmark', DEFAULT_HOTKEYS.hotkeyBookmark),
+      hotkeyCycleMode: str('hotkeyCycleMode', DEFAULT_HOTKEYS.hotkeyCycleMode),
       scannerHighlightMode:
         (str('scannerHighlightMode', defaults.scannerHighlightMode ?? 'all') as ScannerHighlightMode) ||
         'all',
@@ -757,6 +1153,15 @@ export class ZeroFrameDB {
         'captureFeedbackToasts',
         defaults.captureFeedbackToasts ?? true,
       ),
+      captureFeedbackStyle: (() => {
+        const raw = map.get('captureFeedbackStyle')?.trim().toLowerCase();
+        if (raw === 'voice' || raw === 'chimes' || raw === 'off') {
+          return raw as CaptureFeedbackStyle;
+        }
+        return bool('captureFeedbackChimes', defaults.captureFeedbackChimes ?? true) === false
+          ? 'off'
+          : (defaults.captureFeedbackStyle ?? 'voice');
+      })(),
     };
   }
 
@@ -905,6 +1310,8 @@ export class ZeroFrameDB {
     reviewed?: boolean;
     tags?: string[];
     created_at?: string;
+    /** v9.0.0: when the first frame was recorded. */
+    started_at?: string | null;
   }): ClipRecord {
     const id = input.id ?? makeId('clip');
     const createdAt = input.created_at ?? new Date().toISOString();
@@ -930,10 +1337,11 @@ export class ZeroFrameDB {
       this.db
         .prepare(
           `UPDATE clips
-           SET game = ?, session_id = ?, match_id = ?, duration_sec = ?, size_bytes = ?
+           SET game = ?, session_id = ?, match_id = ?, duration_sec = ?, size_bytes = ?,
+               started_at = COALESCE(started_at, ?)
            WHERE id = ?`,
         )
-        .run(nextGame, nextSession, nextMatch, nextDur, nextSize, existingByPath.id);
+        .run(nextGame, nextSession, nextMatch, nextDur, nextSize, input.started_at ?? null, existingByPath.id);
       if (nextMatch) {
         this.recomputeMatchOffsets(nextMatch);
         this.refreshMatchAggregates(nextMatch);
@@ -946,8 +1354,8 @@ export class ZeroFrameDB {
         `INSERT INTO clips (
           id, session_id, match_id, match_offset_sec, tracks_probed, title, game, source_type, file_path,
           duration_sec, width, height, fps, codec, audio_tracks_json,
-          size_bytes, pinned, reviewed, tags_json, created_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          size_bytes, pinned, reviewed, tags_json, created_at, started_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(
         id,
@@ -970,6 +1378,7 @@ export class ZeroFrameDB {
         input.reviewed ? 1 : 0,
         JSON.stringify(cleanTags),
         createdAt,
+        input.started_at ?? null,
       );
 
     if (input.session_id) {
@@ -998,6 +1407,10 @@ export class ZeroFrameDB {
       clip.markers = this.listMarkers({ clipId: clip.id });
     }
     return clip;
+  }
+
+  countClips(): number {
+    return Number((this.db.prepare('SELECT COUNT(*) AS c FROM clips').get() as { c?: number })?.c ?? 0);
   }
 
   listClips(opts?: {
@@ -1085,10 +1498,14 @@ export class ZeroFrameDB {
       match_id: string | null;
       match_offset_sec: number;
       tracks_probed: boolean;
+      viewed: boolean;
     }>,
   ): ClipRecord | null {
     const existing = this.getClip(id, false);
     if (!existing) return null;
+    if (patch.viewed !== undefined) {
+      this.db.prepare('UPDATE clips SET viewed_at = ? WHERE id = ?').run(patch.viewed ? new Date().toISOString() : null, id);
+    }
 
     const nextTags = patch.tags !== undefined ? normalizeClipTags(patch.tags) : existing.tags;
     const nextAudioTracks = patch.audio_tracks ?? existing.audio_tracks;
@@ -1100,9 +1517,13 @@ export class ZeroFrameDB {
     const durationChanged =
       patch.duration_sec !== undefined &&
       Math.abs(patch.duration_sec - existing.duration_sec) > 0.25;
-    const nextMediaRevision = durationChanged
-      ? (existing.media_revision ?? 1) + 1
-      : (existing.media_revision ?? 1);
+    const pathChanged =
+      patch.file_path !== undefined &&
+      patch.file_path !== existing.file_path;
+    const nextMediaRevision =
+      durationChanged || pathChanged
+        ? (existing.media_revision ?? 1) + 1
+        : (existing.media_revision ?? 1);
 
     this.db
       .prepare(
@@ -1133,6 +1554,7 @@ export class ZeroFrameDB {
         id,
       );
 
+    if (pathChanged) this.followMovedRecording(existing.file_path, patch.file_path!);
     if (existing.session_id && patch.size_bytes !== undefined) {
       this.refreshSessionAggregates(existing.session_id);
     }
@@ -1222,19 +1644,22 @@ export class ZeroFrameDB {
     return { deleted: true, clipIds: deletableClipIds, preservedSharedClipIds };
   }
 
+  /** How many recordings `listPurgeableSegments` lists, without reading them or looking for their files. */
+  countPurgeableSegments(): number {
+    return Number((this.db.prepare(`SELECT COUNT(*) AS c ${PURGEABLE_SEGMENTS_SQL}`).get() as { c?: number })?.c ?? 0);
+  }
+
   listPurgeableSegments(): Array<ClipRecord & { session_scan_status: string | null }> {
-    // NEVER purge pinned clips, favorited clips (whole clip OR moment favorite), or clips referenced in saved reel drafts!
     const rows = this.db
       .prepare(
         `SELECT c.*, s.scan_status AS session_scan_status
-         FROM clips c
-         LEFT JOIN sessions s ON c.session_id = s.id
-         WHERE c.source_type = 'segment'
-           AND c.pinned = 0
-           AND NOT EXISTS (SELECT 1 FROM favorites f WHERE f.clip_id = c.id)
-           AND NOT EXISTS (SELECT 1 FROM reel_items ri WHERE ri.clip_id = c.id)
+         ${PURGEABLE_SEGMENTS_SQL}
          ORDER BY
            CASE WHEN c.reviewed = 1 OR s.scan_status = 'completed' THEN 0 ELSE 1 END ASC,
+           -- Matches the player has watched go first; "analysed" says nothing about that.
+           CASE WHEN c.viewed_at IS NOT NULL
+                  OR EXISTS (SELECT 1 FROM clips v WHERE v.match_id = c.match_id AND v.viewed_at IS NOT NULL)
+                THEN 0 ELSE 1 END ASC,
            c.created_at ASC`,
       )
       .all() as Array<Record<string, unknown>>;
@@ -1333,6 +1758,8 @@ export class ZeroFrameDB {
       media_available: Boolean(filePath && fs.existsSync(filePath)),
       media_revision: Number(row.media_revision ?? 1),
       media_state: (String(row.media_state || 'available') as ClipRecord['media_state']),
+      started_at: row.started_at ? String(row.started_at) : null,
+      viewed_at: row.viewed_at ? String(row.viewed_at) : null,
     };
   }
 
@@ -1476,11 +1903,39 @@ export class ZeroFrameDB {
     return rows.map((r) => this.mapMatch(r));
   }
 
+  /** Newest first: finished matches whose result was read by an older version and not corrected by the player. */
+  listMatchesReadBefore(currentAnalysisVersion: string, limit = 200): MatchRecord[] {
+    const rows = this.db
+      .prepare(
+        `SELECT * FROM matches
+         WHERE status = 'completed' AND game IN ('overwatch2', 'valorant')
+           AND label_source != 'user' AND TRIM(COALESCE(result, '')) != ''
+           AND (analysis_version IS NULL OR analysis_version != ?)
+         ORDER BY started_at DESC LIMIT ?`,
+      )
+      .all(currentAnalysisVersion, limit) as Array<Record<string, unknown>>;
+    return rows.map((r) => this.mapMatch(r));
+  }
+
+  /** Newest first: clips that still carry unaccepted events written by one of these detector versions. */
+  listClipsWithEventsFrom(detectorVersions: readonly string[], limit = 50): ClipRecord[] {
+    if (!detectorVersions.length) return [];
+    const rows = this.db
+      .prepare(
+        `SELECT DISTINCT c.id, c.created_at FROM clips c JOIN markers m ON m.clip_id = c.id
+         WHERE m.detector_version IN (${detectorVersions.map(() => '?').join(',')})
+           AND m.review_state != 'accepted' AND m.dismissed = 0
+         ORDER BY c.created_at DESC LIMIT ?`,
+      )
+      .all(...detectorVersions, limit) as Array<{ id: string }>;
+    return rows.map((r) => this.getClip(r.id, false)).filter((c): c is ClipRecord => c !== null);
+  }
+
   refreshMatchAggregates(matchId: string): void {
     const match = this.getMatch(matchId);
     if (!match) return;
     const rows = this.db
-      .prepare('SELECT id, file_path, created_at, duration_sec FROM clips WHERE match_id = ?')
+      .prepare('SELECT id, file_path, created_at, duration_sec, started_at FROM clips WHERE match_id = ?')
       .all(matchId) as Array<Record<string, unknown>>;
 
     if (rows.length === 0) {
@@ -1498,6 +1953,7 @@ export class ZeroFrameDB {
         file_path: String(r.file_path ?? ''),
         created_at: String(r.created_at ?? ''),
         duration_sec: Number(r.duration_sec ?? 0),
+        started_at: r.started_at ? String(r.started_at) : null,
       });
       const dur = Math.max(0, Number(r.duration_sec ?? 0));
       minStart = Math.min(minStart, startMs);
@@ -1508,7 +1964,9 @@ export class ZeroFrameDB {
     const wallSec = maxEnd > minStart ? (maxEnd - minStart) / 1000 : totalClipDur;
     const durationSec = Number(Math.max(totalClipDur, Math.min(wallSec, totalClipDur * 1.4)).toFixed(1));
     const startedAt = Number.isFinite(minStart) ? new Date(minStart).toISOString() : match.started_at;
-    const endedAt = maxEnd > 0 ? new Date(maxEnd).toISOString() : match.ended_at;
+    // A match still being recorded has not ended just because its first 5-minute file is finished.
+    const endedAt =
+      match.status === 'recording' ? null : maxEnd > 0 ? new Date(maxEnd).toISOString() : match.ended_at;
 
     this.db
       .prepare('UPDATE matches SET started_at = ?, ended_at = ?, duration_sec = ? WHERE id = ?')
@@ -1584,17 +2042,52 @@ export class ZeroFrameDB {
     if (!target || !source) return null;
     if (target.game !== source.game) return null;
 
+    const spans = [...this.listMatchSpans(targetMatchId), ...this.listMatchSpans(sourceMatchId)];
     this.db.prepare('UPDATE clips SET match_id = ? WHERE match_id = ?').run(targetMatchId, sourceMatchId);
     this.db.prepare('UPDATE markers SET match_id = ? WHERE match_id = ?').run(targetMatchId, sourceMatchId);
+    const laterSec = (Date.parse(source.started_at) - Date.parse(target.started_at)) / 1000 || 0;
+    this.db
+      .prepare(
+        'UPDATE webcam_sidecars SET match_id = ?, segment_index = segment_index + ?, offset_sec = MAX(0, offset_sec + ?) WHERE match_id = ?',
+      )
+      .run(targetMatchId, this.listWebcamSidecarsForMatch(targetMatchId).length, laterSec, sourceMatchId);
+    if (spans.length > 0) this.joinSpans(targetMatchId, spans);
     this.db.prepare('DELETE FROM matches WHERE id = ?').run(sourceMatchId);
     this.recomputeMatchClipOffsets(targetMatchId);
     this.refreshMatchAggregates(targetMatchId);
     return this.getMatch(targetMatchId);
   }
 
+  /** All spans become spans of one match, in the order they were recorded. Two halves of one recording are whole again. */
+  private joinSpans(matchId: string, spans: MatchSpanRecord[]): void {
+    const timed = spans
+      .flatMap((span) => {
+        const clip = this.getClip(span.clip_id, false);
+        return clip ? [{ ...span, startMs: resolveClipStartMs(clip) + span.source_in_ms }] : [];
+      })
+      .sort((a, b) => a.startMs - b.startMs);
+    const own = new Set(spans.map((s) => s.id));
+    const joined: typeof timed = [];
+    for (const span of timed) {
+      const last = joined[joined.length - 1];
+      const others = this.db.prepare('SELECT * FROM match_spans WHERE clip_id = ?').all(span.clip_id) as Array<Record<string, unknown>>;
+      const between = others.some(
+        (o) => !own.has(String(o.id)) && Number(o.source_in_ms) >= (last?.source_in_ms ?? 0) && Number(o.source_in_ms) < span.source_in_ms,
+      );
+      if (last && last.clip_id === span.clip_id && !between) {
+        last.source_out_ms = Math.max(last.source_out_ms, span.source_out_ms);
+        this.db.prepare('DELETE FROM match_spans WHERE id = ?').run(span.id);
+      } else joined.push(span);
+    }
+    const update = this.db.prepare(
+      'UPDATE match_spans SET match_id = ?, source_out_ms = ?, match_offset_ms = ?, ordinal = ? WHERE id = ?',
+    );
+    joined.forEach((s, i) => update.run(matchId, s.source_out_ms, Math.max(0, Math.round(s.startMs - joined[0]!.startMs)), i, s.id));
+  }
+
   private recomputeMatchClipOffsets(matchId: string): void {
     const rows = this.db
-      .prepare('SELECT id, file_path, created_at, duration_sec FROM clips WHERE match_id = ?')
+      .prepare('SELECT id, file_path, created_at, duration_sec, started_at FROM clips WHERE match_id = ?')
       .all(matchId) as Array<Record<string, unknown>>;
     const timed = rows
       .map((r) => ({
@@ -1603,6 +2096,7 @@ export class ZeroFrameDB {
           file_path: String(r.file_path ?? ''),
           created_at: String(r.created_at ?? ''),
           duration_sec: Number(r.duration_sec ?? 0),
+          started_at: r.started_at ? String(r.started_at) : null,
         }),
       }))
       .sort((a, b) => a.startMs - b.startMs);
@@ -1760,23 +2254,14 @@ export class ZeroFrameDB {
       bucket.push(clip);
     }
 
+    let anySpan: Set<string> | null = null;
+    const clipIdsWithAnySpan = (): Set<string> =>
+      (anySpan ??= new Set(
+        (this.db.prepare('SELECT DISTINCT clip_id FROM match_spans').all() as Array<{ clip_id: string }>).map((r) => r.clip_id),
+      ));
+
     const summaries: MatchSummary[] = [];
-    const kindPriority: Record<MarkerKind, number> = {
-      ace: 8,
-      potg: 7,
-      clutch: 7,
-      multikill: 6,
-      bookmark: 5,
-      victory: 5,
-      defeat: 4,
-      laugh: 4,
-      rage: 4,
-      hype: 3,
-      spike_plant: 3,
-      kill: 2,
-      round_start: 1,
-      death: 1,
-    };
+    const refusals = this.getAppState<Record<string, string>>('join_refused') ?? {};
 
     for (const match of matches) {
       const mSpans = spansByMatch.get(match.id) ?? [];
@@ -1811,6 +2296,16 @@ export class ZeroFrameDB {
             favorites: spanMomentFavs,
           });
         }
+        // Segments that were never joined, and F8 replays, have no span. They still belong to the match.
+        const inSomeSpan = clipIdsWithAnySpan();
+        for (const clip of directClipsByMatch.get(match.id) ?? []) {
+          if (!inSomeSpan.has(clip.id)) mClips.push(clip);
+        }
+        mClips.sort(
+          (a, b) =>
+            (a.match_offset_sec ?? 0) - (b.match_offset_sec ?? 0) ||
+            Date.parse(a.created_at) - Date.parse(b.created_at),
+        );
       } else {
         mClips = (directClipsByMatch.get(match.id) ?? []).sort(
           (a, b) =>
@@ -1836,52 +2331,43 @@ export class ZeroFrameDB {
         round_start: 0,
         spike_plant: 0,
         clutch: 0,
+        objective_banner: 0,
         ace: 0,
         bookmark: 0,
+        ultimate: 0,
+        spike_defuse: 0,
+        cashout_steal: 0,
+        cashout_complete: 0,
+        team_wipe: 0,
         total: 0,
       };
 
       let favoriteCount = 0;
-      let bestClip: ClipRecord | null = mClips[0] ?? null;
-      let bestPriority = -1;
-      let bestMarkerSec = bestClip
-        ? bestClip.span_in_sec !== undefined && bestClip.span_in_sec !== null
-          ? Number(
-              (
-                bestClip.span_in_sec +
-                Math.min(10, Math.max(1, ((bestClip.span_out_sec ?? bestClip.duration_sec) - bestClip.span_in_sec) * 0.25))
-              ).toFixed(1),
-            )
-          : Math.min(10, Math.max(1, bestClip.duration_sec * 0.25))
-        : 0;
 
       for (const clip of mClips) {
         if (clip.favorited) favoriteCount += 1;
         favoriteCount += clip.favorites?.length ?? 0;
 
         for (const m of clip.markers ?? []) {
-          if (m.dismissed || m.review_state === 'rejected') continue;
-          // Suppress unreviewed legacy heuristic audio spam from suggested highlight counts!
-          if (isLegacyUnreviewedAudioMarker(m)) continue;
+          if (!isTrustedMarker(m)) continue;
           if (m.kind in counts) {
             counts[m.kind] += 1;
           }
-          if (m.kind !== 'death' && m.kind !== 'round_start') counts.total += 1;
-          const prio = kindPriority[m.kind] ?? 1;
-          if (prio > bestPriority) {
-            bestPriority = prio;
-            bestClip = clip;
-            bestMarkerSec = Number(Math.max(0.5, m.timestamp_sec).toFixed(1));
-          }
+          if (m.kind !== 'death' && m.kind !== 'round_start' && m.kind !== 'objective_banner') counts.total += 1;
         }
       }
 
+      const picture = pickHeroMoment(mClips, match.matchStats);
       const totalSizeBytes = mClips.reduce((s, c) => s + (c.size_bytes || 0), 0);
       const totalClipDuration =
         mSpans.length > 0
           ? mSpans.reduce(
               (s, sp) => s + Math.max(0, (sp.source_out_ms - sp.source_in_ms) / 1000),
-              0,
+              // Parts that were never joined have no play range of their own.
+              mClips.reduce(
+                (s, c) => s + (c.source_type === 'segment' && c.span_in_sec === undefined ? c.duration_sec || 0 : 0),
+                0,
+              ),
             )
           : mClips.reduce((s, c) => s + (c.duration_sec || 0), 0);
       const durationSec =
@@ -1902,8 +2388,11 @@ export class ZeroFrameDB {
         suggested_count: counts.total,
         highlight_count: counts.total,
         marker_counts: counts,
-        hero_clip_id: bestClip?.id ?? null,
-        hero_thumb_sec: Number(bestMarkerSec.toFixed(1)),
+        hero_clip_id: picture?.clipId ?? null,
+        hero_thumb_sec: picture?.sec ?? 0,
+        ...(refusals[match.id] && mClips.filter((c) => c.source_type === 'segment').length > 1
+          ? { join_refused: refusals[match.id] }
+          : {}),
         clips: mClips,
         spans: mSpans.length > 0 ? mSpans : undefined,
       });
@@ -1971,7 +2460,7 @@ export class ZeroFrameDB {
       return Date.parse(b.started_at) - Date.parse(a.started_at);
     });
 
-    const limit = Math.min(Math.max(opts?.limit ?? 100, 1), 300);
+    const limit = Math.min(Math.max(opts?.limit ?? 100, 1), 100_000);
     return filtered.slice(0, limit);
   }
 
@@ -1995,7 +2484,142 @@ export class ZeroFrameDB {
         row.label_confidence !== null && row.label_confidence !== undefined
           ? Number(row.label_confidence)
           : null,
+      heroOrAgent: row.hero_or_agent ? String(row.hero_or_agent) : null,
+      scoreSummary: row.score_summary ? String(row.score_summary) : null,
+      scoreSource: row.score_source === 'ocr' || row.score_source === 'user' ? row.score_source : null,
+      gameplayDurationSec:
+        row.gameplay_duration_sec !== null &&
+        row.gameplay_duration_sec !== undefined &&
+        Number.isFinite(Number(row.gameplay_duration_sec))
+          ? Number(row.gameplay_duration_sec)
+          : null,
+      matchStats: parseMatchStatsJson(row.match_stats_json),
     };
+  }
+
+  /**
+   * Persists extracted MatchStats (schema version ms-1) and gameplayDurationSec on a match.
+   * Respects user-edited hero_or_agent, map_name, and result — never overwrites them.
+   */
+  updateMatchStats(
+    matchId: string,
+    stats: MatchStats,
+    gameplayDurationSec: number | null,
+    opts?: { mapName?: string | null; result?: string | null },
+  ): MatchRecord | null {
+    const existing = this.getMatch(matchId);
+    if (!existing) return null;
+
+    const primaryHero = stats.heroesPlayed?.[0]?.hero?.trim() || null;
+    const prevAutoHero = existing.matchStats?.autoHero?.trim() || null;
+    const currentHero = existing.heroOrAgent?.trim() || null;
+
+    let nextHero: string | null = existing.heroOrAgent ?? null;
+    let nextAutoHero: string | null = prevAutoHero;
+
+    if (primaryHero && (!currentHero || (prevAutoHero !== null && currentHero === prevAutoHero))) {
+      nextHero = primaryHero.slice(0, 80);
+      nextAutoHero = nextHero;
+    }
+
+    const nextStats: MatchStats = {
+      ...stats,
+      autoHero: nextAutoHero,
+    };
+
+    const nextGameplayDur =
+      gameplayDurationSec !== null &&
+      gameplayDurationSec !== undefined &&
+      Number.isFinite(gameplayDurationSec)
+        ? gameplayDurationSec
+        : null;
+
+    let nextMap = existing.map_name;
+    let nextMode = existing.game_mode;
+    const rawMapOpt = opts?.mapName?.trim() || null;
+    if (rawMapOpt && (!nextMap || !nextMap.trim()) && existing.label_source !== 'user') {
+      const canonical = lookupCanonicalMapForGame(existing.game, rawMapOpt);
+      nextMap = canonical ? canonical.canonical : rawMapOpt;
+      if (canonical && (!nextMode || !nextMode.trim())) {
+        nextMode = canonical.mode;
+      }
+    }
+
+    let nextResult = existing.result;
+    const rawResultOpt = opts?.result?.trim() || null;
+    if (rawResultOpt && (!nextResult || !nextResult.trim())) {
+      nextResult = rawResultOpt;
+    }
+
+    this.db
+      .prepare(
+        `UPDATE matches
+         SET match_stats_json = ?,
+             stats_version = ?,
+             gameplay_duration_sec = ?,
+             hero_or_agent = ?,
+             map_name = ?,
+             game_mode = ?,
+             result = ?
+         WHERE id = ?`,
+      )
+      .run(
+        JSON.stringify(nextStats),
+        nextStats.version,
+        nextGameplayDur,
+        nextHero,
+        nextMap,
+        nextMode,
+        nextResult,
+        matchId,
+      );
+
+    return this.getMatch(matchId);
+  }
+
+  /**
+   * Lists finalized/completed matches (excluding active 'recording') whose stats_version
+   * is missing or differs from the requested version, newest first.
+   */
+  listMatchesNeedingStats(version: string, limit = 10): MatchRecord[] {
+    const safeLimit = Math.min(200, Math.max(1, Math.round(limit)));
+    const rows = this.db
+      .prepare(
+        `SELECT * FROM matches
+         WHERE status != 'recording'
+           AND (stats_version IS NULL OR stats_version != ?)
+         ORDER BY started_at DESC
+         LIMIT ?`,
+      )
+      .all(version, safeLimit) as Array<Record<string, unknown>>;
+    return rows.map((r) => this.mapMatch(r));
+  }
+
+  /**
+   * Persists user-entered Hero/Agent/Build and final score line for a match.
+   * Omitted keys are left untouched; empty strings / null clear the value. Returns null if match is unknown.
+   * `source` 'ocr' marks a score that was read from the video and may be corrected by a later reading.
+   */
+  updateMatchMeta(
+    matchId: string,
+    meta: { heroOrAgent?: string | null; scoreSummary?: string | null },
+    source: 'user' | 'ocr' = 'user',
+  ): MatchRecord | null {
+    const existing = this.getMatch(matchId);
+    if (!existing) return null;
+    const clean = (v: string | null | undefined, max: number): string | null => {
+      if (v === null || v === undefined) return null;
+      const t = String(v).trim().slice(0, max);
+      return t ? t : null;
+    };
+    const nextHero =
+      meta.heroOrAgent !== undefined ? clean(meta.heroOrAgent, 80) : (existing.heroOrAgent ?? null);
+    const nextScore =
+      meta.scoreSummary !== undefined ? clean(meta.scoreSummary, 120) : (existing.scoreSummary ?? null);
+    this.db
+      .prepare('UPDATE matches SET hero_or_agent = ?, score_summary = ?, score_source = ? WHERE id = ?')
+      .run(nextHero, nextScore, meta.scoreSummary !== undefined ? source : (existing.scoreSource ?? null), matchId);
+    return this.getMatch(matchId);
   }
 
   // ---- Markers ----
@@ -2361,6 +2985,8 @@ export class ZeroFrameDB {
     audio_mix: AudioMixConfig;
     created_at?: string;
     error?: string | null;
+    start_sec?: number | null;
+    end_sec?: number | null;
   }): ExportRecord {
     const id = input.id ?? makeId('exp');
     const createdAt = input.created_at ?? new Date().toISOString();
@@ -2370,8 +2996,8 @@ export class ZeroFrameDB {
         `INSERT INTO exports (
           id, clip_id, preset, output_path, status,
           target_mb, actual_mb, video_kbps, resolution, fps,
-          audio_mix_json, created_at, error
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          audio_mix_json, created_at, error, start_sec, end_sec
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(
         id,
@@ -2387,6 +3013,8 @@ export class ZeroFrameDB {
         JSON.stringify(input.audio_mix),
         createdAt,
         input.error ?? null,
+        input.start_sec ?? null,
+        input.end_sec ?? null,
       );
 
     return this.getExport(id)!;
@@ -2410,6 +3038,49 @@ export class ZeroFrameDB {
     return rows.map((r) => this.mapExport(r));
   }
 
+  /** Exports still "running" at startup were cut off when ZeroFrame closed; they would show as running forever. */
+  failInterruptedExports(): number {
+    // One that had waited for a game still has all it needs: it goes back in line.
+    this.db.exec("UPDATE exports SET status = 'queued' WHERE status = 'running' AND job_json IS NOT NULL");
+    const res = this.db
+      .prepare("UPDATE exports SET status = 'failed', error = ? WHERE status = 'running'")
+      .run('ZeroFrame was closed during this export. Export the clip again.');
+    return Number(res.changes ?? 0);
+  }
+
+  /** Puts an export back in line; it runs when no game is open, also after a restart of ZeroFrame. */
+  setExportWaiting(id: string, jobJson: string): ExportRecord | null {
+    this.db.prepare("UPDATE exports SET status = 'queued', error = NULL, job_json = ? WHERE id = ?").run(jobJson, id);
+    return this.getExport(id);
+  }
+
+  /** Exports that wait for a game to close, oldest first. */
+  listWaitingExports(): Array<{ id: string; outputPath: string; jobJson: string }> {
+    return this.db
+      .prepare(
+        `SELECT id, output_path AS outputPath, job_json AS jobJson FROM exports
+         WHERE status = 'queued' AND job_json IS NOT NULL ORDER BY created_at, rowid`,
+      )
+      .all() as Array<{ id: string; outputPath: string; jobJson: string }>;
+  }
+
+  /**
+   * A recording has a new place with the same content: filed into its folder, or recycled because a joined or trimmed
+   * copy replaced it. Exports and reels that wait for a game to close still read it.
+   */
+  followMovedRecording(from: string, to: string): void {
+    for (const [table, column] of [['exports', 'job_json'], ['lab_match_reels', 'plan_json'], ['lab_death_reels', 'cards_json']]) {
+      if (!this.db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?").get(table!)) continue;
+      this.db
+        .prepare(
+          `UPDATE ${table} SET ${column} = replace(${column}, json_quote(?1), json_quote(?2))
+           WHERE status IN ('queued', 'running', 'planned', 'rendering') AND instr(${column}, json_quote(?1)) > 0`,
+        )
+        .run(from, to);
+    }
+  }
+
+  /** The end of an export also ends the waiting. */
   updateExport(
     id: string,
     patch: Partial<{
@@ -2422,7 +3093,8 @@ export class ZeroFrameDB {
     if (!existing) return null;
 
     this.db
-      .prepare('UPDATE exports SET status = ?, actual_mb = ?, error = ? WHERE id = ?')
+      .prepare(`UPDATE exports SET status = ?1, actual_mb = ?2, error = ?3,
+         job_json = CASE WHEN ?1 = 'running' THEN job_json END WHERE id = ?4`)
       .run(
         patch.status ?? existing.status,
         patch.actual_mb !== undefined ? patch.actual_mb : existing.actual_mb,
@@ -2457,6 +3129,7 @@ export class ZeroFrameDB {
       audio_mix: audioMix,
       created_at: String(row.created_at),
       error: row.error ? String(row.error) : null,
+      waiting: row.status === 'queued' && row.job_json ? WAITS_FOR_GAME : null,
     };
   }
 
@@ -2985,6 +3658,11 @@ export class ZeroFrameDB {
   }): MatchSpanRecord | null {
     const existing = this.listMatchSpans(input.match_id);
     if (existing.some((s) => s.locked || s.origin === 'manual')) return null;
+    // The recording was split: its other part belongs to another match.
+    const shared = this.db
+      .prepare('SELECT 1 FROM match_spans WHERE clip_id = ? AND match_id != ? LIMIT 1')
+      .get(input.clip_id, input.match_id);
+    if (shared) return null;
     if (existing.length > 1) return null;
     if (existing.length === 1) {
       const only = existing[0]!;
@@ -3284,7 +3962,7 @@ export class ZeroFrameDB {
   listReelDrafts(limit = 20): ReelDraftRecord[] {
     const rows = this.db
       .prepare('SELECT id FROM reel_drafts ORDER BY updated_at DESC LIMIT ?')
-      .all(Math.min(50, Math.max(1, limit))) as Array<{ id: string }>;
+      .all(Math.min(500, Math.max(1, limit))) as Array<{ id: string }>;
     return rows
       .map((r) => this.getReelDraft(r.id))
       .filter((d): d is ReelDraftRecord => Boolean(d));
@@ -3297,26 +3975,40 @@ export class ZeroFrameDB {
 
   // ---- v7.0 Online SQLite Snapshot Backup (safe while WAL DB is live) ----
 
-  async createOnlineBackup(
-    destPath: string,
-    appVersion = APP_VERSION,
-  ): Promise<StorageBackupRecord> {
+  /** Writes a complete copy of the library to `destPath` while it is in use, or nothing at all when it is stopped. */
+  async copyTo(destPath: string, shouldStop?: () => boolean): Promise<void> {
     fs.mkdirSync(path.dirname(destPath), { recursive: true });
     const tmpPath = `${destPath}.tmp`;
     if (fs.existsSync(tmpPath)) {
       fs.unlinkSync(tmpPath);
     }
     const sqliteMod = (await import('node:sqlite')) as unknown as {
-      backup?: (db: DatabaseSync, destination: string) => Promise<number>;
+      backup?: (db: DatabaseSync, destination: string, options?: { progress: () => void }) => Promise<number>;
     };
     if (typeof sqliteMod.backup === 'function') {
-      await sqliteMod.backup(this.db, tmpPath);
+      try {
+        await sqliteMod.backup(this.db, tmpPath, {
+          progress: () => {
+            if (shouldStop?.()) throw new Error('A game was opened.');
+          },
+        });
+      } catch (err) {
+        for (const part of ['', '-journal']) fs.rmSync(tmpPath + part, { force: true });
+        throw err;
+      }
     } else {
       // Fallback: VACUUM INTO creates a clean transactional online snapshot in SQLite >= 3.27
       const escaped = tmpPath.replace(/'/g, "''");
       this.db.exec(`VACUUM INTO '${escaped}'`);
     }
     fs.renameSync(tmpPath, destPath);
+  }
+
+  async createOnlineBackup(
+    destPath: string,
+    appVersion = APP_VERSION,
+  ): Promise<StorageBackupRecord> {
+    await this.copyTo(destPath);
 
     const hash = crypto.createHash('sha256').update(fs.readFileSync(destPath)).digest('hex');
     const counts = {
@@ -3360,5 +4052,142 @@ export class ZeroFrameDB {
       verified_at: r.verified_at ? String(r.verified_at) : null,
       counts_json: String(r.counts_json ?? '{}'),
     }));
+  }
+
+  // ---- v8.8.0 Independent Sidecar Webcam Recordings ----
+
+  insertWebcamSidecar(input: {
+    id?: string;
+    match_id: string;
+    segment_index?: number;
+    file_path: string;
+    started_at: string;
+    offset_sec?: number;
+    duration_sec?: number;
+    size_bytes?: number;
+    status?: WebcamSidecarStatus;
+    created_at?: string;
+  }): WebcamSidecarRecord {
+    const id = input.id ?? makeId('wsc');
+    const createdAt = input.created_at ?? new Date().toISOString();
+    const segmentIndex = Math.max(0, Math.round(Number(input.segment_index ?? 0)));
+    const offsetSec = Number.isFinite(input.offset_sec) ? Math.max(0, Number(input.offset_sec)) : 0;
+    const durationSec = Number.isFinite(input.duration_sec) ? Math.max(0, Number(input.duration_sec)) : 0;
+    const sizeBytes = Number.isFinite(input.size_bytes) ? Math.max(0, Math.round(Number(input.size_bytes))) : 0;
+    const status: WebcamSidecarStatus = input.status ?? 'recording';
+
+    this.db
+      .prepare(
+        `INSERT INTO webcam_sidecars (
+          id, match_id, segment_index, file_path, started_at, offset_sec, duration_sec, size_bytes, status, created_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      )
+      .run(
+        id,
+        input.match_id,
+        segmentIndex,
+        input.file_path,
+        input.started_at,
+        offsetSec,
+        durationSec,
+        sizeBytes,
+        status,
+        createdAt,
+      );
+
+    return this.getWebcamSidecar(id)!;
+  }
+
+  updateWebcamSidecar(
+    id: string,
+    patch: Partial<
+      Pick<
+        WebcamSidecarRecord,
+        'segment_index' | 'file_path' | 'started_at' | 'offset_sec' | 'duration_sec' | 'size_bytes' | 'status'
+      >
+    >,
+  ): WebcamSidecarRecord | null {
+    const existing = this.getWebcamSidecar(id);
+    if (!existing) return null;
+
+    const sets: string[] = [];
+    const params: Array<string | number> = [];
+
+    if (patch.segment_index !== undefined && Number.isFinite(patch.segment_index)) {
+      sets.push('segment_index = ?');
+      params.push(Math.max(0, Math.round(patch.segment_index)));
+    }
+    if (patch.file_path !== undefined) {
+      sets.push('file_path = ?');
+      params.push(patch.file_path);
+    }
+    if (patch.started_at !== undefined) {
+      sets.push('started_at = ?');
+      params.push(patch.started_at);
+    }
+    if (patch.offset_sec !== undefined && Number.isFinite(patch.offset_sec)) {
+      sets.push('offset_sec = ?');
+      params.push(Math.max(0, patch.offset_sec));
+    }
+    if (patch.duration_sec !== undefined && Number.isFinite(patch.duration_sec)) {
+      sets.push('duration_sec = ?');
+      params.push(Math.max(0, patch.duration_sec));
+    }
+    if (patch.size_bytes !== undefined && Number.isFinite(patch.size_bytes)) {
+      sets.push('size_bytes = ?');
+      params.push(Math.max(0, Math.round(patch.size_bytes)));
+    }
+    if (patch.status !== undefined) {
+      sets.push('status = ?');
+      params.push(patch.status);
+    }
+
+    if (sets.length > 0) {
+      params.push(id);
+      this.db.prepare(`UPDATE webcam_sidecars SET ${sets.join(', ')} WHERE id = ?`).run(...params);
+    }
+
+    return this.getWebcamSidecar(id);
+  }
+
+  listWebcamSidecarsForMatch(matchId: string): WebcamSidecarRecord[] {
+    const rows = this.db
+      .prepare(
+        `SELECT * FROM webcam_sidecars
+         WHERE match_id = ?
+         ORDER BY segment_index ASC, started_at ASC, id ASC`,
+      )
+      .all(matchId) as Array<Record<string, unknown>>;
+    return rows.map((r) => this.mapWebcamSidecar(r));
+  }
+
+  getWebcamSidecar(id: string): WebcamSidecarRecord | null {
+    const row = this.db.prepare('SELECT * FROM webcam_sidecars WHERE id = ?').get(id) as
+      | Record<string, unknown>
+      | undefined;
+    return row ? this.mapWebcamSidecar(row) : null;
+  }
+
+  deleteWebcamSidecarsForMatch(matchId: string): number {
+    const res = this.db.prepare('DELETE FROM webcam_sidecars WHERE match_id = ?').run(matchId);
+    return Number(res.changes ?? 0);
+  }
+
+  private mapWebcamSidecar(row: Record<string, unknown>): WebcamSidecarRecord {
+    const rawStatus = String(row.status ?? 'recording');
+    const status: WebcamSidecarStatus =
+      rawStatus === 'completed' || rawStatus === 'failed' ? rawStatus : 'recording';
+    return {
+      id: String(row.id),
+      match_id: String(row.match_id),
+      segment_index: Number(row.segment_index ?? 0),
+      file_path: String(row.file_path ?? ''),
+      started_at: String(row.started_at ?? ''),
+      offset_sec: Number(row.offset_sec ?? 0),
+      duration_sec: Number(row.duration_sec ?? 0),
+      size_bytes: Number(row.size_bytes ?? 0),
+      status,
+      created_at: String(row.created_at ?? ''),
+    };
   }
 }

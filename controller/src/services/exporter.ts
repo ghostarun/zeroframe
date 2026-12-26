@@ -1,8 +1,8 @@
 import { execFile, spawn, type ChildProcess } from 'node:child_process';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
+import { getOutputRoot, isLibraryReadOnly } from '../paths.js';
 import type { ZeroFrameDB } from '../db.js';
 import type {
   AudioMixConfig,
@@ -12,7 +12,23 @@ import type {
   SmartDiscordPlan,
   SmartDiscordPlanInput,
 } from '../types.js';
+import { lowerPriority } from './backgroundFfmpeg.js';
 import { resolveFfmpegBinary } from './binaryResolver.js';
+import { withMediaLock, withMediaLocks } from './mediaLock.js';
+import {
+  buildMicCleanupFilterChain,
+  resolveAudioMixPreset,
+  type AudioMixPresetId,
+  type MicCleanupOptions,
+} from './audioCleanup.js';
+import {
+  buildWebcamCompositeFilterGraph,
+  normalizeWebcamCompositeCorner,
+  normalizeWebcamCompositeShape,
+  type WebcamCompositeOptions,
+  type WebcamOverlayRequest,
+} from './webcamComposite.js';
+import { escapeFontPath, resolveNameplateFont } from '../squad/multiPovExporter.js';
 import type { SseHub } from './sse.js';
 
 const execFileAsync = promisify(execFile);
@@ -60,8 +76,8 @@ const DISCORD_QUALITY_LADDER: ResolutionTier[] = [
 export function computeSmartDiscordEncodePlan(input: SmartDiscordPlanInput): SmartDiscordPlan {
   const durationSec = Math.max(1, Number(input.durationSec));
   const targetMb = Math.max(1, Number(input.targetMb));
-  const sourceWidth = Math.max(320, Math.round(input.sourceWidth ?? 1920));
-  const sourceHeight = Math.max(240, Math.round(input.sourceHeight ?? 1080));
+  const sourceWidth = Math.max(320, Math.round(input.sourceWidth || 1920));
+  const sourceHeight = Math.max(240, Math.round(input.sourceHeight || 1080));
   const sourceFps = Math.max(15, Math.round(input.sourceFps ?? 60));
 
   // Match Astra's exact calculation: 10 MB = 80 megabits -> 80,000 kb / 60s = 1333 kbps (1.33 Mbps)
@@ -85,12 +101,17 @@ export function computeSmartDiscordEncodePlan(input: SmartDiscordPlanInput): Sma
   const videoKbps = Math.max(150, usableTotalKbps - audioKbps);
 
   // Filter candidate ladder so we never upscale beyond source dimensions/fps
-  const candidates = DISCORD_QUALITY_LADDER.map((tier) => ({
-    width: Math.min(tier.width, sourceWidth),
-    height: Math.min(tier.height, sourceHeight),
-    fps: Math.min(tier.fps, sourceFps),
-    minBpp: tier.minBpp,
-  }));
+  // and fit the picture INTO the tier, so 21:9, 16:10 and 4:3 are not squashed to 16:9.
+  const candidates = DISCORD_QUALITY_LADDER.map((tier) => {
+    const scale = Math.min(1, tier.width / sourceWidth, tier.height / sourceHeight);
+    const even = (n: number): number => Math.max(2, Math.round((n * scale) / 2) * 2);
+    return {
+      width: even(sourceWidth),
+      height: even(sourceHeight),
+      fps: Math.min(tier.fps, sourceFps),
+      minBpp: tier.minBpp,
+    };
+  });
 
   let chosen = candidates[candidates.length - 1];
   for (const tier of candidates) {
@@ -156,7 +177,46 @@ export interface BuildFfmpegExportOptions {
   useNvenc?: boolean;
   hwEncoder?: HardwareVideoEncoder;
   killfeedZoom?: boolean;
+  hudRemix?: boolean;
+  game?: string;
   watermarkText?: string;
+  /** v8.8.0: non-destructive Track 4 Mic cleanup, applied in filter_complex before amix. */
+  micCleanup?: MicCleanupOptions;
+  /** v8.8.0: one-click Game / Discord / Mic mix preset (overrides `audioMix` when set). */
+  audioPreset?: AudioMixPresetId;
+  /** v8.9.0: post-recording sidecar webcam overlay composited as FFmpeg input #1. */
+  webcamComposite?: WebcamCompositeOptions;
+  /** Canvas dimensions used for sidecar webcam placement when no preset overrides them. */
+  canvasWidth?: number;
+  canvasHeight?: number;
+  /** Clip start offset within its parent match (used to align match-relative sidecar offset). */
+  clipMatchOffsetSec?: number;
+}
+
+const dbToLinearGain = (db: number): number => Number(Math.pow(10, db / 20).toFixed(4));
+
+/**
+ * v8.8.0: Resolves the effective audio mix. A named preset wins; otherwise an explicit custom mix is
+ * kept; otherwise, if mic cleanup is requested, the pre-mixed Track 1 is replaced by Game+Discord+Mic
+ * (`full_squad`) so the cleaned Mic is actually audible in the export.
+ */
+export function resolveEffectiveAudioMix(
+  audioMix: AudioMixConfig,
+  audioPreset: AudioMixPresetId | undefined,
+  hasMicCleanup: boolean,
+): AudioMixConfig {
+  const presetId: AudioMixPresetId | undefined =
+    audioPreset ?? (audioMix.mode !== 'custom' && hasMicCleanup ? 'full_squad' : undefined);
+  if (!presetId) return audioMix;
+  const p = resolveAudioMixPreset(presetId);
+  const toCfg = (t: { enabled: boolean; gainDb: number }) => ({
+    enabled: t.enabled,
+    gain: t.enabled ? dbToLinearGain(t.gainDb) : 0,
+  });
+  return {
+    mode: 'custom',
+    tracks: { game: toCfg(p.game), discord: toCfg(p.discord), mic: toCfg(p.mic) },
+  };
 }
 
 /**
@@ -193,8 +253,22 @@ export function buildFfmpegExportArgs(opts: BuildFfmpegExportOptions): string[] 
   const hasStart = opts.startSec !== undefined && opts.startSec > 0;
   const hasEnd = opts.endSec !== undefined && opts.endSec > (opts.startSec ?? 0);
 
+  const micCleanupChain = buildMicCleanupFilterChain(opts.micCleanup);
+  const hasWebcamComposite = Boolean(opts.webcamComposite?.sidecarPath);
+  const audioTrackCount =
+    opts.audioTrackCount !== undefined && Number.isFinite(opts.audioTrackCount)
+      ? Math.max(0, Math.floor(opts.audioTrackCount))
+      : 4;
+  // v8.8.0: fast_trim with cleanup/preset keeps the video stream-copied and only re-encodes audio
+  // v8.9.0: webcam overlay compositing MUST re-encode video (cannot stream-copy with burn-in)
+  const fastTrimAudioRemix =
+    opts.preset === 'fast_trim' &&
+    !hasWebcamComposite &&
+    audioTrackCount >= 4 &&
+    (micCleanupChain.length > 0 || opts.audioPreset !== undefined);
+
   // Fast trim uses input seeking + stream copy (zero re-encode)
-  if (opts.preset === 'fast_trim') {
+  if (opts.preset === 'fast_trim' && !fastTrimAudioRemix && !hasWebcamComposite) {
     if (hasStart) args.push('-ss', String(opts.startSec));
     if (hasEnd) args.push('-to', String(opts.endSec));
     // ZF-13: -avoid_negative_ts make_zero prevents broken start timestamps on stream-copy cuts
@@ -206,41 +280,82 @@ export function buildFfmpegExportArgs(opts: BuildFfmpegExportOptions): string[] 
     return args;
   }
 
-  // Exact / Discord / Shorts: decode input then apply accurate trim
+  // Exact / Discord / Shorts (or fast_trim forced to re-encode for webcam composite): decode input then apply accurate trim
   if (hasStart) args.push('-ss', String(opts.startSec));
   if (hasEnd) args.push('-to', String(opts.endSec));
   args.push('-i', opts.inputPath);
 
+  // v8.9.0: Add sidecar webcam as FFmpeg input #1, aligned to export startSec + clip match offset
+  if (hasWebcamComposite && opts.webcamComposite) {
+    const sidecarOffsetSec =
+      typeof opts.webcamComposite.sidecarOffsetSec === 'number' &&
+      Number.isFinite(opts.webcamComposite.sidecarOffsetSec)
+        ? Math.max(0, opts.webcamComposite.sidecarOffsetSec)
+        : 0;
+    const clipMatchOffsetSec =
+      typeof opts.clipMatchOffsetSec === 'number' && Number.isFinite(opts.clipMatchOffsetSec)
+        ? Math.max(0, opts.clipMatchOffsetSec)
+        : 0;
+    const alignedStart = Math.max(
+      0,
+      Number(((opts.startSec ?? 0) + clipMatchOffsetSec - sidecarOffsetSec).toFixed(3)),
+    );
+    args.push('-ss', String(alignedStart), '-i', opts.webcamComposite.sidecarPath);
+  }
+
   const filterChains: string[] = [];
   let videoMap = '0:v:0';
-  const audioTrackCount =
-    opts.audioTrackCount !== undefined && Number.isFinite(opts.audioTrackCount)
-      ? Math.max(0, Math.floor(opts.audioTrackCount))
-      : 4;
-  let audioMap = audioTrackCount > 0 ? '0:a:0' : '';
+  let audioMap = audioTrackCount > 0 ? '0:a:0?' : '';
 
-  const watermark = opts.watermarkText ? escapeFfmpegDrawtext(opts.watermarkText) : '';
+  // The bundled FFmpeg has no fontconfig: drawtext without a font file crashes it. No font, no watermark.
+  const watermarkFont = opts.watermarkText ? resolveNameplateFont() : null;
+  const watermark = opts.watermarkText && watermarkFont ? escapeFfmpegDrawtext(opts.watermarkText) : '';
   const hasWatermark = watermark.length > 0;
-  const videoFinalOrPre = hasWatermark ? '[vpre]' : '[vout]';
+  const videoFinalOrPre = hasWatermark || hasWebcamComposite ? '[vpre]' : '[vout]';
 
   // ---- Video filter graph ----
   if (opts.preset === 'shorts_9x16') {
-    const baseChain = [
-      '[0:v:0]split=2[fg_src][bg_src]',
-      '[bg_src]scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,boxblur=24:6[bg]',
-      '[fg_src]scale=1080:-2[fg]',
-      '[bg][fg]overlay=(W-w)/2:(H-h)/2[main916]',
-    ];
-    if (opts.killfeedZoom) {
-      // Optional top-right OW2 killfeed zoom overlay pinned near the top of the 9:16 canvas
-      baseChain.push(
-        '[0:v:0]crop=iw*0.31:ih*0.29:iw*0.68:ih*0.05,scale=720:-2[kf]',
-        `[main916][kf]overlay=(W-w)/2:110${videoFinalOrPre}`,
+    if (opts.hudRemix) {
+      // Full-height 9:16 gameplay center crop + measured per-game killfeed & HUD overlays (below RTSS strip, framed)
+      const kfSpec =
+        opts.game === 'overwatch2'
+          ? { crop: 'crop=iw*0.27:ih*0.24:iw*0.72:ih*0.068,scale=540:-2:flags=lanczos,pad=iw+6:ih+6:3:3:0x0a0c10', pos: 'W-w-18:190' }
+          : opts.game === 'the_finals'
+            ? { crop: 'crop=iw*0.245:ih*0.12:iw*0.74:ih*0.038,scale=520:-2:flags=lanczos,pad=iw+6:ih+6:3:3:0x0a0c10', pos: 'W-w-18:150' }
+            : { crop: 'crop=iw*0.26:ih*0.21:iw*0.73:ih*0.055,scale=520:-2:flags=lanczos,pad=iw+6:ih+6:3:3:0x0a0c10', pos: 'W-w-18:160' };
+      const hudSpec =
+        opts.game === 'overwatch2'
+          ? { crop: 'crop=iw*0.22:ih*0.165:iw*0.015:ih*0.785,scale=480:-2:flags=lanczos,pad=iw+6:ih+6:3:3:0x0a0c10', pos: '24:H-h-40' }
+          : opts.game === 'the_finals'
+            ? { crop: 'crop=iw*0.225:ih*0.215:iw*0.02:ih*0.75,scale=460:-2:flags=lanczos,pad=iw+6:ih+6:3:3:0x0a0c10', pos: '24:H-h-30' }
+            : { crop: 'crop=iw*0.40:ih*0.14:iw*0.30:ih*0.85,scale=680:-2:flags=lanczos,pad=iw+6:ih+6:3:3:0x0a0c10', pos: '(W-w)/2:H-h-36' };
+      filterChains.push(
+        '[0:v:0]split=3[main_src][kf_src][hud_src]',
+        '[main_src]crop=ih*9/16:ih:(iw-ih*9/16)/2:0,scale=1080:1920:flags=lanczos,setsar=1[main916]',
+        `[kf_src]${kfSpec.crop}[kf]`,
+        `[hud_src]${hudSpec.crop}[hud]`,
+        `[main916][kf]overlay=${kfSpec.pos}[with_kf]`,
+        `[with_kf][hud]overlay=${hudSpec.pos}${videoFinalOrPre}`,
       );
     } else {
-      baseChain[baseChain.length - 1] = `[bg][fg]overlay=(W-w)/2:(H-h)/2${videoFinalOrPre}`;
+      const baseChain = [
+        '[0:v:0]split=2[fg_src][bg_src]',
+        // Blurred at a quarter of the size: the same picture, seven times faster.
+        '[bg_src]scale=270:480:force_original_aspect_ratio=increase,crop=270:480,boxblur=6:6,scale=1080:1920[bg]',
+        '[fg_src]scale=1080:-2[fg]',
+        '[bg][fg]overlay=(W-w)/2:(H-h)/2[main916]',
+      ];
+      if (opts.killfeedZoom) {
+        // Optional top-right OW2 killfeed zoom overlay pinned near the top of the 9:16 canvas
+        baseChain.push(
+          '[0:v:0]crop=iw*0.31:ih*0.29:iw*0.68:ih*0.05,scale=720:-2[kf]',
+          `[main916][kf]overlay=(W-w)/2:110${videoFinalOrPre}`,
+        );
+      } else {
+        baseChain[baseChain.length - 1] = `[bg][fg]overlay=(W-w)/2:(H-h)/2${videoFinalOrPre}`;
+      }
+      filterChains.push(...baseChain);
     }
-    filterChains.push(...baseChain);
     videoMap = videoFinalOrPre;
   } else if (opts.smartPlan) {
     filterChains.push(
@@ -249,63 +364,94 @@ export function buildFfmpegExportArgs(opts: BuildFfmpegExportOptions): string[] 
     videoMap = videoFinalOrPre;
   }
 
+  // v8.9.0: Composite sidecar webcam overlay on top of the formatted canvas (before watermark)
+  if (hasWebcamComposite && opts.webcamComposite) {
+    const canvasW =
+      opts.preset === 'shorts_9x16'
+        ? 1080
+        : opts.smartPlan
+          ? opts.smartPlan.recommendedWidth
+          : opts.canvasWidth && opts.canvasWidth > 0
+            ? opts.canvasWidth
+            : 1920;
+    const canvasH =
+      opts.preset === 'shorts_9x16'
+        ? 1920
+        : opts.smartPlan
+          ? opts.smartPlan.recommendedHeight
+          : opts.canvasHeight && opts.canvasHeight > 0
+            ? opts.canvasHeight
+            : 1080;
+    const camBase = videoMap === '[vpre]' ? '[vpre]' : '[0:v:0]';
+    const camOut = hasWatermark ? '[vcam]' : '[vout]';
+    const camGraph = buildWebcamCompositeFilterGraph(
+      opts.webcamComposite,
+      canvasW,
+      canvasH,
+      1,
+      camBase,
+      camOut,
+    );
+    filterChains.push(...camGraph.filterNodes);
+    videoMap = camGraph.outLabel;
+  }
+
   // ZF-02: Burn-in title/tag watermark ALWAYS disables % macro expansion via `:expansion=none`
   if (hasWatermark) {
-    const drawInput = videoMap === '[vpre]' ? '[vpre]' : '[0:v:0]';
+    const drawInput = videoMap === '[vpre]' || videoMap === '[vcam]' ? videoMap : '[0:v:0]';
     const fontSize = opts.preset === 'shorts_9x16' ? 28 : 22;
     filterChains.push(
-      `${drawInput}drawtext=text='${watermark}':expansion=none:fontsize=${fontSize}:fontcolor=white@0.82:box=1:boxcolor=black@0.45:boxborderw=8:x=w-tw-24:y=h-th-24[vout]`,
+      `${drawInput}drawtext=text='${watermark}':expansion=none:fontsize=${fontSize}:fontcolor=white@0.82:box=1:boxcolor=black@0.45:boxborderw=8:x=w-tw-24:y=h-th-24:fontfile='${escapeFontPath(watermarkFont!)}'[vout]`,
     );
     videoMap = '[vout]';
   }
 
-  // ---- 4-Track Isolated Audio Mix (ZF-05 safe for 0-track & 1-track clips) ----
+  // ---- 4-Track Isolated Audio Mix (ZF-05 safe for 0-track & fewer-than-4-track clips) ----
   // Track 1 (0:a:0) = Mix; Track 2 (0:a:1) = Game; Track 3 (0:a:2) = Discord; Track 4 (0:a:3) = Mic
+  const effectiveMix = resolveEffectiveAudioMix(
+    opts.audioMix,
+    audioTrackCount >= 4 ? opts.audioPreset : undefined,
+    audioTrackCount >= 4 && micCleanupChain.length > 0,
+  );
   if (audioTrackCount === 0) {
     audioMap = '';
-  } else if (opts.audioMix.mode === 'custom' && opts.audioMix.tracks) {
-    if (audioTrackCount < 4) {
-      // Fallback for 1-track MP4/ShadowPlay clips so FFmpeg never crashes referencing missing [0:a:1..3]
-      const anyEnabled = (['game', 'discord', 'mic'] as const).some(
-        (k) => opts.audioMix.tracks?.[k]?.enabled && opts.audioMix.tracks[k].gain > 0,
-      );
-      if (anyEnabled) {
-        const gameGain = opts.audioMix.tracks.game?.enabled ? opts.audioMix.tracks.game.gain : 1.0;
-        const clampedGain = Math.min(2.0, Math.max(0.0, Number(gameGain))).toFixed(2);
-        filterChains.push(`[0:a:0]volume=${clampedGain}[a_fallback]`);
-        audioMap = '[a_fallback]';
-      } else {
-        audioMap = '';
-      }
-    } else {
-      const activeInputs: string[] = [];
-      const trackMap: Array<{ key: 'game' | 'discord' | 'mic'; streamIdx: number }> = [
-        { key: 'game', streamIdx: 1 },
-        { key: 'discord', streamIdx: 2 },
-        { key: 'mic', streamIdx: 3 },
-      ];
+  } else if (effectiveMix.mode === 'custom' && effectiveMix.tracks) {
+    const activeInputs: string[] = [];
+    const trackMap: Array<{ key: 'game' | 'discord' | 'mic'; streamIdx: number }> = [
+      { key: 'game', streamIdx: 1 },
+      { key: 'discord', streamIdx: 2 },
+      { key: 'mic', streamIdx: 3 },
+    ];
+    let anyEnabled = false;
 
-      for (const item of trackMap) {
-        const cfg = opts.audioMix.tracks[item.key];
-        if (cfg && cfg.enabled && cfg.gain > 0) {
+    for (const item of trackMap) {
+      const cfg = effectiveMix.tracks[item.key];
+      if (cfg && cfg.enabled && cfg.gain > 0) {
+        anyEnabled = true;
+        if (item.streamIdx < audioTrackCount) {
           const clampedGain = Math.min(2.0, Math.max(0.0, Number(cfg.gain))).toFixed(2);
           const label = `a_${item.key}`;
-          filterChains.push(`[0:a:${item.streamIdx}]volume=${clampedGain}[${label}]`);
+          // v8.8.0: cleanup runs on Track 4 Mic BEFORE gain + amix (source file is never modified)
+          const pre = item.key === 'mic' && micCleanupChain.length > 0 ? `${micCleanupChain.join(',')},` : '';
+          filterChains.push(`[0:a:${item.streamIdx}]${pre}volume=${clampedGain}[${label}]`);
           activeInputs.push(`[${label}]`);
         }
       }
+    }
 
-      if (activeInputs.length === 1) {
-        audioMap = activeInputs[0];
-      } else if (activeInputs.length > 1) {
-        filterChains.push(
-          `${activeInputs.join('')}amix=inputs=${activeInputs.length}:duration=longest:dropout_transition=0:normalize=0[aout]`,
-        );
-        audioMap = '[aout]';
-      } else {
-        // All tracks muted -> drop audio cleanly
-        audioMap = '';
-      }
+    if (activeInputs.length === 1) {
+      audioMap = activeInputs[0];
+    } else if (activeInputs.length > 1) {
+      filterChains.push(
+        `${activeInputs.join('')}amix=inputs=${activeInputs.length}:duration=longest:dropout_transition=0:normalize=0[aout]`,
+      );
+      audioMap = '[aout]';
+    } else if (anyEnabled) {
+      // Requested isolated track(s) exceed available streams -> fall back cleanly to 0:a:0?
+      audioMap = '0:a:0?';
+    } else {
+      // All tracks muted -> drop audio cleanly
+      audioMap = '';
     }
   }
 
@@ -322,7 +468,10 @@ export function buildFfmpegExportArgs(opts: BuildFfmpegExportOptions): string[] 
 
   // ---- Video Codec & Rate Control (Multi-vendor: NVENC / AMD AMF / Intel QSV / CPU libx264) ----
   const hwEncoder: HardwareVideoEncoder = opts.hwEncoder ?? (opts.useNvenc === false ? 'cpu' : 'nvenc');
-  if (opts.preset === 'exact_trim') {
+  if (opts.preset === 'fast_trim' && !hasWebcamComposite) {
+    // v8.8.0: exact video stream copy; only the cleaned/remixed audio is re-encoded
+    args.push('-c:v', 'copy', '-avoid_negative_ts', 'make_zero');
+  } else if (opts.preset === 'exact_trim' || (opts.preset === 'fast_trim' && hasWebcamComposite)) {
     if (hwEncoder === 'nvenc') {
       // ZF-13: Tag HEVC in MP4 as hvc1 for Apple/Safari/Discord playback compatibility
       args.push('-c:v', 'hevc_nvenc', '-preset', 'p4', '-cq', '20', '-tag:v', 'hvc1');
@@ -332,6 +481,9 @@ export function buildFfmpegExportArgs(opts: BuildFfmpegExportOptions): string[] 
       args.push('-c:v', 'hevc_qsv', '-preset', 'veryfast', '-global_quality', '20', '-tag:v', 'hvc1');
     } else {
       args.push('-c:v', 'libx264', '-preset', 'veryfast', '-crf', '18', '-threads', '2');
+    }
+    if (hasWebcamComposite) {
+      args.push('-pix_fmt', 'yuv420p');
     }
   } else if (opts.preset === 'shorts_9x16') {
     if (hwEncoder === 'nvenc') {
@@ -367,8 +519,83 @@ export function buildFfmpegExportArgs(opts: BuildFfmpegExportOptions): string[] 
     args.push('-c:a', 'aac', '-ar', '48000', '-b:a', `${audioBitrate}k`);
   }
 
-  args.push('-movflags', '+faststart', opts.outputPath);
+  if (opts.preset !== 'fast_trim' || opts.outputPath.toLowerCase().endsWith('.mp4')) {
+    args.push('-movflags', '+faststart');
+  }
+  args.push(opts.outputPath);
   return args;
+}
+
+export interface DiscordSizeCheckResult {
+  action: 'ok' | 'retry' | 'fail';
+  maxBytes: number;
+  actualBytes: number;
+  retryVideoBitrateKbps?: number;
+  error?: string;
+}
+
+export function computeDiscordMaxBytes(targetSizeMb: number): number {
+  return Math.floor(targetSizeMb * 1024 * 1024 * 0.96);
+}
+
+export function computeDiscordRetryBitrateKbps(
+  videoBitrateKbps: number,
+  maxBytes: number,
+  actualBytes: number,
+): number {
+  if (actualBytes <= 0 || videoBitrateKbps <= 0) return 250;
+  return Math.max(250, Math.floor(videoBitrateKbps * (maxBytes / actualBytes) * 0.90));
+}
+
+export function evaluateDiscordSizeLimit(opts: {
+  targetSizeMb: number | null | undefined;
+  actualBytes: number;
+  videoBitrateKbps?: number | null;
+  retryAttempted?: boolean;
+}): DiscordSizeCheckResult {
+  const targetSizeMb = opts.targetSizeMb;
+  if (!targetSizeMb || !Number.isFinite(targetSizeMb) || targetSizeMb <= 0) {
+    return { action: 'ok', maxBytes: Number.POSITIVE_INFINITY, actualBytes: opts.actualBytes };
+  }
+  const maxBytes = computeDiscordMaxBytes(targetSizeMb);
+  if (opts.actualBytes <= maxBytes) {
+    return { action: 'ok', maxBytes, actualBytes: opts.actualBytes };
+  }
+  if (!opts.retryAttempted && opts.videoBitrateKbps && opts.videoBitrateKbps > 0) {
+    return {
+      action: 'retry',
+      maxBytes,
+      actualBytes: opts.actualBytes,
+      retryVideoBitrateKbps: computeDiscordRetryBitrateKbps(
+        opts.videoBitrateKbps,
+        maxBytes,
+        opts.actualBytes,
+      ),
+    };
+  }
+  return {
+    action: 'fail',
+    maxBytes,
+    actualBytes: opts.actualBytes,
+    error: `Export exceeded Discord ${targetSizeMb} MB limit even after bitrate retry — try a shorter trim.`,
+  };
+}
+
+export function rewriteFfmpegVideoBitrateArgs(args: string[], newVideoBitrateKbps: number): string[] {
+  const next = [...args];
+  const vKbps = Math.max(250, Math.floor(newVideoBitrateKbps));
+  const maxKbps = Math.round(vKbps * 1.02);
+  const bufKbps = Math.round(vKbps * 1.5);
+  for (let i = 0; i < next.length - 1; i += 1) {
+    if (next[i] === '-b:v') {
+      next[i + 1] = `${vKbps}k`;
+    } else if (next[i] === '-maxrate') {
+      next[i + 1] = `${maxKbps}k`;
+    } else if (next[i] === '-bufsize') {
+      next[i + 1] = `${bufKbps}k`;
+    }
+  }
+  return next;
 }
 
 export interface CreateExportRequest {
@@ -379,52 +606,188 @@ export interface CreateExportRequest {
   targetMb?: number;
   audioMix?: AudioMixConfig;
   killfeedZoom?: boolean;
+  hudRemix?: boolean;
   watermarkText?: string;
   dryRun?: boolean;
+  micCleanup?: MicCleanupOptions;
+  audioPreset?: AudioMixPresetId;
+  webcamOverlay?: WebcamOverlayRequest;
+}
+
+interface SizeEnforcement {
+  targetSizeMb?: number | null;
+  videoBitrateKbps?: number | null;
+  retryAttempted?: boolean;
+}
+
+/** Everything `runFfmpegInBackground` needs, so a waiting export survives a restart of ZeroFrame. */
+interface ExportJob {
+  args: string[];
+  fallbackCpuArgs?: string[];
+  sizeEnforcement?: SizeEnforcement;
+  durationSec: number | null;
+}
+
+/** Copies picture and sound as they are: no decoder, no encoder, so it may run next to a game. */
+export function isStreamCopy(args: string[]): boolean {
+  return args.some((a, i) => a === '-c' && args[i + 1] === 'copy');
+}
+
+const GAME_CHECK_MS = 2_000;
+/** After a start of ZeroFrame the list of programs is read first; before that "no game" means nothing. */
+const RESUME_AFTER_START_MS = 15_000;
+
+interface ExportRun {
+  child: ChildProcess | null;
+  /** Length of the finished video; null when it is not known (reels). */
+  durationSec: number | null;
+  percent: number | null;
+  cancelled: boolean;
+  /** Stopped because a game started: it goes back in line and is no failure. */
+  stoppedForGame?: boolean;
+  /** Needs the processor or the graphics card, so it never runs next to a game. */
+  heavy?: boolean;
+  /** Called once when it is finished, failed, cancelled or back in line. */
+  onSettled?: () => void;
 }
 
 export class ExportService {
   private ffmpegChecked = false;
+  private ffmpegProbe: Promise<{ installed: boolean; nvenc: boolean; hwEncoder: HardwareVideoEncoder }> | null = null;
   private ffmpegInstalled = false;
   private nvencAvailable = false;
   private hwEncoder: HardwareVideoEncoder = 'cpu';
   private gameActive = false;
-  private readonly activeExportProcs = new Set<ChildProcess>();
+  /** Exports that run right now, by export id. */
+  private readonly exportRuns = new Map<string, ExportRun>();
+  private readonly resuming = new Set<string>();
+  private gameCheckTimer: NodeJS.Timeout | undefined;
 
   constructor(
     private readonly db: ZeroFrameDB,
     private readonly sse: SseHub,
-  ) {}
+    /** Asked every time; without it only `onGameActiveChanged` counts. */
+    private readonly gameActiveFn?: () => boolean,
+  ) {
+    this.db.failInterruptedExports();
+    if (this.db.listWaitingExports().length > 0) {
+      setTimeout(() => this.watchForGame(), RESUME_AFTER_START_MS).unref();
+    }
+  }
 
   public onGameActiveChanged(active: boolean): void {
     this.gameActive = active;
-    for (const proc of this.activeExportProcs) {
-      if (proc.pid) {
-        try {
-          os.setPriority(
-            proc.pid,
-            active ? os.constants.priority.PRIORITY_LOW : os.constants.priority.PRIORITY_BELOW_NORMAL,
-          );
-        } catch {
-          // ignore
-        }
+    this.checkGame();
+  }
+
+  private isGameActive(): boolean {
+    return this.gameActiveFn ? this.gameActiveFn() : this.gameActive;
+  }
+
+  /** Runs only while an export is waiting or encoding. An Any App recording counts as a game but sends no event. */
+  private watchForGame(): void {
+    if (this.gameCheckTimer) return;
+    this.gameCheckTimer = setInterval(() => this.checkGame(), GAME_CHECK_MS);
+    this.gameCheckTimer.unref();
+  }
+
+  private checkGame(): void {
+    if (this.db.isOpen() && this.isGameActive()) {
+      for (const run of this.exportRuns.values()) {
+        if (!run.heavy || !run.child || run.stoppedForGame) continue;
+        run.stoppedForGame = true;
+        run.child.kill();
       }
+      return;
     }
+    const waiting = this.db.isOpen() && !isLibraryReadOnly() ? this.db.listWaitingExports() : [];
+    for (const { id } of waiting) {
+      if (this.resuming.has(id)) continue;
+      this.resuming.add(id);
+      void this.resumeExport(id)
+        .catch((err) => this.failExport(id, err instanceof Error ? err.message : String(err)))
+        .finally(() => this.resuming.delete(id));
+    }
+    if (waiting.length === 0 && ![...this.exportRuns.values()].some((run) => run.heavy)) {
+      clearInterval(this.gameCheckTimer);
+      this.gameCheckTimer = undefined;
+    }
+  }
+
+  private failExport(exportId: string, error: string): void {
+    this.exportRuns.delete(exportId);
+    if (!this.db.isOpen()) return;
+    const updated = this.db.updateExport(exportId, { status: 'failed', error });
+    this.sse.broadcast('export.failed', { export: updated, error });
+  }
+
+  private putBackInLine(exportId: string, job: ExportJob): void {
+    const run = this.exportRuns.get(exportId);
+    this.exportRuns.delete(exportId);
+    if (this.db.isOpen()) {
+      const updated = this.db.setExportWaiting(exportId, JSON.stringify(job));
+      this.sse.broadcast('export.updated', { export: updated });
+      this.watchForGame();
+    }
+    run?.onSettled?.();
+  }
+
+  /** One after the other. The lock keeps the recording where it is until the export has read it. */
+  private async resumeExport(exportId: string): Promise<void> {
+    const find = () => (this.db.isOpen() ? this.db.listWaitingExports().find((w) => w.id === exportId) : undefined);
+    const queued = find();
+    if (!queued) return;
+    const { args } = JSON.parse(queued.jobJson) as ExportJob;
+    const inputs = args.filter((_, i) => args[i - 1] === '-i');
+    await withMediaLocks(inputs, () =>
+      withMediaLock('waiting-exports', async () => {
+        const waiting = find(); // cancelled or removed by now?
+        if (!waiting || this.isGameActive()) return;
+        if (waiting.jobJson !== queued.jobJson) return; // the recording moved meanwhile: next time its new place is locked
+        const job = JSON.parse(waiting.jobJson) as ExportJob;
+        if (!inputs.every((file) => fs.existsSync(file))) {
+          this.failExport(exportId, 'The recording was moved, joined or deleted before the export could start. Export it again.');
+          return;
+        }
+        fs.mkdirSync(path.dirname(waiting.outputPath), { recursive: true });
+        const updated = this.db.updateExport(exportId, { status: 'running', error: null });
+        this.sse.broadcast('export.updated', { export: updated });
+        await new Promise<void>((resolve) => {
+          this.exportRuns.set(exportId, {
+            child: null,
+            durationSec: job.durationSec,
+            percent: null,
+            cancelled: false,
+            onSettled: resolve,
+          });
+          this.runFfmpegInBackground(exportId, waiting.outputPath, job.args, job.fallbackCpuArgs, job.sizeEnforcement);
+        });
+      }),
+    );
   }
 
   /**
    * ZF-06 + v7.3.0: Verifies FFmpeg + runtime hardware encoder availability (NVENC -> AMD AMF -> Intel QSV -> CPU)
    * using a 1-frame null probe instead of trusting compiled-in `-encoders` listings.
    */
-  async detectFfmpeg(): Promise<{ installed: boolean; nvenc: boolean; hwEncoder: HardwareVideoEncoder }> {
+  detectFfmpeg(): Promise<{ installed: boolean; nvenc: boolean; hwEncoder: HardwareVideoEncoder }> {
     if (this.ffmpegChecked) {
-      return { installed: this.ffmpegInstalled, nvenc: this.nvencAvailable, hwEncoder: this.hwEncoder };
+      return Promise.resolve({ installed: this.ffmpegInstalled, nvenc: this.nvencAvailable, hwEncoder: this.hwEncoder });
     }
-    this.ffmpegChecked = true;
+    this.ffmpegProbe ??= this.probeFfmpeg().finally(() => {
+      this.ffmpegProbe = null;
+    });
+    return this.ffmpegProbe;
+  }
+
+  private async probeFfmpeg(): Promise<{ installed: boolean; nvenc: boolean; hwEncoder: HardwareVideoEncoder }> {
+    /** A busy PC did not answer in time. That says nothing about the graphics card, so the next export asks again. */
+    let unsure = false;
+    let guessed = false;
     try {
       const ffmpegBin = resolveFfmpegBinary();
       const { stdout } = await execFileAsync(ffmpegBin, ['-hide_banner', '-encoders'], {
-        timeout: 4000,
+        timeout: 15_000,
         windowsHide: true,
       });
       this.ffmpegInstalled = true;
@@ -437,6 +800,13 @@ export class ExportService {
       this.nvencAvailable = false;
       for (const cand of candidates) {
         if (!stdout.includes(cand.codec)) continue;
+        if (this.isGameActive()) {
+          // The test encodes on the graphics card. Every export has a second try on the processor, so guess for now.
+          this.hwEncoder = cand.kind;
+          this.nvencAvailable = cand.kind === 'nvenc';
+          guessed = true;
+          break;
+        }
         try {
           await execFileAsync(
             ffmpegBin,
@@ -447,7 +817,8 @@ export class ExportService {
               '-f',
               'lavfi',
               '-i',
-              'color=black:s=64x64:d=0.04',
+              // NVIDIA encoders refuse anything smaller than about 145 pixels.
+              'color=black:s=640x360:d=0.04',
               '-frames:v',
               '1',
               '-c:v',
@@ -456,20 +827,23 @@ export class ExportService {
               'null',
               '-',
             ],
-            { timeout: 4000, windowsHide: true },
+            { timeout: 15_000, windowsHide: true },
           );
           this.hwEncoder = cand.kind;
           this.nvencAvailable = cand.kind === 'nvenc';
           break;
-        } catch {
+        } catch (err) {
+          if ((err as { killed?: boolean }).killed) unsure = true;
           // try next hardware vendor
         }
       }
-    } catch {
+    } catch (err) {
       this.ffmpegInstalled = false;
       this.nvencAvailable = false;
       this.hwEncoder = 'cpu';
+      if ((err as { killed?: boolean }).killed) unsure = true;
     }
+    this.ffmpegChecked = !guessed && (!unsure || this.hwEncoder !== 'cpu');
     return { installed: this.ffmpegInstalled, nvenc: this.nvencAvailable, hwEncoder: this.hwEncoder };
   }
 
@@ -481,12 +855,33 @@ export class ExportService {
     return null;
   }
 
+  private resolveWebcamComposite(
+    overlay: WebcamOverlayRequest | undefined,
+  ): WebcamCompositeOptions | undefined {
+    if (!overlay?.sidecarId || typeof overlay.sidecarId !== 'string') return undefined;
+    const sidecar = this.db.getWebcamSidecar(overlay.sidecarId.trim());
+    if (!sidecar || !sidecar.file_path || !fs.existsSync(sidecar.file_path)) {
+      return undefined;
+    }
+    return {
+      sidecarPath: sidecar.file_path,
+      sidecarOffsetSec: Number.isFinite(sidecar.offset_sec) ? sidecar.offset_sec : 0,
+      corner: normalizeWebcamCompositeCorner(overlay.corner),
+      widthPct:
+        typeof overlay.widthPct === 'number' && Number.isFinite(overlay.widthPct)
+          ? overlay.widthPct
+          : 20,
+      shape: normalizeWebcamCompositeShape(overlay.shape),
+      mirrorHorizontal: Boolean(overlay.mirrorHorizontal),
+    };
+  }
+
   async createExportJob(
     clip: ClipRecord,
     req: CreateExportRequest,
   ): Promise<{ exportRecord: ExportRecord; plan: SmartDiscordPlan | null; ffmpegAvailable: boolean }> {
     const settings = this.db.getSettings();
-    const exportsDir = path.join(settings.clipsDir, 'exports');
+    const exportsDir = path.join(getOutputRoot(settings.clipsDir), 'exports');
 
     const startSec = Math.max(0, req.startSec ?? 0);
     const endSec =
@@ -506,9 +901,13 @@ export class ExportService {
         })
       : null;
 
+    const webcamComposite = this.resolveWebcamComposite(req.webcamOverlay);
     const audioMix: AudioMixConfig = req.audioMix ?? { mode: 'passthrough_track1' };
     const audioTrackCount = Array.isArray(clip.audio_tracks) ? clip.audio_tracks.length : 4;
-    const ext = req.preset === 'fast_trim' ? path.extname(clip.file_path) || '.mkv' : '.mp4';
+    const ext =
+      req.preset === 'fast_trim' && !webcamComposite
+        ? path.extname(clip.file_path) || '.mkv'
+        : '.mp4';
     const safeStem = path
       .basename(clip.file_path, path.extname(clip.file_path))
       .replace(/[^a-zA-Z0-9_-]/g, '_');
@@ -527,11 +926,19 @@ export class ExportService {
       useNvenc: ffmpegEnv.nvenc,
       hwEncoder: ffmpegEnv.hwEncoder,
       killfeedZoom: Boolean(req.killfeedZoom),
+      hudRemix: Boolean(req.hudRemix),
+      game: clip.game,
       watermarkText: req.watermarkText,
+      micCleanup: req.micCleanup,
+      audioPreset: req.audioPreset,
+      webcamComposite,
+      canvasWidth: clip.width || 1920,
+      canvasHeight: clip.height || 1080,
+      clipMatchOffsetSec: clip.match_offset_sec ?? 0,
     };
     const ffmpegArgs = buildFfmpegExportArgs(baseBuildOpts);
     const fallbackCpuArgs =
-      ffmpegEnv.hwEncoder !== 'cpu' && req.preset !== 'fast_trim'
+      ffmpegEnv.hwEncoder !== 'cpu' && (req.preset !== 'fast_trim' || Boolean(webcamComposite))
         ? buildFfmpegExportArgs({ ...baseBuildOpts, useNvenc: false, hwEncoder: 'cpu' })
         : undefined;
 
@@ -556,7 +963,7 @@ export class ExportService {
     const initialError = !ffmpegEnv.installed
       ? 'FFmpeg is not installed on PATH. Install FFmpeg (e.g. winget install Gyan.FFmpeg) to execute exports; exact FFmpeg arguments were generated.'
       : !sourceExists
-        ? 'Source media file is not present on disk (demo/mock clip); export plan saved.'
+        ? 'The video file is missing, so nothing was exported.'
         : null;
 
     const record = this.db.createExport({
@@ -571,9 +978,11 @@ export class ExportService {
       fps,
       audio_mix: audioMix,
       error: initialError,
+      start_sec: startSec,
+      end_sec: endSec,
     });
-    record.ffmpeg_args = ffmpegArgs;
-    record.ffmpeg_command = formatFfmpegCommand(ffmpegArgs);
+    const command = { ffmpeg_args: ffmpegArgs, ffmpeg_command: formatFfmpegCommand(ffmpegArgs) };
+    Object.assign(record, command);
 
     this.sse.broadcast('export.created', {
       export: record,
@@ -583,7 +992,16 @@ export class ExportService {
 
     if (canExecute) {
       fs.mkdirSync(exportsDir, { recursive: true });
-      this.runFfmpegInBackground(record.id, outputPath, ffmpegArgs, fallbackCpuArgs);
+      this.exportRuns.set(record.id, { child: null, durationSec, percent: null, cancelled: false });
+      this.runFfmpegInBackground(
+        record.id,
+        outputPath,
+        ffmpegArgs,
+        fallbackCpuArgs,
+        targetMb ? { targetSizeMb: targetMb, videoBitrateKbps: videoKbps, retryAttempted: false } : undefined,
+      );
+      // While a game is open it is waiting by now.
+      Object.assign(record, this.db.getExport(record.id), command);
     }
 
     return { exportRecord: record, plan, ffmpegAvailable: ffmpegEnv.installed };
@@ -594,7 +1012,7 @@ export class ExportService {
     req: Omit<CreateExportRequest, 'clipId' | 'dryRun'>,
   ): Promise<{ ffmpegArgs: string[]; ffmpegCommand: string; plan: SmartDiscordPlan | null }> {
     const settings = this.db.getSettings();
-    const exportsDir = path.join(settings.clipsDir, 'exports');
+    const exportsDir = path.join(getOutputRoot(settings.clipsDir), 'exports');
     const startSec = Math.max(0, req.startSec ?? 0);
     const endSec =
       req.endSec !== undefined && req.endSec > startSec
@@ -612,9 +1030,13 @@ export class ExportService {
         })
       : null;
 
+    const webcamComposite = this.resolveWebcamComposite(req.webcamOverlay);
     const audioMix: AudioMixConfig = req.audioMix ?? { mode: 'passthrough_track1' };
     const audioTrackCount = Array.isArray(clip.audio_tracks) ? clip.audio_tracks.length : 4;
-    const ext = req.preset === 'fast_trim' ? path.extname(clip.file_path) || '.mkv' : '.mp4';
+    const ext =
+      req.preset === 'fast_trim' && !webcamComposite
+        ? path.extname(clip.file_path) || '.mkv'
+        : '.mp4';
     const safeStem = path
       .basename(clip.file_path, path.extname(clip.file_path))
       .replace(/[^a-zA-Z0-9_-]/g, '_');
@@ -630,8 +1052,17 @@ export class ExportService {
       audioTrackCount,
       smartPlan: plan,
       useNvenc: ffmpegEnv.nvenc,
+      hwEncoder: ffmpegEnv.hwEncoder,
       killfeedZoom: Boolean(req.killfeedZoom),
+      hudRemix: Boolean(req.hudRemix),
+      game: clip.game,
       watermarkText: req.watermarkText,
+      micCleanup: req.micCleanup,
+      audioPreset: req.audioPreset,
+      webcamComposite,
+      canvasWidth: clip.width || 1920,
+      canvasHeight: clip.height || 1080,
+      clipMatchOffsetSec: clip.match_offset_sec ?? 0,
     });
 
     return {
@@ -641,46 +1072,186 @@ export class ExportService {
     };
   }
 
+  /** How far a running export is (0-99), null when it is not running or not known. */
+  public getExportProgress(exportId: string): number | null {
+    return this.exportRuns.get(exportId)?.percent ?? null;
+  }
+
+  /** Stops a running or waiting export; its unfinished file goes once FFmpeg has let go of it. False when nothing runs. */
+  public async cancelExport(exportId: string): Promise<boolean> {
+    const run = this.exportRuns.get(exportId);
+    const child = run?.child;
+    if (!run || !child) {
+      if (!this.db.listWaitingExports().some((w) => w.id === exportId)) return false;
+      this.failExport(exportId, 'Export cancelled.');
+      return true;
+    }
+    run.cancelled = true;
+    await new Promise<void>((resolve) => {
+      const giveUp = setTimeout(resolve, 5000);
+      child.once('close', () => {
+        clearTimeout(giveUp);
+        resolve();
+      });
+      child.kill();
+    });
+    return true;
+  }
+
   /**
-   * ZF-06: Runs FFmpeg in background and automatically falls back once to CPU `libx264`
-   * if an NVENC encode fails (e.g. concurrent NVENC sessions saturated by OBS + streaming).
+   * ZF-06: Runs FFmpeg in background, automatically falls back once to CPU `libx264`
+   * if an NVENC encode fails (e.g. concurrent NVENC sessions saturated by OBS + streaming),
+   * and enforces Discord target MB ceilings with a single proportionally reduced bitrate retry.
+   * Anything but a plain copy waits while a game is open, and starts again from the beginning after one.
    */
   public runFfmpegInBackground(
     exportId: string,
     outputPath: string,
     args: string[],
     fallbackCpuArgs?: string[],
+    sizeEnforcement?: SizeEnforcement,
+    /** Length of the finished video, for the progress in percent. */
+    durationSec?: number | null,
   ): void {
-    const child = spawn(resolveFfmpegBinary(), args, { windowsHide: true });
-    this.activeExportProcs.add(child);
-    if (child.pid) {
+    const heavy = !isStreamCopy(args);
+    const job: ExportJob = {
+      args,
+      fallbackCpuArgs,
+      sizeEnforcement,
+      durationSec: this.exportRuns.get(exportId)?.durationSec ?? durationSec ?? null,
+    };
+    if (heavy && this.isGameActive()) {
+      this.putBackInLine(exportId, job);
+      return;
+    }
+    const parsedOut = path.parse(outputPath);
+    const tmpOutputPath = path.join(parsedOut.dir, `${parsedOut.name}.tmp${parsedOut.ext}`);
+    const outNorm = path.resolve(outputPath).toLowerCase();
+    const spawnArgs =
+      args.length > 0 && path.resolve(args[args.length - 1]).toLowerCase() === outNorm
+        ? [...args.slice(0, -1), tmpOutputPath]
+        : [...args];
+    const usedTmp =
+      spawnArgs.length > 0 &&
+      path.resolve(spawnArgs[spawnArgs.length - 1]).toLowerCase() ===
+        path.resolve(tmpOutputPath).toLowerCase();
+    const cleanupTmp = () => {
+      if (!usedTmp) return;
       try {
-        os.setPriority(
-          child.pid,
-          this.gameActive ? os.constants.priority.PRIORITY_LOW : os.constants.priority.PRIORITY_BELOW_NORMAL,
-        );
+        if (fs.existsSync(tmpOutputPath)) fs.unlinkSync(tmpOutputPath);
       } catch {
         // ignore
       }
-    }
+    };
+    const cleanupCandidate = (candidatePath: string) => {
+      try {
+        if (fs.existsSync(candidatePath)) fs.unlinkSync(candidatePath);
+      } catch {
+        // ignore
+      }
+    };
+    cleanupTmp();
+
+    const child = spawn(resolveFfmpegBinary(), spawnArgs, { windowsHide: true });
+    const run: ExportRun =
+      this.exportRuns.get(exportId) ?? { child: null, durationSec: durationSec ?? null, percent: null, cancelled: false };
+    run.child = child;
+    run.stoppedForGame = false;
+    run.heavy = heavy;
+    run.percent = run.durationSec ? 0 : null;
+    this.exportRuns.set(exportId, run);
+    lowerPriority(child.pid);
+    if (heavy) this.watchForGame();
     let stderr = '';
     child.stderr.on('data', (chunk) => {
-      stderr += String(chunk);
+      const text = String(chunk);
+      stderr += text;
       if (stderr.length > 4000) stderr = stderr.slice(-4000);
+      // FFmpeg reports how far it is as "time=00:01:23.45".
+      const at = run.durationSec ? text.match(/.*time=(\d+):(\d{2}):(\d{2}(?:\.\d+)?)/s) : null;
+      if (at && run.durationSec) {
+        const doneSec = Number(at[1]) * 3600 + Number(at[2]) * 60 + Number(at[3]);
+        run.percent = Math.max(0, Math.min(99, Math.floor((doneSec / run.durationSec) * 100)));
+      }
     });
 
     child.on('error', (err) => {
-      this.activeExportProcs.delete(child);
-      const updated = this.db.updateExport(exportId, {
-        status: 'failed',
-        error: err.message,
-      });
-      this.sse.broadcast('export.failed', { export: updated, error: err.message });
+      this.exportRuns.delete(exportId);
+      cleanupTmp();
+      this.failExport(exportId, err.message);
+      run.onSettled?.();
     });
 
-    child.on('close', (code) => {
-      this.activeExportProcs.delete(child);
-      if (code === 0 && fs.existsSync(outputPath)) {
+    /** True when the export goes on: another try, or back in line. */
+    const finish = (code: number | null): boolean => {
+      this.exportRuns.delete(exportId);
+      const candidateOut = usedTmp ? tmpOutputPath : outputPath;
+      if (run.cancelled) {
+        // No second attempt on the CPU, and no half file left behind.
+        cleanupCandidate(candidateOut);
+        const errMsg = 'Export cancelled.';
+        const updated = this.db.updateExport(exportId, { status: 'failed', error: errMsg });
+        this.sse.broadcast('export.failed', { export: updated, error: errMsg });
+        return false;
+      }
+      if (run.stoppedForGame && code !== 0) {
+        cleanupCandidate(candidateOut);
+        this.exportRuns.set(exportId, run);
+        this.putBackInLine(exportId, job);
+        return true;
+      }
+      if (code === 0 && fs.existsSync(candidateOut) && fs.statSync(candidateOut).size > 0) {
+        const actualBytes = fs.statSync(candidateOut).size;
+        const sizeCheck = evaluateDiscordSizeLimit({
+          targetSizeMb: sizeEnforcement?.targetSizeMb,
+          actualBytes,
+          videoBitrateKbps: sizeEnforcement?.videoBitrateKbps,
+          retryAttempted: sizeEnforcement?.retryAttempted,
+        });
+        if (sizeCheck.action === 'retry' && sizeCheck.retryVideoBitrateKbps) {
+          cleanupCandidate(candidateOut);
+          const retryKbps = sizeCheck.retryVideoBitrateKbps;
+          const retryArgs = rewriteFfmpegVideoBitrateArgs(args, retryKbps);
+          const retryFallbackCpuArgs =
+            fallbackCpuArgs && fallbackCpuArgs.length > 0
+              ? rewriteFfmpegVideoBitrateArgs(fallbackCpuArgs, retryKbps)
+              : undefined;
+          this.exportRuns.set(exportId, run);
+          this.runFfmpegInBackground(exportId, outputPath, retryArgs, retryFallbackCpuArgs, {
+            targetSizeMb: sizeEnforcement?.targetSizeMb,
+            videoBitrateKbps: retryKbps,
+            retryAttempted: true,
+          });
+          return true;
+        }
+        if (sizeCheck.action === 'fail') {
+          cleanupCandidate(candidateOut);
+          if (usedTmp) cleanupCandidate(outputPath);
+          const errMsg =
+            sizeCheck.error ??
+            `Export exceeded Discord ${sizeEnforcement?.targetSizeMb} MB limit even after bitrate retry — try a shorter trim.`;
+          const updated = this.db.updateExport(exportId, {
+            status: 'failed',
+            actual_mb: Number((actualBytes / (1024 * 1024)).toFixed(2)),
+            error: errMsg,
+          });
+          this.sse.broadcast('export.failed', { export: updated, error: errMsg });
+          return false;
+        }
+        if (usedTmp) {
+          try {
+            fs.renameSync(tmpOutputPath, outputPath);
+          } catch (renameErr) {
+            cleanupTmp();
+            const errMsg = `Failed to finalize exported file: ${renameErr instanceof Error ? renameErr.message : String(renameErr)}`;
+            const updated = this.db.updateExport(exportId, {
+              status: 'failed',
+              error: errMsg,
+            });
+            this.sse.broadcast('export.failed', { export: updated, error: errMsg });
+            return false;
+          }
+        }
         const actualMb = Number((fs.statSync(outputPath).size / (1024 * 1024)).toFixed(2));
         const updated = this.db.updateExport(exportId, {
           status: 'completed',
@@ -689,9 +1260,13 @@ export class ExportService {
         });
         this.sse.broadcast('export.completed', { export: updated });
       } else if (fallbackCpuArgs && fallbackCpuArgs.length > 0) {
+        cleanupTmp();
         // Automatic single retry on CPU libx264 when NVENC fails at runtime
-        this.runFfmpegInBackground(exportId, outputPath, fallbackCpuArgs);
+        this.exportRuns.set(exportId, run);
+        this.runFfmpegInBackground(exportId, outputPath, fallbackCpuArgs, undefined, sizeEnforcement);
+        return true;
       } else {
+        cleanupTmp();
         const errMsg = `FFmpeg exited with code ${code}: ${stderr.slice(-400).trim()}`;
         const updated = this.db.updateExport(exportId, {
           status: 'failed',
@@ -699,12 +1274,16 @@ export class ExportService {
         });
         this.sse.broadcast('export.failed', { export: updated, error: errMsg });
       }
+      return false;
+    };
+    child.on('close', (code) => {
+      if (!finish(code)) run.onSettled?.();
     });
   }
 
   /**
-   * Copies an exported media file to the Windows Clipboard via PowerShell `Set-Clipboard -Path`
-   * so Tarun can press Ctrl+V directly into Discord.
+   * Copies an exported media file to the Windows Clipboard via PowerShell `Set-Clipboard -LiteralPath`
+   * so the player can press Ctrl+V directly into Discord (safe even with `[`/`]` in paths).
    */
   async copyExportToClipboard(exportRecord: ExportRecord): Promise<{ copied: boolean; outputPath: string }> {
     const targetPath = path.resolve(exportRecord.output_path);
@@ -714,7 +1293,7 @@ export class ExportService {
     const escapedPath = targetPath.replace(/'/g, "''");
     await execFileAsync(
       'powershell.exe',
-      ['-NoProfile', '-NonInteractive', '-Command', `Set-Clipboard -Path '${escapedPath}'`],
+      ['-NoProfile', '-NonInteractive', '-Command', `Set-Clipboard -LiteralPath '${escapedPath}'`],
       { timeout: 5000, windowsHide: true },
     );
     return { copied: true, outputPath: targetPath };

@@ -13,11 +13,384 @@ This project follows [Semantic Versioning](https://semver.org/) (`MAJOR.MINOR.PA
 
 ---
 
-## [7.5.0] — 2026-12-16 *(Core Gate — Local Release Candidate, Held Pending 3-Match/Game Verification)*
+## [10.3.2] — 2026-12-26
 
-**Audit basis:** Opus High `$critic` Core Gate overhaul
+### Changed
+
+- In a game, the list of running programs now comes from the ZeroFrame window program instead of the Windows tool tasklist: about 6 ms of processor time instead of 250 ms. When that fails, tasklist is used as before.
+- ZeroFrame no longer opens the game every few seconds to see whether it still runs. It looks in that list.
+
+---
+
+## [10.3.1] — 2026-12-26
+
+### Fixed
+
+- A match could stay unread for good (no kills, no deaths, parts not joined) when ZeroFrame restarted while a game was open. Matches lost that way in the last 14 days are read after all.
+- Without a picture from the game, ZeroFrame could think its text reader was broken and record a black screen until the game was closed.
+
+---
+
+## [10.3.0] — 2026-12-26
+
+### Added
+
+- **Review**, a new tab in each match. Every death with a picture; one key (1 to 8) says why, and the next one plays. Your own reason and a note are possible too, also for moments that are not a death. Deaths ZeroFrame missed can be added, wrong ones taken out.
+- **Your patterns:** the reasons counted over 7 days, 30 days or all matches, and the map and hero where they happen most. One click plays all moments of a reason in a row, out of all matches. In Review, on Home and in the search (Ctrl+K).
+- The timeline shows which deaths are reviewed, and your notes.
+
+### Fixed
+
+- Notes and drawings stay at their moment when the start of a recording is cut off or its parts are joined. Before, they stayed behind.
+- Notes no longer cover the video all the time, only at their moment and while you draw.
+
+---
+
+## [10.2.0] — 2026-12-26
+
+### Added
+
+- **Reel is a new page.** One click makes a first reel: best of last night, of the week, multikills, Plays of the Game, clips you kept, laughs, deaths, or one game. You watch the whole reel at once, before any file is made, and change it while you watch: length, cut, order, title, your own music, which sound, fades. Each clip can be trimmed, moved, slowed down or shown again in slow motion. Undo with Ctrl+Z. The reel you are working on is still there after a restart.
+- **FPS starts with an overview:** your FPS with and without recording, per game, as a picture you can copy, and the one thing to do next.
+- **Medal and Outplayed** can be compared on your own PC in FPS, Apps.
+- **Squad** shares the moments ZeroFrame found, up to ten at once. Before, you had to look for them in a whole match. In Clips, Share has your squad too while you are in one.
+- **Allow FPS** on the widget: on a new PC, Windows asks once before a program may read the FPS.
+- **OBS for ZeroFrame**, a small separate installer for PCs without OBS. It fetches the official OBS and keeps it in a folder of its own.
+
+### Changed
+
+- **Home, Matches and Clips are ready before you open them.** After a match, in the queue or after the game, ZeroFrame makes the small pictures of all matches and the moving pictures of the newest ones. Nothing is made while you play. Home only shows matches that are ready, and goes on to the next one by itself.
+- **The FPS come from Windows itself.** RivaTuner (RTSS) is no longer needed.
+- The setup steps on the FPS page are gone.
+
+### Fixed
+
+- The Windows FPS reader never delivered a number: it compared two different clocks and threw every frame away.
+- Home stood still whenever another window had the keyboard, and stayed still when its video was not ready at the first try.
+- The pictures along a match took up to 20 seconds, because the whole recording was read for them. They take about one second.
+- Opening a match first copied the whole recording. Recordings now play at once.
+- A recording without a picture says "Recorded black" instead of showing a black box.
+- Pictures that were not ready stayed black boxes. They now show a calm placeholder and come by themselves.
+
+---
+## [10.1.0] — 2026-12-25
+
+### Added
+
+- **Archive:** old matches can be made small instead of deleted. The video is encoded again as H.265 (less than half the size on real matches; zipping a recording saves nothing). Tick matches and press Archive, use the menu of a match, or let ZeroFrame do it after 7 to 90 days (off by default).
+- Every archived match shows its clips with name and picture, its result, stats and notes, and can be watched or brought back. The pictures stay visible while the drive with the archive is not connected.
+- Each match has its own folder with a normal MP4 and `Clips.html`, so it can be read without ZeroFrame. The folder can be on another drive.
+- The original is deleted only after the small copy was read from start to end and has every picture and sound track. Archiving waits while a game is open.
+
+- **Home plays the best moment** of the match behind the page, silent and in a loop. It stops while a game is open, while another window is in front, and with Movement off in the Look panel.
+
+### Changed
+
+- The app window has no Windows title bar and no line around it any more. The ZeroFrame header is the top of the window, with its own minimise, maximise and close buttons: drag it to move the window, double-click it to maximise. F11 is full screen.
+- The widget has the new look: larger text, three main buttons (Record, Clip, Mark), everything else under More, and a red banner that says what is wrong and what to do.
+- Originals that were trimmed or joined are kept for 30 days by default instead of for ever (Settings, Storage).
+
+### Fixed
+
+- ZeroFrame no longer switches the Overwatch capture off and on while the game is still starting, and no longer over and over when the picture is lost. It asks for a restart of the game instead.
+- A recording that was deleted or moved outside ZeroFrame no longer counts as used space.
+
+---
+## [10.0.0] — 2026-12-25
+
+### Added
+
+- **A new design for the whole app:** Home, Matches, the match screen, Clips, FPS and Settings are new. Charcoal with the moving clip behind it is the default; the other colours are in the Look panel.
+- **Your own background picture:** JPG, PNG or WebP, at least 1280 x 720, up to 12 pictures.
+- **Clips:** ZeroFrame collects the moments it found in every match. Keep, drop, name, tag and note them, and find them again by word, date, map or hero.
+- **Which app costs FPS?** The FPS log now has a row with the CPU and memory of each app every 5 seconds. A guided test of about 15 minutes measures the apps you choose.
+- One search over clips, matches and settings (Ctrl K).
+
+### Changed
+
+- On the match screen J and L jump between kills. Shift+J and Shift+L jump 5 seconds.
+- Settings has seven groups, and each option has one place.
+- Reel and Squad keep their pages, in the new colours.
+
+### Fixed
+
+- **Deleting several matches or recordings at once erased the videos for good.** They now wait 7 days and can be brought back, like a single one.
+- Home and Matches count the same wins and losses.
+- The FPS text for AI chats showed the FPS lost to recording as a gain.
+
+---
+
+## [9.1.0] — 2026-12-25
+
+### Added
+
+- **New Squad page:** one player with every friend's view beside it, reactions, requests from friends and the matches you played together. A friend joins with one pasted invite.
+- Clips recorded as MKV can be shared; ZeroFrame makes an MP4 for that while no game is open.
+
+### Changed
+
+- **Background work waits while you play:** exports, reels, conversions, match analysis, match pictures and update downloads stop or wait for any game, also one ZeroFrame does not know that fills the screen. Only a quick trim you start yourself still runs, because it just copies.
+- Searching the clips folder, adding a video and training a screen profile are possible again when the game is closed.
+- For 90 seconds after such an unknown program was in front, Studio shows no OBS or webcam preview.
+- The widget reads the storage numbers once a minute during a game.
+- Removing a friend from the squad ends all open invites. Friends who have not joined yet need a new one.
+- Friends who watch or upload while you host and play get only a small part of your line. The rest goes on after the match.
+- The FPS log asks RivaTuner first and looks through the running programs once per round.
+
+### Fixed
+
+- "Played together" was always empty, because friends never learned who was in a match.
+- Friends' videos did not play in the Squad page.
+- The FPS log could show the 60 FPS of OBS instead of the FPS of the game.
+- The top bar broke in small windows.
+- When ZeroFrame started in the middle of a game, background work could begin before it had seen the game.
+- A minimised Studio could stay awake during a game when Windows refused to put it to sleep.
+- With more than 1000 clips, older recordings were counted as unknown files.
+## [9.0.2] — 2026-12-25
+
+### Added
+
+- **Competitive or quick play:** every match and saved clip in the library shows it, the new "Mode" filter sorts by it and the search finds it. You can correct it in the match editor.
+- **Older matches** get it from their own videos while no game is running, as far as the videos show it. What you corrected stays.
+- **FPS test** (button on the widget and in the tray menu): saves the recording, closes OBS and only logs the FPS of the game. Click it again, or close the game, and ZeroFrame records again. RivaTuner (RTSS) must run.
+- **With and without recording side by side:** the check "Why do my FPS drop?" now labels both parts of the same game and compares them. It goes on when ZeroFrame restarts, and the FPS test starts it by itself.
+
+### Fixed
+
+- **Webcam off means off:** switching it off on the widget or in Studio ends the webcam recording at once, not after the match. Switching it on again brings back the way it was recorded before.
+- The Play menu and chat no longer count as the type of a match.
+- "FPS lost by recording" in the FPS check was always empty, and the 60 FPS of OBS could count as the FPS of the game.
+
+## [9.0.1] — 2026-12-24
+
+### Fixed
+
+- **A recording you started yourself in OBS stays yours.** ZeroFrame no longer stops, moves, joins, cuts or automatically deletes it: not after a cancelled queue, a restart during the match, a failed start or while quitting.
+- **Two matches directly after each other** no longer mix up their recordings when OBS is slow to close the first file.
+- **After your own recording ends,** OBS gets the scene for the game again without restarting ZeroFrame.
+- **Automatic deletion** (off unless you switch it on) removes the kept originals before it touches a match.
+- **Cutting menus off a match** no longer cuts off a mark you accepted or corrected.
+
+---
+
+## [9.0.0] — 2026-12-24
+
+### Recording
+
+- **The right things are recorded.** Menus, the practice range, VALORANT's Range and queueing no longer start a recording. Overwatch 2 recordings can start at the map vote and hero bans.
+- **Two matches in a row are two entries.** A match you rejoin after a game crash stays one entry.
+- **If OBS stops during a match, the recording starts again,** however often it happens. Only you can end it.
+- **If ZeroFrame itself crashes, it comes back** and carries on with the running match.
+- **Quitting checks that OBS really stopped.** If it did not, ZeroFrame asks: try again, quit anyway, or cancel.
+- **Your own OBS setup comes back** after every game, not only the first: scene, profile and both recording folders, also after a crash. ZeroFrame never stops a recording you started yourself in OBS.
+- **Recordings go straight into your clips folder.**
+- **OBS started after the game** records with the right scene from the first second.
+- **A picture that stands still, a full drive, a hanging game check or a silent VALORANT log** is noticed and said plainly, or repaired.
+- **Sleep and clock changes** no longer end or delay a recording.
+- **Games of another signed-in Windows user** no longer start anything.
+- **Switching "Get ready when a game starts" off and on** works again without a restart.
+- **The test recording** no longer says "Recording works" for a black or silent video.
+- **THE FINALS:** chat can no longer end a recording. **VALORANT:** you can leave out Deathmatch.
+- **If matches cannot be recognised on a PC,** the whole session is recorded instead.
+
+### Match details
+
+- **Map, result, heroes and scoreboard** are read from the video after the match. What cannot be read stays empty.
+- **Kills and deaths** are read from the kill feed. Kill cams, menus, hero selection, chat and the scoreboard no longer add false ones. Deaths after the last scoreboard are counted.
+- **The final scoreboard** is read more reliably.
+- **Your Play of the Game** is no longer cut off and is marked, even when a letter of your name is misread. Names in Korean, Japanese, Cyrillic and similar scripts work.
+- **Older matches are read once more** while no game is open. Expect fewer kill and death marks on them: the missing ones were wrong. Marks you made or changed stay.
+- **Match pictures** show the fight instead of a menu.
+- **Your PC is left alone while you play.** Reading matches waits until the game is closed, except when you ask for it.
+
+### Library and storage
+
+- **Recently deleted:** a match deleted by mistake can be brought back for up to 7 days, unless the drive gets almost full. Chosen recordings in the Library go there too; deleting for good is a second choice.
+- **Cleanup removes only what its preview showed.** A file added or changed afterwards stays, and a changed folder needs a new preview.
+- **Replaced originals stay as long as you chose.** "For ever" now means for ever.
+- **Your 3 newest matches and those from the last 48 hours** are never suggested for deletion.
+- **Settings and Library show the same numbers** for protected and removable space.
+- **A damaged library file** is noticed before anything is changed, and the last good copy is used. The damaged file is kept.
+- **Joined matches** play and show their full length. A split can be undone.
+- **A clip that comes back** has its drawings and notes again.
+
+### Clips, reels and exports
+
+- **Shorts are made about seven times faster.** Reels and Discord exports stay under the size limit.
+- **Before an export you can read which sound goes out,** including voice chat.
+- **Trim ranges are still there** when you come back to a clip, and F5 no longer throws away edits.
+
+### Pages, widget and tray
+
+- **One status everywhere,** in the same plain words. If ZeroFrame stops answering, every page turns grey instead of staying green, and so does the widget.
+- **Setup guide** with one clear button per step.
+- **No text below 11 px in Studio,** calmer pages, dialogs that say exactly what will be deleted, and "Large" text that is really larger.
+- **Shortcuts can be changed,** and every hint shows your own keys. New installs use Ctrl+F9 and Ctrl+F10, because Overwatch 2 uses F9 and F10 itself. Yours stay as they are.
+
+### PC tuning
+
+- **Undo puts back exactly what ZeroFrame changed** in Windows, OBS and game files. Settings you changed later stay.
+- **Game settings files are only changed after you agree.**
+
+### Install, update and squad
+
+- **An update never replaces files while a recording runs,** and a failed download says why and keeps your version.
+- **If the usual port is taken, ZeroFrame picks a free one.**
+- **The squad hub comes back by itself** after a restart and says when friends need a new link. A shared clip can be taken back.
+
+### Known limits
+
+- If OBS does not answer at the moment a game ends, your own scene may not come back by itself.
+- Match details need a 16:9 recording and the game in English. There is no footage in other shapes to test with.
+- On-screen multikill announcements are not read. Multikills are marked from kills close together.
+- Eliminations can be too low when the last scoreboard was opened early in the match.
+- If VALORANT stops writing its log in the middle of a match, the recording runs until the game closes, and later matches land in the same entry. No footage is lost.
+- Version 9 was tested with recorded footage and a simulated OBS, not in a live match. The installer has not been run.
+
+---
+
+## [8.0.0 – 8.9.3] — December 2026 *(Summary; these versions had no entries here)*
+
+- **8.0.0:** Squad Hub: host or join a private hub, share clips in the Locker Room, review clips together.
+- **8.0.1:** Ultra-Light quality preset. Disconnects and crashes are labelled as such and never counted as a loss.
+- **8.1.0:** Valorant matches, maps and modes are read from the log file of the game.
+- **8.4.0:** Moved recordings are found again, replaced originals go to a recycle folder first, and Discord exports stay under the size limit or say that they cannot.
+- **8.5.0:** Spoken feedback for start and end of a recording.
+- **8.6.0:** Storage manager with a preview of every cleanup; Valorant agent from the game log.
+- **8.7.0:** Overwatch 2 switches to Windows Graphics Capture when the picture stays frozen. Rejoining a Valorant match no longer ends the recording.
+- **8.8.0:** Microphone cleanup for exports, webcam as a separate file, and match detection that can learn a changed game screen from screenshots.
+- **8.9.0 – 8.9.3:** Library page, webcam overlay in exports, camera stays off when it is not used, and repairs for frozen Overwatch 2 captures.
+
+---
+
+## [7.6.0] — 2026-12-16 *(Release Candidate Branch `release/7.6.0` — Promotion Gate Hardening)*
+
+**Audit basis:** Opus High `$critic` Promotion Gate Audit ([CRITIC-REVIEW-OPUS-HIGH-CANARY-PROMOTION-GATE.md]) · **Matching desktop host:** `desktop-apps` `release/7.6.0` (`ZeroFrameDesktop 7.6.0`)
+
+### Fixed & Hardened (Opus High Promotion Gate P0–P3)
+- **Clean Release Hygiene & Version Sync (`package.json`, `build-friends-beta.ps1`, `README.md`, `app.ts`, `labDb.ts`):**
+  - Cut clean `release/7.6.0` branch synced to **`7.6.0`** across all manifests, installer scripts, and docs (`README.md`, `controller/package.json`, `studio/package.json`, `scripts/build-friends-beta.ps1`).
+  - Stripped all ungraduated experimental modules (`sonar.ts`, `commsBrain.ts`, `routesCommsLedger.ts`, `reviewRoom.ts`) and the stubbed `aiAudioPack.ts` inspection shell (eliminating the sync 20 MB per-GET file hash stall and 9 ungraduated SQLite tables).
+  - Replaced unversioned Lab table init with monotonic `PRAGMA user_version = 760` additive schema creation covering strictly the 5 graduated features (`lab_death_reels`, `lab_match_reels`, `lab_war_room_snapshots`, `lab_coach_annotations`, `lab_coach_tags`), and removed `branch: 'exp/hallucination'` from `/api/lab/manifest`.
+- **Real Runtime Performance Fixes (`App.tsx`):**
+  - Eliminated the 8-request SSE refresh storm by splitting `refreshSystem` into a 2-call fast path (`getStatus` + `getSettings`) for SSE events with single-flight coalescing + 750 ms trailing debounce, reserving heavy preflight/optimizer audits for initial boot, explicit refresh, or >60 s staleness.
+  - Throttled `onTimeUpdate` React state commits during video playback to `≤ 5 Hz` (`200 ms`) while keeping `I→O` loop and audition end-checks frame-accurate.
+- **Honest UX & Bug Fixes (`GameHubPanel.tsx`, `CaptureGuardView.tsx`, `StreamExtensionPanel.tsx`, `GuidedSetupAndOptimizer.tsx`, `studio.css`):**
+  - Removed the fake `localStorage`-only FPS Guard schedule dropdown (now honestly labeled on-demand idle check).
+  - Fixed `GameHubPanel` to isolate unknown games into an `'other'` bucket (never polluting Overwatch 2 FPS averages), sync selected hub with `activeGame`, exclude null/zero FPS from averages, fetch 60 FPS sessions, and display ONLY verified native `widgetTroubleshootResult` feedback from `ZeroFrame.exe`.
+  - Fixed `CaptureGuardView` capture-mode split-brain (all 3 modes — `Continuous`, `Auto Match`, `Replay (F8)` — now visible in Capture), replaced static `"Anti-Cheat Safe · WGC"` badge with the real backend `captureMethod`, removed duplicate 2nd-monitor switches from Settings → Storage, fixed Wayfinder re-opening the same Settings tab via `settingsTabNonce`, surfaced Stream toggle errors, and hid `F8/F9/F10` shortcut hints in Canary.
+  - Hardened `StreamExtensionPanel` with `/api/stream/events` live SSE sync, `try/catch` error banners on all actions, fresh-state score increments, and honest `"Overlay Screen & Score"` labeling.
+  - Fixed Text Size scaling (`zoom` in WebView2 so all labels scale cleanly) and replaced flat-background `backdrop-filter` blur with honest zero-blur `Flat / Tinted / Elevated` card surface contrast.
+- **Studio Smoke & Honesty Test Suite (`studio/scripts/smoke-test.mjs`):** Added 5 Vite SSR component smoke tests (`npm test`) verifying GameHub bucketing, fake-schedule removal, unconfigured alert honesty, 3-mode capture badges, Wayfinder directory tabs, and Stream mount safety.
+
+---
+
+## [7.6.0-canary.5] — 2026-12-16 *(Canary Branch `exp/hallucination` — Beginner Stream Console, Game Hubs, Studio Performance Budget & UI Overhaul)*
+
+**Matching desktop host:** `desktop-apps` `exp/hallucination` (`ZeroFrameDesktop 7.6.0-canary.5`)
+
+### Added & Improved
+- **Beginner-Friendly Stream Tab Full Rework (`stream/StreamExtensionPanel.tsx`):** Rebuilt into a clear 3-step sequential streamer console (`1. Add Overlay to OBS → 2. Switch Scenes & Live Score → 3. Phone Remote`), interactive live mini-preview of the transparent overlay with 4 themes, collapsible 60-second Twitch/YouTube guide, `+1 Win` / `+1 Loss` score buttons, and collapsible Security & Pairing controls.
+- **Game Hubs + Per-Game Match FPS History + Promoted FPS Guard (`components/GameHubPanel.tsx`, `CaptureGuardView.tsx`, `SetupWayfinderModal.tsx`):**
+  - Unified **Overwatch 2**, **Valorant**, and **THE FINALS** into bespoke visual Game Hub cards with original vector crests, auto-detection status, anti-cheat capture badges, and **per-game match FPS history logs** (Avg FPS, 1% Low, Render Lag, Delta/Duration filtered per game).
+  - Promoted **FPS Guard** out of the bottom fold with user-configurable idle maintenance schedules (`Before Ranked`, `Daily`, `Weekly`, `Manual`) and integrated an FPS Guard check directly into Step 3 of the Setup Wayfinder.
+  - Added **2nd-Monitor Widget Self-Troubleshooter** (`Test Spawn Now`, `Snap to 2nd Monitor`, `Snap to Primary`, `Reset Defaults`, `Windows Displays` deep-link).
+- **Sequential Visual Onboarding & OS Deep-Links (`GuidedSetupAndOptimizer.tsx`, `CaptureGuardView.tsx`):** Added colored numbered `1 → 2 → 3 → 4` progress rail with bright next-step CTAs, Windows 10/11 OS detection, direct `ms-settings:` links (`Game Mode`, `GPU Scheduling`, `Sound & Mic`, `Power Plan`, `Startup Apps`, `Display`), and deduplicated redundant controls across the 4 Settings tabs.
+- **Honest `ntfy.sh` & Discord Alerts + Stop Persistent Startup Prompt (`SessionAlertsPrompt.tsx`, `CaptureGuardView.tsx`, `App.tsx`):** Unconfigured channels now clearly show `Not Configured` / `Set Up →` (never `ON`), added a 60-second step-by-step setup guide, and added a persistent **"Don't show automatically when ZeroFrame opens"** option (plus automatic suppression when no channels are configured).
+- **UI Polish, Appearance Popover & Browseable Master Directory (`studio.css`, `App.tsx`, `WayfinderPalette.tsx`):**
+  - Renamed `Reel Builder` → **`Clip Studio`**.
+  - Added **Appearance Popover** with 6 Color Profiles (including new `Cyber Mint` & `Cobalt High-Contrast`), 3 Text Size readability presets (`Compact` / `Standard` / `Large`), and 3 Surface Transparency modes (`Solid` / `Subtle` / `Glass`), plus brighter primary CTAs and non-wrapping top-bar pills.
+  - Upgraded Feature Finder (`Ctrl+K`) into a **Browseable Master Directory** with clickable category filter tabs and live counts.
+- **App Speed Optimization + Automated Performance Budget Gate (`App.tsx`, `scripts/bench-build.mjs`, `package.json`):**
+  - Converted 5 heavy views (`CaptureGuardView`, `ReelBuilderView`, `MatchReelsModal`, `SetupWayfinderModal`, `WeeklyRecapModal`) to `React.lazy` chunks and deferred mounting off-screen tabs.
+  - Slashed initial `App.js` bundle by **47%** (`337 KB` → **`177.6 KB` raw / `49.3 KB` gzip**) and enforced hard bundle & lazy-chunk budgets via `npm run bench:perf`.
+- **Verification:** `studio` `npm run bench:perf` PASS (`177.6 KB` raw / `49.3 KB` gzip, CSS `39.2 KB`, all 5 lazy chunks verified), `controller` **132/132** tests PASS, `eval:detectors` 4/4 PASS, `ZeroFrameDesktop` Release build 0 errors.
+
+---
+
+## [7.6.0-canary.4] — 2026-12-16 *(Canary Branch `exp/hallucination` — Dual-Engine Audio v2, Kill Precision & Unified Match Reels Studio)*
+
+**Audit basis:** Opus High `$critic` audit (`CRITIC-REVIEW-OPUS-HIGH-DUAL-AUDIO-MATCH-REELS.md`) · **Matching desktop host:** `desktop-apps` `exp/hallucination` (`ZeroFrameDesktop 7.6.0-canary.4`)
+
+### Added & Fixed (Phase 0 + Phase 1 + Phase 2 Foundation)
+- **Live Vocal Timestamp & Non-Destructive Marker Plumbing (`context.ts`, `routes/capture.ts`, `audioEmotionScanner.ts`, `markerTrust.ts`):**
+  - Fixed P0-1: In `full_match` / `session_continuous` modes, `/api/capture/hype-event` now bypasses `HypeCoordinator`'s 8s aftermath timer and 8s cooldown, stamping `occurred_at = eventStartUtc` immediately with full acoustic metadata + live OBS `InputVolumeMeters` Track 3 Discord correlation (`obsBackend.ts`, `resilientBackend.ts`) and 2s burst deduplication.
+  - Fixed P0-2: `AudioEmotionScannerService.scanClipAudio()` now scopes rescan deletions strictly to its own unaccepted `offline_dsp_v2` rows—never deleting `live_dsp_v2` or `review_state === 'accepted'` markers—and reconciles matching live markers within `±3s` in-place.
+  - Added pure `markerProvenance(marker)` helper in `markerTrust.ts` alongside strict `isTrustedMarker()` enforcement, abortable `spawnLowPriority` audio decoding, and real error surfacing in `analysisScheduler.ts`.
+- **Speech-Anchor Audio DSP v2 + Dual-Track Synergy (`audioEmotionScanner.ts`, `tools/evalDetectors.ts`, `test/fixtures/detector-eval-v1.json`):**
+  - Fixed P0-3 talk-as-laugh saturation: Added 95–3800 Hz Butterworth vocal bandpass, 40 ms normalized pitch/voicing autocorrelation, active voiced speech-level anchoring (fixing gated-mic floor collapse), voicing-intermittency laugh discrimination, and Mic × Discord `Squad Laugh` / `Squad Hype` correlation + gameplay `Rage Death` / `Clutch Hype` cross-tagging.
+  - Added deterministic evaluation harness `npm run eval:detectors` (4/4 ground-truth suites passing at `P=1.00, R=1.00, F1=1.00, MAE=0.17s` + real-clip probe mode reducing a 31m THE FINALS recording from 51 noisy hits to 9 Mic / 17 Discord excursions).
+- **Kill-Precision Pass & Signal Truth (`nodeEventScanner.ts` -> `node_event_v2`):**
+  - Fixed P0-4: Added symmetric same-frame / `±1.4s` kill↔death flash co-fire suppression, demoted THE FINALS Cashout/Team Wipe banners to `objective_banner` (zero reel weight) with proper `the_finals_event_scan` source, preserved per-kill `killTimestamps[]` inside multikills, scaled confidence continuously by signal margin, and added bounded `±1.8s` @ 5 fps fine-pass refinement on coarse keyframe hits.
+- **Unified `Match Reels` Studio & All 4 FFmpeg Fixes (`lab/matchReels.ts`, `lab/routesAudioDeath.ts`, `MatchReelsModal.tsx`, `PrecisionTimeline.tsx`, `App.tsx`):**
+  - Generalized Death Reel into unified **`Match Reels`** (`Kills`, `Hype`, `Laughs`, `Rage`, `Deaths`, `All/Mix`) showing only non-empty tabs with counts, one shared Mix preview player (`/api/clips/:id/stream`), strict `markerTrust` unverified badges with 1-click **Accept**, privacy-first **`Game + Mic` default** (opt-in Track 3 Discord with `"Includes friends' voices"` banner), and `Clip Reaction` replacing `Comedy Trim` (`Laugh -10/+3`, `Hype -6/+4`, `Rage -7/+2`).
+  - Built all 4 Opus High FFmpeg fixes into `buildMatchReelFfmpegArgs`: `alimiter=limit=-1.5dB:level=disabled`, exact-duration per-card `afade` (zero `acrossfade` drift), source-resolution per-card `9:16 +HUD` crop before concat, two-pass `loudnorm` (`linear=true`), and strict `60s` cap on `Discord <10 MB`.
+- **Zero-CUDA Optional AI Pack Manager (`services/aiAudioPack.ts`):**
+  - Added on-demand `sherpa-onnx` CPU INT8 pack inspection & cleanup (`/api/lab/ai-audio/status`, `DELETE /api/lab/ai-audio/pack`) isolated inside `%LOCALAPPDATA%\ZeroFrame[-Canary]\ai-runtime\` with honest runtime+model sizing (`34 MB`, `requiresCuda: false`, zero bloat in base installer).
+- **Verification:** **132/132** controller unit tests passing (including 4 new P0–P2 regression suites in `test/dual-audio-match-reels.test.ts`), `npm run eval:detectors` 4/4 green, Studio `tsc --noEmit && vite build` clean.
+
+---
+
+## [7.6.0-canary.3] — 2026-12-16 *(Canary Branch `exp/hallucination` — Opus High Critic Fix Wave + Wayfinder Implicit UI Architecture)*
+
+**Audit basis:** Opus High `$critic` live audit (`CRITIC-REVIEW-OPUS-HIGH-CANARY-NATIVE-V760.md`) · **Matching desktop host:** `desktop-apps` `exp/hallucination` (`ZeroFrameDesktop 7.6.0-canary.3`)
+
+### Fixed & Added (P0/P1 Critic Lockdown, Data Honesty, Measured HUD Crops & Wayfinder Architecture)
+- **Complete Canary Read-Only Lockdown (`index.ts`, `mediaProbe.ts`, `routes/capture.ts`, `routes/media.ts`, `routes/system.ts`):**
+  - Canary no longer auto-starts OBS or modifies live OBS outputs on startup (`!isLibraryReadOnly()`).
+  - Blocked all mutating capture, replay save, import, OBS profile, launch-OBS, and PC/game config optimizer routes with HTTP `403` (`canary_read_only`), and guarded `trimReplayStreamCopy()` so Canary can never trim or unlink source files in any VOD root (including `C:\Users\...\Videos\ZeroFrame` outside `clipsDir`).
+- **Opaque Theme Surfaces & Implicit Wayfinder UI Architecture (`studio.css`, `WayfinderPalette.tsx`, `App.tsx`, `MatchSidebar.tsx`):**
+  - Defined `--surface-1`, `--surface-2`, `--border`, and `--amber` across all 4 OLED/Astra themes so Tilt popover, Death Reel modal, Weekly Recap modal, and Export Preview render opaque and crisp over video.
+  - Added the always-accessible **`Find feature… (Ctrl+K)`** Wayfinder directory in the top bar: plain-English grouped feature map showing every capability's exact spatial home (`Sessions › Player Bar`, `Sessions › Export Footer`, `Settings › Alerts`, etc.) with 1-click navigation so nothing is hidden.
+  - Made Export Footer metadata/hints preset-accurate (`1080×1920 · 9:16 Vertical (+HUD)` / `Ready for YouTube Shorts, TikTok & Reels` for Shorts) and updated Canary delete prompts to honestly clarify that real VOD files on disk are untouched.
+- **Death Reel Accuracy, Bounded Thumbnails & Read-Only Preview (`deathCourt.ts`, `routesAudioDeath.ts`, `routes/media.ts`, `DeathReelModal.tsx`):**
+  - Added a 3-slot bounded concurrency thumbnail queue using bundled `resolveFfmpegBinary()`, `-skip_frame nokey` fast seek, and guaranteed `.tmp.jpg` cleanup.
+  - Added `previewOnly: true` on modal open (0 orphan `planned` DB rows), 15s automated kill-cam/respawn echo deduplication, same-second THE FINALS kill/death OCR ambiguity filtering, true full-match death numbering & `sinceLastDeathSec` computed before subset truncation, exact render-count button text, collapsible existing-reel player, and an honest unverified-candidates notice.
+- **Weekly Recap Honesty & Shared `isTrustedMarker` (`squadWrapped.ts`, `WeeklyRecapModal.tsx`, `db.ts`, `labDb.ts`):**
+  - Wired `isTrustedMarker` into `db.ts` summary counts, `deathCourt.ts`, and `squadWrapped.ts`, and added an idempotent `labDb.ts` migration demoting legacy `lab_sonar` `kind='kill'` rows to `bookmark`.
+  - Stopped summing inflated multikill `N` counts, excluded short replay-only fragments from match counts, surfaced `labeledMatches` of `totalMatches`, and hid unverified per-match kill/death leaderboard cards (`countsVerified: false`) until scoreboard-backed.
+- **Pixel-Measured `Shorts 9:16 +HUD` Crops (`exporter.ts`):**
+  - Re-measured OW2 & THE FINALS killfeed + HUD crop rects directly from real VOD frames (excluding the top-right RTSS FPS strip, capturing all 6 OW2 killfeed rows + hero portrait/HP bar, capturing full THE FINALS squad HUD without slicing subtitles, and adding crisp 3px dark framing).
+- **Telestrator Polish (`PlayerTelestrator.tsx`):**
+  - Added instant optimistic stroke rendering (`<16ms`), aspect-correct SVG viewBox (`1000 × 563` with `non-scaling-stroke` so circles are true circles and arrows never skew), and HUD-safe positioning (Draw toolbar at bottom-center, Coach Tag chips at top-left).
+- **Real-Library Golden Tests (`controller/test/canary-inculcation.test.ts`):**
+  - Replaced invented-label fixtures with real `THE FINALS Eliminated` / `OW2` markers, 15s kill-cam merge, 8× `403` lockdown routes, external VOD root `trimReplayStreamCopy` refusal, and `isTrustedMarker` sidebar exclusion (**128/128** tests passing).
+
+---
+
+## [7.6.0-canary.2] — 2026-12-16 *(Canary Branch `exp/hallucination` — Native Inculcation & Read-Only Library Isolation)*
+
+**Audit & plan basis:** Live Opus Max `$critic` audit + 2-Model Council (`Neon Medium` + `Opus Medium`) Native Canary Inculcation Plan · **Matching desktop host:** `desktop-apps` `exp/hallucination` (`ZeroFrameDesktop 7.6.0-canary.2`)
+
+### Added & Changed (5 Graduated Native Features — Zero Quarantined `Lab` Tab)
+- **Canary Read-Only Library Isolation (`paths.ts`, `quota.ts`, `media.ts`, `exporter.ts`, `montage.ts`, `thumbnailer.ts`, `system.ts`, `scripts/build-canary.ps1`):**
+  - Added side-by-side local Canary builder (`%LOCALAPPDATA%\Programs\ZeroFrame-Canary`, port `4412`) leaving `v7.5.0-stable` untouched.
+  - Enforced strict read-only protection over the shared VOD library (`ZEROFRAME_CHANNEL=canary`, `ZEROFRAME_OUTPUT_ROOT`, `ZEROFRAME_CACHE_ROOT`): all Canary exports, Death Reels, backups, thumbnails, proxies, and death strips write exclusively under `%LOCALAPPDATA%\ZeroFrame-Canary\{exports,cache}`, quota purges are no-ops, and delete routes never unlink VODs on disk (`libraryReadOnly: true` exposed in `/api/health` and displayed as a **`Canary · Read-Only`** header pill).
+- **Core Export `Shorts 9:16 +HUD`, Inline Preview & Comedy `<10 MB` Trim (`exporter.ts`, `routes/exports.ts`, `App.tsx`, `PrecisionTimeline.tsx`):**
+  - Integrated a 3-way split `1080×1920` HUD remix filtergraph (center gameplay + top-right killfeed + per-game bottom HUD crop for OW2, Valorant, and THE FINALS) directly into core `shorts_9x16` exports with a **`+HUD ON/OFF`** toggle in the Export Footer.
+  - Added an inline **Preview** modal (`/api/exports/:id/stream`) after export completion and a 1-click **`Trim <10 MB`** action on laugh/rage timeline markers.
+- **Honest Death Reel Picker Inside Match Sidebar (`deathCourt.ts`, `routesAudioDeath.ts`, `DeathReelModal.tsx`, `MatchSidebar.tsx`):**
+  - Added **`Death Reel`** directly inside the Focused Match quick-bar with a checkbox picker modal, per-death thumbnails, non-gameplay death filtering (practice range / queue / hero ban / pre-round-start under a `"Show N filtered"` override), killer-name parsing, zero filler diagnosis lines, `Allow >90s` opt-in, async `202` idle-priority rendering with live **Cancel**, inline `<video>` playback, and 1-click Windows clipboard file copy.
+- **Native Fitted Player Telestrator & Header Tilt Stop-Loss Chip (`PlayerTelestrator.tsx`, `TiltChip.tsx`, `coachDesk.ts`, `warRoom.ts`, `ErrorBoundary.tsx`):**
+  - Embedded an SVG Telestrator (`Draw` button / `D` shortcut) pixel-locked to `<video>`'s exact letterboxed content rect with pen/arrow/circle tools, 4 colors, undo/clear, and 1-click Coach Tags synced to the playhead (synchronous pointer capture permanently resolves the P0 black-screen crash).
+  - Added a top-header **Tilt Stop-Loss** chip auto-resolved to the active or most-recently-played game (hidden when `CALM`, amber on `CAUTION`, crimson on `STOP_QUEUEING` with per-game breakdown popover).
+  - Wrapped the app root, tabs, player overlay, and modals in React `<ErrorBoundary>` recovery surfaces.
+- **Honest Local Weekly Recap Modal (`squadWrapped.ts`, `routesFactorySquad.ts`, `WeeklyRecapModal.tsx`, `MatchSidebar.tsx`):**
+  - Added **`Recap`** in the Sessions header (`7 Days` / `30 Days`), fixed overlapping `kill` + `multikill` 4s cluster double-counting, hid empty cards (no `"—"` fillers), kept catchphrases strictly mic-only, and added opt-in Discord webhook posting.
+- **Mock Removal & Preview Quarantine (`app.ts`, `lab/*`, `PrecisionTimeline.tsx`):**
+  - Deleted the quarantined `Lab (12)` tab (`studio/src/lab/`) and 5 mock/duplicate backend modules (`clipFactory`, `crosshairTruth`, `mapRoom`, `squadSync`, `teamfightLedger`).
+  - Gated `Sonar`, `Comms Brain`, and `Review Room` behind `ZEROFRAME_EXPERIMENTAL_PREVIEW=1` (`404` by default), remapped Sonar chimes strictly to `bookmark`, and hid unaccepted `lab_sonar` pins on the timeline.
+  - Added automated Canary isolation & W0–W4 contract suite (`controller/test/canary-inculcation.test.ts`; **128/128** tests passing).
+
+---
+
+## [7.5.0] — 2026-12-16 *(Core Gate — Local Release Candidate, Tagged `v7.5.0-stable`)*
+
+**Audit basis:** Opus High `$critic` Core Gate overhaul · **Git tag:** `v7.5.0-stable`
 
 ### Added & Fixed (Core Gate — Reliability, Honesty & Zero-Python Accuracy)
+- **Opt-Out In-Game Capture Feedback Chimes & Tray Notifications (`settings`, `CaptureGuardView.tsx`, `ZeroFrameDesktop`):**
+  - Added `captureFeedbackChimes` and `captureFeedbackToasts` settings so recording start/stop, replay saves, and capture warnings provide subtle audible/tray confirmation with instant opt-out.
 - **Continuous Session Recording (`session_continuous`) + Offline Whole-VOD Match-Span Indexer (`idx-3`):**
   - Added `session_continuous` capture mode (`CaptureGuardView.tsx`, `routes/capture.ts`, `context.ts`, `obsBackend.ts`) that records cleanly from game launch to exit without brittle live OCR start/stop interruptions.
   - Upgraded offline Match Indexer (`vodTailScanner.ts`) to **`idx-3`** with a fast `-skip_frame nokey` whole-VOD keyframe sweep + `discoverMatchSpansFromTimeline()`, excluding Practice Range (`STANDARD BOT`, `TANK BOT`, `TRAINING BOT`) and menus, recovering map/mode/outcome anywhere in long recordings (including 2+ minutes before EOF), and writing non-destructive `match_spans` trims without false defeats.

@@ -30,17 +30,25 @@ export type MarkerKind =
   | 'round_start'
   | 'spike_plant'
   | 'clutch'
+  | 'objective_banner'
   | 'ace'
   | 'hype'
   | 'laugh'
   | 'rage'
-  | 'bookmark';
+  | 'bookmark'
+  | 'ultimate'
+  | 'spike_defuse'
+  | 'cashout_steal'
+  | 'cashout_complete'
+  | 'team_wipe';
 
 export type MarkerSource =
   | 'manual'
   | 'hype_audio'
+  | 'lab_sonar'
   | 'ow2_scanner'
   | 'ow2_event_ocr'
+  | 'the_finals_event_scan'
   | 'valorant_scanner'
   | 'match_detector';
 
@@ -51,7 +59,8 @@ export type AnalysisJobKind =
   | 'ow2_killfeed'
   | 'ow2_tail_ocr'
   | 'valorant_events'
-  | 'audio_emotion';
+  | 'audio_emotion'
+  | 'match_stats';
 
 export type AnalysisJobStatus =
   | 'queued'
@@ -98,7 +107,8 @@ export type ExportStatus = 'queued' | 'running' | 'completed' | 'failed' | 'ffmp
 
 export type StreamTarget = 'twitch' | 'youtube' | 'lan_srt';
 
-export type StudioTab = 'sessions' | 'reels' | 'capture' | 'stream' | 'settings';
+/** 'sessions' is the match screen, 'library' the kept clips, 'reels' the reel. 'capture' and 'stream' open their group in Settings. */
+export type StudioTab = 'home' | 'matches' | 'fps' | 'sessions' | 'library' | 'reels' | 'capture' | 'stream' | 'squad' | 'settings';
 
 export interface AudioTrackMeta {
   track: 1 | 2 | 3 | 4;
@@ -275,10 +285,24 @@ export interface StorageBackupRecord {
 
 export interface StorageQuotaPlan {
   overQuotaBytes: number;
+  /** Size of the recordings in `candidates`. */
   reclaimableBytes: number;
+  /** Preview copies and old recycled files that automatic cleanup removes before any recording. */
+  cacheBytes: number;
+  recycleBytes: number;
   shortfallBytes: number;
   candidateIds: string[];
-  candidates: Array<{ id: string; title: string; sizeBytes: number; createdAt: string; reviewed: boolean }>;
+  /** Exactly the recordings automatic cleanup would delete now; a match with several files has several entries. */
+  candidates: Array<{
+    id: string;
+    matchId: string | null;
+    game: string;
+    title: string;
+    sizeBytes: number;
+    createdAt: string;
+    reviewed: boolean;
+    watched?: boolean | null;
+  }>;
 }
 
 export interface FilmstripManifest {
@@ -319,6 +343,8 @@ export interface HealthResponse {
   ok: boolean;
   service: string;
   version: string;
+  channel?: 'canary' | 'stable';
+  libraryReadOnly?: boolean;
   uptimeSec: number;
   memoryRssMb: number;
   timestamp: string;
@@ -367,11 +393,16 @@ export interface MatchDetectorStatus {
   detectedGameMode?: string | null;
   detectedQueueType?: string | null;
   suspendInMatch?: boolean;
+  /** True Zero-Frame Mode: false (default) = no live screenshot/OCR while gaming. */
+  liveOcrEnabled?: boolean;
   workerPid?: number | null;
   lastOcrMode?: string | null;
   lastScreenshotMs?: number | null;
   lastOcrMs?: number | null;
   timeoutCount?: number;
+  /** 'searching' only on a confirmed matchmaking banner; 'menu' for plain menus; null outside menu_or_queue. */
+  queuePhase?: 'searching' | 'menu' | null;
+  queueStartedAt?: string | null;
 }
 
 export interface FpsCulpritItem {
@@ -511,6 +542,8 @@ export interface PreflightReport {
   version: string;
   checkedAt: string;
   overallReady: boolean;
+  /** The first thing that still stops automatic recording, in plain words. */
+  readinessProblem?: string | null;
   obsInstalled: boolean;
   obsProcessRunning?: boolean;
   obsPath: string | null;
@@ -625,6 +658,8 @@ export interface FpsOptimizerReport {
     gpuName: string;
     recEncoder: string;
     encoderLabel: string;
+  /** v9.0.0: false = the graphics card could not be read yet. */
+  known?: boolean;
     recommendedRes: string;
     recommendedFps: number;
   };
@@ -702,7 +737,52 @@ export interface QueueAlertTestResponse {
   error?: string;
 }
 
+/** What stands between a match and its recording (controller: ControllerContext.getRecordingSafetyStatus). */
+export interface RecordingSafetyStatus {
+  supervisor: { state: string; message: string | null; since: string } | null;
+  pendingMatch: { game: GameId; reason: string; since: string } | null;
+  activeSource: string | null;
+  obs: { problem: string | null; message: string | null; autoStart: boolean; obsPath: string | null } | null;
+  detectionProblem: string | null;
+  pictureStandsStill?: boolean;
+}
+
+/** The one sentence about what ZeroFrame is doing (controller: services/captureHeadline.ts). Show it, never rebuild it. */
+export interface CaptureHeadline {
+  tone: 'recording' | 'waiting' | 'off' | 'problem';
+  label: string;
+  text: string;
+}
+
+/** Result of a short test recording (controller: services/testRecording.ts). */
+export interface TestRecordingResult {
+  ok: boolean;
+  incomplete?: boolean;
+  message: string;
+  durationSec: number | null;
+  sizeBytes: number | null;
+  folder: string | null;
+}
+
+/** A deleted recording that is still in the recycle folder and can be brought back. */
+export interface DeletedMediaItem {
+  id: string;
+  matchId?: string | null;
+  clipIds?: string[];
+  title: string;
+  game: string | null;
+  deletedAt: string;
+  expiresAt: string | null;
+  sizeBytes: number;
+}
+
 export interface SystemStatusResponse {
+  recordingSafety?: RecordingSafetyStatus;
+  headline?: CaptureHeadline | null;
+  /** The library file was damaged at the last start: what was done about it. */
+  libraryNotice?: string | null;
+  /** True while the player is in the game itself: no pictures of recordings are made then. */
+  previewsPaused?: boolean;
   backend: CaptureStatus;
   audioHealth: AudioHealthReport;
   obsStats?: ObsTelemetryStats | null;
@@ -715,6 +795,8 @@ export interface SystemStatusResponse {
   matchDetector?: MatchDetectorStatus;
   fpsGuard?: FpsGuardReport;
   inactivityCountdown?: ActiveInactivityCountdown | null;
+  /** What really arrives right now; `sessionMuted` = muted until the game closes. */
+  alertChannels?: { sessionMuted?: boolean };
 }
 
 export interface SessionRecord {
@@ -800,7 +882,7 @@ export interface ReelDraftRecord {
 
 export interface Ow2MapEntry {
   canonical: string;
-  mode: 'escort' | 'hybrid' | 'control' | 'push' | 'flashpoint' | 'clash';
+  mode: 'escort' | 'hybrid' | 'control' | 'push' | 'flashpoint' | 'clash' | 'stadium';
   aliases: string[];
 }
 
@@ -825,12 +907,47 @@ export interface MatchMarkerCounts {
   round_start: number;
   spike_plant: number;
   clutch: number;
+  objective_banner?: number;
   ace: number;
   laugh: number;
   rage: number;
   hype: number;
   bookmark: number;
   total: number;
+}
+
+export interface HeroPlayed {
+  hero: string;
+  role?: string;
+  durationSec: number;
+  pct: number;
+}
+
+export interface LocalPlayerStats {
+  e?: number | null;
+  a?: number | null;
+  d?: number | null;
+  dmg?: number | null;
+  h?: number | null;
+  mit?: number | null;
+  k?: number | null;
+  acs?: number | null;
+}
+
+export interface MatchStats {
+  version: 'ms-1';
+  preMatchStartSec: number | null;
+  trueMatchStartSec: number | null;
+  trueMatchEndSec: number | null;
+  matchClockSec?: number | null;
+  heroesPlayed: HeroPlayed[];
+  playerStats: LocalPlayerStats | null;
+  /** Second of the scoreboard the numbers come from. */
+  playerStatsAtSec?: number | null;
+  autoHero?: string | null;
+  perks?: string[];
+  /** False when the video is not 16:9, the only shape the scoreboard is read from. */
+  aspectSupported?: boolean;
 }
 
 export interface MatchRecord {
@@ -847,6 +964,10 @@ export interface MatchRecord {
   status: MatchStatus;
   label_source: MatchLabelSource;
   notes: string | null;
+  heroOrAgent?: string | null;
+  scoreSummary?: string | null;
+  gameplayDurationSec?: number | null;
+  matchStats?: MatchStats | null;
 }
 
 export interface MatchSummary extends MatchRecord {
@@ -859,6 +980,8 @@ export interface MatchSummary extends MatchRecord {
   marker_counts: MatchMarkerCounts;
   hero_clip_id: string | null;
   hero_thumb_sec: number;
+  /** Why the parts of this match could not be joined into one recording. */
+  join_refused?: string;
   clips: ClipRecord[];
   spans?: MatchSpanRecord[];
 }
@@ -907,6 +1030,8 @@ export interface MarkerRecord {
 }
 
 export interface ClipRecord {
+  /** When the player last watched it. */
+  viewed_at?: string | null;
   id: string;
   session_id: string | null;
   match_id?: string | null;
@@ -966,6 +1091,16 @@ export interface ExportRecord {
   audio_mix: AudioMixConfig;
   created_at: string;
   error: string | null;
+  /** Why it has not started yet, for example because a game is open; null when it does not wait. */
+  waiting?: string | null;
+  /** 0-99 while the export runs; null when it is not known. */
+  progress_pct?: number | null;
+  /** Whether the exported file is still on disk (list only). */
+  file_available?: boolean;
+  /** The recording it was made from (list only). */
+  clip_title?: string | null;
+  game?: GameId | null;
+  map_name?: string | null;
   ffmpeg_args?: string[];
   ffmpeg_command?: string;
 }
@@ -975,6 +1110,8 @@ export interface MontageSegmentInput {
   startSec: number;
   endSec: number;
   label?: string;
+  /** 0.5 is slow motion, 2 is twice as fast. */
+  speed?: number;
 }
 
 export interface ResolvedMontageSegment {
@@ -1037,7 +1174,6 @@ export interface ZeroFrameSettings {
   obsWsPasswordSet?: boolean;
   clipsDir: string;
   hypeThresholdDb: number;
-  hypeBaselineSec: number;
   hypeMinMs: number;
   hypeCooldownSec: number;
   hypeAftermathSec: number;
@@ -1050,8 +1186,30 @@ export interface ZeroFrameSettings {
   gameWatcherEnabled?: boolean;
   autoScanOnExit?: boolean;
   maxFpsSuspendOcrInMatch?: boolean;
+  skipMenus?: boolean;
+  skipQueue?: boolean;
+  skipPractice?: boolean;
+  /** VALORANT only. */
+  skipDeathmatch?: boolean;
+  includePreMatch?: boolean;
+  failSafeRecording?: boolean;
   playerName?: string;
+  /** Days that replaced originals are kept, 0 = for ever. */
+  recycleBinDays?: number;
+  /** Cut the menus off the start and end of a finished match (default on). */
+  autoTrimMatches?: boolean;
+  /** Where archived matches go, '' = the clips folder. */
+  archiveDir?: string;
+  archiveQuality?: 'small' | 'sharp';
+  /** Matches older than this are archived by themselves, 0 = off. */
+  autoArchiveDays?: number;
+  /** Global shortcuts, "" = switched off. */
+  hotkeyClip?: string;
+  hotkeyRecord?: string;
+  hotkeyBookmark?: string;
+  hotkeyCycleMode?: string;
   scannerHighlightMode?: ScannerHighlightMode;
+  recordingFormat?: 'mkv' | 'mp4';
   queueAlertsEnabled?: boolean;
   queueAlertLocalChime?: boolean;
   queueAlertAutoFocus?: boolean;
@@ -1190,4 +1348,233 @@ export interface ToastItem {
   kind: 'info' | 'success' | 'warning' | 'error';
   title: string;
   detail?: string;
+}
+
+// ── Native Graduated Features (Death Reel, Player Telestrator, Tilt Chip, Weekly Recap) ──
+
+export interface DeathReelCandidate {
+  markerId: string;
+  clipId: string;
+  clipSec: number;
+  matchSec: number;
+  killerName: string | null;
+  enemyHint: string | null;
+  verified: boolean;
+  filterReason: string | null;
+}
+
+export interface DeathReelCard {
+  index: number;
+  markerId: string;
+  clipId: string;
+  matchSec: number;
+  clipSec: number;
+  preSec: number;
+  slowOutSec: number;
+  freezeSec: number;
+  totalSec: number;
+  sinceLastDeathSec: number | null;
+  enemyHint: string | null;
+  killerName?: string | null;
+  headline: string;
+  diagnosis: string[];
+}
+
+export interface DeathReelPlan {
+  game: GameId | null;
+  matchId: string;
+  maxDurationSec: number;
+  deathCount: number;
+  includedCount: number;
+  truncated: number;
+  omittedMarkerIds?: string[];
+  totalSec: number;
+  cards: DeathReelCard[];
+}
+
+export interface DeathReelRecord {
+  id: string;
+  match_id: string;
+  status: 'planned' | 'rendering' | 'completed' | 'failed';
+  death_count: number;
+  duration_sec: number;
+  output_path: string | null;
+  error: string | null;
+  created_at: string;
+}
+
+export interface LabAsyncJob {
+  id: string;
+  kind: string;
+  targetId: string;
+  status: 'queued' | 'running' | 'completed' | 'failed' | 'cancelled';
+  error: string | null;
+  createdAt: string;
+  finishedAt: string | null;
+}
+
+export interface TiltStopLossSummary {
+  verdict: 'CALM' | 'CAUTION' | 'STOP_QUEUEING';
+  lossStreak: number;
+  afterLossStreakWrPct: number | null;
+  afterLossStreakSamples: number;
+  rageCountLast45Min: number;
+  recommendation: string;
+  matchesConsidered: number;
+}
+
+export interface WarRoomTiltResponse {
+  game: GameId | null;
+  tilt: TiltStopLossSummary;
+  byGame: Partial<Record<GameId, TiltStopLossSummary>>;
+  gameActive: boolean;
+  /** Game currently detected as running (null when none). */
+  activeGame?: string | null;
+  /** Loss streaks only count matches from this many trailing hours (current session). */
+  sessionWindowHours?: number;
+}
+
+export interface CoachNormPoint {
+  x: number;
+  y: number;
+}
+
+export interface CoachAnnotationRecord {
+  id: string;
+  clip_id: string;
+  match_id: string | null;
+  timestamp_sec: number;
+  duration_sec: number;
+  kind: 'stroke' | 'arrow' | 'circle' | 'box' | 'text';
+  color: string;
+  label: string;
+  points: CoachNormPoint[];
+  created_at: string;
+}
+
+export interface CoachTagRecord {
+  id: string;
+  clip_id: string;
+  match_id: string | null;
+  game: string;
+  map_name: string | null;
+  hero_or_agent: string | null;
+  timestamp_sec: number;
+  tag: string;
+  note: string;
+  created_at: string;
+}
+
+export interface WeeklyRecapMatchAward {
+  matchId: string;
+  game: string;
+  mapName: string | null;
+  count: number;
+}
+
+export interface WeeklyRecapData {
+  periodStart: string;
+  periodEnd: string;
+  days: number;
+  squadId: string;
+  totalMatches: number;
+  labeledMatches?: number;
+  unlabeledMatches?: number;
+  wins: number;
+  losses: number;
+  record: string;
+  clipCount: number;
+  oldestMatchAt?: string | null;
+  countsVerified?: boolean;
+  topGame: { game: string; matches: number } | null;
+  mostKills: WeeklyRecapMatchAward | null;
+  mostDeaths: WeeklyRecapMatchAward | null;
+  loudestPeak: { kind: string; label: string; deltaDb: number; clipId: string | null } | null;
+  topCatchphrase: { phrase: string; count: number } | null;
+  feedPosts: number;
+  topPoster: { sender: string; posts: number } | null;
+}
+
+export type MatchReelMode = 'kills' | 'hype' | 'laughs' | 'rage' | 'deaths' | 'custom';
+export type MatchReelFormat = 'landscape_16x9' | 'shorts_9x16_hud' | 'discord_10mb';
+export type MatchReelAudioMode = 'game_mic' | 'game_mic_discord' | 'game_only';
+
+export interface MatchReelProvenance {
+  tier: 'manual' | 'accepted' | 'ai_verified' | 'fusion_verified' | 'live_dsp' | 'unverified';
+  label: string;
+  engine: string | null;
+  trusted: boolean;
+}
+
+export interface MatchReelCandidate {
+  markerId: string;
+  clipId: string;
+  filePath: string;
+  clipDurationSec: number;
+  audioTrackCount: number;
+  kind: string;
+  label: string;
+  matchSec: number;
+  clipSec: number;
+  startSec: number;
+  endSec: number;
+  durationSec: number;
+  confidence: number;
+  score: number;
+  trusted: boolean;
+  reviewState: string;
+  provenance: MatchReelProvenance;
+  killCount?: number;
+  squadCorrelated?: boolean;
+  gameplayCorrelated?: boolean;
+  badge: string;
+  thumbSec: number;
+}
+
+export interface MatchReelPlan {
+  matchId: string;
+  game: GameId | null;
+  mode: MatchReelMode;
+  format: MatchReelFormat;
+  audioMode: MatchReelAudioMode;
+  includeDiscordAudio: boolean;
+  maxDurationSec: number;
+  totalCandidates: number;
+  trustedCount: number;
+  includedCount: number;
+  truncated: number;
+  totalSec: number;
+  cards: Array<{
+    index: number;
+    markerId: string;
+    clipId: string;
+    badge: string;
+    label: string;
+    matchSec: number;
+    srcStartSec: number;
+    srcDurationSec: number;
+  }>;
+  warnings: string[];
+}
+
+export interface MatchReelRecord {
+  id: string;
+  match_id: string;
+  mode: MatchReelMode;
+  format: MatchReelFormat;
+  audio_mode: MatchReelAudioMode;
+  card_count: number;
+  duration_sec: number;
+  status: 'planned' | 'rendering' | 'completed' | 'failed';
+  output_path: string | null;
+  error: string | null;
+  created_at: string;
+  completed_at: string | null;
+}
+
+export interface MatchReelsOverview {
+  matchId: string;
+  game: GameId | null;
+  countsByMode: Record<MatchReelMode, { total: number; trusted: number }>;
+  availableModes: MatchReelMode[];
 }

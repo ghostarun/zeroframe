@@ -1,11 +1,13 @@
-import { execFile } from 'node:child_process';
+import { execFileSync, execSync, execFile } from 'node:child_process';
+import { obsConfigDir } from './obsConfigDir.js';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
 import type { ControllerContext } from '../context.js';
-import { detectPythonRuntime, resolveFfmpegTool } from './binaryResolver.js';
+import { readPythonRuntime, resolveFfmpegTool } from './binaryResolver.js';
 import { sanitizeSettingsForApi } from './security.js';
+import { isLibraryReadOnly } from '../paths.js';
 import { getAppVersion } from '../version.js';
 
 const execFileAsync = promisify(execFile);
@@ -22,6 +24,8 @@ export interface PreflightReport {
   version: string;
   checkedAt: string;
   overallReady: boolean;
+  /** v9.0.0: the first thing that still stops automatic recording, in plain words. Null when nothing does. */
+  readinessProblem: string | null;
   obsInstalled: boolean;
   obsProcessRunning: boolean;
   obsPath: string | null;
@@ -125,7 +129,7 @@ export function redactSensitiveText(input: string, extraTokens: string[] = []): 
 
   // 2. Redact secret JSON fields (including Stream LAN deck tokens & URLs)
   out = out.replace(
-    /("(?:obsWsPassword|password|secret|token|tokenHint|apiKey|api_key|webhookUrl|authorization|queueAlertNtfyUrl|queueAlertNtfyToken|queueAlertDiscordWebhookUrl|deckUrl|recommendedUrl)"\s*:\s*)"[^"]*"/gi,
+    /("(?:obsWsPassword|password|secret|token|tokenHint|apiKey|api_key|webhookUrl|authorization|queueAlertNtfyUrl|queueAlertNtfyToken|queueAlertDiscordWebhookUrl|queueAlertDiscordMention|deckUrl|recommendedUrl)"\s*:\s*)"[^"]*"/gi,
     '$1"<REDACTED>"',
   );
   // Redact Discord webhook URLs, ntfy.sh URLs, Stream LAN deck ?token= params & Bearer/Deck headers
@@ -160,7 +164,141 @@ export function redactSensitiveText(input: string, extraTokens: string[] = []): 
   return out;
 }
 
+let obsPathCache: { path: string | null; checkedAtMs: number } | null = null;
+
+/** One registry value, or null. A few ms; only used when OBS is not in a usual place. */
+/** `reg query` as text. Windows answers in its old code page, which loses letters such as ü or Д: then ask again in UTF-8. */
+function queryRegistry(args: string[]): string {
+  const opts = { windowsHide: true, timeout: 3000, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] } as const;
+  const out = execFileSync('reg', ['query', ...args], { ...opts, stdio: [...opts.stdio] });
+  if (!/[\uFFFD?]/.test(out)) return out;
+  const quoted = args.map((a) => (/\s/.test(a) ? `"${a}"` : a)).join(' ');
+  return execSync(`chcp 65001>nul & reg query ${quoted}`, { ...opts, stdio: [...opts.stdio] });
+}
+
+function readRegistryValue(key: string, name: string | null): string | null {
+  if (process.platform !== 'win32') return null;
+  try {
+    const out = queryRegistry([key, ...(name === null ? ['/ve'] : ['/v', name])]);
+    return /REG_(?:SZ|EXPAND_SZ)[ \t]+(.+?)\s*$/m.exec(out)?.[1]?.trim() || null;
+  } catch {
+    return null;
+  }
+}
+
+/** Every text value stored in one registry key. */
+function readRegistryTexts(key: string): string[] {
+  if (process.platform !== 'win32') return [];
+  try {
+    const out = queryRegistry([key]);
+    return [...out.matchAll(/REG_(?:SZ|EXPAND_SZ)[ \t]+(.+?)\s*$/gm)].map((m) => m[1]!.trim());
+  } catch {
+    return [];
+  }
+}
+
+/** Every Steam library folder (games are often on a second drive). */
+export function parseSteamLibraryFolders(vdf: string): string[] {
+  return [...vdf.matchAll(/"path"\s+"([^"]+)"/g)].map((m) => m[1]!.replace(/\\\\/g, '\\'));
+}
+
+/** The places a Windows uninstall entry points at: `"D:\Tools\obs-studio\uninstall.exe"` -> `D:\Tools\obs-studio`. */
+export function obsRootsFromUninstallValues(values: string[]): string[] {
+  const roots: string[] = [];
+  for (const value of values) {
+    const file = /[A-Za-z]:\\[^"]*?\.exe/i.exec(value)?.[0];
+    if (file) roots.push(file, path.win32.dirname(file));
+    else if (/^"?[A-Za-z]:\\/.test(value)) roots.push(value.replace(/"/g, ''));
+  }
+  return roots;
+}
+
+function obsPathFile(): string {
+  return path.join(process.env.LOCALAPPDATA || os.tmpdir(), 'ZeroFrame', 'obs-path.txt');
+}
+
+/** v9.0.0: remembers where a running OBS lives, so a portable copy is found and started next time. */
+function rememberObsPath(exePath: string): void {
+  if (!/\\obs64\.exe$/i.test(exePath) || !fs.existsSync(exePath) || findObsInUsualPlaces()) return;
+  obsPathCache = { path: exePath, checkedAtMs: Date.now() };
+  if (isLibraryReadOnly()) return;
+  try {
+    fs.mkdirSync(path.dirname(obsPathFile()), { recursive: true });
+    fs.writeFileSync(obsPathFile(), exePath, 'utf8');
+  } catch {
+    // found again the next time OBS runs
+  }
+}
+
+/** Asks Windows where the running OBS was started from. */
+export async function learnRunningObsPath(): Promise<void> {
+  if (process.platform !== 'win32') return;
+  try {
+    const { stdout } = await execFileAsync(
+      'powershell.exe',
+      ['-NoProfile', '-NonInteractive', '-Command', '[Console]::OutputEncoding = [Text.Encoding]::UTF8; (Get-Process -Name obs64 | Select-Object -First 1).Path'],
+      { timeout: 6000, windowsHide: true },
+    );
+    const exePath = String(stdout ?? '').trim();
+    if (exePath) rememberObsPath(exePath);
+  } catch {
+    // OBS runs on another PC or as administrator
+  }
+}
+
+/** v9.0.0: OBS on another drive, in a second Steam library, portable, or wherever its installer put it. */
+function findObsElsewhere(): string | null {
+  const firstIn = (roots: Array<string | null | undefined>): string | null => {
+    for (const root of roots) {
+      if (!root) continue;
+      const found = [root, path.join(root, 'bin', '64bit', 'obs64.exe')].find(
+        (p) => /obs64\.exe$/i.test(p) && fs.existsSync(p),
+      );
+      if (found) return found;
+    }
+    return null;
+  };
+  let remembered: string | null = null;
+  try {
+    remembered = fs.readFileSync(obsPathFile(), 'utf8').trim();
+  } catch {
+    // nothing remembered
+  }
+  const known =
+    firstIn([process.env.ZEROFRAME_OBS_PATH, remembered]) ??
+    firstIn(
+      ['HKLM\\SOFTWARE\\OBS Studio', 'HKLM\\SOFTWARE\\WOW6432Node\\OBS Studio', 'HKCU\\SOFTWARE\\OBS Studio'].map((key) =>
+        readRegistryValue(key, null),
+      ),
+    );
+  if (known) return known;
+  for (const hive of ['HKLM\\SOFTWARE', 'HKLM\\SOFTWARE\\WOW6432Node', 'HKCU\\SOFTWARE']) {
+    const values = readRegistryTexts(`${hive}\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\OBS Studio`);
+    const found = firstIn(obsRootsFromUninstallValues(values));
+    if (found) return found;
+  }
+  const steam = readRegistryValue('HKCU\\Software\\Valve\\Steam', 'SteamPath');
+  if (!steam) return null;
+  try {
+    const vdf = fs.readFileSync(path.join(steam, 'steamapps', 'libraryfolders.vdf'), 'utf8');
+    return firstIn(parseSteamLibraryFolders(vdf).map((lib) => path.join(lib, 'steamapps', 'common', 'OBS Studio')));
+  } catch {
+    return null; // no Steam libraries
+  }
+}
+
 export function findObsExecutablePath(): string | null {
+  const usual = findObsInUsualPlaces();
+  if (usual) return usual;
+  const age = obsPathCache ? Date.now() - obsPathCache.checkedAtMs : Infinity;
+  if (obsPathCache && age < (obsPathCache.path ? 600_000 : 60_000)) {
+    if (obsPathCache.path === null || fs.existsSync(obsPathCache.path)) return obsPathCache.path;
+  }
+  obsPathCache = { path: findObsElsewhere(), checkedAtMs: Date.now() };
+  return obsPathCache.path;
+}
+
+function findObsInUsualPlaces(): string | null {
   const candidates = [
     'C:\\Program Files\\obs-studio\\bin\\64bit\\obs64.exe',
     'C:\\Program Files (x86)\\obs-studio\\bin\\64bit\\obs64.exe',
@@ -266,7 +404,9 @@ try {
   }
 } catch {}
 
-$obsRunning = [bool](Get-Process -Name 'obs64' -ErrorAction SilentlyContinue)
+$obsProc = Get-Process -Name 'obs64' -ErrorAction SilentlyContinue | Select-Object -First 1
+$obsRunning = [bool]$obsProc
+$obsExePath = [string]$obsProc.Path
 $rtssRunning = [bool](Get-Process -Name 'RTSS' -ErrorAction SilentlyContinue)
 
 [PSCustomObject]@{
@@ -275,6 +415,7 @@ $rtssRunning = [bool](Get-Process -Name 'RTSS' -ErrorAction SilentlyContinue)
   monitors = $monitors
   gpus = $gpus
   obsProcessRunning = $obsRunning
+  obsExePath = $obsExePath
   rtssRunning = $rtssRunning
 } | ConvertTo-Json -Depth 4 -Compress
 `;
@@ -293,8 +434,10 @@ $rtssRunning = [bool](Get-Process -Name 'RTSS' -ErrorAction SilentlyContinue)
       monitors?: MonitorCheckInfo[] | MonitorCheckInfo;
       gpus?: Array<{ name: string; driverVersion: string; vramGb: number | null }>;
       obsProcessRunning?: boolean;
+      obsExePath?: string | null;
       rtssRunning?: boolean;
     };
+    if (parsed.obsExePath) rememberObsPath(parsed.obsExePath);
     const ocrLanguages = Array.isArray(parsed.ocrLanguages)
       ? parsed.ocrLanguages.map(String)
       : parsed.ocrLanguages
@@ -324,21 +467,20 @@ $rtssRunning = [bool](Get-Process -Name 'RTSS' -ErrorAction SilentlyContinue)
 
 export async function runPreflightChecks(
   ctx: ControllerContext,
-  opts?: { forceRefresh?: boolean; skipHostProbe?: boolean },
+  opts?: { forceRefresh?: boolean; skipHostProbe?: boolean; evenInGame?: boolean },
 ): Promise<PreflightReport> {
   const version = getAppVersion();
   const settings = ctx.db.getSettings();
   const backendStatus = await ctx.backend.getStatus();
-  const gameActive = ctx.gameWatcher.isGameActive();
+  const gameActive = ctx.gameWatcher.isAnyGameOpen();
 
   const ffmpeg = resolveFfmpegTool('ffmpeg');
   const ffprobe = resolveFfmpegTool('ffprobe');
-  const obsPath = findObsExecutablePath();
   const rtssPath = findRtssExecutablePath();
 
   const appData = process.env.APPDATA || '';
-  const profileIni = path.join(appData, 'obs-studio', 'basic', 'profiles', 'ZeroFrame-Competitive', 'basic.ini');
-  const scenesDir = path.join(appData, 'obs-studio', 'basic', 'scenes');
+  const profileIni = path.join(obsConfigDir(), 'basic', 'profiles', 'ZeroFrame-Competitive', 'basic.ini');
+  const scenesDir = path.join(obsConfigDir(), 'basic', 'scenes');
   const profileInstalled = Boolean(appData && fs.existsSync(profileIni));
   const ow2SceneInstalled = Boolean(appData && fs.existsSync(path.join(scenesDir, 'ZeroFrame-OW2.json')));
   const valorantSceneInstalled = Boolean(appData && fs.existsSync(path.join(scenesDir, 'ZeroFrame-Valorant.json')));
@@ -354,7 +496,7 @@ export async function runPreflightChecks(
   let obsWsEnabled: boolean | null = null;
   let obsWsPort: number | null = null;
   try {
-    const wsCfgPath = path.join(appData, 'obs-studio', 'plugin_config', 'obs-websocket', 'config.json');
+    const wsCfgPath = path.join(obsConfigDir(), 'plugin_config', 'obs-websocket', 'config.json');
     if (appData && fs.existsSync(wsCfgPath)) {
       const wsCfg = JSON.parse(fs.readFileSync(wsCfgPath, 'utf8')) as {
         server_enabled?: boolean;
@@ -368,19 +510,25 @@ export async function runPreflightChecks(
   }
 
   // Strictly skip PowerShell host probes if a competitive game is running (zero live gameplay impact)
-  const shouldProbeHost = !opts?.skipHostProbe && !gameActive;
+  const shouldProbeHost = !opts?.skipHostProbe && (!gameActive || Boolean(opts?.evenInGame));
   const hostProbe = shouldProbeHost ? await probeWindowsHostIdle(Boolean(opts?.forceRefresh)) : cachedHostProbe;
+  // After the probe: it learns where a running OBS lives.
+  const obsPath = findObsExecutablePath();
 
   const ocrLanguages = hostProbe?.ocrLanguages ?? [];
   const hasEnglish = ocrLanguages.some((l) => /^en(-|$)/i.test(l));
   const ocrAvailable = Boolean(hostProbe?.ocrAvailable);
   const ocrFallbackNote = !hostProbe
     ? gameActive
-      ? 'Paused check while a game is running (manual F8/F9/F10 capture always works).'
-      : 'Windows OCR probe pending — manual F8/F9/F10 clipping still works.'
+      ? 'Paused check while a game is running (saving clips and recording by hand always work).'
+      : 'Windows OCR probe pending — saving clips by hand still works.'
     : hasEnglish
       ? `Windows OCR ready (${ocrLanguages.slice(0, 3).join(', ')}) for automatic match & map detection.`
-      : 'English Windows OCR pack not found — match auto-detect falls back gracefully to manual F9 record & F8 instant clips.';
+      : ocrAvailable
+        ? `Windows can read ${ocrLanguages.slice(0, 3).join(', ')} but not English. Matches are found when the game itself is set to English; adding the English language pack in Windows makes it reliable.`
+        : 'Windows cannot read text from the screen on this PC, so Overwatch 2 and THE FINALS matches cannot be found by themselves. ZeroFrame then records the whole session. To fix it: Windows Settings > Time & language > Language > add English (United States).';
+  /** Null while unknown: a check that did not run is neither good nor bad. */
+  const ocrProblem = hostProbe && !ocrAvailable ? ocrFallbackNote : null;
 
   const monitors = hostProbe?.monitors ?? [];
   const primary = monitors.find((m) => m.primary) ?? monitors[0] ?? null;
@@ -395,7 +543,10 @@ export async function runPreflightChecks(
         ? `${primary.width}×${primary.height} @ ${primary.dpiScalePct}% DPI (${monitors.length} display${monitors.length === 1 ? '' : 's'}).`
         : 'Display check paused while gaming; WGC capture adapts automatically.';
 
-  const py = detectPythonRuntime(Boolean(opts?.forceRefresh));
+  const py = await readPythonRuntime({
+    forceRefresh: Boolean(opts?.forceRefresh),
+    lastKnownOnly: gameActive && !opts?.evenInGame,
+  });
 
   // Read desktop-prefs.json to confirm GameBoost opt-in status
   let gameBoostEnabled = false;
@@ -417,10 +568,21 @@ export async function runPreflightChecks(
       ? 'RTSS is installed but not running — click Launch RTSS for exact hardware FPS telemetry (optional).'
       : 'Optional — ZeroFrame clips & records 100% without RTSS. Install MSI Afterburner / RTSS only if you want live 1% low FPS metrics.';
 
+  const readinessProblem = !obsPath && !backendStatus.connected
+    ? 'OBS Studio is not installed (or not found). ZeroFrame records with it.'
+    : !backendStatus.connected
+      ? 'OBS is not connected. Start OBS.'
+      : !allInstalled
+        ? 'OBS is connected. Step 2 of the setup guide adds the best quality and separate sound tracks.'
+        : !ffmpeg.available
+          ? 'FFmpeg is missing. Install ZeroFrame again.'
+          : ocrProblem;
+
   return {
     version,
     checkedAt: new Date().toISOString(),
-    overallReady: Boolean(backendStatus.connected && allInstalled && ffmpeg.available),
+    overallReady: readinessProblem === null,
+    readinessProblem,
     obsInstalled: Boolean(obsPath || backendStatus.connected),
     obsProcessRunning: Boolean(backendStatus.connected || hostProbe?.obsProcessRunning),
     obsPath,
@@ -477,6 +639,7 @@ export async function runPreflightChecks(
           ? 'window_capture_wgc'
           : 'game_capture';
       const usesHook = activeMethod === 'game_capture';
+      const ow2Method = activeGame === 'overwatch2' ? activeMethod : ('game_capture' as const);
       return {
         policy: usesHook ? ('game_capture_hook' as const) : ('wgc_only' as const),
         activeGame,
@@ -485,13 +648,13 @@ export async function runPreflightChecks(
         memoryHooks: false as const,
         gameBoostDefaultOff: !gameBoostEnabled,
         perGameCapture: {
-          overwatch2: activeGame === 'overwatch2' ? activeMethod : ('game_capture' as const),
+          overwatch2: ow2Method,
           valorant: 'window_capture_wgc' as const,
           the_finals: 'window_capture_wgc' as const,
         },
-        badge: usesHook
-          ? 'OW2: OBS Game Capture Hook · Valorant & THE FINALS: WGC-Only'
-          : 'Valorant & THE FINALS: WGC-Only (Zero DLL Hook)',
+        badge: `Overwatch 2: ${
+          ow2Method === 'game_capture' ? 'OBS Game Capture' : 'Windows Graphics Capture'
+        } · Valorant and THE FINALS: Windows Graphics Capture`,
       };
     })(),
     optionalScanners: {

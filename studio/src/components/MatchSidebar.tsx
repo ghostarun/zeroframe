@@ -1,6 +1,10 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
+import { GAME_NAMES, gameName, gameShortName, matchName } from '../utils/gameNames';
+import { boardTimeText, kdaText } from '../utils/matchStatsText';
+import { MATCH_TYPE_CHOICES, matchTypeLabel, modeAndTypeLabel } from '../utils/matchType';
 import {
   ArrowLeft,
+  BarChart3,
   Check,
   CheckSquare,
   ChevronLeft,
@@ -11,6 +15,7 @@ import {
   Pin,
   RefreshCw,
   Search,
+  Skull,
   Sparkles,
   Star,
   Trash2,
@@ -20,6 +25,8 @@ import {
 import type {
   ClipRecord,
   GameId,
+  HeroPlayed,
+  MatchStats,
   MatchFilterKey,
   MatchSortKey,
   MatchSummary,
@@ -29,8 +36,151 @@ import type {
   TheFinalsMapEntry,
   ValorantMapEntry,
 } from '../types';
+import { resolveGameTheme, type GameTheme } from '../games/gameThemes';
+import { updateMatchMeta } from '../api';
+import { GameEmblem } from './GameEmblem';
+
+/** Optional enrichment fields a match row may carry (camelCase or controller snake_case). */
+type MatchEnrichment = {
+  heroOrAgent?: string | null;
+  hero_or_agent?: string | null;
+  scoreSummary?: string | null;
+  score_summary?: string | null;
+};
+
+function readMatchPills(match: MatchSummary): { heroOrAgent: string | null; scoreSummary: string | null } {
+  const m = match as MatchSummary & MatchEnrichment;
+  const hero = (m.heroOrAgent ?? m.hero_or_agent ?? '').toString().trim();
+  const score = (m.scoreSummary ?? m.score_summary ?? '').toString().trim();
+  return { heroOrAgent: hero || null, scoreSummary: score || null };
+}
+
+type MatchPills = { heroOrAgent: string | null; scoreSummary: string | null };
+
+/**
+ * Normalise a typed score (`13-11`, `13 : 11`, `2–1`) to `a-b`. Empty → null (clear).
+ * Returns `undefined` when the input isn't a recognisable score.
+ */
+function normalizeScoreSummary(raw: string): string | null | undefined {
+  const s = raw.trim();
+  if (!s) return null;
+  const m = /^(\d{1,3})\s*[-–—:/]\s*(\d{1,3})$/.exec(s);
+  if (!m) return undefined;
+  return `${Number(m[1])}-${Number(m[2])}`;
+}
+
+const HERO_SEG_COLORS = ['var(--accent)', 'var(--mint)', '#38bdf8', 'var(--amber)', '#c4a8ed', '#f472b6'] as const;
+
+function fmtCompactStat(n: number): string {
+  if (!Number.isFinite(n)) return '0';
+  if (Math.abs(n) >= 1000) {
+    const k = n / 1000;
+    return `${k >= 10 ? Math.round(k) : k.toFixed(1).replace(/\.0$/, '')}k`;
+  }
+  return String(Math.round(n));
+}
+
+function getSortedHeroes(heroes?: HeroPlayed[] | null): HeroPlayed[] {
+  if (!Array.isArray(heroes) || heroes.length === 0) return [];
+  return [...heroes].filter((h) => h && h.hero).sort((a, b) => (b.pct || 0) - (a.pct || 0));
+}
+
+function formatHeroesTooltip(heroes: HeroPlayed[]): string {
+  return heroes.map((h) => `${h.hero} ${Math.round(h.pct)}%`).join(' · ');
+}
+
+function buildStatPills(
+  game: GameId,
+  stats?: MatchStats | null,
+): Array<{ text: string; title: string; strong?: boolean }> {
+  const s = stats?.playerStats;
+  if (!s) return [];
+  const pills: Array<{ text: string; title: string; strong?: boolean }> = [];
+  const kda = kdaText(game, s, ' / ');
+  if (kda) pills.push({ ...kda, strong: true });
+  if (s.dmg != null && s.dmg > 0) pills.push({ text: `${fmtCompactStat(s.dmg)} DMG`, title: 'Damage' });
+  if (s.h != null && s.h > 0) pills.push({ text: `${fmtCompactStat(s.h)} H`, title: 'Healing' });
+  if (s.mit != null && s.mit > 0) pills.push({ text: `${fmtCompactStat(s.mit)} MIT`, title: 'Mitigated' });
+  if (s.acs != null && s.acs > 0) pills.push({ text: `${Math.round(s.acs)} ACS`, title: 'Average Combat Score' });
+  const boardTime = pills.length > 0 ? boardTimeText(stats) : null;
+  if (boardTime) pills.push({ text: boardTime, title: 'These are the numbers of the last scoreboard you opened' });
+  return pills;
+}
+
+function HeroPill({ theme, value, extraCount = 0, title }: { theme: GameTheme; value: string; extraCount?: number; title?: string }) {
+  return (
+    <span
+      title={title ?? `${theme.rosterLabel}: ${value}`}
+      style={{
+        display: 'inline-flex',
+        alignItems: 'center',
+        gap: 3,
+        minWidth: 0,
+        maxWidth: '100%',
+      }}
+    >
+      <span
+        style={{
+          fontSize: 11,
+          fontWeight: 650,
+          padding: '1px 6px',
+          borderRadius: 999,
+          background: theme.accentSoft,
+          border: `1px solid ${theme.accent}55`,
+          color: theme.accent,
+          whiteSpace: 'nowrap',
+          maxWidth: 104,
+          overflow: 'hidden',
+          textOverflow: 'ellipsis',
+        }}
+      >
+        {value}
+      </span>
+      {extraCount > 0 && (
+        <span
+          className="mono"
+          style={{
+            flex: 'none',
+            fontSize: 11,
+            fontWeight: 700,
+            padding: '1px 4px',
+            borderRadius: 999,
+            background: 'var(--surface-2)',
+            border: '1px solid var(--border)',
+            color: 'var(--ink-muted)',
+            whiteSpace: 'nowrap',
+          }}
+        >
+          +{extraCount}
+        </span>
+      )}
+    </span>
+  );
+}
+
+function ScorePill({ value }: { value: string }) {
+  return (
+    <span
+      className="mono"
+      title="Score summary"
+      style={{
+        fontSize: 11,
+        padding: '1px 6px',
+        borderRadius: 999,
+        background: 'rgba(255,255,255,0.05)',
+        border: '1px solid var(--border)',
+        color: 'var(--ink-muted)',
+        whiteSpace: 'nowrap',
+      }}
+    >
+      {value}
+    </span>
+  );
+}
 
 interface MatchSidebarProps {
+  /** No pictures are made while the player is in the game; missing ones are asked for again afterwards. */
+  previewsPaused: boolean;
   mode?: SessionsViewMode;
   onModeChange?: (mode: SessionsViewMode) => void;
   matches: MatchSummary[];
@@ -45,6 +195,7 @@ interface MatchSidebarProps {
   search: string;
   storage: StorageQuotaStatus | null;
   scanningFolder: boolean;
+  libraryReadOnly?: boolean;
   analyzingMatchId?: string | null;
   onSortChange: (sort: MatchSortKey) => void;
   onFilterChange: (filter: MatchFilterKey) => void;
@@ -55,9 +206,19 @@ interface MatchSidebarProps {
   onToggleFavoriteClip?: (clip: ClipRecord) => Promise<void>;
   onRenameClip?: (clip: ClipRecord, newTitle: string) => Promise<void>;
   onDeleteClip?: (clip: ClipRecord) => Promise<void>;
-  onDeleteMatch?: (match: MatchSummary) => Promise<void>;
-  onBulkDeleteMatches?: (matchIds: string[]) => Promise<void>;
-  onBulkDeleteClips?: (clipIds: string[]) => Promise<void>;
+  /** True when the match was deleted, false when the player cancelled or the server refused. */
+  onDeleteMatch?: (match: MatchSummary) => Promise<boolean>;
+  onBulkDeleteMatches?: (matchIds: string[]) => Promise<boolean>;
+  onBulkDeleteClips?: (clipIds: string[]) => Promise<boolean>;
+  /** False until the first answer about the list arrived. */
+  loaded?: boolean;
+  loadError?: string | null;
+  onRetryLoad?: () => void;
+  /** Null when the server does not say how many there are. */
+  totalMatches?: number | null;
+  hasMore?: boolean;
+  loadingMore?: boolean;
+  onLoadMore?: () => void;
   onBulkAutoRename?: (opts: {
     clipIds?: string[];
     matchIds?: string[];
@@ -69,14 +230,26 @@ interface MatchSidebarProps {
     mapName: string | null,
     gameMode: string | null,
     result?: string | null,
+    matchType?: string | null,
   ) => Promise<void>;
   onSaveMatchNotes?: (matchId: string, notes: string) => Promise<void>;
+  /**
+   * Persist Hero/Agent/Build + score. Defaults to `updateMatchMeta` (PATCH /api/matches/:id/meta).
+   * The sidebar applies the change optimistically and reverts on failure.
+   */
+  onUpdateMatchMeta?: (
+    matchId: string,
+    meta: { heroOrAgent?: string | null; scoreSummary?: string | null },
+  ) => Promise<unknown>;
   onBuildMatchReel: (match: MatchSummary) => void;
+  onOpenDeathReel?: (match: MatchSummary) => void;
+  onOpenWeeklyRecap?: () => void;
   onAnalyzeMatch?: (match: MatchSummary) => void;
   onLabelLibrary?: () => void;
   labelingLibrary?: boolean;
   onScanFolder: () => void;
   onOpenFolder: () => void;
+  onOpenStorage?: () => void;
 }
 
 function formatClockTime(iso: string): string {
@@ -106,22 +279,6 @@ function formatDateBucket(iso: string): string {
   return d.toLocaleDateString([], { day: 'numeric', month: 'short' });
 }
 
-function formatGameName(game: string): string {
-  if (game === 'overwatch2') return 'Overwatch 2';
-  if (game === 'valorant') return 'Valorant';
-  if (game === 'the_finals') return 'THE FINALS';
-  if (game === 'marvel_rivals') return 'Marvel Rivals';
-  return 'PC Capture';
-}
-
-function formatGameShort(game: string): string {
-  if (game === 'overwatch2') return 'OW2';
-  if (game === 'valorant') return 'VAL';
-  if (game === 'the_finals') return 'FINALS';
-  if (game === 'marvel_rivals') return 'MR';
-  return 'PC';
-}
-
 function isReplayOnlyMatch(match: MatchSummary): boolean {
   return match.clips.length > 0 && match.clips.every((c) => c.source_type === 'replay');
 }
@@ -130,15 +287,10 @@ function formatUniformMatchTitle(match: MatchSummary): { text: string; unlabeled
   if (match.map_name && match.map_name.trim()) {
     return { text: match.map_name.trim(), unlabeled: false };
   }
-  if (isReplayOnlyMatch(match)) {
-    return {
-      text: match.clips.length === 1 ? 'Quick Replay' : `Quick Clips (${match.clips.length})`,
-      unlabeled: true,
-    };
+  if (isReplayOnlyMatch(match) && match.clips.length > 1) {
+    return { text: `Saved clips (${match.clips.length})`, unlabeled: true };
   }
-  const durMin = Math.max(1, Math.round((match.duration_sec || 0) / 60));
-  const durLabel = (match.duration_sec || 0) < 90 ? `${Math.max(1, Math.round(match.duration_sec || 0))}s` : `${durMin} min`;
-  return { text: `${formatGameName(match.game)} · ${durLabel}`, unlabeled: true };
+  return { text: matchName(match), unlabeled: true };
 }
 
 function formatResultBadge(match: MatchSummary): { label: string; cls: string } | null {
@@ -162,15 +314,15 @@ function formatChildLabel(clip: ClipRecord, index: number, totalSegments: number
     return t;
   }
   if (clip.source_type === 'segment') {
-    return totalSegments <= 1 ? 'Full Match Recording' : `Match Segment ${index + 1}`;
+    return totalSegments <= 1 ? 'Whole match' : `Part ${index + 1} of the match`;
   }
-  if (/laugh/i.test(t)) return 'Laugh Clip';
-  if (/rage/i.test(t)) return 'Rage Clip';
-  if (/hype/i.test(t)) return 'Hype Clip';
-  return 'F8 Replay';
+  if (/laugh/i.test(t)) return 'Laugh';
+  if (/rage/i.test(t)) return 'Rage';
+  if (/hype/i.test(t)) return 'Hype';
+  return 'Saved clip';
 }
 
-const OW2_MODES = ['escort', 'hybrid', 'control', 'push', 'flashpoint', 'clash'] as const;
+const OW2_MODES = ['escort', 'hybrid', 'control', 'push', 'flashpoint', 'clash', 'stadium'] as const;
 const VALORANT_MODES = [
   'competitive',
   'unrated',
@@ -193,11 +345,15 @@ const THE_FINALS_MODES = [
   'custom',
 ] as const;
 
+/** Always in the game filter. Other games are only there when they have recordings. */
+const SUPPORTED_GAMES: readonly GameId[] = ['overwatch2', 'valorant', 'the_finals'];
+
 export function MatchSidebar(props: MatchSidebarProps) {
   const [focusedMatchId, setFocusedMatchId] = useState<string | null>(null);
   const [editingMeta, setEditingMeta] = useState(false);
   const [draftMap, setDraftMap] = useState('');
   const [draftMode, setDraftMode] = useState('');
+  const [draftType, setDraftType] = useState('');
   const [draftResult, setDraftResult] = useState('');
   const [savingMeta, setSavingMeta] = useState(false);
   const [draftNotes, setDraftNotes] = useState('');
@@ -208,6 +364,45 @@ export function MatchSidebar(props: MatchSidebarProps) {
   const [renamingClipId, setRenamingClipId] = useState<string | null>(null);
   const [draftClipTitle, setDraftClipTitle] = useState('');
   const [failedThumbs, setFailedThumbs] = useState<Record<string, boolean>>({});
+  useEffect(() => {
+    if (!props.previewsPaused) setFailedThumbs({});
+  }, [props.previewsPaused]);
+
+  // 1-click Hero/Agent/Build + Score picker (optimistic overrides until props catch up)
+  const [metaOverrides, setMetaOverrides] = useState<Record<string, MatchPills>>({});
+  const [scoreDraft, setScoreDraft] = useState<{ matchId: string; value: string } | null>(null);
+  const [metaError, setMetaError] = useState<{ matchId: string; message: string } | null>(null);
+
+  const pillsFor = (match: MatchSummary): MatchPills => metaOverrides[match.id] ?? readMatchPills(match);
+
+  const commitMatchMeta = async (
+    match: MatchSummary,
+    patch: { heroOrAgent?: string | null; scoreSummary?: string | null },
+  ) => {
+    const before = pillsFor(match);
+    const priorOverride = metaOverrides[match.id];
+    const next: MatchPills = {
+      heroOrAgent: patch.heroOrAgent !== undefined ? patch.heroOrAgent : before.heroOrAgent,
+      scoreSummary: patch.scoreSummary !== undefined ? patch.scoreSummary : before.scoreSummary,
+    };
+    if (next.heroOrAgent === before.heroOrAgent && next.scoreSummary === before.scoreSummary) return;
+    setMetaError(null);
+    setMetaOverrides((prev) => ({ ...prev, [match.id]: next }));
+    try {
+      await (props.onUpdateMatchMeta ?? updateMatchMeta)(match.id, patch);
+    } catch (err) {
+      setMetaOverrides((prev) => {
+        const copy = { ...prev };
+        if (priorOverride) copy[match.id] = priorOverride;
+        else delete copy[match.id];
+        return copy;
+      });
+      setMetaError({
+        matchId: match.id,
+        message: err instanceof Error ? err.message : 'The match details could not be saved.',
+      });
+    }
+  };
 
   // Multi-select state for BOTH Layer 1 (matches) and Layer 2 (clips)
   const [matchSelectMode, setMatchSelectMode] = useState(false);
@@ -252,7 +447,7 @@ export function MatchSidebar(props: MatchSidebarProps) {
     const out: Array<{ label: string | null; items: MatchSummary[] }> = [];
     const byKey = new Map<string, MatchSummary[]>();
     for (const m of props.matches) {
-      const key = `${formatDateBucket(m.started_at)}  ·  ${formatGameName(m.game)}`;
+      const key = `${formatDateBucket(m.started_at)}  ·  ${gameName(m.game)}`;
       let list = byKey.get(key);
       if (!list) {
         list = [];
@@ -284,6 +479,7 @@ export function MatchSidebar(props: MatchSidebarProps) {
   const openEditor = (match: MatchSummary) => {
     setDraftMap(match.map_name ?? '');
     setDraftMode(match.game_mode ?? '');
+    setDraftType(match.queue_type ?? '');
     setDraftResult(match.result ?? '');
     setEditingMeta(true);
   };
@@ -296,6 +492,7 @@ export function MatchSidebar(props: MatchSidebarProps) {
         draftMap.trim() || null,
         draftMode.trim() || null,
         draftResult.trim() || null,
+        draftType || null,
       );
       setEditingMeta(false);
     } finally {
@@ -315,7 +512,75 @@ export function MatchSidebar(props: MatchSidebarProps) {
     setRenamingClipId(null);
   };
 
-  const quotaPct = props.storage ? Math.min(100, Math.round(props.storage.usagePercent)) : 0;
+  const storage = props.storage;
+  const quotaPct = storage ? Math.min(100, Math.round(storage.usagePercent)) : 0;
+  const isOverQuota = storage ? storage.usedGb > storage.maxStorageGb : false;
+  const overQuotaGb = storage ? Math.max(0, storage.usedGb - storage.maxStorageGb) : 0;
+
+  const renderStorageFooter = () => {
+    if (!storage) return null;
+    return (
+      <button
+        type="button"
+        className="zf-sidebar-footer"
+        onClick={() => props.onOpenStorage?.()}
+        aria-label={
+          isOverQuota
+            ? `Storage ${storage.usedGb.toFixed(1)} of ${storage.maxStorageGb} GB, ${overQuotaGb.toFixed(1)} GB over the limit. Click to free space.`
+            : `Storage ${storage.usedGb.toFixed(1)} of ${storage.maxStorageGb} GB. Click to see what fills it.`
+        }
+        title={
+          isOverQuota
+            ? `+${overQuotaGb.toFixed(1)} GB over the limit. Click to free space.`
+            : 'Click to see what fills it'
+        }
+        style={{
+          width: '100%',
+          display: 'block',
+          textAlign: 'left',
+          borderLeft: 0,
+          borderRight: 0,
+          borderBottom: 0,
+          fontFamily: 'inherit',
+          fontSize: 11,
+          color: 'var(--ink-muted)',
+          cursor: 'pointer',
+        }}
+      >
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6 }}>
+          <span>Storage</span>
+          <span
+            className="mono"
+            style={isOverQuota ? { color: 'var(--amber, #f59e0b)', fontWeight: 600 } : undefined}
+          >
+            {storage.usedGb.toFixed(1)} / {storage.maxStorageGb} GB
+          </span>
+        </div>
+        <div className="zf-quota-bar">
+          <div
+            className={`zf-quota-fill ${quotaPct >= 82 && !isOverQuota ? 'warn' : ''}`}
+            style={{
+              width: `${isOverQuota ? 100 : quotaPct}%`,
+              ...(isOverQuota ? { background: 'var(--amber, #f59e0b)' } : {}),
+            }}
+          />
+        </div>
+        {isOverQuota && (
+          <div
+            className="mono"
+            style={{
+              marginTop: 5,
+              fontSize: 11,
+              fontWeight: 600,
+              color: 'var(--amber, #f59e0b)',
+            }}
+          >
+            +{overQuotaGb.toFixed(1)} GB over · Manage
+          </div>
+        )}
+      </button>
+    );
+  };
 
   // ============================================================================
   // LEVEL 2: FOCUSED MATCH VIEW — Exclusively shows ONE match + its clips
@@ -323,14 +588,28 @@ export function MatchSidebar(props: MatchSidebarProps) {
   if (focusedMatch) {
     const titleInfo = formatUniformMatchTitle(focusedMatch);
     const resBadge = formatResultBadge(focusedMatch);
-    const modeLabel = focusedMatch.game_mode
-      ? formatModeLabel(focusedMatch.game_mode)
-      : isReplayOnlyMatch(focusedMatch)
-        ? 'Replays'
-        : 'Full Match';
+    const modeLabel =
+      modeAndTypeLabel(focusedMatch) ?? (isReplayOnlyMatch(focusedMatch) ? 'Replays' : 'Full Match');
     const totalSegments = focusedMatch.clips.filter((c) => c.source_type === 'segment').length;
     const activeClip =
       focusedMatch.clips.find((c) => c.id === props.selectedClipId) ?? focusedMatch.clips[0] ?? null;
+    const focusTheme = resolveGameTheme(focusedMatch.game);
+    const focusPills = pillsFor(focusedMatch);
+    const scoreValue =
+      scoreDraft?.matchId === focusedMatch.id ? scoreDraft.value : (focusPills.scoreSummary ?? '');
+    const scoreInvalid = scoreDraft?.matchId === focusedMatch.id && normalizeScoreSummary(scoreDraft.value) === undefined;
+    const commitScore = () => {
+      if (scoreDraft?.matchId !== focusedMatch.id) return;
+      const normalized = normalizeScoreSummary(scoreDraft.value);
+      if (normalized === undefined) return; // keep the draft visible + flagged until fixed
+      setScoreDraft(null);
+      void commitMatchMeta(focusedMatch, { scoreSummary: normalized });
+    };
+    // Keep a hero/agent that isn't in the static roster (e.g. OCR-detected new hero) selectable.
+    const rosterOptions =
+      focusPills.heroOrAgent && !focusTheme.roster.includes(focusPills.heroOrAgent)
+        ? [focusPills.heroOrAgent, ...focusTheme.roster]
+        : focusTheme.roster;
 
     return (
       <aside className="zf-sidebar" aria-label="Focused Match">
@@ -349,7 +628,7 @@ export function MatchSidebar(props: MatchSidebarProps) {
               All Sessions
             </button>
             <div style={{ display: 'inline-flex', alignItems: 'center', gap: 2 }}>
-              <span className="mono" style={{ fontSize: 10.5, color: 'var(--ink-dim)', marginRight: 4 }}>
+              <span className="mono" style={{ fontSize: 11, color: 'var(--ink-dim)', marginRight: 4 }}>
                 {focusedIndex + 1}/{props.matches.length}
               </span>
               <button
@@ -394,12 +673,16 @@ export function MatchSidebar(props: MatchSidebarProps) {
                     type="button"
                     className="zf-clip-icon-btn danger"
                     title={
-                      focusedMatch.clip_count <= 1
-                        ? 'Delete clip from library and disk'
-                        : `Delete match and all ${focusedMatch.clip_count} clips from library and disk`
+                      props.libraryReadOnly
+                        ? 'Remove from this library (the video file stays on the disk)'
+                        : focusedMatch.clip_count <= 1
+                          ? 'Delete this clip'
+                          : `Delete this match with ${focusedMatch.clip_count === 1 ? 'its recording' : `all ${focusedMatch.clip_count} recordings`}`
                     }
                     onClick={() =>
-                      void props.onDeleteMatch?.(focusedMatch).then(() => setFocusedMatchId(null))
+                      void props.onDeleteMatch?.(focusedMatch).then((deleted) => {
+                        if (deleted) setFocusedMatchId(null);
+                      })
                     }
                   >
                     <Trash2 size={12} />
@@ -408,14 +691,221 @@ export function MatchSidebar(props: MatchSidebarProps) {
               </div>
             </div>
 
+            {(() => {
+            const focusStats = focusedMatch.matchStats ?? null;
+            const focusHeroes = getSortedHeroes(focusStats?.heroesPlayed);
+            const focusStatPills = buildStatPills(focusedMatch.game, focusStats);
+            const focusGameplaySec =
+              focusedMatch.gameplayDurationSec != null && focusedMatch.gameplayDurationSec > 0
+                ? focusedMatch.gameplayDurationSec
+                : null;
+            const hasFocusSummary =
+              focusHeroes.length > 0 || focusStatPills.length > 0 || (focusStats?.perks?.length ?? 0) > 0;
+            const lengths = [
+              focusGameplaySec != null ? `Match ${formatDuration(focusGameplaySec)}` : '',
+              `Whole recording ${formatDuration(focusedMatch.duration_sec)}`,
+              (focusStats?.matchClockSec ?? 0) > 0 ? `Match clock in the game ${formatDuration(focusStats!.matchClockSec!)}` : '',
+            ]
+              .filter(Boolean)
+              .join(' · ');
+            const focusTooltip = focusHeroes.length > 0 ? formatHeroesTooltip(focusHeroes) : undefined;
+            return (
+              <>
             <div className="zf-match-badges-row" style={{ flexWrap: 'wrap' }}>
-              <span className="zf-result-pill clips">{formatGameShort(focusedMatch.game)}</span>
+              <span
+                className="zf-result-pill clips"
+                style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}
+              >
+                <GameEmblem game={focusedMatch.game} size={14} />
+                {gameShortName(focusedMatch.game)}
+              </span>
               {resBadge && <span className={`zf-result-pill ${resBadge.cls}`}>{resBadge.label}</span>}
+              {focusPills.heroOrAgent && (
+                <HeroPill
+                  theme={focusTheme}
+                  value={focusPills.heroOrAgent}
+                  extraCount={focusHeroes.filter((h) => h.hero !== focusPills.heroOrAgent).length}
+                  title={focusTooltip}
+                />
+              )}
+              {!focusPills.heroOrAgent && focusHeroes.length > 0 && (
+                <HeroPill
+                  theme={focusTheme}
+                  value={focusHeroes[0]!.hero}
+                  extraCount={focusHeroes.length > 1 ? focusHeroes.length - 1 : 0}
+                  title={focusTooltip}
+                />
+              )}
+              {focusPills.scoreSummary && <ScorePill value={focusPills.scoreSummary} />}
               <span className="zf-mode-tag">{modeLabel}</span>
-              <span className="zf-match-time mono">
-                {formatDuration(focusedMatch.duration_sec)} · {formatClockTime(focusedMatch.started_at)}
+              <span className="zf-match-time mono" title={lengths}>
+                {formatClockTime(focusedMatch.started_at)} · {formatDuration(focusGameplaySec ?? focusedMatch.duration_sec)}
               </span>
             </div>
+
+            {hasFocusSummary && (
+              <div
+                style={{
+                  marginTop: 6,
+                  padding: '6px 8px',
+                  borderRadius: 8,
+                  background: 'var(--surface-2)',
+                  border: '1px solid var(--border)',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: 6,
+                }}
+              >
+                {focusHeroes.length > 0 && (
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+                    <div
+                      title={focusTooltip}
+                      style={{
+                        display: 'flex',
+                        height: 6,
+                        borderRadius: 999,
+                        overflow: 'hidden',
+                        background: 'rgba(255,255,255,0.06)',
+                        border: '1px solid var(--border)',
+                      }}
+                    >
+                      {focusHeroes.map((h, i) => (
+                        <div
+                          key={`${h.hero}_${i}`}
+                          title={`${h.hero} ${Math.round(h.pct)}% · ${formatDuration(h.durationSec)}`}
+                          style={{
+                            flex: Math.max(h.pct || 0, 1),
+                            background: i === 0 ? focusTheme.accent : HERO_SEG_COLORS[i % HERO_SEG_COLORS.length],
+                            borderLeft: i > 0 ? '1px solid rgba(0,0,0,0.45)' : undefined,
+                            minWidth: 4,
+                          }}
+                        />
+                      ))}
+                    </div>
+                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: '3px 8px', fontSize: 11, color: 'var(--ink-muted)' }}>
+                      {focusHeroes.map((h, i) => (
+                        <span key={`${h.hero}_lbl_${i}`} style={{ display: 'inline-flex', alignItems: 'center', gap: 4, whiteSpace: 'nowrap' }}>
+                          <span
+                            style={{
+                              width: 6,
+                              height: 6,
+                              borderRadius: 999,
+                              background: i === 0 ? focusTheme.accent : HERO_SEG_COLORS[i % HERO_SEG_COLORS.length],
+                            }}
+                          />
+                          <span style={{ color: 'var(--ink)' }}>{h.hero}</span>
+                          <span className="mono">{Math.round(h.pct)}%</span>
+                        </span>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4, alignItems: 'center' }}>
+                  {focusStatPills.map((p) => (
+                    <span
+                      key={p.title}
+                      className="mono"
+                      title={p.title}
+                      style={{
+                        fontSize: 11,
+                        fontWeight: p.strong ? 700 : 500,
+                        padding: '1px 6px',
+                        borderRadius: 999,
+                        background: p.strong ? 'rgba(255,255,255,0.08)' : 'rgba(255,255,255,0.03)',
+                        border: '1px solid var(--border)',
+                        color: p.strong ? 'var(--ink)' : 'var(--ink-muted)',
+                        whiteSpace: 'nowrap',
+                      }}
+                    >
+                      {p.text}
+                    </span>
+                  ))}
+
+                  {focusStats?.perks && focusStats.perks.length > 0 && (
+                    <span
+                      title={`Perks: ${focusStats.perks.join(' · ')}`}
+                      style={{
+                        fontSize: 11,
+                        padding: '1px 6px',
+                        borderRadius: 999,
+                        border: '1px solid var(--border)',
+                        color: 'var(--amber)',
+                        whiteSpace: 'nowrap',
+                      }}
+                    >
+                      {focusStats.perks.length} perk{focusStats.perks.length === 1 ? '' : 's'}
+                    </span>
+                  )}
+                </div>
+              </div>
+            )}
+              </>
+            );
+            })()}
+
+            <div
+              className="zf-match-meta-picker"
+              style={{ display: 'flex', alignItems: 'center', gap: 5, marginTop: 6 }}
+            >
+              {rosterOptions.length > 0 && (
+                <select
+                  className="zf-select"
+                  aria-label={focusTheme.rosterLabel}
+                  title={`${focusTheme.rosterLabel} played this match`}
+                  style={{
+                    flex: 1,
+                    minWidth: 0,
+                    fontSize: 11,
+                    padding: '2px 5px',
+                    borderColor: focusPills.heroOrAgent ? `${focusTheme.accent}77` : undefined,
+                  }}
+                  value={focusPills.heroOrAgent ?? ''}
+                  onChange={(e) =>
+                    void commitMatchMeta(focusedMatch, { heroOrAgent: e.target.value || null })
+                  }
+                >
+                  <option value="">{focusTheme.rosterLabel}…</option>
+                  {rosterOptions.map((name) => (
+                    <option key={name} value={name}>
+                      {name}
+                    </option>
+                  ))}
+                </select>
+              )}
+              <input
+                type="text"
+                inputMode="numeric"
+                className="zf-input mono"
+                aria-label="Score"
+                aria-invalid={scoreInvalid || undefined}
+                placeholder={focusTheme.id === 'valorant' ? '13-11' : '2-1'}
+                title={scoreInvalid ? 'Use a score like 13-11 or 2-1' : 'Score (Enter saves it)'}
+                maxLength={9}
+                style={{
+                  width: 62,
+                  fontSize: 11,
+                  padding: '2px 6px',
+                  borderColor: scoreInvalid ? 'var(--danger, #ef4444)' : undefined,
+                }}
+                value={scoreValue}
+                onChange={(e) => setScoreDraft({ matchId: focusedMatch.id, value: e.target.value })}
+                onBlur={commitScore}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') {
+                    e.preventDefault();
+                    commitScore();
+                  } else if (e.key === 'Escape') {
+                    setScoreDraft(null);
+                  }
+                }}
+              />
+            </div>
+            {metaError?.matchId === focusedMatch.id && (
+              <span role="alert" style={{ fontSize: 11, color: 'var(--danger, #ef4444)' }}>
+                {metaError.message}
+              </span>
+            )}
 
             {editingMeta && (
               <div className="zf-map-editor">
@@ -436,6 +926,7 @@ export function MatchSidebar(props: MatchSidebarProps) {
                         ? 'Arena (Monaco, Seoul, Kyoto…)'
                         : "Map (King's Row, Suravasa…)"
                   }
+                  aria-label="Map"
                   value={draftMap}
                   onChange={(e) => {
                     const val = e.target.value;
@@ -457,6 +948,7 @@ export function MatchSidebar(props: MatchSidebarProps) {
                   <select
                     className="zf-select"
                     style={{ flex: 1 }}
+                    aria-label="Mode"
                     value={draftMode}
                     onChange={(e) => setDraftMode(e.target.value)}
                   >
@@ -475,6 +967,7 @@ export function MatchSidebar(props: MatchSidebarProps) {
                   <select
                     className="zf-select"
                     style={{ width: 82 }}
+                    aria-label="Result"
                     value={draftResult}
                     onChange={(e) => setDraftResult(e.target.value)}
                   >
@@ -484,6 +977,24 @@ export function MatchSidebar(props: MatchSidebarProps) {
                     <option value="draw">Draw</option>
                   </select>
                 </div>
+                {focusedMatch.game !== 'valorant' && (
+                  <div className="zf-map-editor-row">
+                    <select
+                      className="zf-select"
+                      style={{ flex: 1 }}
+                      aria-label="Match type"
+                      value={draftType}
+                      onChange={(e) => setDraftType(e.target.value)}
+                    >
+                      <option value="">Competitive or quick play? (not known)</option>
+                      {[...new Set([...MATCH_TYPE_CHOICES, ...(draftType ? [draftType] : [])])].map((type) => (
+                        <option key={type} value={type}>
+                          {matchTypeLabel(type)}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                )}
                 <div className="zf-map-editor-row" style={{ justifyContent: 'flex-end' }}>
                   <button type="button" className="zf-btn" onClick={() => setEditingMeta(false)}>
                     Cancel
@@ -500,7 +1011,7 @@ export function MatchSidebar(props: MatchSidebarProps) {
               </div>
             )}
 
-            <div className="zf-match-quick-bar" style={{ padding: 0 }}>
+            <div className="zf-match-quick-bar" style={{ padding: 0, flexWrap: 'wrap' }}>
               {props.onAnalyzeMatch && (
                 <button
                   type="button"
@@ -508,10 +1019,10 @@ export function MatchSidebar(props: MatchSidebarProps) {
                   style={{ flex: 1, padding: '5px 8px', fontSize: 11.5 }}
                   disabled={props.analyzingMatchId === focusedMatch.id}
                   onClick={() => props.onAnalyzeMatch?.(focusedMatch)}
-                  title="Idle-gated match scan (Kills, Deaths, POTG, Win/Loss & Audio)"
+                  title="Looks for map, result, kills and deaths in the video. Works while no game is open, or in the game's menu."
                 >
                   <Wand2 size={12} />
-                  {props.analyzingMatchId === focusedMatch.id ? 'Analyzing…' : 'Analyze'}
+                  {props.analyzingMatchId === focusedMatch.id ? 'Looking…' : 'Find highlights'}
                 </button>
               )}
               <button
@@ -519,10 +1030,23 @@ export function MatchSidebar(props: MatchSidebarProps) {
                 className="zf-btn"
                 style={{ flex: 1, padding: '5px 8px', fontSize: 11.5 }}
                 onClick={() => props.onBuildMatchReel(focusedMatch)}
+                title="Choose, order and mix the moments of this match in Clip Studio"
               >
                 <Film size={12} />
-                Build Reel
+                Clip Studio
               </button>
+              {props.onOpenDeathReel && (
+                <button
+                  type="button"
+                  className="zf-btn"
+                  style={{ flex: 1, padding: '5px 8px', fontSize: 11.5 }}
+                  onClick={() => props.onOpenDeathReel?.(focusedMatch)}
+                  title="A ready reel of the kills, deaths, laughs or hype moments of this match"
+                >
+                  <Skull size={12} />
+                  Quick Reels
+                </button>
+              )}
             </div>
 
             {props.onSaveMatchNotes && (
@@ -530,7 +1054,8 @@ export function MatchSidebar(props: MatchSidebarProps) {
                 <textarea
                   className="zf-input"
                   rows={2}
-                  placeholder="Match review notes (rotations, positioning, VOD takeaways)..."
+                  aria-label="Your notes on this match"
+                  placeholder="Your notes: what went well, what to do better…"
                   style={{ width: '100%', fontSize: 11.5, resize: 'vertical', padding: '5px 7px' }}
                   value={notesMatchId === focusedMatch.id ? draftNotes : (focusedMatch.notes ?? '')}
                   onFocus={() => {
@@ -551,7 +1076,7 @@ export function MatchSidebar(props: MatchSidebarProps) {
                   }}
                 />
                 {savingNotes && (
-                  <span style={{ fontSize: 10, color: 'var(--ink-dim)' }}>Saving note…</span>
+                  <span style={{ fontSize: 11, color: 'var(--ink-dim)' }}>Saving note…</span>
                 )}
               </div>
             )}
@@ -566,7 +1091,7 @@ export function MatchSidebar(props: MatchSidebarProps) {
           <button
             type="button"
             className={`zf-filter-chip ${clipSelectMode ? 'active' : ''}`}
-            style={{ padding: '1px 6px', fontSize: 10.5 }}
+            style={{ padding: '1px 6px', fontSize: 11 }}
             onClick={() => {
               setClipSelectMode((v) => !v);
               setSelectedClipIds(new Set());
@@ -587,7 +1112,7 @@ export function MatchSidebar(props: MatchSidebarProps) {
                 <button
                   type="button"
                   className="zf-btn zf-btn-ghost"
-                  style={{ padding: '1px 4px', fontSize: 10.5 }}
+                  style={{ padding: '1px 4px', fontSize: 11 }}
                   onClick={() => setSelectedClipIds(new Set(focusedMatch.clips.map((c) => c.id)))}
                 >
                   All
@@ -595,7 +1120,7 @@ export function MatchSidebar(props: MatchSidebarProps) {
                 <button
                   type="button"
                   className="zf-btn zf-btn-ghost"
-                  style={{ padding: '1px 4px', fontSize: 10.5 }}
+                  style={{ padding: '1px 4px', fontSize: 11 }}
                   onClick={() => setSelectedClipIds(new Set())}
                 >
                   None
@@ -625,10 +1150,10 @@ export function MatchSidebar(props: MatchSidebarProps) {
                     setBulkBusy(true);
                     try {
                       const ids = Array.from(selectedClipIds);
-                      await props.onBulkDeleteClips?.(ids);
-                      setSelectedClipIds(new Set());
-                      if (ids.length >= focusedMatch.clips.length) {
-                        setFocusedMatchId(null);
+                      const done = await props.onBulkDeleteClips?.(ids);
+                      if (done) {
+                        setSelectedClipIds(new Set());
+                        if (ids.length >= focusedMatch.clips.length) setFocusedMatchId(null);
                       }
                     } finally {
                       setBulkBusy(false);
@@ -648,14 +1173,14 @@ export function MatchSidebar(props: MatchSidebarProps) {
                     className={`zf-filter-chip ${bulkRenamePattern === 'smart' ? 'active' : ''}`}
                     onClick={() => setBulkRenamePattern('smart')}
                   >
-                    Smart (Map · Event)
+                    By map and moment
                   </button>
                   <button
                     type="button"
                     className={`zf-filter-chip ${bulkRenamePattern === 'numbered' ? 'active' : ''}`}
                     onClick={() => setBulkRenamePattern('numbered')}
                   >
-                    Numbered (#01)
+                    Numbered (01, 02, …)
                   </button>
                 </div>
                 <div style={{ display: 'flex', gap: 5 }}>
@@ -665,9 +1190,10 @@ export function MatchSidebar(props: MatchSidebarProps) {
                     style={{ flex: 1, fontSize: 11, padding: '3px 6px' }}
                     placeholder={
                       bulkRenamePattern === 'numbered'
-                        ? 'Custom prefix (optional)...'
-                        : 'Optional prefix override...'
+                        ? 'Text in front (optional)'
+                        : 'Text in front (optional)'
                     }
+                    aria-label="Text in front of the name"
                     value={bulkRenamePrefix}
                     onChange={(e) => setBulkRenamePrefix(e.target.value)}
                   />
@@ -746,7 +1272,7 @@ export function MatchSidebar(props: MatchSidebarProps) {
                   />
                 )}
                 <span className="zf-clip-child-type">
-                  {clip.source_type === 'segment' ? (totalSegments <= 1 ? 'FULL' : `S${ci + 1}`) : 'F8'}
+                  {clip.source_type === 'segment' ? (totalSegments <= 1 ? 'FULL' : `S${ci + 1}`) : 'CLIP'}
                 </span>
 
                 <div className="zf-focus-clip-meta">
@@ -759,6 +1285,7 @@ export function MatchSidebar(props: MatchSidebarProps) {
                         type="text"
                         className="zf-input"
                         style={{ flex: 1, padding: '2px 6px', fontSize: 11.5 }}
+                        aria-label="Clip title"
                         value={draftClipTitle}
                         autoFocus
                         onChange={(e) => setDraftClipTitle(e.target.value)}
@@ -818,7 +1345,7 @@ export function MatchSidebar(props: MatchSidebarProps) {
                         type="button"
                         className="zf-clip-icon-btn"
                         style={clip.favorited ? { color: '#facc15' } : undefined}
-                        title={clip.favorited ? 'Remove clip from ★ Favorites' : 'Add clip to ★ Favorites'}
+                        title={clip.favorited ? 'Remove from favorites' : 'Add to favorites'}
                         onClick={() => void props.onToggleFavoriteClip?.(clip)}
                       >
                         <Star size={11} fill={clip.favorited ? 'currentColor' : 'none'} />
@@ -841,7 +1368,11 @@ export function MatchSidebar(props: MatchSidebarProps) {
                       <button
                         type="button"
                         className="zf-clip-icon-btn danger"
-                        title="Delete clip from library and disk"
+                        title={
+                          props.libraryReadOnly
+                            ? 'Remove from this library (the video file stays on the disk)'
+                            : 'Delete this clip'
+                        }
                         onClick={() => void props.onDeleteClip?.(clip)}
                       >
                         <Trash2 size={11} />
@@ -870,22 +1401,7 @@ export function MatchSidebar(props: MatchSidebarProps) {
           ))}
         </datalist>
 
-        {props.storage && (
-          <div className="zf-sidebar-footer">
-            <div style={{ display: 'flex', justifyContent: 'space-between' }}>
-              <span>Storage</span>
-              <span className="mono">
-                {props.storage.usedGb.toFixed(1)} / {props.storage.maxStorageGb} GB
-              </span>
-            </div>
-            <div className="zf-quota-bar">
-              <div
-                className={`zf-quota-fill ${quotaPct >= 82 ? 'warn' : ''}`}
-                style={{ width: `${quotaPct}%` }}
-              />
-            </div>
-          </div>
-        )}
+        {renderStorageFooter()}
       </aside>
     );
   }
@@ -898,9 +1414,9 @@ export function MatchSidebar(props: MatchSidebarProps) {
   return (
     <aside className="zf-sidebar" aria-label="Match Sessions">
       <div className="zf-sidebar-head">
-        <div className="zf-sidebar-top">
+        <div className="zf-sidebar-top" style={{ flexWrap: 'wrap', gap: 6 }}>
           <h2>Sessions</h2>
-          <div className="zf-sidebar-actions">
+          <div className="zf-sidebar-actions" style={{ flexWrap: 'wrap', minWidth: 0 }}>
             {props.onModeChange && (
               <div
                 role="group"
@@ -919,11 +1435,11 @@ export function MatchSidebar(props: MatchSidebarProps) {
                   style={{
                     border: 'none',
                     padding: '2px 7px',
-                    fontSize: 10.5,
+                    fontSize: 11,
                     cursor: 'pointer',
                     fontWeight: viewMode === 'simple' ? 650 : 500,
                     background: viewMode === 'simple' ? 'var(--accent)' : 'transparent',
-                    color: viewMode === 'simple' ? '#fff' : 'var(--ink-muted)',
+                    color: viewMode === 'simple' ? 'var(--ink-on-accent)' : 'var(--ink-muted)',
                   }}
                 >
                   Simple
@@ -934,11 +1450,11 @@ export function MatchSidebar(props: MatchSidebarProps) {
                   style={{
                     border: 'none',
                     padding: '2px 7px',
-                    fontSize: 10.5,
+                    fontSize: 11,
                     cursor: 'pointer',
                     fontWeight: viewMode === 'detailed' ? 650 : 500,
                     background: viewMode === 'detailed' ? 'var(--accent)' : 'transparent',
-                    color: viewMode === 'detailed' ? '#fff' : 'var(--ink-muted)',
+                    color: viewMode === 'detailed' ? 'var(--ink-on-accent)' : 'var(--ink-muted)',
                   }}
                 >
                   Detailed
@@ -950,7 +1466,7 @@ export function MatchSidebar(props: MatchSidebarProps) {
                 type="button"
                 className={`zf-btn zf-btn-ghost ${matchSelectMode ? 'active' : ''}`}
                 style={matchSelectMode ? { color: 'var(--accent)' } : undefined}
-                title={matchSelectMode ? 'Exit multi-select' : 'Select multiple matches / clips for bulk delete or auto-rename'}
+                title={matchSelectMode ? 'Stop selecting' : 'Select several matches or clips to delete or rename them'}
                 onClick={() => {
                   setMatchSelectMode((v) => !v);
                   setSelectedMatchIds(new Set());
@@ -964,12 +1480,26 @@ export function MatchSidebar(props: MatchSidebarProps) {
               <button
                 type="button"
                 className="zf-btn zf-btn-ghost"
-                title="Auto-label unlabeled matches offline (idle-only, zero gameplay impact)"
+                title="Find map and result for matches without a label. Runs only while no game is open."
                 onClick={props.onLabelLibrary}
                 disabled={props.labelingLibrary}
                 style={{ color: '#22d3ee' }}
               >
                 <Sparkles size={13} />
+              </button>
+            )}
+            {props.onOpenWeeklyRecap && (
+              <button
+                type="button"
+                className="zf-btn zf-btn-ghost"
+                title="Recap of the last 7 or 30 days"
+                aria-label="Recap"
+                onClick={props.onOpenWeeklyRecap}
+                style={{ fontSize: 11, padding: '2px 6px' }}
+              >
+                <BarChart3 size={12} />
+                {/* The other icons of Detailed need the room, else the last one drops to a line of its own. */}
+                {viewMode === 'simple' && 'Recap'}
               </button>
             )}
             <button
@@ -997,39 +1527,42 @@ export function MatchSidebar(props: MatchSidebarProps) {
             <select
               className="zf-select"
               aria-label="Filter by game"
-              style={{ flex: viewMode === 'simple' ? 1 : '0 0 auto', fontSize: 11.5 }}
+              style={{ gridColumn: viewMode === 'simple' ? '1 / -1' : undefined, fontSize: 11.5 }}
               value={props.gameFilter ?? 'all'}
               onChange={(e) => props.onGameFilterChange?.(e.target.value as 'all' | GameId)}
             >
-              <option value="all">All Games</option>
-              <option value="the_finals">THE FINALS</option>
-              <option value="overwatch2">Overwatch 2</option>
-              <option value="valorant">Valorant</option>
+              <option value="all">All games</option>
+              {GAME_NAMES.filter(
+                (g) => SUPPORTED_GAMES.includes(g.id) || g.id === props.gameFilter || props.matches.some((m) => m.game === g.id),
+              ).map((g) => (
+                <option key={g.id} value={g.id}>
+                  {g.name}
+                </option>
+              ))}
             </select>
           )}
-          {viewMode === 'detailed' && (
-            <div style={{ position: 'relative', minWidth: 0, flex: 1 }}>
-              <Search
-                size={12}
-                style={{
-                  position: 'absolute',
-                  left: 8,
-                  top: '50%',
-                  transform: 'translateY(-50%)',
-                  color: 'var(--ink-dim)',
-                  pointerEvents: 'none',
-                }}
-              />
-              <input
-                type="search"
-                className="zf-input"
-                placeholder="Search map or clip..."
-                value={props.search}
-                onChange={(e) => props.onSearchChange(e.target.value)}
-                style={{ width: '100%', paddingLeft: 26 }}
-              />
-            </div>
-          )}
+          <div style={{ position: 'relative', minWidth: 0, gridColumn: '1 / -1', order: 1 }}>
+            <Search
+              size={12}
+              style={{
+                position: 'absolute',
+                left: 8,
+                top: '50%',
+                transform: 'translateY(-50%)',
+                color: 'var(--ink-dim)',
+                pointerEvents: 'none',
+              }}
+            />
+            <input
+              type="search"
+              className="zf-input"
+              aria-label="Search recordings"
+              placeholder="Search map or clip…"
+              value={props.search}
+              onChange={(e) => props.onSearchChange(e.target.value)}
+              style={{ width: '100%', paddingLeft: 26 }}
+            />
+          </div>
           {viewMode === 'detailed' && (
             <select
               className="zf-select"
@@ -1090,7 +1623,7 @@ export function MatchSidebar(props: MatchSidebarProps) {
               <button
                 type="button"
                 className="zf-btn zf-btn-ghost"
-                style={{ padding: '1px 4px', fontSize: 10.5 }}
+                style={{ padding: '1px 4px', fontSize: 11 }}
                 onClick={() => setSelectedMatchIds(new Set(props.matches.map((m) => m.id)))}
               >
                 All ({props.matches.length})
@@ -1098,7 +1631,7 @@ export function MatchSidebar(props: MatchSidebarProps) {
               <button
                 type="button"
                 className="zf-btn zf-btn-ghost"
-                style={{ padding: '1px 4px', fontSize: 10.5 }}
+                style={{ padding: '1px 4px', fontSize: 11 }}
                 onClick={() => setSelectedMatchIds(new Set())}
               >
                 None
@@ -1127,9 +1660,11 @@ export function MatchSidebar(props: MatchSidebarProps) {
                 onClick={async () => {
                   setBulkBusy(true);
                   try {
-                    await props.onBulkDeleteMatches?.(Array.from(selectedMatchIds));
-                    setSelectedMatchIds(new Set());
-                    setMatchSelectMode(false);
+                    const done = await props.onBulkDeleteMatches?.(Array.from(selectedMatchIds));
+                    if (done) {
+                      setSelectedMatchIds(new Set());
+                      setMatchSelectMode(false);
+                    }
                   } finally {
                     setBulkBusy(false);
                   }
@@ -1148,14 +1683,14 @@ export function MatchSidebar(props: MatchSidebarProps) {
                   className={`zf-filter-chip ${bulkRenamePattern === 'smart' ? 'active' : ''}`}
                   onClick={() => setBulkRenamePattern('smart')}
                 >
-                  Smart (Map · Event)
+                  By map and moment
                 </button>
                 <button
                   type="button"
                   className={`zf-filter-chip ${bulkRenamePattern === 'numbered' ? 'active' : ''}`}
                   onClick={() => setBulkRenamePattern('numbered')}
                 >
-                  Numbered (#01)
+                  Numbered (01, 02, …)
                 </button>
               </div>
               <div style={{ display: 'flex', gap: 5 }}>
@@ -1165,9 +1700,10 @@ export function MatchSidebar(props: MatchSidebarProps) {
                   style={{ flex: 1, fontSize: 11, padding: '3px 6px' }}
                   placeholder={
                     bulkRenamePattern === 'numbered'
-                      ? 'Custom prefix (optional)...'
-                      : 'Optional prefix override...'
+                      ? 'Text in front (optional)'
+                      : 'Text in front (optional)'
                   }
+                  aria-label="Text in front of the name"
                   value={bulkRenamePrefix}
                   onChange={(e) => setBulkRenamePrefix(e.target.value)}
                 />
@@ -1201,9 +1737,31 @@ export function MatchSidebar(props: MatchSidebarProps) {
       )}
 
       <div className="zf-match-list">
-        {props.matches.length === 0 ? (
+        {props.loadError && (
+          <div
+            role="alert"
+            style={{ padding: '10px', color: 'var(--ink-muted)', fontSize: 12, lineHeight: 1.5 }}
+          >
+            {props.matches.length > 0
+              ? 'The list could not be refreshed. It may be out of date.'
+              : 'Your recordings could not be loaded.'}{' '}
+            {props.loadError}
+            {props.onRetryLoad && (
+              <div style={{ marginTop: 8 }}>
+                <button type="button" className="zf-btn" onClick={props.onRetryLoad}>
+                  Try again
+                </button>
+              </div>
+            )}
+          </div>
+        )}
+        {props.matches.length === 0 && props.loadError ? null : props.matches.length === 0 && props.loaded === false ? (
+          <div style={{ padding: '22px 10px', color: 'var(--ink-muted)', fontSize: 12 }}>Loading…</div>
+        ) : props.matches.length === 0 ? (
           <div style={{ padding: '22px 10px', color: 'var(--ink-muted)', fontSize: 12, lineHeight: 1.5 }}>
-            No matches found for this filter.
+            {props.filter === 'all' && !props.search.trim() && (props.gameFilter ?? 'all') === 'all'
+              ? 'No recordings yet.'
+              : 'No matches found for this filter.'}
             <div style={{ marginTop: 10 }}>
               <button type="button" className="zf-btn" onClick={props.onScanFolder}>
                 Scan clips folder
@@ -1219,19 +1777,43 @@ export function MatchSidebar(props: MatchSidebarProps) {
                 const thumbKey = `${match.hero_clip_id ?? ''}_${match.hero_thumb_sec}`;
                 const thumbUrl =
                   match.hero_clip_id && !failedThumbs[thumbKey]
-                    ? `/api/clips/${encodeURIComponent(match.hero_clip_id)}/thumb?t=${match.hero_thumb_sec}&w=240`
+                    ? `/api/clips/${encodeURIComponent(match.hero_clip_id)}/thumb?t=${match.hero_thumb_sec}&w=240&pick=1`
                     : null;
                 const titleInfo = formatUniformMatchTitle(match);
                 const resBadge = formatResultBadge(match);
-                const subParts: string[] = [];
-                if (match.game_mode) subParts.push(formatModeLabel(match.game_mode));
-                subParts.push(formatClockTime(match.started_at));
-                subParts.push(`${match.clip_count} ${match.clip_count === 1 ? 'clip' : 'clips'}`);
+                const gameplaySec =
+                  match.gameplayDurationSec != null && match.gameplayDurationSec > 0
+                    ? match.gameplayDurationSec
+                    : null;
+                // The length is already on the picture. The line is cut at the end, so the time comes first.
+                const live = match.status === 'recording';
+                const finishing = match.status === 'finalizing' && match.clip_count === 0;
+                const subParts: string[] = [
+                  formatClockTime(match.started_at),
+                  live
+                    ? 'Recording now'
+                    : finishing
+                      ? 'Finishing…'
+                      : `${match.clip_count} ${match.clip_count === 1 ? 'clip' : 'clips'}`,
+                ];
+                const modeText = modeAndTypeLabel(match);
+                if (modeText) subParts.push(modeText);
+                const theme = resolveGameTheme(match.game);
+                const pills = pillsFor(match);
+                const heroes = getSortedHeroes(match.matchStats?.heroesPlayed);
+                const primaryHero = pills.heroOrAgent ?? heroes[0]?.hero; // the player's own pick wins
+                const extraHeroCount = heroes.filter((h) => h.hero !== primaryHero).length;
+                const heroTitle = heroes.length > 0 ? formatHeroesTooltip(heroes) : undefined;
 
                 return (
                   <div
                     key={match.id}
                     className={`zf-match-card ${isSelected ? 'selected' : ''}`}
+                    data-game={theme.id}
+                    style={{
+                      borderLeft: `2px solid ${isSelected ? theme.accent : `${theme.accent}66`}`,
+                      boxShadow: isSelected ? `inset 2px 0 ${theme.accent}, 0 0 14px ${theme.accent}1f` : undefined,
+                    }}
                   >
                     <div
                       className="zf-match-row"
@@ -1239,8 +1821,8 @@ export function MatchSidebar(props: MatchSidebarProps) {
                       tabIndex={0}
                       title={
                         matchSelectMode
-                          ? 'Click to toggle selection'
-                          : "Click to focus on this match's clips"
+                          ? 'Click to select'
+                          : "Open this match"
                       }
                       onClick={() => {
                         if (matchSelectMode) toggleMatchSelection(match.id);
@@ -1275,14 +1857,44 @@ export function MatchSidebar(props: MatchSidebarProps) {
                             }
                           />
                         ) : (
-                          <span className="zf-thumb-placeholder">{formatGameShort(match.game)}</span>
+                          <span
+                            className="zf-thumb-placeholder"
+                            aria-label={`${gameName(match.game)} match`}
+                            style={{
+                              position: 'absolute',
+                              inset: 0,
+                              display: 'flex',
+                              alignItems: 'center',
+                              justifyContent: 'center',
+                              gap: 4,
+                              background: theme.gradient,
+                              boxShadow: `inset 0 0 0 1px ${theme.accent}40`,
+                              color: theme.accent,
+                              fontWeight: 750,
+                              fontSize: 11,
+                              letterSpacing: '0.4px',
+                            }}
+                          >
+                            <GameEmblem game={match.game} size={28} />
+                            {theme.id === 'universal' ? gameShortName(match.game) : theme.shortCode}
+                          </span>
                         )}
-                        <span className="zf-match-dur-tag">{formatDuration(match.duration_sec)}</span>
+                        <span
+                          className="zf-match-dur-tag"
+                          title={
+                            gameplaySec != null
+                              ? `Match ${formatDuration(gameplaySec)} · whole recording ${formatDuration(match.duration_sec)}`
+                              : undefined
+                          }
+                        >
+                          {live ? <span style={{ color: 'var(--rec, #ff4d4f)' }}>● REC</span> : finishing ? '…' : formatDuration(gameplaySec ?? match.duration_sec)}
+                        </span>
                       </div>
 
                       <div className="zf-match-meta" style={{ gap: 4 }}>
                         {/* Line 1: Clean Map / Match Title + optional crisp WIN/LOSS badge */}
                         <div className="zf-match-title-line">
+                          <GameEmblem game={match.game} size={18} label={gameName(match.game)} />
                           <span className={`zf-match-title ${titleInfo.unlabeled ? 'unlabeled' : ''}`}>
                             {titleInfo.text}
                           </span>
@@ -1291,9 +1903,24 @@ export function MatchSidebar(props: MatchSidebarProps) {
                           )}
                         </div>
 
+                        {(primaryHero || pills.scoreSummary) && (
+                          <div style={{ display: 'flex', gap: 4, alignItems: 'center', flexWrap: 'nowrap', minWidth: 0, overflow: 'hidden' }}>
+                            {primaryHero && (
+                              <HeroPill
+                                theme={theme}
+                                value={primaryHero}
+                                extraCount={extraHeroCount}
+                                title={heroTitle}
+                              />
+                            )}
+                            {pills.scoreSummary && <ScorePill value={pills.scoreSummary} />}
+                          </div>
+                        )}
+
                         {/* Line 2: Clean unified meta line */}
                         <div className="zf-match-foot">
                           <span
+                            title={subParts.join(' · ')}
                             style={{
                               overflow: 'hidden',
                               textOverflow: 'ellipsis',
@@ -1307,7 +1934,7 @@ export function MatchSidebar(props: MatchSidebarProps) {
                             className="mono"
                             style={{
                               flex: 'none',
-                              fontSize: 10.5,
+                              fontSize: 11,
                               color: 'var(--ink-dim)',
                               display: 'inline-flex',
                               alignItems: 'center',
@@ -1322,7 +1949,7 @@ export function MatchSidebar(props: MatchSidebarProps) {
                             {match.favorite_count > 0 && (
                               <span
                                 style={{ color: '#facc15', fontWeight: 650 }}
-                                title={`${match.favorite_count} user-favorited ${match.favorite_count === 1 ? 'clip/moment' : 'clips/moments'}`}
+                                title={`${match.favorite_count} ${match.favorite_count === 1 ? 'favorite' : 'favorites'}`}
                               >
                                 ★ {match.favorite_count}
                               </span>
@@ -1339,14 +1966,14 @@ export function MatchSidebar(props: MatchSidebarProps) {
                         </div>
                       </div>
 
-                      {props.onDeleteMatch && (
+                      {props.onDeleteMatch && !live && (
                         <button
                           type="button"
                           className="zf-match-del-btn"
                           title={
                             match.clip_count <= 1
-                              ? `Delete "${titleInfo.text}" from library and disk`
-                              : `Delete "${titleInfo.text}" and all ${match.clip_count} clips from library and disk`
+                              ? `Delete "${titleInfo.text}"`
+                              : `Delete "${titleInfo.text}" and all ${match.clip_count} recordings`
                           }
                           aria-label={`Delete ${titleInfo.text}`}
                           onClick={(e) => {
@@ -1364,24 +1991,21 @@ export function MatchSidebar(props: MatchSidebarProps) {
             </div>
           ))
         )}
+        {props.matches.length > 0 && props.hasMore && props.onLoadMore && (
+          <div style={{ padding: '10px 6px 2px', textAlign: 'center' }}>
+            <button type="button" className="zf-btn" disabled={props.loadingMore} onClick={props.onLoadMore}>
+              {props.loadingMore ? 'Loading…' : 'Load more'}
+            </button>
+            <div style={{ marginTop: 6, fontSize: 11, color: 'var(--ink-muted)' }}>
+              {props.totalMatches != null
+                ? `${props.matches.length} of ${props.totalMatches} shown`
+                : `${props.matches.length} shown, older ones are not loaded yet`}
+            </div>
+          </div>
+        )}
       </div>
 
-      {props.storage && (
-        <div className="zf-sidebar-footer">
-          <div style={{ display: 'flex', justifyContent: 'space-between' }}>
-            <span>Storage</span>
-            <span className="mono">
-              {props.storage.usedGb.toFixed(1)} / {props.storage.maxStorageGb} GB
-            </span>
-          </div>
-          <div className="zf-quota-bar">
-            <div
-              className={`zf-quota-fill ${quotaPct >= 82 ? 'warn' : ''}`}
-              style={{ width: `${quotaPct}%` }}
-            />
-          </div>
-        </div>
-      )}
+      {renderStorageFooter()}
     </aside>
   );
 }
